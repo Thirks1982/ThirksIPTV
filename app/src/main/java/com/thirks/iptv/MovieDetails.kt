@@ -1,0 +1,39 @@
+package com.thirks.iptv
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable fun MovieDetailsScreen(movie: Channel, back: () -> Unit, play: () -> Unit) {
+    var info by remember(movie) { mutableStateOf<Map<String,String>>(emptyMap()) }
+    var status by remember(movie) { mutableStateOf("Loading movie information...") }
+    LaunchedEffect(movie) {
+        val result = withContext(Dispatchers.IO) { runCatching { Store.client()?.movieInfo(movie.streamId).orEmpty() } }
+        info = result.getOrDefault(emptyMap())
+        status = if (result.isFailure || info.values.none { it.isNotBlank() }) "Additional provider information unavailable." else ""
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        TextButton(onClick=back) { Text("Back to library") }
+        Text(movie.name, style=MaterialTheme.typography.headlineMedium)
+        Row(horizontalArrangement=Arrangement.spacedBy(16.dp)) {
+            AsyncImage(model=info["movie_image"].orEmpty().ifBlank { movie.logo }, contentDescription=null, modifier=Modifier.width(120.dp).height(180.dp))
+            Column(Modifier.weight(1f)) {
+                Text(listOf(info["releasedate"].orEmpty(), info["duration"].orEmpty(), info["genre"].orEmpty(), info["rating"].orEmpty().ifBlank { movie.rating }).filter { it.isNotBlank() }.joinToString(" | "))
+                Button(onClick=play) { Text("Watch now") }
+            }
+        }
+        Text("Synopsis", style=MaterialTheme.typography.titleLarge)
+        Text(info["plot"].orEmpty().ifBlank { info["description"].orEmpty() }.ifBlank { movie.plot }.ifBlank { "Synopsis unavailable." })
+        Text("Cast", style=MaterialTheme.typography.titleLarge)
+        Text(info["cast"].orEmpty().ifBlank { info["actors"].orEmpty() }.ifBlank { "Cast unavailable." })
+        Text("Director", style=MaterialTheme.typography.titleLarge)
+        Text(info["director"].orEmpty().ifBlank { "Director unavailable." })
+        if(status.isNotBlank()) Text(status)
+    }
+}

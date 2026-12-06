@@ -8,16 +8,28 @@ import java.net.URL
 object Store {
     private val gson = Gson()
     private lateinit var file: File
+    private lateinit var atomic: android.util.AtomicFile
+    private lateinit var account: android.content.SharedPreferences
     private lateinit var groups: android.content.SharedPreferences
     @Volatile var state = State()
     @Volatile var status = "Idle"
     fun init(ctx: Context) {
         groups = ctx.getSharedPreferences("groups", 0)
         file = File(ctx.filesDir, "state.json")
-        if (file.exists()) state = runCatching { gson.fromJson(file.readText(), State::class.java) }.getOrDefault(State())
+        atomic = android.util.AtomicFile(file)
+        account = ctx.getSharedPreferences("provider_account", 0)
+        state = runCatching { gson.fromJson(String(atomic.readFully(), Charsets.UTF_8), State::class.java) ?: State() }.getOrElse { State() }
+        val saved = runCatching { gson.fromJson(account.getString("xtream", null), Xtream::class.java) }.getOrNull()
+        if (saved != null) state = state.copy(xtream = saved)
+        else state.xtream?.let { account.edit().putString("xtream", gson.toJson(it)).commit() }
         Epg.init(ctx); Library.init(ctx)
     }
-    @Synchronized fun save() = file.writeText(gson.toJson(state))
+    @Synchronized fun save() {
+        state.xtream?.let { check(account.edit().putString("xtream", gson.toJson(it)).commit()) }
+        val bytes = gson.toJson(state).toByteArray(Charsets.UTF_8)
+        val out = atomic.startWrite()
+        try { out.write(bytes); atomic.finishWrite(out) } catch (e: Exception) { atomic.failWrite(out); throw e }
+    }
     fun client() = state.xtream?.takeIf { it.host.isNotBlank() }?.let { XtreamClient(it) }
 
     fun importPlaylist(url: String) {
@@ -25,12 +37,12 @@ object Store {
         state = state.copy(playlistUrl = url, channels = M3u.parse(text)); save()
     }
     /** Pulls live, movies, series and EPG from the Xtream account (run off the main thread). */
-    fun syncXtream() {
+    @Synchronized fun syncXtream() {
         val c = client() ?: run { status = "Failed: add Xtream login first"; return }
         val errors = mutableListOf<String>()
         fun fetch(type: String, load: () -> List<Channel>) {
             status = "Fetching $type…"
-            try { val items = load(); state = state.copy(channels = state.channels.filter { it.type != type } + items); save() }
+            try { val items = load(); if (items.isEmpty() && state.channels.any { it.type == type }) error("Empty catalogue"); state = state.copy(channels = state.channels.filter { it.type != type } + items); save() }
             catch (e: Exception) { errors.add(type) }
         }
         fetch("live", c::live); fetch("movie", c::movies); fetch("series", c::series)
