@@ -78,30 +78,55 @@ object Sports {
         val cal = java.util.Calendar.getInstance(); val y = cal.get(java.util.Calendar.YEAR)
         val season = if (cal.get(java.util.Calendar.MONTH) >= 6) "$y-${y + 1}" else "${y - 1}-$y"
         attempt("Premier League") { add(api("eventsnextleague.php?id=4328"), "football") }
-        attempt("PL season") { add(api("eventsseason.php?id=4328&s=$season"), "football") }
-        var leagues = emptyList<JsonObject>()
-        attempt("League list") { leagues = api("all_leagues.php").list("leagues") }
-        fun lid(fallback: String, match: (JsonObject) -> Boolean) = leagues.firstOrNull(match)?.s("idLeague") ?: fallback
-        val oneId = lid("4396") { it.s("strSport") == "Soccer" && (it.s("strLeague").equals("English League 1", true) || it.s("strLeague").contains("League One", true)) }
-        val clId = lid("4480") { it.s("strSport") == "Soccer" && it.s("strLeague").equals("UEFA Champions League", true) }
-        attempt("League One") {
-            add(api("eventsnextleague.php?id=$oneId"), "football") { isMine(it) }
-            add(api("eventsseason.php?id=$oneId&s=$season"), "football") { isMine(it) } }
-        attempt("Champions League") {
-            add(api("eventsnextleague.php?id=$clId"), "football")
-            add(api("eventsseason.php?id=$clId&s=$season"), "football") }
-        attempt("UFC/Boxing") {
-            leagues.filter { it.s("strSport") == "Fighting" }.forEach { l ->
-                val n = l.s("strLeague")
-                val kind = when { n.equals("UFC", true) || n.contains("Ultimate Fighting", true) -> "ufc"; n.contains("boxing", true) -> "boxing"; else -> null }
-                if (kind != null) attempt(n) { add(api("eventsnextleague.php?id=" + l.s("idLeague")), kind) } } }
+        attempt("League One") { add(api("eventsnextleague.php?id=4396"), "football") { isMine(it) } }
+        attempt("Champions League") { add(api("eventsnextleague.php?id=4480"), "football") }
+        attempt("UFC") { add(api("eventsnextleague.php?id=4443"), "ufc") }
         val now = System.currentTimeMillis()
         val list = out.values.filter { it.start > now - 6 * 3600000L }.sortedBy { it.start }
         if (list.isNotEmpty()) { events = list; updated = now; runCatching { file.writeText(gson.toJson(list)) } }
         status = (if (list.isEmpty()) "No events found" else "${events.size} events") + if (failed.isEmpty()) "" else " · unavailable: ${failed.joinToString()}"
     }
 
-    fun isMine(e: SportEvent) = myTeams.any { t -> e.home.equals(t, true) || e.away.equals(t, true) }
+    private val guideChannels = java.util.concurrent.ConcurrentHashMap<String, List<Channel>>()
+    private val guideEnd = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val guideText = java.util.concurrent.ConcurrentHashMap<String, String>()
+    fun channelsOf(e: SportEvent): List<Channel>? = guideChannels[e.id]
+    fun end(e: SportEvent) = guideEnd[e.id] ?: (e.start + duration(e))
+    fun isMine(e: SportEvent) = myTeams.any { t -> e.home.equals(t, true) || e.away.equals(t, true) ||
+        (e.kind == "guide" && variants(t).any { e.title.lowercase(Locale.ROOT).contains(it) }) }
+    fun matches(e: SportEvent, f: String): Boolean {
+        val t = (e.league + " " + e.title + " " + (guideText[e.id] ?: "")).lowercase(Locale.ROOT)
+        return when (f) { "My teams" -> isMine(e); "Premier League" -> t.contains("premier league"); "Champions League" -> t.contains("champions league")
+            "UFC" -> e.kind == "ufc" || t.contains("ufc"); "Boxing" -> e.kind == "boxing" || t.contains("boxing"); else -> true }
+    }
+    private val sportChan = Regex("(?i)sport|espn|eurosport|tnt|\\bbt\\b|\\bsky\\b|dazn|premier|ppv|box office|viaplay|nba|nfl|nhl|mlb|\\bf1\\b|cricket|rugby|golf|tennis|ufc|fight|boxing|bein|supersport|setanta|mutv|motorsport|racing|football|soccer")
+    private val notSport = Regex("(?i)cinema|movie|film|kids|news|drama|series|documentar")
+    private val eventTitle = Regex("(?i)(\\sv\\s|\\svs\\.?\\s|\\sversus\\s|\\bufc\\b|\\bboxing\\b|fight night|grand prix|^live\\b|\\blive:)")
+
+    /** Sports listings found in your own guide for the next 48 hours, merged across channels. Needs the EPG loaded. */
+    fun guide(live: List<Channel>): List<SportEvent> {
+        val now = System.currentTimeMillis(); val horizon = now + 48 * 3600000L
+        val found = HashMap<String, MutableList<Channel>>(); val info = HashMap<String, Pair<Prog, String>>()
+        for (c in live) {
+            val tag = c.group + " " + c.name
+            if (!sportChan.containsMatchIn(tag) || notSport.containsMatchIn(tag)) continue
+            for (p in Epg.forChannel(c)) {
+                if (p.stop <= now || p.start >= horizon || !eventTitle.containsMatchIn(p.title)) continue
+                val key = p.title.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9 ]"), "").trim() + "|" + p.start / 600000L
+                found.getOrPut(key) { ArrayList() }.add(c); info.putIfAbsent(key, p to c.group)
+            }
+        }
+        return found.map { (k, chs) ->
+            val (p, grp) = info.getValue(k); val id = "g:" + k.hashCode()
+            guideChannels[id] = chs.distinctBy { it.streamId.ifBlank { it.name } }; guideEnd[id] = p.stop; guideText[id] = p.title + " " + p.desc
+            SportEvent(id, "", "", p.title, grp, "guide", p.start) }.sortedBy { it.start }
+    }
+    /** Drops API fixtures that the guide already lists (the guide version knows the channel). */
+    fun merge(api: List<SportEvent>, guide: List<SportEvent>): List<SportEvent> {
+        val g = guide.map { it to it.title.lowercase(Locale.ROOT) }
+        val keep = api.filter { a -> val hv = variants(a.home); g.none { (ge, t) -> Math.abs(ge.start - a.start) < 3600000L && hv.any { t.contains(it) } } }
+        return (guide + keep).sortedBy { it.start }
+    }
     fun display(e: SportEvent) = if (e.home.isNotBlank() && e.away.isNotBlank()) "${e.home} v ${e.away}" else e.title
     fun duration(e: SportEvent) = if (e.kind == "football") 2 * 3600000L else 5 * 3600000L
 
@@ -143,22 +168,22 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
     LaunchedEffect(Unit) { load(false) }
     val fmt = remember { SimpleDateFormat("EEE d MMM · HH:mm", Locale.UK) }
     val blue = Color(0xFF38BDF8); val muted = Color(0xFF8FA3B5)
-    val shown = remember(rev, filter) { Sports.events.filter { when (filter) {
-        "My teams" -> Sports.isMine(it); "Premier League" -> it.kind == "football" && it.league.contains("Premier League", true)
-        "Champions League" -> it.league.contains("Champions League", true); "UFC" -> it.kind == "ufc"; "Boxing" -> it.kind == "boxing"; else -> true } } }
+    val guideEvents by produceState<List<SportEvent>>(emptyList(), live.size, rev) { value = withContext(Dispatchers.Default) { Sports.guide(live) } }
+    val shown = remember(rev, filter, guideEvents) { Sports.merge(Sports.events, guideEvents).filter { Sports.matches(it, filter) } }
     Column(Modifier.fillMaxSize()) {
         switch()
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("All", "My teams", "Premier League", "Champions League", "UFC", "Boxing").forEach { f -> FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(f) }) }
             TextButton(onClick = { load(true) }, enabled = !busy) { Text(if (busy) "Updating…" else "Refresh") }
         }
+        Text(if (guideEvents.isEmpty()) "No sports listings in your guide yet. Refresh the EPG under Live TV > Guide." else "${guideEvents.size} listings from your guide", color = muted, style = MaterialTheme.typography.labelSmall)
         Text(Sports.status + if (Sports.updated > 0) " · updated ${fmt.format(Sports.updated)}" else "", color = muted, style = MaterialTheme.typography.labelSmall)
         if (shown.isEmpty() && !busy) Text("No events for this filter. Tap Refresh, or check your connection.", color = muted)
         val now = System.currentTimeMillis()
-        val liveNow = shown.filter { now in it.start..(it.start + Sports.duration(it)) }
+        val liveNow = shown.filter { now in it.start..Sports.end(it) }
         val upcoming = shown.filter { it.start > now }
         @Composable fun EventCard(e: SportEvent) {
-            val on = System.currentTimeMillis() in e.start..(e.start + Sports.duration(e))
+            val on = System.currentTimeMillis() in e.start..Sports.end(e)
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF14263C)).clickable { picked = e }.padding(12.dp)) {
                 Text(Sports.display(e), fontWeight = FontWeight.Bold, color = Color.White)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -176,7 +201,7 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
         }
     }
     picked?.let { e ->
-        val matches by produceState<List<Pair<Channel, String>>?>(null, e) { value = withContext(Dispatchers.Default) { Sports.channelsFor(e, live) } }
+        val matches by produceState<List<Pair<Channel, String>>?>(null, e) { value = withContext(Dispatchers.Default) { Sports.channelsOf(e)?.map { it to "On air in your guide" } ?: Sports.channelsFor(e, live) } }
         AlertDialog(onDismissRequest = { picked = null }, title = { Text(Sports.display(e)) },
             text = {
                 val m = matches
