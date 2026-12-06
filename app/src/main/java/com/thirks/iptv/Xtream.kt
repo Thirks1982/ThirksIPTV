@@ -1,0 +1,67 @@
+package com.thirks.iptv
+
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class XtreamClient(private val x: Xtream) {
+    private val base = x.host.trim().trimEnd('/')
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+    private val auth get() = "username=${enc(x.user)}&password=${enc(x.pass)}"
+    fun open(path: String): InputStream {
+        val c = URL("$base/$path").openConnection() as HttpURLConnection
+        c.connectTimeout = 15000; c.readTimeout = 60000; c.setRequestProperty("User-Agent", "ThirksIPTV/0.2")
+        return c.inputStream
+    }
+    private fun api(action: String? = null, extra: String = ""): JsonElement =
+        open("player_api.php?$auth" + (action?.let { "&action=$it" } ?: "") + extra)
+            .bufferedReader().use { JsonParser.parseString(it.readText()) }
+    private fun JsonObject.s(k: String) = get(k)?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asString ?: ""
+    private fun cats(action: String) = api(action).asJsonArray.associate {
+        val o = it.asJsonObject; o.s("category_id") to o.s("category_name") }
+
+    /** Account info for the editor: status, expiry, connections. */
+    fun account(): Map<String, String> {
+        val u = api().asJsonObject.getAsJsonObject("user_info") ?: error("Login failed")
+        if (u.s("auth") == "0") error("Wrong username or password")
+        val exp = u.s("exp_date").toLongOrNull()?.let { SimpleDateFormat("d MMM yyyy", Locale.UK).format(Date(it * 1000)) } ?: "Never"
+        return mapOf("status" to u.s("status"), "expires" to exp, "maxConnections" to u.s("max_connections"),
+            "activeConnections" to u.s("active_cons"), "trial" to u.s("is_trial"))
+    }
+    fun live(): List<Channel> { val c = cats("get_live_categories")
+        return api("get_live_streams").asJsonArray.map { val o = it.asJsonObject
+            val id = o.s("stream_id")
+            Channel(o.s("name"), "$base/live/${x.user}/${x.pass}/$id.ts", c[o.s("category_id")] ?: "", o.s("stream_icon"),
+                o.s("epg_channel_id"), "", "live", id, if (o.s("tv_archive") == "1") (o.s("tv_archive_duration").toIntOrNull() ?: 0) else 0) } }
+    fun movies(): List<Channel> { val c = cats("get_vod_categories")
+        return api("get_vod_streams").asJsonArray.map { val o = it.asJsonObject
+            val ext = o.s("container_extension").ifEmpty { "mp4" }
+            Channel(o.s("name"), "$base/movie/${x.user}/${x.pass}/${o.s("stream_id")}.$ext", c[o.s("category_id")] ?: "",
+                o.s("stream_icon"), type = "movie", streamId = o.s("stream_id"), rating = o.s("rating")) } }
+    fun series(): List<Channel> { val c = cats("get_series_categories")
+        return api("get_series").asJsonArray.map { val o = it.asJsonObject
+            Channel(o.s("name"), "", c[o.s("category_id")] ?: "", o.s("cover"), type = "series",
+                plot = o.s("plot"), rating = o.s("rating"), seriesId = o.s("series_id")) } }
+    fun episodes(seriesId: String): List<Channel> {
+        val eps = api("get_series_info", "&series_id=$seriesId").asJsonObject.getAsJsonObject("episodes") ?: return emptyList()
+        return eps.entrySet().sortedBy { it.key.toIntOrNull() ?: 0 }.flatMap { (season, arr) ->
+            arr.asJsonArray.map { val o = it.asJsonObject
+                val ext = o.s("container_extension").ifEmpty { "mkv" }
+                val n = o.s("episode_num").padStart(2, '0')
+                Channel("S${season.padStart(2, '0')}E$n  ${o.s("title")}", "$base/series/${x.user}/${x.pass}/${o.s("id")}.$ext",
+                    type = "episode", streamId = o.s("id")) } }
+    }
+    /** Catch-up (timeshift). Provider-local time; adjust if your provider is in another timezone. */
+    fun catchupUrl(streamId: String, startMs: Long, minutes: Long): String {
+        val f = SimpleDateFormat("yyyy-MM-dd:HH-mm", Locale.US).format(Date(startMs))
+        return "$base/timeshift/${x.user}/${x.pass}/$minutes/$f/$streamId.ts"
+    }
+    fun epgStream() = open("xmltv.php?$auth")
+}
