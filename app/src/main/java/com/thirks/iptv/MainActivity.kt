@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
@@ -82,16 +83,18 @@ class MainActivity : ComponentActivity() {
     var playing by remember { mutableStateOf<Channel?>(null) }; var full by remember { mutableStateOf(false) }
     var episodes by remember { mutableStateOf<List<Channel>?>(null) }; var query by remember { mutableStateOf("") }
     val player=remember { ExoPlayer.Builder(ctx).build() }
+    remember(player) { StreamStats.attach(player) }
     LaunchedEffect(player, playing) {
-        streamInfo = ""
+        streamInfo = ""; StreamStats.reset()
         while (playing != null) {
-            val v = player.videoFormat; val a = player.audioFormat
-            streamInfo = listOfNotNull(v?.takeIf { it.width > 0 && it.height > 0 }?.let { "${it.width} × ${it.height}" }, v?.frameRate?.takeIf { it > 0 }?.let { "${it} FPS" }, v?.sampleMimeType, a?.sampleMimeType).joinToString("  |  ")
+            streamInfo = StreamStats.describe(player)
             delay(1000)
         }
     }
     DisposableEffect(player) { onDispose { player.release() } }
     fun play(c: Channel) { if(c.url.isNotBlank()) { playing=c; player.setMediaItem(MediaItem.fromUri(c.url)); player.prepare(); player.playWhenReady=true } }
+    fun step(d: Int) { val c = playing ?: return; if (c.type != "live") return; val l = Store.visible("live"); val i = l.indexOfFirst { it.streamId == c.streamId }; if (i >= 0) play(l[(i + d + l.size) % l.size]) }
+    LaunchedEffect(playing?.streamId) { val c = playing; if (c != null && c.type == "live" && Epg.now(c) == null) { if (withContext(Dispatchers.IO) { Epg.fetchShort(c) }) tick++ } }
     fun work(block: () -> Unit) { if(!busy) scope.launch { busy=true; status="Working..."; try { withContext(Dispatchers.IO) { block() }; status=Store.status; tick++ } catch(e: Exception) { status="Request failed. Check your source and connection." } finally { busy=false } } }
     LaunchedEffect(Unit) {
         while(true) {
@@ -102,18 +105,18 @@ class MainActivity : ComponentActivity() {
     BackHandler(full || episodes!=null || tab!="Home") { if(full) full=false else if(episodes!=null) episodes=null else tab="Home" }
     val tabs=listOf("Home","Live TV","Sports Centre","Movies","Series","TV Guide","Catch-up","Favourites","Recordings","Stremio Add-ons","Settings")
     val prefs=remember { ctx.getSharedPreferences("favourites",0) }; var fav by remember { mutableStateOf(prefs.getStringSet("names",emptySet()).orEmpty().toSet()) }
-    BoxWithConstraints(Modifier.fillMaxSize().background(navy).padding(12.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(navy).padding(12.dp).onPreviewKeyEvent { e -> if (full && playing?.type == "live" && e.type == KeyEventType.KeyDown && e.key in listOf(Key.DirectionUp, Key.DirectionDown, Key.ChannelUp, Key.ChannelDown)) { step(if (e.key == Key.DirectionUp || e.key == Key.ChannelDown) -1 else 1); true } else false }) {
         val wide=maxWidth>=720.dp
         fun select(t:String) { tab=t; episodes=null; query=""; category=null; more=false }
         Row(Modifier.fillMaxSize(), horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         if(wide && !full) NavRail(tabs,tab,::select)
         Column(Modifier.fillMaxSize()) {
             if(!full && !wide) { Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { Text("ThirksIPTV", style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold, color=blue); Spacer(Modifier.weight(1f)); TextButton(onClick={select("Settings")}) { Text("Settings") } } }
-            @Composable fun PlayerPane(mod: Modifier) { Column(mod) { AndroidView(factory={ PlayerView(it).apply { this.player=player; useController=true } }, modifier=Modifier.weight(1f).fillMaxWidth()); playing?.let { c -> Text(c.name,color=blue); if(streamInfo.isNotBlank()) Text(streamInfo, color=Color.LightGray, style=MaterialTheme.typography.labelSmall); Row { TextButton(onClick={full=!full}) { Text(if(full) "Exit full screen" else "Full screen") }; TextButton(onClick={player.stop();playing=null}) { Text("Stop") }; TextButton(onClick={fav=if(c.name in fav) fav-c.name else fav+c.name; prefs.edit().putStringSet("names",fav).apply()}) { Text(if(c.name in fav) "Unfavourite" else "Favourite") } }; if(c.type=="live") Text("Now: ${Epg.now(c)?.title ?: "No guide data"}",color=Color.LightGray) } } }
+            @Composable fun PlayerPane(mod: Modifier) { Column(mod) { AndroidView(factory={ PlayerView(it).apply { this.player=player; useController=true } }, modifier=Modifier.weight(1f).fillMaxWidth()); playing?.let { c -> Text(c.name,color=blue); if(streamInfo.isNotBlank()) Text(streamInfo, color=Color.LightGray, style=MaterialTheme.typography.labelSmall); Row { if(c.type=="live") { TextButton(onClick={step(-1)}) { Text("◀ Ch") }; TextButton(onClick={step(1)}) { Text("Ch ▶") } }; TextButton(onClick={full=!full}) { Text(if(full) "Exit full screen" else "Full screen") }; TextButton(onClick={player.stop();playing=null}) { Text("Stop") }; TextButton(onClick={fav=if(c.name in fav) fav-c.name else fav+c.name; prefs.edit().putStringSet("names",fav).apply()}) { Text(if(c.name in fav) "Unfavourite" else "Favourite") } }; if(c.type=="live") { Text("Now: ${Epg.now(c)?.title ?: "No guide data"}   |   Next: ${Epg.next(c)?.title ?: "-"}",color=Color.LightGray); Epg.now(c)?.let { n -> LinearProgressIndicator(progress={((System.currentTimeMillis()-n.start).toFloat()/(n.stop-n.start)).coerceIn(0f,1f)}, modifier=Modifier.fillMaxWidth()) } } } } }
             @Composable fun Content(mod: Modifier) { Column(mod) {
                 when(tab) {
                     "Settings" -> { var url by remember { mutableStateOf(Store.state.playlistUrl) }; var host by remember { mutableStateOf(Store.state.xtream?.host.orEmpty()) }; var user by remember { mutableStateOf(Store.state.xtream?.user.orEmpty()) }; var pass by remember { mutableStateOf(Store.state.xtream?.pass.orEmpty()) }
-                        Column(Modifier.verticalScroll(rememberScrollState())) { OutlinedTextField(url,{url=it},label={Text("M3U playlist URL")},modifier=Modifier.fillMaxWidth()); Button(enabled=!busy,onClick={work { Store.importPlaylist(url); Store.status="Playlist imported" }}) {Text("Import playlist")}; OutlinedTextField(host,{host=it},label={Text("Xtream server URL")}); OutlinedTextField(user,{user=it},label={Text("Username")}); OutlinedTextField(pass,{pass=it},label={Text("Password")},visualTransformation=PasswordVisualTransformation()); Button(enabled=!busy,onClick={work { val x=Xtream(host,user,pass); XtreamClient(x).account(); Store.state.xtream=x; Store.save(); Store.syncXtream() }}) {Text("Connect and sync")}; Tile("Manage groups") { tab="Manage Groups" }; Tile("EPG management") { select("TV Guide") }; Text("Live TV profile: ${Store.state.active}"); (listOf("All channels")+Store.state.profiles.map{it.name}).distinct().forEach { p -> Tile(p) {Store.state.active=p;Store.save();tick++} }; Text(status) } }
+                        Column(Modifier.verticalScroll(rememberScrollState())) { OutlinedTextField(url,{url=it},label={Text("M3U playlist URL")},modifier=Modifier.fillMaxWidth()); Button(enabled=!busy,onClick={work { Store.importPlaylist(url); Store.status="Playlist imported" }}) {Text("Import playlist")}; OutlinedTextField(host,{host=it},label={Text("Xtream server URL")}); OutlinedTextField(user,{user=it},label={Text("Username")}); OutlinedTextField(pass,{pass=it},label={Text("Password")},visualTransformation=PasswordVisualTransformation()); Button(enabled=!busy,onClick={work { val x=Xtream(host,user,pass); XtreamClient(x).account(); Store.state.xtream=x; Store.save(); Store.syncXtream() }}) {Text("Connect and sync")}; Tile("Manage groups") { tab="Manage Groups" }; Tile("EPG management") { select("TV Guide") }; Text("ThirksIPTV ${ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName}",color=muted); Text("Live TV profile: ${Store.state.active}"); (listOf("All channels")+Store.state.profiles.map{it.name}).distinct().forEach { p -> Tile(p) {Store.state.active=p;Store.save();tick++} }; Text(status) } }
                     "TV Guide" -> {
                         GuideScreen(Store.visible("live"),tick,busy,{work{Store.refreshEpg()}},{play(it)})
                     }
