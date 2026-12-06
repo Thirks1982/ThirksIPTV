@@ -99,13 +99,16 @@ class MainActivity : ComponentActivity() {
     val player=remember { ExoPlayer.Builder(ctx).build() }
     remember(player) { StreamStats.attach(player) }
     var playbackError by remember { mutableStateOf("") }
+    var lastPlaybackDiagnostic by remember { mutableStateOf("Not tested this session") }
+    var connectionReport by remember { mutableStateOf("") }
     var playbackState by remember { mutableStateOf(player.playbackState) }
     var timedOut by remember { mutableStateOf(false) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
-            override fun onPlaybackStateChanged(state: Int) { playbackState = state }
+            override fun onPlaybackStateChanged(state: Int) { playbackState = state; if (state == Player.STATE_READY) lastPlaybackDiagnostic = "Player ready" }
             override fun onPlayerError(error: PlaybackException) {
                 val http = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+                lastPlaybackDiagnostic = error.errorCodeName + (http?.let { " (HTTP ${it.responseCode})" } ?: "")
                 playbackError = error.errorCodeName + (http?.let { " (HTTP ${it.responseCode})" } ?: "") + if (http?.responseCode == 403) " — Server refused playback. Check account access and active connections." else ""
             }
         }
@@ -246,7 +249,7 @@ class MainActivity : ComponentActivity() {
                         var user by remember { mutableStateOf(Store.state.xtream?.user.orEmpty()) }
                         var pass by remember { mutableStateOf(Store.state.xtream?.pass.orEmpty()) }
                         val tv = isTelevision(ctx)
-                        val fields = remember { List(6) { FocusRequester() } }
+                        val fields = remember { List(7) { FocusRequester() } }
                         fun fieldMod(i: Int): Modifier = if (!tv) Modifier else Modifier.focusRequester(fields[i]).focusProperties {
                             if (i > 0) up = fields[i-1]
                             if (i < fields.lastIndex) down = fields[i+1]
@@ -259,9 +262,25 @@ class MainActivity : ComponentActivity() {
                             ProviderField(user,{user=it},"Username",fieldMod(1))
                             ProviderField(pass,{pass=it},"Password",fieldMod(2),password=true)
                             Button(modifier=fieldMod(3),enabled=!busy,onClick={work { val x=Xtream(host.trim(),user.trim(),pass); XtreamClient(x).account(); Store.state.xtream=x; Store.save(); Store.syncXtream() }}) {Text("Connect and sync")}
+                            Button(modifier=fieldMod(4), enabled=!busy, onClick={
+                                val entered = Xtream(host.trim(),user.trim(),pass)
+                                val saved = Store.state.xtream
+                                val last = lastPlaybackDiagnostic
+                                scope.launch {
+                                    busy=true; connectionReport="Testing connection..."
+                                    try { connectionReport=withContext(Dispatchers.IO) { ConnectionDiagnostics.run(entered,saved,last) } }
+                                    catch (e: CancellationException) { throw e }
+                                    catch (e: Exception) { connectionReport=ConnectionDiagnostics.safeError(e) }
+                                    finally { busy=false }
+                                }
+                            }) { Text("Test connection (read only)") }
+                            if(connectionReport.isNotBlank()) {
+                                Text(connectionReport, color=muted)
+                                Button(onClick={ val clipboard=ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager; clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Connection diagnostics",connectionReport)) }) { Text("Copy safe diagnostic report") }
+                            }
                             Text("M3U playlist",color=blue)
-                            ProviderField(url,{url=it},"M3U playlist URL",fieldMod(4),uri=true)
-                            Button(modifier=fieldMod(5),enabled=!busy,onClick={work { Store.importPlaylist(url.trim()); Store.status="Playlist imported" }}) {Text("Import playlist")}
+                            ProviderField(url,{url=it},"M3U playlist URL",fieldMod(5),uri=true)
+                            Button(modifier=fieldMod(6),enabled=!busy,onClick={work { Store.importPlaylist(url.trim()); Store.status="Playlist imported" }}) {Text("Import playlist")}
                             Text(status,color=muted)
                             acct?.let { a -> Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp)) { Text("Account",fontWeight=FontWeight.Bold,color=blue); a.entries.forEach { e -> Text("${e.key}: ${e.value}") } } }
                             Tile("Manage groups") { tab="Manage Groups" }; Tile("EPG management") { select("Live TV"); guideMode=true }; Text("ThirksIPTV ${ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName}",color=muted); Text("Live TV profile: ${Store.state.active}"); (listOf("All channels")+Store.state.profiles.map{it.name}).distinct().forEach { p -> Tile(p) {Store.state.active=p;Store.save();tick++} }; Text(status) } }
