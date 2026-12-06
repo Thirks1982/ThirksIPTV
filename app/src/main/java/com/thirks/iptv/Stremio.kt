@@ -2,6 +2,7 @@ package com.thirks.iptv
 
 import android.content.Context
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -21,6 +22,32 @@ data class StSource(val addon: String, val name: String, val detail: String, val
 object Stremio {
     const val CINEMETA = "https://v3-cinemeta.strem.io/manifest.json"
     private val cache = ConcurrentHashMap<String, JsonObject>()
+    class StremioHttp(msg: String) : Exception(msg)
+    @Volatile var lastErrors: List<String> = emptyList()
+    /** Short, credential-free reason for the screen: host and status code only, never the full link. */
+    fun reason(e: Throwable): String = if (e is StremioHttp) e.message.orEmpty() else e.javaClass.simpleName
+
+    /** HTTPS-only JSON fetch. Follows up to 3 redirects, but only to other HTTPS addresses. Accepts 200 only. */
+    private fun fetch(first: String): JsonObject {
+        var url = first
+        repeat(4) {
+            val u = java.net.URL(url)
+            if (u.protocol != "https") throw StremioHttp("Blocked a non-HTTPS address")
+            val c = u.openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 15000; c.readTimeout = 30000; c.instanceFollowRedirects = false
+            c.setRequestProperty("User-Agent", "ThirksIPTV/0.8"); c.setRequestProperty("Accept", "application/json")
+            try {
+                val code = c.responseCode
+                if (code in 301..308 && code != 304) {
+                    val loc = c.getHeaderField("Location") ?: throw StremioHttp("Redirect without an address from ${u.host}")
+                    url = java.net.URL(u, loc).toString(); return@repeat
+                }
+                if (code != 200) throw StremioHttp("HTTP $code from ${u.host}")
+                return JsonParser.parseString(c.inputStream.bufferedReader().use { it.readText() }).asJsonObject
+            } finally { c.disconnect() }
+        }
+        throw StremioHttp("Too many redirects")
+    }
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
     private fun strs(o: JsonObject, k: String): List<String> =
         o.get(k)?.takeIf { it.isJsonArray }?.asJsonArray?.filter { it.isJsonPrimitive }?.map { it.asString }.orEmpty()
@@ -28,10 +55,10 @@ object Stremio {
     /** Add-on links can contain debrid keys, so only the host is ever shown. */
     fun host(url: String) = runCatching { java.net.URI(url).host }.getOrNull().orEmpty()
 
-    /** First run: install Cinemeta so there is something to browse. Never re-added after you remove it. */
+    /** Adds Cinemeta once (even if you already have other add-ons), so there is always a catalogue to browse. Never re-added after you remove it. */
     fun ensureDefault(ctx: Context) {
         val p = ctx.getSharedPreferences("stremio", 0)
-        if (!p.getBoolean("seeded", false)) { if (Addons.saved().isEmpty()) Addons.save(listOf(CINEMETA)); p.edit().putBoolean("seeded", true).apply() }
+        if (!p.getBoolean("cinemeta_added", false)) { Addons.save((Addons.saved() + CINEMETA).distinct()); p.edit().putBoolean("cinemeta_added", true).apply() }
     }
     fun normalise(input: String): String {
         var u = input.trim()
@@ -40,7 +67,7 @@ object Stremio {
         return u
     }
     fun load(url: String, force: Boolean = false): StAddon {
-        val o = (if (force) null else cache[url]) ?: Addons.manifest(url).also { cache[url] = it }
+        val o = (if (force) null else cache[url]) ?: run { require(url.endsWith("manifest.json")); fetch(url) }.also { cache[url] = it }
         return StAddon(url, Addons.str(o, "name").ifBlank { host(url) }, Addons.str(o, "version"), Addons.str(o, "description"), o)
     }
     fun install(input: String): StAddon { val u = normalise(input); val a = load(u, true); Addons.save((Addons.saved() + u).distinct()); return a }
@@ -89,7 +116,7 @@ object Stremio {
     fun catalog(c: StCat, search: String? = null, skip: Int = 0): List<StMeta> {
         val extra = listOfNotNull(search?.takeIf { it.isNotBlank() }?.let { "search=${enc(it)}" }, if (skip > 0) "skip=$skip" else null).joinToString("&")
         val path = "catalog/${enc(c.type)}/${enc(c.id)}" + (if (extra.isEmpty()) "" else "/$extra") + ".json"
-        return Addons.rows(Addons.get(base(c.addonUrl) + path), "metas").mapNotNull(::meta)
+        return Addons.rows(fetch(base(c.addonUrl) + path), "metas").mapNotNull(::meta)
     }
     suspend fun search(cats: List<StCat>, q: String): List<StMeta> = coroutineScope {
         cats.filter { it.search }.distinctBy { it.addonUrl + it.type }
@@ -98,7 +125,7 @@ object Stremio {
     /** Full details (artwork, description, episodes) from an add-on that provides them, usually Cinemeta. */
     fun fullMeta(m: StMeta, addons: List<StAddon>, hint: String?): StMeta {
         val a = addons.sortedByDescending { it.url == hint }.firstOrNull { supports(it, "meta", m.type, m.id) } ?: return m
-        val o = Addons.get(base(a.url) + "meta/${enc(m.type)}/${enc(m.id)}.json").getAsJsonObject("meta") ?: return m
+        val o = fetch(base(a.url) + "meta/${enc(m.type)}/${enc(m.id)}.json").getAsJsonObject("meta") ?: return m
         val full = meta(o) ?: return m
         return full.copy(poster = full.poster.ifBlank { m.poster }, name = full.name.ifBlank { m.name })
     }
@@ -120,8 +147,12 @@ object Stremio {
     /** Asks every stream add-on that handles this id, in parallel. Returns the sources and how many add-ons were asked. */
     suspend fun streams(type: String, id: String, addons: List<StAddon>): Pair<List<StSource>, Int> {
         val targets = addons.filter { supports(it, "stream", type, id) }
+        val errs = java.util.Collections.synchronizedList(mutableListOf<String>())
         val results = coroutineScope {
-            targets.map { a -> async(Dispatchers.IO) { runCatching { sources(a, Addons.get(base(a.url) + "stream/${enc(type)}/${enc(id)}.json")) }.getOrDefault(emptyList()) } }.awaitAll() }
+            targets.map { a -> async(Dispatchers.IO) {
+                runCatching { sources(a, fetch(base(a.url) + "stream/${enc(type)}/${enc(id)}.json")) }
+                    .getOrElse { errs.add(a.name + ": " + reason(it)); emptyList() } } }.awaitAll() }
+        lastErrors = errs.toList()
         return results.flatten().sortedByDescending { it.playable } to targets.size
     }
 }

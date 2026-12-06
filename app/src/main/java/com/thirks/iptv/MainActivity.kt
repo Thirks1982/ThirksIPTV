@@ -49,23 +49,22 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 
 private val navy = Color(0xFF091321)
-private val panel = Color(0xFF14263C)
+private val panel = Color(0x1FFFFFFF)
 private val muted = Color(0xFF9FB4CA)
 private val blue = Color(0xFF38BDF8)
 class MainActivity : ComponentActivity() {
     var stopPlayback: (() -> Unit)? = null
     override fun onStop() { stopPlayback?.invoke(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
-    override fun onCreate(b: Bundle?) { super.onCreate(b); Store.init(this); Addons.init(this); setContent { MaterialTheme(colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Color(0xFF22D3EE), onSecondary=navy, secondaryContainer=Color(0xFF14456F), onSecondaryContainer=Color.White, background=navy, onBackground=Color.White, surface=panel, onSurface=Color.White, surfaceVariant=Color(0xFF1B2D44), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0xFF3F5873), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=navy, contentColor=Color.White) { App() } } } }
+    override fun onCreate(b: Bundle?) { super.onCreate(b); Store.init(this); Addons.init(this); setContent { MaterialTheme(colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Color(0xFF22D3EE), onSecondary=navy, secondaryContainer=Color(0x6638BDF8), onSecondaryContainer=Color.White, background=navy, onBackground=Color.White, surface=Color(0xFF14263C), onSurface=Color.White, surfaceVariant=Color(0xFF1B2D44), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=navy, contentColor=Color.White) { App() } } } }
 }
 @Composable private fun Tile(label: String, action: () -> Unit) {
     var focus by remember { mutableStateOf(false) }
-    Surface(color=if(focus) Color(0xFF155D91) else panel, shape=RoundedCornerShape(10.dp), modifier=Modifier.fillMaxWidth().padding(vertical=3.dp).onFocusChanged { focus=it.isFocused }.clickable(onClick=action)) { Text(label, Modifier.padding(14.dp), color=Color.White) }
+    Surface(color=if(focus) Color(0x6638BDF8) else panel, shape=RoundedCornerShape(16.dp), border=BorderStroke(1.dp, if(focus) Color(0xCCFFFFFF) else Color(0x33FFFFFF)), modifier=Modifier.fillMaxWidth().padding(vertical=3.dp).onFocusChanged { focus=it.isFocused }.clickable(onClick=action)) { Text(label, Modifier.padding(14.dp), color=Color.White) }
 }
 @Composable private fun MediaCard(c: Channel, poster: Boolean, action: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(3.dp).onFocusChanged { focused=it.isFocused }
-        .border(if(focused) 2.dp else 1.dp, if(focused) blue else Color(0xFF263B51), RoundedCornerShape(12.dp))
-        .background(panel, RoundedCornerShape(12.dp)).clickable(onClick=action).padding(10.dp)) {
+        .glass(RoundedCornerShape(18.dp), focused).clickable(onClick=action).padding(10.dp)) {
         if(poster) {
             Box(Modifier.fillMaxWidth().aspectRatio(0.72f).background(navy, RoundedCornerShape(8.dp)), contentAlignment=Alignment.Center) {
                 Text(c.name.take(2).uppercase(), color=muted, style=MaterialTheme.typography.headlineMedium)
@@ -79,11 +78,11 @@ class MainActivity : ComponentActivity() {
     }
 }
 @Composable private fun NavRail(tabs: List<String>, tab: String, select: (String)->Unit) {
-    Column(Modifier.width(172.dp).fillMaxHeight().background(Color(0xFF0D1A2B), RoundedCornerShape(12.dp)).verticalScroll(rememberScrollState()).padding(8.dp)) {
+    Column(Modifier.width(172.dp).fillMaxHeight().glass(RoundedCornerShape(24.dp)).verticalScroll(rememberScrollState()).padding(8.dp)) {
         Text("ThirksIPTV", color=blue, fontWeight=FontWeight.Bold, style=MaterialTheme.typography.titleLarge, modifier=Modifier.padding(8.dp))
         tabs.forEach { t ->
             var focused by remember { mutableStateOf(false) }
-            Text(t, color=if(tab==t || focused) Color.White else muted, modifier=Modifier.fillMaxWidth().padding(vertical=2.dp).onFocusChanged { focused=it.isFocused }.background(if(focused) Color(0xFF155D91) else if(tab==t) panel else Color.Transparent,RoundedCornerShape(8.dp)).clickable { select(t) }.padding(12.dp))
+            Text(t, color=if(tab==t || focused) Color.White else muted, modifier=Modifier.fillMaxWidth().padding(vertical=2.dp).onFocusChanged { focused=it.isFocused }.background(if(focused) Color(0x6638BDF8) else if(tab==t) panel else Color.Transparent,RoundedCornerShape(8.dp)).clickable { select(t) }.padding(12.dp))
         }
     }
 }
@@ -213,7 +212,7 @@ class MainActivity : ComponentActivity() {
         }.focusable()) {
             AndroidView(factory={ PlayerView(it).apply { this.player=player; useController=false; isFocusable=false; descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS } }, modifier=Modifier.fillMaxSize(), update={if(it.player !== player) it.player=player}, onRelease={it.player=null})
             Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { controls=!controls; interaction++ } })
-            if (controls) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha=0.82f)).padding(16.dp)) {
+            if (controls) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(14.dp).glass(RoundedCornerShape(26.dp), tint=Color(0x99060A1C)).padding(16.dp)) {
                 Text(playing?.name.orEmpty(), color=blue, style=MaterialTheme.typography.titleLarge)
                 Text(streamInfo, color=Color.White)
                 PlaybackStatus()
@@ -227,7 +226,7 @@ class MainActivity : ComponentActivity() {
         }
         return
     }
-    BoxWithConstraints(Modifier.fillMaxSize().background(navy).padding(12.dp).onPreviewKeyEvent { e -> if (full && playing?.type == "live" && e.type == KeyEventType.KeyDown && e.key in listOf(Key.DirectionUp, Key.DirectionDown, Key.ChannelUp, Key.ChannelDown)) { step(if (e.key == Key.DirectionUp || e.key == Key.ChannelDown) -1 else 1); true } else false }) {
+    BoxWithConstraints(Modifier.fillMaxSize().glassBackdrop().padding(12.dp).onPreviewKeyEvent { e -> if (full && playing?.type == "live" && e.type == KeyEventType.KeyDown && e.key in listOf(Key.DirectionUp, Key.DirectionDown, Key.ChannelUp, Key.ChannelDown)) { step(if (e.key == Key.DirectionUp || e.key == Key.ChannelDown) -1 else 1); true } else false }) {
         val wide=isTelevision(ctx) || maxWidth>=720.dp
         @Composable fun LiveSwitch() { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { FilterChip(selected=!guideMode,onClick={guideMode=false},label={Text("Channels")}); FilterChip(selected=guideMode,onClick={guideMode=true},label={Text("Guide")}) } }
         @Composable fun SportsSwitch() { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { FilterChip(selected=sportsEvents,onClick={sportsEvents=true},label={Text("Events")}); FilterChip(selected=!sportsEvents,onClick={sportsEvents=false},label={Text("Channels")}) } }
@@ -282,7 +281,7 @@ class MainActivity : ComponentActivity() {
                             ProviderField(url,{url=it},"M3U playlist URL",fieldMod(5),uri=true)
                             Button(modifier=fieldMod(6),enabled=!busy,onClick={work { Store.importPlaylist(url.trim()); Store.status="Playlist imported" }}) {Text("Import playlist")}
                             Text(status,color=muted)
-                            acct?.let { a -> Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp)) { Text("Account",fontWeight=FontWeight.Bold,color=blue); a.entries.forEach { e -> Text("${e.key}: ${e.value}") } } }
+                            acct?.let { a -> Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).padding(12.dp)) { Text("Account",fontWeight=FontWeight.Bold,color=blue); a.entries.forEach { e -> Text("${e.key}: ${e.value}") } } }
                             Tile("Manage groups") { tab="Manage Groups" }; Tile("EPG management") { select("Live TV"); guideMode=true }; Text("ThirksIPTV ${ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName}",color=muted); Text("Live TV profile: ${Store.state.active}"); (listOf("All channels")+Store.state.profiles.map{it.name}).distinct().forEach { p -> Tile(p) {Store.state.active=p;Store.save();tick++} }; Text(status) } }
                     "SportsEvents" -> SportsScreen(Store.visible("live"),{play(it)},{SportsSwitch()})
                     "LiveGuide" -> {
@@ -311,7 +310,7 @@ class MainActivity : ComponentActivity() {
                     }
                     "Stremio Add-ons" -> StremioScreen { play(it); full = true }
                     "Recordings" -> Text("Recording support is planned for a future build.")
-                    else -> { if(tab=="Home") { Box(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(Color(0xFF123D65),panel)),RoundedCornerShape(16.dp)).padding(16.dp)) { Column { Text("YOUR ENTERTAINMENT CENTRE",color=blue,style=MaterialTheme.typography.labelSmall); Text("Live. Sport. Cinema.",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold); Text("${Store.state.channels.size} items in your library"+(acct?.get("Expires")?.let{" · Expires $it"}?:""),color=muted); Row { TextButton(onClick={select("Live TV")}){Text("Watch live")}; TextButton(onClick={select("Sports Centre")}){Text("Sports Centre")} } } }; if(Store.state.channels.isEmpty()) Tile("Connect your IPTV source") {tab="Settings"}
+                    else -> { if(tab=="Home") { Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(26.dp), tint=Color(0x2238BDF8)).padding(16.dp)) { Column { Text("YOUR ENTERTAINMENT CENTRE",color=blue,style=MaterialTheme.typography.labelSmall); Text("Live. Sport. Cinema.",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold); Text("${Store.state.channels.size} items in your library"+(acct?.get("Expires")?.let{" · Expires $it"}?:""),color=muted); Row { TextButton(onClick={select("Live TV")}){Text("Watch live")}; TextButton(onClick={select("Sports Centre")}){Text("Sports Centre")} } } }; if(Store.state.channels.isEmpty()) Tile("Connect your IPTV source") {tab="Settings"}
                         val recent=remember(tick,playing){Library.recent()}
                         if(recent.isNotEmpty()) { Text("Recently watched",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold); androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(recent) { c -> Box(Modifier.width(150.dp)) { MediaCard(c,c.type!="live") { if(c.type=="movie") movieDetails=c else play(c) } } } } }
                         if(watch.isNotEmpty()) { Text("Watchlist",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold); androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(watch) { c -> Box(Modifier.width(120.dp)) { MediaCard(c,true) { select(if(c.type=="series") "Series" else "Movies"); category="＋" } } } } } }
@@ -342,7 +341,7 @@ class MainActivity : ComponentActivity() {
             if(full) PlayerPane(Modifier.weight(1f)) else if(wide && playing!=null && tab!="Settings") Row(Modifier.weight(1f),horizontalArrangement=Arrangement.spacedBy(12.dp)) { Content(Modifier.weight(1f).fillMaxHeight()); PlayerPane(Modifier.weight(1f).fillMaxHeight()) } else { if(playing!=null && tab!="Settings") PlayerPane(Modifier.height(240.dp).fillMaxWidth()); Content(Modifier.weight(1f).fillMaxWidth()) }
             if(!full && !wide) {
                 if(more) Column(Modifier.heightIn(max=220.dp).verticalScroll(rememberScrollState())) { tabs.filter { it !in listOf("Home","Live TV","Sports Centre","Movies") }.forEach { t -> Tile(t){select(t)} } }
-                NavigationBar(containerColor=Color(0xFF0D1A2B)) {
+                NavigationBar(containerColor=Color(0x330B1226)) {
                     listOf("Home" to "⌂", "Live TV" to "▣", "Sports Centre" to "★", "Movies" to "▶", "More" to "⋯").forEach { (t,g) -> NavigationBarItem(selected=if(t=="More") more || tab !in listOf("Home","Live TV","Sports Centre","Movies") else tab==t,onClick={if(t=="More") more=!more else select(t)},icon={Text(g)},label={Text(if(t=="Sports Centre") "Sports" else t,maxLines=1)}) }
                 }
             }

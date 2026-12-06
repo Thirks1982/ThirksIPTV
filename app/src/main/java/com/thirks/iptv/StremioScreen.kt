@@ -27,15 +27,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val navy = Color(0xFF091321)
-private val panel = Color(0xFF14263C)
+private val panel = Color(0x1FFFFFFF)
 private val muted = Color(0xFF9FB4CA)
 private val blue = Color(0xFF38BDF8)
 
 @Composable private fun SCard(m: StMeta, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(3.dp).onFocusChanged { focused = it.isFocused }
-        .border(if (focused) 2.dp else 1.dp, if (focused) blue else Color(0xFF263B51), RoundedCornerShape(12.dp))
-        .background(panel, RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(8.dp)) {
+        .glass(RoundedCornerShape(18.dp), focused).clickable(onClick = onClick).padding(8.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(0.68f).background(navy, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
             Text(m.name.take(2).uppercase(), color = muted, style = MaterialTheme.typography.headlineMedium)
             if (m.poster.startsWith("http")) AsyncImage(model = m.poster, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -47,7 +46,7 @@ private val blue = Color(0xFF38BDF8)
 @Composable private fun SRow(enabled: Boolean = true, onClick: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).onFocusChanged { focused = it.isFocused }
-        .background(if (focused) Color(0xFF155D91) else panel, RoundedCornerShape(10.dp))
+        .glass(RoundedCornerShape(16.dp), focused, if (focused) Color(0x4438BDF8) else Color.Transparent)
         .clickable(enabled = enabled, onClick = onClick).padding(12.dp), content = content)
 }
 private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "Series"; else -> t.replaceFirstChar { it.uppercase() } }
@@ -74,7 +73,7 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
         val r = withContext(Dispatchers.IO) { runCatching { if (active.isNotBlank()) Stremio.search(cats, active) else Stremio.catalog(c!!) } }
         r.onFailure { if (it is CancellationException) throw it }
         metas = r.getOrDefault(emptyList())
-        status = if (r.isFailure) "Could not load. Check your connection." else if (metas.isEmpty()) "Nothing found." else ""
+        status = if (r.isFailure) "Could not load: ${r.exceptionOrNull()?.let { Stremio.reason(it) }}" else if (metas.isEmpty()) "Nothing found." else ""
         loading = false
     }
     fun open(m: StMeta) {
@@ -115,7 +114,7 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
                     Text("Installed add-ons", color = Color.White, fontWeight = FontWeight.Bold)
                     if (loadingAddons) Text("Loading add-ons...", color = muted)
                     rows.forEach { (url, a) ->
-                        Column(Modifier.fillMaxWidth().background(panel, RoundedCornerShape(12.dp)).padding(12.dp)) {
+                        Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).padding(12.dp)) {
                             Text(a?.name ?: "Could not load this add-on", color = Color.White, fontWeight = FontWeight.SemiBold)
                             Text((if (a != null && a.version.isNotBlank()) "v${a.version} · " else "") + Stremio.host(url), color = muted, style = MaterialTheme.typography.labelSmall)
                             if (a != null) Text(Stremio.provides(a), color = blue, style = MaterialTheme.typography.labelMedium)
@@ -131,7 +130,7 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
                 val f = found
                 if (f == null) Text("Searching your stream add-ons...", color = muted)
                 else if (f.second == 0) Text("No stream add-on is installed for this title. Install one (for example Torrentio with your Real-Debrid key) under Add-ons.", color = muted)
-                else if (f.first.isEmpty()) Text("No streams found.", color = muted)
+                else if (f.first.isEmpty()) Text("No streams found." + Stremio.lastErrors.joinToString("") { "\n$it" }, color = muted)
                 LazyColumn(Modifier.weight(1f)) {
                     items(found?.first.orEmpty()) { s ->
                         SRow(enabled = s.playable, onClick = { play(Channel(name = picked.orEmpty(), url = s.url, group = "Stremio", logo = detail?.poster.orEmpty(), type = "addon")) }) {
