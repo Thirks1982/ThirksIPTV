@@ -1,0 +1,169 @@
+package com.thirks.iptv
+
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.google.gson.Gson
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+
+data class SportEvent(val id: String, val home: String, val away: String, val title: String,
+                      val league: String, val kind: String, val start: Long)  // kind: football | ufc | boxing
+
+/** Fixtures from TheSportsDB (free community API, key "3"), matched against your own channels and guide. */
+object Sports {
+    val myTeams = listOf("Manchester United", "Oxford United")
+    private const val API = "https://www.thesportsdb.com/api/v1/json/3/"
+    private val gson = Gson()
+    private lateinit var file: File
+    private val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+    @Volatile var events: List<SportEvent> = emptyList(); private set
+    @Volatile var updated = 0L; private set
+    @Volatile var status = "Not loaded"; private set
+
+    private fun api(path: String): JsonObject {
+        val c = URL(API + path).openConnection() as HttpURLConnection
+        c.connectTimeout = 10000; c.readTimeout = 15000
+        return c.inputStream.bufferedReader().use { JsonParser.parseString(it.readText()).asJsonObject }
+    }
+    private fun JsonObject.s(k: String) = get(k)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+    private fun JsonObject.list(k: String) = get(k)?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asJsonObject }.orEmpty()
+
+    private fun parse(o: JsonObject, kind: String): SportEvent? {
+        val ts = o.s("strTimestamp").take(19).replace(' ', 'T')
+        val t = runCatching { iso.parse(ts)!!.time }.getOrNull()
+            ?: runCatching { iso.parse(o.s("dateEvent") + "T" + o.s("strTime").ifBlank { "12:00:00" })!!.time }.getOrNull() ?: return null
+        val h = o.s("strHomeTeam"); val a = o.s("strAwayTeam")
+        return SportEvent(o.s("idEvent"), h, a, o.s("strEvent").ifBlank { "$h v $a" }, o.s("strLeague"), kind, t)
+    }
+
+    @Synchronized fun refresh(ctx: Context, force: Boolean) {
+        if (!::file.isInitialized) {
+            file = File(ctx.filesDir, "sports.json")
+            if (file.exists()) runCatching { events = gson.fromJson(file.readText(), Array<SportEvent>::class.java).toList(); updated = file.lastModified() }
+        }
+        if (!force && events.isNotEmpty() && System.currentTimeMillis() - updated < 3 * 3600000L) return
+        val out = LinkedHashMap<String, SportEvent>(); val failed = mutableListOf<String>()
+        fun add(j: JsonObject, kind: String) = j.list("events").forEach { e -> parse(e, kind)?.let { out[it.id.ifBlank { it.title + it.start }] = it } }
+        fun attempt(name: String, block: () -> Unit) { try { block() } catch (e: Exception) { failed += name } }
+        attempt("Premier League") { add(api("eventsnextleague.php?id=4328"), "football") }
+        myTeams.forEach { t -> attempt(t) {
+            val id = api("searchteams.php?t=" + URLEncoder.encode(t, "UTF-8")).list("teams").firstOrNull { it.s("strSport") == "Soccer" }?.s("idTeam")
+            if (!id.isNullOrBlank()) add(api("eventsnext.php?id=$id"), "football") } }
+        attempt("UFC/Boxing") {
+            api("all_leagues.php").list("leagues").filter { it.s("strSport") == "Fighting" }.forEach { l ->
+                val n = l.s("strLeague")
+                val kind = when { n.equals("UFC", true) || n.contains("Ultimate Fighting", true) -> "ufc"; n.contains("boxing", true) -> "boxing"; else -> null }
+                if (kind != null) attempt(n) { add(api("eventsnextleague.php?id=" + l.s("idLeague")), kind) } } }
+        val now = System.currentTimeMillis()
+        val list = out.values.filter { it.start > now - 6 * 3600000L }.sortedBy { it.start }
+        if (list.isNotEmpty()) { events = list; updated = now; runCatching { file.writeText(gson.toJson(list)) } }
+        status = (if (list.isEmpty()) "No events found" else "${events.size} events") + if (failed.isEmpty()) "" else " · unavailable: ${failed.joinToString()}"
+    }
+
+    fun isMine(e: SportEvent) = myTeams.any { t -> e.home.equals(t, true) || e.away.equals(t, true) }
+    fun display(e: SportEvent) = if (e.home.isNotBlank() && e.away.isNotBlank()) "${e.home} v ${e.away}" else e.title
+    fun duration(e: SportEvent) = if (e.kind == "football") 2 * 3600000L else 5 * 3600000L
+
+    private fun variants(team: String): List<String> {
+        val b = team.lowercase(Locale.ROOT).replace(Regex("\\b(a?fc)\\b"), "").replace(Regex("\\s+"), " ").trim()
+        return listOf(b, b.replace("manchester", "man"), b.replace("united", "utd"), b.replace("manchester", "man").replace("united", "utd"),
+            b.replace("tottenham hotspur", "spurs"), b.replace("wolverhampton wanderers", "wolves")).distinct().filter { it.length > 2 }
+    }
+    private val keywords = mapOf(
+        "football" to Regex("(?i)premier league|sky sports (main event|premier|football)|tnt sports|bt sport|prime video|amazon|mutv|football|soccer|viaplay|espn|dazn"),
+        "ufc" to Regex("(?i)ufc|fight|dazn|box office|ppv|tnt sports|bt sport|espn|combat"),
+        "boxing" to Regex("(?i)boxing|fight|dazn|box office|ppv|sky sports (box|main)|tnt sports|bt sport|espn|combat"))
+
+    /** Best matches first: channel name has both teams, then a guide programme in the event window, then likely sports channels. */
+    fun channelsFor(e: SportEvent, live: List<Channel>): List<Pair<Channel, String>> {
+        val hv = variants(e.home); val av = variants(e.away); val kw = keywords.getValue(e.kind)
+        val words = e.title.lowercase(Locale.ROOT).split(Regex("[^a-z0-9]+")).filter { it.length > 3 && it !in setOf("versus", "fight", "night", "card") }
+        fun hit(t: String) = if (e.kind == "football") hv.any { t.contains(it) } || av.any { t.contains(it) } else words.count { t.contains(it) } >= 2
+        val from = e.start - 45 * 60000L; val to = e.start + 4 * 3600000L
+        val res = ArrayList<Triple<Channel, Int, String>>()
+        for (c in live) {
+            val n = c.name.lowercase(Locale.ROOT)
+            if (hv.isNotEmpty() && av.isNotEmpty() && hv.any { n.contains(it) } && av.any { n.contains(it) }) { res += Triple(c, 100, "Channel name match"); continue }
+            val p = Epg.forChannel(c).firstOrNull { it.stop > from && it.start < to && hit(it.title.lowercase(Locale.ROOT)) }
+            if (p != null) { res += Triple(c, 90, "Guide: ${p.title.take(45)}"); continue }
+            if (kw.containsMatchIn(c.name) || kw.containsMatchIn(c.group)) res += Triple(c, 10, "Sports channel")
+        }
+        return res.sortedWith(compareByDescending<Triple<Channel, Int, String>> { it.second }.thenBy { it.first.name }).take(40).map { it.first to it.third }
+    }
+}
+
+@Composable
+fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composable () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var rev by remember { mutableStateOf(0) }; var busy by remember { mutableStateOf(false) }
+    var filter by remember { mutableStateOf("All") }; var picked by remember { mutableStateOf<SportEvent?>(null) }
+    fun load(force: Boolean) { if (!busy) scope.launch { busy = true; withContext(Dispatchers.IO) { runCatching { Sports.refresh(ctx, force) } }; busy = false; rev++ } }
+    LaunchedEffect(Unit) { load(false) }
+    val fmt = remember { SimpleDateFormat("EEE d MMM · HH:mm", Locale.UK) }
+    val blue = Color(0xFF38BDF8); val muted = Color(0xFF8FA3B5)
+    val shown = remember(rev, filter) { Sports.events.filter { when (filter) {
+        "My teams" -> Sports.isMine(it); "Premier League" -> it.kind == "football" && it.league.contains("Premier League", true)
+        "UFC" -> it.kind == "ufc"; "Boxing" -> it.kind == "boxing"; else -> true } } }
+    Column(Modifier.fillMaxSize()) {
+        switch()
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("All", "My teams", "Premier League", "UFC", "Boxing").forEach { f -> FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(f) }) }
+            TextButton(onClick = { load(true) }, enabled = !busy) { Text(if (busy) "Updating…" else "Refresh") }
+        }
+        Text(Sports.status + if (Sports.updated > 0) " · updated ${fmt.format(Sports.updated)}" else "", color = muted, style = MaterialTheme.typography.labelSmall)
+        if (shown.isEmpty() && !busy) Text("No events for this filter. Tap Refresh, or check your connection.", color = muted)
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(shown) { e ->
+                val liveNow = System.currentTimeMillis() in e.start..(e.start + Sports.duration(e))
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF14263C)).clickable { picked = e }.padding(12.dp)) {
+                    Text(Sports.display(e), fontWeight = FontWeight.Bold, color = Color.White)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (liveNow) Text("● LIVE", color = Color(0xFFFF3B30), style = MaterialTheme.typography.labelMedium)
+                        Text(fmt.format(e.start), color = blue, style = MaterialTheme.typography.labelMedium)
+                        Text(e.league + if (Sports.isMine(e)) " · My team" else "", color = muted, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+    }
+    picked?.let { e ->
+        val matches by produceState<List<Pair<Channel, String>>?>(null, e) { value = withContext(Dispatchers.Default) { Sports.channelsFor(e, live) } }
+        AlertDialog(onDismissRequest = { picked = null }, title = { Text(Sports.display(e)) },
+            text = {
+                val m = matches
+                when {
+                    m == null -> Text("Searching your channels…")
+                    m.isEmpty() -> Text("No matching channels in your visible Live TV groups. Check group visibility or your profile filter.")
+                    else -> LazyColumn(Modifier.heightIn(max = 360.dp)) { items(m) { (c, why) ->
+                        TextButton(onClick = { play(c); picked = null }) { Column { Text(c.name); Text(why, color = muted, style = MaterialTheme.typography.labelSmall) } } } }
+                }
+            },
+            confirmButton = { TextButton(onClick = { picked = null }) { Text("Close") } })
+    }
+}

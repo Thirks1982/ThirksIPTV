@@ -103,10 +103,14 @@ class MainActivity : ComponentActivity() {
         }
     }
     BackHandler(full || episodes!=null || tab!="Home") { if(full) full=false else if(episodes!=null) episodes=null else tab="Home" }
-    val tabs=listOf("Home","Live TV","Sports Centre","Movies","Series","TV Guide","Catch-up","Favourites","Recordings","Stremio Add-ons","Settings")
+    var guideMode by remember { mutableStateOf(false) }
+    var sportsEvents by remember { mutableStateOf(true) }
+    val tabs=listOf("Home","Live TV","Sports Centre","Movies","Series","Catch-up","Favourites","Recordings","Stremio Add-ons","Settings")
     val prefs=remember { ctx.getSharedPreferences("favourites",0) }; var fav by remember { mutableStateOf(prefs.getStringSet("names",emptySet()).orEmpty().toSet()) }
     BoxWithConstraints(Modifier.fillMaxSize().background(navy).padding(12.dp).onPreviewKeyEvent { e -> if (full && playing?.type == "live" && e.type == KeyEventType.KeyDown && e.key in listOf(Key.DirectionUp, Key.DirectionDown, Key.ChannelUp, Key.ChannelDown)) { step(if (e.key == Key.DirectionUp || e.key == Key.ChannelDown) -1 else 1); true } else false }) {
         val wide=maxWidth>=720.dp
+        @Composable fun LiveSwitch() { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { FilterChip(selected=!guideMode,onClick={guideMode=false},label={Text("Channels")}); FilterChip(selected=guideMode,onClick={guideMode=true},label={Text("Guide")}) } }
+        @Composable fun SportsSwitch() { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { FilterChip(selected=sportsEvents,onClick={sportsEvents=true},label={Text("Events")}); FilterChip(selected=!sportsEvents,onClick={sportsEvents=false},label={Text("Channels")}) } }
         fun select(t:String) { tab=t; episodes=null; query=""; category=null; more=false }
         Row(Modifier.fillMaxSize(), horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         if(wide && !full) NavRail(tabs,tab,::select)
@@ -114,11 +118,18 @@ class MainActivity : ComponentActivity() {
             if(!full && !wide) { Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { Text("ThirksIPTV", style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold, color=blue); Spacer(Modifier.weight(1f)); TextButton(onClick={select("Settings")}) { Text("Settings") } } }
             @Composable fun PlayerPane(mod: Modifier) { Column(mod) { AndroidView(factory={ PlayerView(it).apply { this.player=player; useController=true } }, modifier=Modifier.weight(1f).fillMaxWidth()); playing?.let { c -> Text(c.name,color=blue); if(streamInfo.isNotBlank()) Text(streamInfo, color=Color.LightGray, style=MaterialTheme.typography.labelSmall); Row { if(c.type=="live") { TextButton(onClick={step(-1)}) { Text("◀ Ch") }; TextButton(onClick={step(1)}) { Text("Ch ▶") } }; TextButton(onClick={full=!full}) { Text(if(full) "Exit full screen" else "Full screen") }; TextButton(onClick={player.stop();playing=null}) { Text("Stop") }; TextButton(onClick={fav=if(c.name in fav) fav-c.name else fav+c.name; prefs.edit().putStringSet("names",fav).apply()}) { Text(if(c.name in fav) "Unfavourite" else "Favourite") } }; if(c.type=="live") { Text("Now: ${Epg.now(c)?.title ?: "No guide data"}   |   Next: ${Epg.next(c)?.title ?: "-"}",color=Color.LightGray); Epg.now(c)?.let { n -> LinearProgressIndicator(progress={((System.currentTimeMillis()-n.start).toFloat()/(n.stop-n.start)).coerceIn(0f,1f)}, modifier=Modifier.fillMaxWidth()) } } } } }
             @Composable fun Content(mod: Modifier) { Column(mod) {
-                when(tab) {
+                when(if(tab=="Live TV" && guideMode) "LiveGuide" else if(tab=="Sports Centre" && sportsEvents) "SportsEvents" else tab) {
                     "Settings" -> { var url by remember { mutableStateOf(Store.state.playlistUrl) }; var host by remember { mutableStateOf(Store.state.xtream?.host.orEmpty()) }; var user by remember { mutableStateOf(Store.state.xtream?.user.orEmpty()) }; var pass by remember { mutableStateOf(Store.state.xtream?.pass.orEmpty()) }
-                        Column(Modifier.verticalScroll(rememberScrollState())) { OutlinedTextField(url,{url=it},label={Text("M3U playlist URL")},modifier=Modifier.fillMaxWidth()); Button(enabled=!busy,onClick={work { Store.importPlaylist(url); Store.status="Playlist imported" }}) {Text("Import playlist")}; OutlinedTextField(host,{host=it},label={Text("Xtream server URL")}); OutlinedTextField(user,{user=it},label={Text("Username")}); OutlinedTextField(pass,{pass=it},label={Text("Password")},visualTransformation=PasswordVisualTransformation()); Button(enabled=!busy,onClick={work { val x=Xtream(host,user,pass); XtreamClient(x).account(); Store.state.xtream=x; Store.save(); Store.syncXtream() }}) {Text("Connect and sync")}; Tile("Manage groups") { tab="Manage Groups" }; Tile("EPG management") { select("TV Guide") }; Text("ThirksIPTV ${ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName}",color=muted); Text("Live TV profile: ${Store.state.active}"); (listOf("All channels")+Store.state.profiles.map{it.name}).distinct().forEach { p -> Tile(p) {Store.state.active=p;Store.save();tick++} }; Text(status) } }
-                    "TV Guide" -> {
-                        GuideScreen(Store.visible("live"),tick,busy,{work{Store.refreshEpg()}},{play(it)})
+                        Column(Modifier.verticalScroll(rememberScrollState())) { OutlinedTextField(url,{url=it},label={Text("M3U playlist URL")},modifier=Modifier.fillMaxWidth()); Button(enabled=!busy,onClick={work { Store.importPlaylist(url); Store.status="Playlist imported" }}) {Text("Import playlist")}; OutlinedTextField(host,{host=it},label={Text("Xtream server URL")}); OutlinedTextField(user,{user=it},label={Text("Username")}); OutlinedTextField(pass,{pass=it},label={Text("Password")},visualTransformation=PasswordVisualTransformation()); Button(enabled=!busy,onClick={work { val x=Xtream(host,user,pass); XtreamClient(x).account(); Store.state.xtream=x; Store.save(); Store.syncXtream() }}) {Text("Connect and sync")}; Tile("Manage groups") { tab="Manage Groups" }; Tile("EPG management") { select("Live TV"); guideMode=true }; Text("ThirksIPTV ${ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName}",color=muted); Text("Live TV profile: ${Store.state.active}"); (listOf("All channels")+Store.state.profiles.map{it.name}).distinct().forEach { p -> Tile(p) {Store.state.active=p;Store.save();tick++} }; Text(status) } }
+                    "SportsEvents" -> SportsScreen(Store.visible("live"),{play(it)},{SportsSwitch()})
+                    "LiveGuide" -> {
+                        LiveSwitch()
+                        val cats=remember(tick){Store.visible("live").map{it.group}.distinct().sorted()}
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                            FilterChip(selected=category==null,onClick={category=null},label={Text("All")})
+                            cats.forEach { g -> FilterChip(selected=category==g,onClick={category=g},label={Text(g.ifBlank{"Uncategorised"})}) }
+                        }
+                        GuideScreen(Store.visible("live").let{l->if(category==null) l else l.filter{it.group==category}},tick,busy,{work{Store.refreshEpg()}},{play(it)})
                     }
                     "Manage Groups" -> {
                         Text("Manage groups", color=blue)
@@ -135,6 +146,8 @@ class MainActivity : ComponentActivity() {
                         if(tab!="Home") Text(tab, style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold); if(tab=="Sports Centre") Text("LIVE SPORTS  /  Channel discovery",color=blue)
                         OutlinedTextField(query,{query=it},label={Text("Search channels and titles")},modifier=Modifier.fillMaxWidth(),singleLine=true)
                         val list=remember(tab,tick,episodes,query,fav) { (episodes ?: when(tab) { "Movies"->Store.visible("movie"); "Series"->Store.visible("series"); "Sports Centre"->Store.visible("live").filter { Regex("sport|football|soccer|cricket|rugby|tennis|f1|racing|espn",RegexOption.IGNORE_CASE).containsMatchIn(it.group+" "+it.name) }; "Favourites"->Store.state.channels.filter{it.name in fav}; "Catch-up"->Store.visible("live").filter{it.archiveDays>0}; else->Store.visible("live") }).filter{it.name.contains(query,true)} }
+                        if(tab=="Live TV") LiveSwitch()
+                        if(tab=="Sports Centre") SportsSwitch()
                         if(tab in listOf("Live TV","Movies","Series") && episodes==null) TextButton(onClick={groupType=when(tab){"Movies"->"movie";"Series"->"series";else->"live"};tab="Manage Groups"}) { Text("Manage groups") }; if(episodes!=null) Tile("Back to series") {episodes=null}
                         val categories=remember(list){list.map{it.group}.distinct().sorted()}
                         if(episodes==null && tab in listOf("Live TV","Movies","Series","Sports Centre")) {
@@ -148,7 +161,7 @@ class MainActivity : ComponentActivity() {
                         Text("${shown.size} results",color=muted,style=MaterialTheme.typography.labelSmall)
                         if(tab in listOf("Movies","Series") && episodes==null || tab=="Sports Centre" || tab=="Home") {
                             LazyVerticalGrid(columns=GridCells.Adaptive(if(tab in listOf("Movies","Series")) 120.dp else 155.dp),modifier=Modifier.weight(1f),contentPadding=PaddingValues(vertical=6.dp)) { items(shown){c->MediaCard(c,tab in listOf("Movies","Series")){open(c)}} }
-                        } else LazyColumn(Modifier.weight(1f)) { items(shown) { c -> Tile(c.name + if(tab=="TV Guide") "  |  ${Epg.now(c)?.title ?: "No guide data"}" else "") { open(c) } } }
+                        } else LazyColumn(Modifier.weight(1f)) { items(shown) { c -> Tile(c.name + if(tab=="Live TV") "  |  ${Epg.now(c)?.title ?: "No guide data"}" else "") { open(c) } } }
                         if(shown.isEmpty()) Text("No matching content. Check group visibility or sync your provider in Settings.",color=muted)
                         if(tab=="Catch-up") playing?.let { c -> if(c.archiveDays>0) { val past=Epg.forChannel(c).filter{it.stop<System.currentTimeMillis()}.takeLast(20); LazyColumn(Modifier.heightIn(max=160.dp)) {items(past){g->Tile(SimpleDateFormat("EEE HH:mm",Locale.UK).format(g.start)+"  "+g.title){Store.client()?.let{play(c.copy(url=it.catchupUrl(c.streamId,g.start,(g.stop-g.start)/60000)))}}}} } }; Text(status) }
                 }
