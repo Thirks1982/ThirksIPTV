@@ -38,12 +38,12 @@ class XtreamClient(private val x: Xtream) {
     fun live(): List<Channel> { val c = cats("get_live_categories")
         return api("get_live_streams").asJsonArray.map { val o = it.asJsonObject
             val id = o.s("stream_id")
-            Channel(o.s("name"), "$base/live/${x.user}/${x.pass}/$id.ts", c[o.s("category_id")] ?: "", o.s("stream_icon"),
+            Channel(o.s("name"), StreamUrl.build(x, "live", id, "ts"), c[o.s("category_id")] ?: "", o.s("stream_icon"),
                 o.s("epg_channel_id"), "", "live", id, if (o.s("tv_archive") == "1") (o.s("tv_archive_duration").toIntOrNull() ?: 0) else 0) } }
     fun movies(): List<Channel> { val c = cats("get_vod_categories")
         return api("get_vod_streams").asJsonArray.map { val o = it.asJsonObject
             val ext = o.s("container_extension").ifEmpty { "mp4" }
-            Channel(o.s("name"), "$base/movie/${x.user}/${x.pass}/${o.s("stream_id")}.$ext", c[o.s("category_id")] ?: "",
+            Channel(o.s("name"), StreamUrl.build(x, "movie", o.s("stream_id"), ext), c[o.s("category_id")] ?: "",
                 o.s("stream_icon"), type = "movie", streamId = o.s("stream_id"), rating = o.s("rating")) } }
     fun series(): List<Channel> { val c = cats("get_series_categories")
         return api("get_series").asJsonArray.map { val o = it.asJsonObject
@@ -60,7 +60,7 @@ class XtreamClient(private val x: Xtream) {
             arr.asJsonArray.map { val o = it.asJsonObject
                 val ext = o.s("container_extension").ifEmpty { "mkv" }
                 val n = o.s("episode_num").padStart(2, '0')
-                Channel("S${season.padStart(2, '0')}E$n  ${o.s("title")}", "$base/series/${x.user}/${x.pass}/${o.s("id")}.$ext",
+                Channel("S${season.padStart(2, '0')}E$n  ${o.s("title")}", StreamUrl.build(x, "series", o.s("id"), ext),
                     type = "episode", streamId = o.s("id")) } }
     }
     /** Catch-up (timeshift). Provider-local time; adjust if your provider is in another timezone. */

@@ -1,0 +1,29 @@
+package com.thirks.iptv
+
+import java.net.URI
+import java.net.URLEncoder
+
+/** Resolve only recognised Xtream media paths; leave M3U, add-ons and catch-up untouched. */
+object StreamUrl {
+    private fun segment(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+    fun build(account: Xtream, kind: String, id: String, extension: String): String {
+        require(kind in setOf("live", "movie", "series"))
+        require(id.matches(Regex("[0-9]+")) && extension.matches(Regex("[A-Za-z0-9]+")))
+        val base = account.host.trim().trimEnd('/')
+        val uri = URI(base)
+        require(uri.scheme in setOf("http", "https") && uri.host != null && uri.rawQuery == null && uri.rawFragment == null && uri.userInfo == null)
+        return "$base/$kind/${segment(account.user)}/${segment(account.pass)}/$id.$extension"
+    }
+    fun resolve(channel: Channel, account: Xtream?): String {
+        if (account == null || channel.streamId.isBlank()) return channel.url
+        val kind = when (channel.type) { "live" -> "live"; "movie" -> "movie"; "episode" -> "series"; else -> return channel.url }
+        val base = account.host.trim().trimEnd('/')
+        val prefix = "$base/$kind/"
+        // Never send current credentials to another host or reinterpret a catch-up URL.
+        if (!channel.url.startsWith(prefix)) return channel.url
+        val tail = channel.url.substringAfterLast('/')
+        val extension = tail.substringAfterLast('.', "")
+        require(tail.substringBeforeLast('.') == channel.streamId) { "Stream ID mismatch" }
+        return build(account, kind, channel.streamId, extension)
+    }
+}

@@ -106,7 +106,7 @@ class MainActivity : ComponentActivity() {
             override fun onPlaybackStateChanged(state: Int) { playbackState = state }
             override fun onPlayerError(error: PlaybackException) {
                 val http = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
-                playbackError = error.errorCodeName + (http?.let { " (HTTP ${it.responseCode})" } ?: "")
+                playbackError = error.errorCodeName + (http?.let { " (HTTP ${it.responseCode})" } ?: "") + if (http?.responseCode == 403) " — Server refused playback. Check account access and active connections." else ""
             }
         }
         player.addListener(listener)
@@ -119,7 +119,11 @@ class MainActivity : ComponentActivity() {
     fun retryPlayback() {
         val c = playing ?: return
         playbackError = ""; timedOut = false
-        player.setMediaItem(MediaItem.fromUri(c.url)); player.prepare(); player.playWhenReady = true
+        val url = try { StreamUrl.resolve(c, Store.state.xtream) } catch (_: Exception) {
+            playbackError = "Invalid stream address. Refresh the catalogue and retry."; return
+        }
+        player.stop(); player.clearMediaItems()
+        player.setMediaItem(MediaItem.fromUri(url)); player.prepare(); player.playWhenReady = true
     }
     @Composable fun PlaybackStatus() {
         if (playing != null) {
