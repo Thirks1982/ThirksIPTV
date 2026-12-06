@@ -8,9 +8,11 @@ import java.net.URL
 object Store {
     private val gson = Gson()
     private lateinit var file: File
+    private lateinit var groups: android.content.SharedPreferences
     @Volatile var state = State()
     @Volatile var status = "Idle"
     fun init(ctx: Context) {
+        groups = ctx.getSharedPreferences("groups", 0)
         file = File(ctx.filesDir, "state.json")
         if (file.exists()) state = runCatching { gson.fromJson(file.readText(), State::class.java) }.getOrDefault(State())
         Epg.init(ctx)
@@ -25,17 +27,25 @@ object Store {
     /** Pulls live, movies, series and EPG from the Xtream account (run off the main thread). */
     fun syncXtream() {
         val c = client() ?: run { status = "Failed: add Xtream login first"; return }
-        try {
-            status = "Fetching live channels…"; val live = c.live()
-            status = "Fetching movies…"; val movies = c.movies()
-            status = "Fetching series…"; val series = c.series()
-            state = state.copy(channels = live + movies + series); save()
-            status = "Fetching guide…"
-            runCatching { Epg.load(c, live.map { it.tvgId }.filter { it.isNotEmpty() }.toSet()) }
-                .onFailure { status = "Synced, but guide failed: ${it.message}"; return }
-            status = "Done: ${live.size} live, ${movies.size} movies, ${series.size} series"
-        } catch (e: Exception) { status = "Failed: ${e.message}" }
+        val errors = mutableListOf<String>()
+        fun fetch(type: String, load: () -> List<Channel>) {
+            status = "Fetching $type…"
+            try { val items = load(); state = state.copy(channels = state.channels.filter { it.type != type } + items); save() }
+            catch (e: Exception) { errors.add(type) }
+        }
+        fetch("live", c::live); fetch("movie", c::movies); fetch("series", c::series)
+        runCatching { Epg.load(c, state.channels.filter { it.type == "live" }.map { it.tvgId }.filter { it.isNotEmpty() }.toSet()) }.onFailure { errors.add("guide") }
+        status = listOf("live", "movie", "series").joinToString(", ") { t -> "$t: ${state.channels.count { it.type == t }}" } + if (errors.isEmpty()) "" else "; failed: ${errors.joinToString()} (previous data retained)"
     }
-    fun visible(type: String): List<Channel> =
-        Filter.apply(state.channels.filter { it.type == type }, state.profiles.find { it.name == state.active })
+    private fun key(type: String): String {
+        val source = state.xtream?.let { it.host.trim().trimEnd('/') + "|" + it.user } ?: state.playlistUrl
+        return java.security.MessageDigest.getInstance("SHA-256").digest(source.toByteArray()).joinToString("") { "%02x".format(it) } + ":" + type
+    }
+    fun allGroups(type: String) = state.channels.filter { it.type == type }.map { it.group }.distinct().sorted()
+    fun hidden(type: String): Set<String> = groups.getStringSet(key(type), emptySet()).orEmpty().toSet()
+    fun setHidden(type: String, value: Set<String>) { groups.edit().putStringSet(key(type), value).apply() }
+    fun visible(type: String): List<Channel> {
+        val all = state.channels.filter { it.type == type && it.group !in hidden(type) }
+        return if (type == "live") Filter.apply(all, state.profiles.find { it.name == state.active }) else all
+    }
 }
