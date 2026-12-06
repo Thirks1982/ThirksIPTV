@@ -15,7 +15,7 @@ object Store {
         groups = ctx.getSharedPreferences("groups", 0)
         file = File(ctx.filesDir, "state.json")
         if (file.exists()) state = runCatching { gson.fromJson(file.readText(), State::class.java) }.getOrDefault(State())
-        Epg.init(ctx)
+        Epg.init(ctx); Library.init(ctx)
     }
     @Synchronized fun save() = file.writeText(gson.toJson(state))
     fun client() = state.xtream?.takeIf { it.host.isNotBlank() }?.let { XtreamClient(it) }
@@ -45,11 +45,20 @@ object Store {
         val source = state.xtream?.let { it.host.trim().trimEnd('/') + "|" + it.user } ?: state.playlistUrl
         return java.security.MessageDigest.getInstance("SHA-256").digest(source.toByteArray()).joinToString("") { "%02x".format(it) } + ":" + type
     }
-    fun allGroups(type: String) = state.channels.filter { it.type == type }.map { it.group }.distinct().sorted()
+    fun groupOrder(type: String): List<String> = groups.getString(key(type) + ":order", "").orEmpty().split('\u0001').filter { it.isNotEmpty() }
+    fun setGroupOrder(type: String, order: List<String>) { groups.edit().putString(key(type) + ":order", order.joinToString("\u0001")).apply() }
+    /** Groups in your saved order, otherwise alphabetical. */
+    fun allGroups(type: String): List<String> {
+        val idx = groupOrder(type).withIndex().associate { it.value to it.index }
+        return state.channels.filter { it.type == type }.map { it.group }.distinct().sortedWith(compareBy<String> { idx[it] ?: Int.MAX_VALUE }.thenBy { it })
+    }
     fun hidden(type: String): Set<String> = groups.getStringSet(key(type), emptySet()).orEmpty().toSet()
     fun setHidden(type: String, value: Set<String>) { groups.edit().putStringSet(key(type), value).apply() }
     fun visible(type: String): List<Channel> {
-        val all = state.channels.filter { it.type == type && it.group !in hidden(type) }
+        val hid = hidden(type)
+        val all = state.channels.filter { it.type == type && it.group !in hid }.let { l ->
+            val saved = groupOrder(type)
+            if (saved.isEmpty()) l else { val idx = saved.withIndex().associate { it.value to it.index }; l.sortedBy { idx[it.group] ?: Int.MAX_VALUE } } }
         return if (type == "live") Filter.apply(all, state.profiles.find { it.name == state.active }) else all
     }
 }

@@ -79,11 +79,19 @@ object Sports {
         val season = if (cal.get(java.util.Calendar.MONTH) >= 6) "$y-${y + 1}" else "${y - 1}-$y"
         attempt("Premier League") { add(api("eventsnextleague.php?id=4328"), "football") }
         attempt("PL season") { add(api("eventsseason.php?id=4328&s=$season"), "football") }
-        attempt("Championship") {
-            add(api("eventsnextleague.php?id=4329"), "football") { isMine(it) }
-            add(api("eventsseason.php?id=4329&s=$season"), "football") { isMine(it) } }
+        var leagues = emptyList<JsonObject>()
+        attempt("League list") { leagues = api("all_leagues.php").list("leagues") }
+        fun lid(fallback: String, match: (JsonObject) -> Boolean) = leagues.firstOrNull(match)?.s("idLeague") ?: fallback
+        val oneId = lid("4396") { it.s("strSport") == "Soccer" && (it.s("strLeague").equals("English League 1", true) || it.s("strLeague").contains("League One", true)) }
+        val clId = lid("4480") { it.s("strSport") == "Soccer" && it.s("strLeague").equals("UEFA Champions League", true) }
+        attempt("League One") {
+            add(api("eventsnextleague.php?id=$oneId"), "football") { isMine(it) }
+            add(api("eventsseason.php?id=$oneId&s=$season"), "football") { isMine(it) } }
+        attempt("Champions League") {
+            add(api("eventsnextleague.php?id=$clId"), "football")
+            add(api("eventsseason.php?id=$clId&s=$season"), "football") }
         attempt("UFC/Boxing") {
-            api("all_leagues.php").list("leagues").filter { it.s("strSport") == "Fighting" }.forEach { l ->
+            leagues.filter { it.s("strSport") == "Fighting" }.forEach { l ->
                 val n = l.s("strLeague")
                 val kind = when { n.equals("UFC", true) || n.contains("Ultimate Fighting", true) -> "ufc"; n.contains("boxing", true) -> "boxing"; else -> null }
                 if (kind != null) attempt(n) { add(api("eventsnextleague.php?id=" + l.s("idLeague")), kind) } } }
@@ -103,7 +111,7 @@ object Sports {
             b.replace("tottenham hotspur", "spurs"), b.replace("wolverhampton wanderers", "wolves")).distinct().filter { it.length > 2 }
     }
     private val keywords = mapOf(
-        "football" to Regex("(?i)premier league|sky sports (main event|premier|football)|tnt sports|bt sport|prime video|amazon|mutv|football|soccer|viaplay|espn|dazn"),
+        "football" to Regex("(?i)premier league|champions league|sky sports (main event|premier|football)|tnt sports|bt sport|prime video|amazon|mutv|football|soccer|viaplay|espn|dazn"),
         "ufc" to Regex("(?i)ufc|fight|dazn|box office|ppv|tnt sports|bt sport|espn|combat"),
         "boxing" to Regex("(?i)boxing|fight|dazn|box office|ppv|sky sports (box|main)|tnt sports|bt sport|espn|combat"))
 
@@ -137,27 +145,34 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
     val blue = Color(0xFF38BDF8); val muted = Color(0xFF8FA3B5)
     val shown = remember(rev, filter) { Sports.events.filter { when (filter) {
         "My teams" -> Sports.isMine(it); "Premier League" -> it.kind == "football" && it.league.contains("Premier League", true)
-        "UFC" -> it.kind == "ufc"; "Boxing" -> it.kind == "boxing"; else -> true } } }
+        "Champions League" -> it.league.contains("Champions League", true); "UFC" -> it.kind == "ufc"; "Boxing" -> it.kind == "boxing"; else -> true } } }
     Column(Modifier.fillMaxSize()) {
         switch()
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("All", "My teams", "Premier League", "UFC", "Boxing").forEach { f -> FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(f) }) }
+            listOf("All", "My teams", "Premier League", "Champions League", "UFC", "Boxing").forEach { f -> FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(f) }) }
             TextButton(onClick = { load(true) }, enabled = !busy) { Text(if (busy) "Updating…" else "Refresh") }
         }
         Text(Sports.status + if (Sports.updated > 0) " · updated ${fmt.format(Sports.updated)}" else "", color = muted, style = MaterialTheme.typography.labelSmall)
         if (shown.isEmpty() && !busy) Text("No events for this filter. Tap Refresh, or check your connection.", color = muted)
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(shown) { e ->
-                val liveNow = System.currentTimeMillis() in e.start..(e.start + Sports.duration(e))
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF14263C)).clickable { picked = e }.padding(12.dp)) {
-                    Text(Sports.display(e), fontWeight = FontWeight.Bold, color = Color.White)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (liveNow) Text("● LIVE", color = Color(0xFFFF3B30), style = MaterialTheme.typography.labelMedium)
-                        Text(fmt.format(e.start), color = blue, style = MaterialTheme.typography.labelMedium)
-                        Text(e.league + if (Sports.isMine(e)) " · My team" else "", color = muted, style = MaterialTheme.typography.labelMedium)
-                    }
+        val now = System.currentTimeMillis()
+        val liveNow = shown.filter { now in it.start..(it.start + Sports.duration(it)) }
+        val upcoming = shown.filter { it.start > now }
+        @Composable fun EventCard(e: SportEvent) {
+            val on = System.currentTimeMillis() in e.start..(e.start + Sports.duration(e))
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF14263C)).clickable { picked = e }.padding(12.dp)) {
+                Text(Sports.display(e), fontWeight = FontWeight.Bold, color = Color.White)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (on) Text("● LIVE", color = Color(0xFFFF3B30), style = MaterialTheme.typography.labelMedium)
+                    Text(fmt.format(e.start), color = blue, style = MaterialTheme.typography.labelMedium)
+                    Text(e.league + if (Sports.isMine(e)) " · My team" else "", color = muted, style = MaterialTheme.typography.labelMedium)
                 }
             }
+        }
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (liveNow.isNotEmpty()) { item { Text("● LIVE NOW · ${liveNow.size}", color = Color(0xFFFF3B30), fontWeight = FontWeight.Bold) }; items(liveNow) { EventCard(it) } }
+            item { Text("UPCOMING · ${upcoming.size}", color = blue, fontWeight = FontWeight.Bold) }
+            if (upcoming.isEmpty()) item { Text("No upcoming events for this filter.", color = muted) }
+            items(upcoming) { EventCard(it) }
         }
     }
     picked?.let { e ->
