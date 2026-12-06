@@ -5,6 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,6 +27,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -114,6 +120,54 @@ class MainActivity : ComponentActivity() {
     LaunchedEffect(Store.state.xtream, busy) { val x = Store.state.xtream; if (x != null && x.host.isNotBlank() && !busy) acct = withContext(Dispatchers.IO) { runCatching { Account.fetch(x) }.getOrNull() } ?: acct }
     val tabs=listOf("Home","Live TV","Sports Centre","Movies","Series","Catch-up","Favourites","Recordings","Stremio Add-ons","Settings")
     val prefs=remember { ctx.getSharedPreferences("favourites",0) }; var fav by remember { mutableStateOf(prefs.getStringSet("names",emptySet()).orEmpty().toSet()) }
+    val activity = ctx as? android.app.Activity
+    DisposableEffect(full, activity) {
+        val window = activity?.window
+        if (full && window != null) {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            if (full && window != null) {
+                WindowInsetsControllerCompat(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
+                WindowCompat.setDecorFitsSystemWindows(window, true)
+            }
+        }
+    }
+    if (full) {
+        var controls by remember { mutableStateOf(true) }
+        var interaction by remember { mutableStateOf(0) }
+        val rootFocus = remember { FocusRequester() }
+        val exitFocus = remember { FocusRequester() }
+        LaunchedEffect(controls) { if (controls) exitFocus.requestFocus() else rootFocus.requestFocus() }
+        
+        LaunchedEffect(interaction, controls) { if (controls) { delay(5000); controls=false; rootFocus.requestFocus() } }
+        Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(rootFocus).onPreviewKeyEvent { e ->
+            if (e.type != KeyEventType.KeyDown) false else when(e.key) {
+                Key.DirectionCenter, Key.Enter -> if (!controls) { controls=true; interaction++; true } else { interaction++; false }
+                Key.DirectionUp, Key.DirectionDown -> if (!controls && playing?.type=="live") { step(if(e.key==Key.DirectionUp) -1 else 1); controls=true; interaction++; true } else { interaction++; false }
+                Key.ChannelUp, Key.ChannelDown -> { step(if(e.key==Key.ChannelUp) 1 else -1); controls=true; interaction++; true }
+                else -> { if(controls) interaction++; false }
+            }
+        }.focusable()) {
+            AndroidView(factory={ PlayerView(it).apply { this.player=player; useController=false; isFocusable=false; descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS } }, modifier=Modifier.fillMaxSize(), onRelease={it.player=null})
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { controls=!controls; interaction++ } })
+            if (controls) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha=0.82f)).padding(16.dp)) {
+                Text(playing?.name.orEmpty(), color=blue, style=MaterialTheme.typography.titleLarge)
+                Text(streamInfo, color=Color.White)
+                playing?.let { c -> if(c.type=="live") Text("Now: ${Epg.now(c)?.title ?: "No guide data"}  |  Next: ${Epg.next(c)?.title ?: "-"}") }
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    if(playing?.type=="live") { Button(onClick={step(-1);interaction++}){Text("Previous")}; Button(onClick={step(1);interaction++}){Text("Next")} }
+                    Button(onClick={if(player.isPlaying) player.pause() else player.play();interaction++}){Text("Play / pause")}
+                    Button(onClick={full=false}, modifier=Modifier.focusRequester(exitFocus)){Text("Exit full screen")}
+                }
+            }
+        }
+        return
+    }
     BoxWithConstraints(Modifier.fillMaxSize().background(navy).padding(12.dp).onPreviewKeyEvent { e -> if (full && playing?.type == "live" && e.type == KeyEventType.KeyDown && e.key in listOf(Key.DirectionUp, Key.DirectionDown, Key.ChannelUp, Key.ChannelDown)) { step(if (e.key == Key.DirectionUp || e.key == Key.ChannelDown) -1 else 1); true } else false }) {
         val wide=isTelevision(ctx) || maxWidth>=720.dp
         @Composable fun LiveSwitch() { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { FilterChip(selected=!guideMode,onClick={guideMode=false},label={Text("Channels")}); FilterChip(selected=guideMode,onClick={guideMode=true},label={Text("Guide")}) } }
@@ -123,7 +177,7 @@ class MainActivity : ComponentActivity() {
         if(wide && !full) NavRail(tabs,tab,::select)
         Column(Modifier.fillMaxSize()) {
             if(!full && !wide) { Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { Text("ThirksIPTV", style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold, color=blue); Spacer(Modifier.weight(1f)); FilledTonalButton(onClick={select("Settings")}) { Text("Settings") } } }
-            @Composable fun PlayerPane(mod: Modifier) { Column(mod) { AndroidView(factory={ PlayerView(it).apply { this.player=player; useController=true } }, modifier=Modifier.weight(1f).fillMaxWidth()); playing?.let { c -> Text(c.name,color=blue); if(streamInfo.isNotBlank()) Text(streamInfo, color=Color.LightGray, style=MaterialTheme.typography.labelSmall); Row { if(c.type=="live") { TextButton(onClick={step(-1)}) { Text("◀ Ch") }; TextButton(onClick={step(1)}) { Text("Ch ▶") } }; TextButton(onClick={full=!full}) { Text(if(full) "Exit full screen" else "Full screen") }; TextButton(onClick={player.stop();playing=null}) { Text("Stop") }; TextButton(onClick={fav=if(c.name in fav) fav-c.name else fav+c.name; prefs.edit().putStringSet("names",fav).apply()}) { Text(if(c.name in fav) "Unfavourite" else "Favourite") }; if(c.type=="movie"||c.type=="episode") { val w=if(c.type=="episode") openItem else c; if(w!=null) TextButton(onClick={Library.toggleWatch(w);watch=Library.watch()}) { Text(if(Library.inWatch(watch,w)) "✓ Watchlist" else "＋ Watchlist") } } }; if(c.type=="live") { Text("Now: ${Epg.now(c)?.title ?: "No guide data"}   |   Next: ${Epg.next(c)?.title ?: "-"}",color=Color.LightGray); Epg.now(c)?.let { n -> LinearProgressIndicator(progress={((System.currentTimeMillis()-n.start).toFloat()/(n.stop-n.start)).coerceIn(0f,1f)}, modifier=Modifier.fillMaxWidth()) } } } } }
+            @Composable fun PlayerPane(mod: Modifier) { Column(mod) { AndroidView(factory={ PlayerView(it).apply { this.player=player; useController=true } }, modifier=Modifier.weight(1f).fillMaxWidth(), onRelease={it.player=null}); playing?.let { c -> Text(c.name,color=blue); if(streamInfo.isNotBlank()) Text(streamInfo, color=Color.LightGray, style=MaterialTheme.typography.labelSmall); Row { if(c.type=="live") { TextButton(onClick={step(-1)}) { Text("◀ Ch") }; TextButton(onClick={step(1)}) { Text("Ch ▶") } }; TextButton(onClick={full=!full}) { Text(if(full) "Exit full screen" else "Full screen") }; TextButton(onClick={player.stop();playing=null}) { Text("Stop") }; TextButton(onClick={fav=if(c.name in fav) fav-c.name else fav+c.name; prefs.edit().putStringSet("names",fav).apply()}) { Text(if(c.name in fav) "Unfavourite" else "Favourite") }; if(c.type=="movie"||c.type=="episode") { val w=if(c.type=="episode") openItem else c; if(w!=null) TextButton(onClick={Library.toggleWatch(w);watch=Library.watch()}) { Text(if(Library.inWatch(watch,w)) "✓ Watchlist" else "＋ Watchlist") } } }; if(c.type=="live") { Text("Now: ${Epg.now(c)?.title ?: "No guide data"}   |   Next: ${Epg.next(c)?.title ?: "-"}",color=Color.LightGray); Epg.now(c)?.let { n -> LinearProgressIndicator(progress={((System.currentTimeMillis()-n.start).toFloat()/(n.stop-n.start)).coerceIn(0f,1f)}, modifier=Modifier.fillMaxWidth()) } } } } }
             @Composable fun Content(mod: Modifier) { Column(mod) {
                 when(if(tab=="Live TV" && guideMode) "LiveGuide" else if(tab=="Sports Centre" && sportsEvents) "SportsEvents" else tab) {
                     "Settings" -> {
@@ -164,7 +218,7 @@ class MainActivity : ComponentActivity() {
                     "Manage Groups" -> {
                         Text("Manage groups", style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold, color=Color.White)
                         Row(Modifier.horizontalScroll(rememberScrollState())) { listOf("live" to "Live TV", "movie" to "Movies", "series" to "Series").forEach { (t,n) -> FilterChip(selected=groupType==t,onClick={groupType=t;groupQuery=""},label={Text(n)}) } }
-                        TvField(groupQuery,{groupQuery=it},"Search groups",last=true)
+                        ProviderField(groupQuery,{groupQuery=it},"Search groups")
                         val all=remember(groupType,tick){Store.allGroups(groupType)}; val hidden=remember(groupType,tick){Store.hidden(groupType)}
                         Row { TextButton(onClick={Store.setHidden(groupType,emptySet());if(groupType=="live"){Store.state.active="All channels";Store.save()};tick++}){Text("Show all")}; TextButton(onClick={Store.setHidden(groupType,all.toSet());tick++}){Text("Hide all")}; Button(onClick={tab="Settings"}){Text("Done")}; TextButton(onClick={Store.setGroupOrder(groupType,emptyList());tick++}){Text("Reset order")} }
                         Text("${all.count { it !in hidden }} of ${all.size} groups enabled", color=muted)
@@ -183,7 +237,7 @@ class MainActivity : ComponentActivity() {
                         if(recent.isNotEmpty()) { Text("Recently watched",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold); androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(recent) { c -> Box(Modifier.width(150.dp)) { MediaCard(c,c.type!="live") { play(c) } } } } }
                         if(watch.isNotEmpty()) { Text("Watchlist",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold); androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(watch) { c -> Box(Modifier.width(120.dp)) { MediaCard(c,true) { select(if(c.type=="series") "Series" else "Movies"); category="＋" } } } } } }
                         if(tab!="Home") Text(tab, style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold); if(tab=="Sports Centre") Text("LIVE SPORTS  /  Channel discovery",color=blue)
-                        TvField(query,{query=it},"Search channels and titles",last=true)
+                        ProviderField(query,{query=it},"Search channels and titles")
                         val list=remember(tab,tick,episodes,query,fav) { (episodes ?: when(tab) { "Movies"->Store.visible("movie"); "Series"->Store.visible("series"); "Sports Centre"->Store.visible("live").filter { Regex("sport|football|soccer|cricket|rugby|tennis|f1|racing|espn",RegexOption.IGNORE_CASE).containsMatchIn(it.group+" "+it.name) }; "Favourites"->Store.state.channels.filter{it.name in fav}; "Catch-up"->Store.visible("live").filter{it.archiveDays>0}; else->Store.visible("live") }).filter{it.name.contains(query,true)} }
                         if(tab=="Live TV") LiveSwitch()
                         if(tab=="Sports Centre") SportsSwitch()
@@ -221,7 +275,7 @@ class MainActivity : ComponentActivity() {
     val scope=rememberCoroutineScope(); var urls by remember {mutableStateOf(Addons.saved())}; var input by remember {mutableStateOf("")}; var selected by remember {mutableStateOf("")}; var rows by remember {mutableStateOf<List<JsonObject>>(emptyList())}; var stage by remember {mutableStateOf("installed")}; var status by remember {mutableStateOf("")}; var busy by remember {mutableStateOf(false)}; var title by remember {mutableStateOf("")}
     fun load(block: ()->List<JsonObject>, next:String) { if(!busy) scope.launch {busy=true;status="Loading...";try {rows=withContext(Dispatchers.IO){block()};stage=next;status=if(rows.isEmpty()) "No results" else ""} catch(e:Exception){status="Add-on request failed. Check URL and compatibility."} finally {busy=false} } }
     Text("Stremio Add-ons",style=MaterialTheme.typography.headlineSmall,color=blue)
-    if(stage=="installed") {OutlinedTextField(input,{input=it},label={Text("HTTPS manifest.json URL")},modifier=Modifier.fillMaxWidth()); Button(enabled=!busy,onClick={val u=input.trim();scope.launch {busy=true;try {withContext(Dispatchers.IO){Addons.manifest(u)};urls=(urls+u).distinct();Addons.save(urls);input="";status="Installed"}catch(e:Exception){status="Invalid or unavailable manifest"}finally{busy=false}}}){Text("Install add-on")}}
+    if(stage=="installed") {ProviderField(input,{input=it},"HTTPS manifest.json URL",uri=true); Button(enabled=!busy,onClick={val u=input.trim();scope.launch {busy=true;try {withContext(Dispatchers.IO){Addons.manifest(u)};urls=(urls+u).distinct();Addons.save(urls);input="";status="Installed"}catch(e:Exception){status="Invalid or unavailable manifest"}finally{busy=false}}}){Text("Install add-on")}}
     else TextButton(onClick={stage="installed";rows=emptyList()}){Text("Back to installed add-ons")}
     Text(status)
     LazyColumn { if(stage=="installed") items(urls){u->Tile(u){selected=u;load({Addons.rows(Addons.manifest(u),"catalogs")},"catalogs")}; TextButton(onClick={urls=urls-u;Addons.save(urls)}){Text("Remove")}} else items(rows){o-> val name=Addons.str(o,"name").ifBlank{Addons.str(o,"title")}.ifBlank{"Unnamed source"}; Tile(name){ when(stage){"catalogs"->load({Addons.rows(Addons.resource(selected,"catalog",Addons.str(o,"type"),Addons.str(o,"id")),"metas")},"metas");"metas"->{title=name;val type=Addons.str(o,"type");val id=Addons.str(o,"id");if(type=="series") load({Addons.rows(Addons.resource(selected,"meta",type,id).getAsJsonObject("meta"),"videos")},"episodes") else load({Addons.rows(Addons.resource(selected,"stream",type,id),"streams")},"streams")};"episodes"->load({Addons.rows(Addons.resource(selected,"stream","series",Addons.str(o,"id")),"streams")},"streams");"streams"->{val u=Addons.str(o,"url");if(u.startsWith("https://")||u.startsWith("http://")) play(title to u) else status="This stream type is not supported yet"} } } } }
