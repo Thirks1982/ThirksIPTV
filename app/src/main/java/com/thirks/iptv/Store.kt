@@ -34,8 +34,12 @@ object Store {
             catch (e: Exception) { errors.add(type) }
         }
         fetch("live", c::live); fetch("movie", c::movies); fetch("series", c::series)
-        runCatching { Epg.load(c, state.channels.filter { it.type == "live" }.map { it.tvgId }.filter { it.isNotEmpty() }.toSet()) }.onFailure { errors.add("guide") }
+        runCatching { Epg.load(c, state.channels.filter { it.type == "live" }) }.onFailure { errors.add("guide") }
         status = listOf("live", "movie", "series").joinToString(", ") { t -> "$t: ${state.channels.count { it.type == t }}" } + if (errors.isEmpty()) "" else "; failed: ${errors.joinToString()} (previous data retained)"
+    }
+    fun refreshEpg() {
+        val c=client() ?: run { status="Connect an Xtream account first"; return }
+        Epg.load(c,state.channels.filter{it.type=="live"});status=Epg.status
     }
     private fun key(type: String): String {
         val source = state.xtream?.let { it.host.trim().trimEnd('/') + "|" + it.user } ?: state.playlistUrl
