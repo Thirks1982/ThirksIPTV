@@ -8,6 +8,14 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,6 +37,7 @@ import java.util.Locale
 
 private val navy = Color(0xFF091321)
 private val panel = Color(0xFF14263C)
+private val muted = Color(0xFF9FB4CA)
 private val blue = Color(0xFF38BDF8)
 class MainActivity : ComponentActivity() {
     override fun onCreate(b: Bundle?) { super.onCreate(b); Store.init(this); Addons.init(this); setContent { MaterialTheme(colorScheme = darkColorScheme(primary=blue, background=navy, surface=panel)) { App() } } }
@@ -37,10 +46,37 @@ class MainActivity : ComponentActivity() {
     var focus by remember { mutableStateOf(false) }
     Surface(color=if(focus) Color(0xFF155D91) else panel, shape=RoundedCornerShape(10.dp), modifier=Modifier.fillMaxWidth().padding(vertical=3.dp).onFocusChanged { focus=it.isFocused }.clickable(onClick=action)) { Text(label, Modifier.padding(14.dp), color=Color.White) }
 }
+@Composable private fun MediaCard(c: Channel, poster: Boolean, action: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(3.dp).onFocusChanged { focused=it.isFocused }
+        .border(if(focused) 2.dp else 1.dp, if(focused) blue else Color(0xFF263B51), RoundedCornerShape(12.dp))
+        .background(panel, RoundedCornerShape(12.dp)).clickable(onClick=action).padding(10.dp)) {
+        if(poster) {
+            Box(Modifier.fillMaxWidth().aspectRatio(0.72f).background(navy, RoundedCornerShape(8.dp)), contentAlignment=Alignment.Center) {
+                Text(c.name.take(2).uppercase(), color=muted, style=MaterialTheme.typography.headlineMedium)
+                if(c.logo.startsWith("https://") || c.logo.startsWith("http://")) AsyncImage(model=c.logo, contentDescription=null, modifier=Modifier.fillMaxSize(), contentScale=ContentScale.Crop)
+            }
+        } else if(c.logo.startsWith("https://") || c.logo.startsWith("http://")) {
+            AsyncImage(model=c.logo, contentDescription=null, modifier=Modifier.fillMaxWidth().height(48.dp), contentScale=ContentScale.Fit)
+        }
+        Text(c.name, color=Color.White, fontWeight=FontWeight.SemiBold, maxLines=2, overflow=TextOverflow.Ellipsis, modifier=Modifier.padding(top=6.dp))
+        Text(c.group.ifBlank { c.type.uppercase() }, color=muted, maxLines=1, overflow=TextOverflow.Ellipsis, style=MaterialTheme.typography.labelSmall)
+    }
+}
+@Composable private fun NavRail(tabs: List<String>, tab: String, select: (String)->Unit) {
+    Column(Modifier.width(172.dp).fillMaxHeight().background(Color(0xFF0D1A2B), RoundedCornerShape(12.dp)).verticalScroll(rememberScrollState()).padding(8.dp)) {
+        Text("ThirksIPTV", color=blue, fontWeight=FontWeight.Bold, style=MaterialTheme.typography.titleLarge, modifier=Modifier.padding(8.dp))
+        tabs.forEach { t ->
+            var focused by remember { mutableStateOf(false) }
+            Text(t, color=if(tab==t || focused) Color.White else muted, modifier=Modifier.fillMaxWidth().padding(vertical=2.dp).onFocusChanged { focused=it.isFocused }.background(if(focused) Color(0xFF155D91) else if(tab==t) panel else Color.Transparent,RoundedCornerShape(8.dp)).clickable { select(t) }.padding(12.dp))
+        }
+    }
+}
 @Composable fun App() {
     val ctx=LocalContext.current; val scope=rememberCoroutineScope()
     var groupType by remember { mutableStateOf("live") }; var groupQuery by remember { mutableStateOf("") }
     var streamInfo by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf<String?>(null) }; var more by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf("Home") }; var tick by remember { mutableStateOf(0) }
     var status by remember { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf<Channel?>(null) }; var full by remember { mutableStateOf(false) }
@@ -62,9 +98,11 @@ class MainActivity : ComponentActivity() {
     val prefs=remember { ctx.getSharedPreferences("favourites",0) }; var fav by remember { mutableStateOf(prefs.getStringSet("names",emptySet()).orEmpty().toSet()) }
     BoxWithConstraints(Modifier.fillMaxSize().background(navy).padding(12.dp)) {
         val wide=maxWidth>=720.dp
+        fun select(t:String) { tab=t; episodes=null; query=""; category=null; more=false }
+        Row(Modifier.fillMaxSize(), horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+        if(wide && !full) NavRail(tabs,tab,::select)
         Column(Modifier.fillMaxSize()) {
-            if(!full) { Text("ThirksIPTV", style=MaterialTheme.typography.headlineMedium, color=blue); Text("YOUR ENTERTAINMENT CENTRE", color=Color.LightGray, style=MaterialTheme.typography.labelSmall)
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical=8.dp), horizontalArrangement=Arrangement.spacedBy(6.dp)) { tabs.forEach { t -> FilterChip(selected=tab==t,onClick={tab=t;episodes=null;query=""},label={Text(t)}) } } }
+            if(!full && !wide) { Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { Text("ThirksIPTV", style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold, color=blue); Spacer(Modifier.weight(1f)); TextButton(onClick={select("Settings")}) { Text("Settings") } } }
             @Composable fun PlayerPane(mod: Modifier) { Column(mod) { AndroidView(factory={ PlayerView(it).apply { this.player=player; useController=true } }, modifier=Modifier.weight(1f).fillMaxWidth()); playing?.let { c -> Text(c.name,color=blue); if(streamInfo.isNotBlank()) Text(streamInfo, color=Color.LightGray, style=MaterialTheme.typography.labelSmall); Row { TextButton(onClick={full=!full}) { Text(if(full) "Exit full screen" else "Full screen") }; TextButton(onClick={player.stop();playing=null}) { Text("Stop") }; TextButton(onClick={fav=if(c.name in fav) fav-c.name else fav+c.name; prefs.edit().putStringSet("names",fav).apply()}) { Text(if(c.name in fav) "Unfavourite" else "Favourite") } }; if(c.type=="live") Text("Now: ${Epg.now(c.tvgId)?.title ?: "No guide data"}",color=Color.LightGray) } } }
             @Composable fun Content(mod: Modifier) { Column(mod) {
                 when(tab) {
@@ -81,16 +119,36 @@ class MainActivity : ComponentActivity() {
                     }
                     "Stremio Add-ons" -> AddonScreen { play(Channel(it.first,it.second,type="addon")) }
                     "Recordings" -> Text("Recording support is planned for a future build.")
-                    else -> { if(tab=="Home") { Text("Discover your next favourite",style=MaterialTheme.typography.headlineSmall); Text("${Store.state.channels.size} items in your library",color=blue); if(Store.state.channels.isEmpty()) Tile("Connect your IPTV source") {tab="Settings"} }
-                        if(tab=="Sports Centre") Text("LIVE SPORTS  /  Channel discovery",color=blue)
+                    else -> { if(tab=="Home") { Box(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(Color(0xFF123D65),panel)),RoundedCornerShape(16.dp)).padding(16.dp)) { Column { Text("YOUR ENTERTAINMENT CENTRE",color=blue,style=MaterialTheme.typography.labelSmall); Text("Live. Sport. Cinema.",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold); Text("${Store.state.channels.size} items in your library",color=muted); Row { TextButton(onClick={select("Live TV")}){Text("Watch live")}; TextButton(onClick={select("Sports Centre")}){Text("Sports Centre")} } } }; if(Store.state.channels.isEmpty()) Tile("Connect your IPTV source") {tab="Settings"} }
+                        if(tab!="Home") Text(tab, style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold); if(tab=="Sports Centre") Text("LIVE SPORTS  /  Channel discovery",color=blue)
                         OutlinedTextField(query,{query=it},label={Text("Search channels and titles")},modifier=Modifier.fillMaxWidth(),singleLine=true)
                         val list=remember(tab,tick,episodes,query,fav) { (episodes ?: when(tab) { "Movies"->Store.visible("movie"); "Series"->Store.visible("series"); "Sports Centre"->Store.visible("live").filter { Regex("sport|football|soccer|cricket|rugby|tennis|f1|racing|espn",RegexOption.IGNORE_CASE).containsMatchIn(it.group+" "+it.name) }; "Favourites"->Store.state.channels.filter{it.name in fav}; "Catch-up"->Store.visible("live").filter{it.archiveDays>0}; else->Store.visible("live") }).filter{it.name.contains(query,true)} }
                         if(tab in listOf("Live TV","Movies","Series") && episodes==null) TextButton(onClick={groupType=when(tab){"Movies"->"movie";"Series"->"series";else->"live"};tab="Manage Groups"}) { Text("Manage groups") }; if(episodes!=null) Tile("Back to series") {episodes=null}
-                        LazyColumn(Modifier.weight(1f)) { items(list) { c -> Tile(c.name + if(tab=="TV Guide") "  |  ${Epg.now(c.tvgId)?.title ?: "No guide data"}" else "") { if(c.type=="series") scope.launch { try { episodes=withContext(Dispatchers.IO){Store.client()?.episodes(c.seriesId).orEmpty()} } catch(e:Exception){status="Could not load episodes"} } else play(c) } }; if(list.isEmpty()) item {Text("No matching content. Check group visibility or sync your provider in Settings.")} }
+                        val categories=remember(list){list.map{it.group}.distinct().sorted()}
+                        if(episodes==null && tab in listOf("Live TV","Movies","Series","Sports Centre")) {
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                FilterChip(selected=category==null,onClick={category=null},label={Text("All")})
+                                categories.forEach { g -> FilterChip(selected=category==g,onClick={category=g},label={Text(g.ifBlank{"Uncategorised"})}) }
+                            }
+                        }
+                        val shown=if(episodes!=null || category==null || category !in categories) list else list.filter{it.group==category}
+                        fun open(c:Channel) { if(c.type=="series") scope.launch { try { episodes=withContext(Dispatchers.IO){Store.client()?.episodes(c.seriesId).orEmpty()} } catch(e:Exception){status="Could not load episodes"} } else play(c) }
+                        Text("${shown.size} results",color=muted,style=MaterialTheme.typography.labelSmall)
+                        if(tab in listOf("Movies","Series") && episodes==null || tab=="Sports Centre" || tab=="Home") {
+                            LazyVerticalGrid(columns=GridCells.Adaptive(if(tab in listOf("Movies","Series")) 120.dp else 155.dp),modifier=Modifier.weight(1f),contentPadding=PaddingValues(vertical=6.dp)) { items(shown){c->MediaCard(c,tab in listOf("Movies","Series")){open(c)}} }
+                        } else LazyColumn(Modifier.weight(1f)) { items(shown) { c -> Tile(c.name + if(tab=="TV Guide") "  |  ${Epg.now(c.tvgId)?.title ?: "No guide data"}" else "") { open(c) } } }
+                        if(shown.isEmpty()) Text("No matching content. Check group visibility or sync your provider in Settings.",color=muted)
                         if(tab=="Catch-up") playing?.let { c -> if(c.archiveDays>0) { val past=Epg.forChannel(c.tvgId).filter{it.stop<System.currentTimeMillis()}.takeLast(20); LazyColumn(Modifier.heightIn(max=160.dp)) {items(past){g->Tile(SimpleDateFormat("EEE HH:mm",Locale.UK).format(g.start)+"  "+g.title){Store.client()?.let{play(c.copy(url=it.catchupUrl(c.streamId,g.start,(g.stop-g.start)/60000)))}}}} } }; Text(status) }
                 }
             } }
-            if(full) PlayerPane(Modifier.weight(1f)) else if(wide) Row(Modifier.weight(1f),horizontalArrangement=Arrangement.spacedBy(12.dp)) { Content(Modifier.weight(1f).fillMaxHeight()); PlayerPane(Modifier.weight(1f).fillMaxHeight()) } else { if(playing!=null) PlayerPane(Modifier.height(240.dp).fillMaxWidth()); Content(Modifier.weight(1f).fillMaxWidth()) }
+            if(full) PlayerPane(Modifier.weight(1f)) else if(wide && playing!=null) Row(Modifier.weight(1f),horizontalArrangement=Arrangement.spacedBy(12.dp)) { Content(Modifier.weight(1f).fillMaxHeight()); PlayerPane(Modifier.weight(1f).fillMaxHeight()) } else { if(playing!=null) PlayerPane(Modifier.height(240.dp).fillMaxWidth()); Content(Modifier.weight(1f).fillMaxWidth()) }
+            if(!full && !wide) {
+                if(more) Column(Modifier.heightIn(max=220.dp).verticalScroll(rememberScrollState())) { tabs.filter { it !in listOf("Home","Live TV","Sports Centre","Movies") }.forEach { t -> Tile(t){select(t)} } }
+                NavigationBar(containerColor=Color(0xFF0D1A2B)) {
+                    listOf("Home" to "⌂", "Live TV" to "▣", "Sports Centre" to "★", "Movies" to "▶", "More" to "⋯").forEach { (t,g) -> NavigationBarItem(selected=if(t=="More") more || tab !in listOf("Home","Live TV","Sports Centre","Movies") else tab==t,onClick={if(t=="More") more=!more else select(t)},icon={Text(g)},label={Text(if(t=="Sports Centre") "Sports" else t,maxLines=1)}) }
+                }
+            }
+        }
         }
     }
 }
