@@ -37,7 +37,7 @@ data class SportEvent(val id: String, val home: String, val away: String, val ti
 /** Fixtures from TheSportsDB (free community API, key "3"), matched against your own channels and guide. */
 object Sports {
     val myTeams = listOf("Manchester United", "Oxford United")
-    private const val API = "https://www.thesportsdb.com/api/v1/json/3/"
+    private val keys = listOf("123", "3")  // 123 is the current free key; 3 is the older test key
     private val gson = Gson()
     private lateinit var file: File
     private val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
@@ -46,9 +46,13 @@ object Sports {
     @Volatile var status = "Not loaded"; private set
 
     private fun api(path: String): JsonObject {
-        val c = URL(API + path).openConnection() as HttpURLConnection
-        c.connectTimeout = 10000; c.readTimeout = 15000
-        return c.inputStream.bufferedReader().use { JsonParser.parseString(it.readText()).asJsonObject }
+        var last: Exception = IllegalStateException("no key")
+        for (k in keys) try {
+            val c = URL("https://www.thesportsdb.com/api/v1/json/$k/$path").openConnection() as HttpURLConnection
+            c.connectTimeout = 10000; c.readTimeout = 15000; c.setRequestProperty("User-Agent", "ThirksIPTV/0.5 (Android)")
+            return c.inputStream.bufferedReader().use { JsonParser.parseString(it.readText()).asJsonObject }
+        } catch (e: Exception) { last = e }
+        throw last
     }
     private fun JsonObject.s(k: String) = get(k)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
     private fun JsonObject.list(k: String) = get(k)?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asJsonObject }.orEmpty()
@@ -68,12 +72,16 @@ object Sports {
         }
         if (!force && events.isNotEmpty() && System.currentTimeMillis() - updated < 3 * 3600000L) return
         val out = LinkedHashMap<String, SportEvent>(); val failed = mutableListOf<String>()
-        fun add(j: JsonObject, kind: String) = j.list("events").forEach { e -> parse(e, kind)?.let { out[it.id.ifBlank { it.title + it.start }] = it } }
-        fun attempt(name: String, block: () -> Unit) { try { block() } catch (e: Exception) { failed += name } }
+        fun add(j: JsonObject, kind: String, keep: (SportEvent) -> Boolean = { true }) = j.list("events").forEach { e -> parse(e, kind)?.takeIf(keep)?.let { out[it.id.ifBlank { it.title + it.start }] = it } }
+        fun attempt(name: String, block: () -> Unit) { try { block() } catch (e: Exception) { failed += name + " (" + (e.message?.substringBefore(" for URL")?.take(40) ?: e.javaClass.simpleName) + ")" } }
+        // The free key limits team search, so my-team fixtures come from league fixture lists instead.
+        val cal = java.util.Calendar.getInstance(); val y = cal.get(java.util.Calendar.YEAR)
+        val season = if (cal.get(java.util.Calendar.MONTH) >= 6) "$y-${y + 1}" else "${y - 1}-$y"
         attempt("Premier League") { add(api("eventsnextleague.php?id=4328"), "football") }
-        myTeams.forEach { t -> attempt(t) {
-            val id = api("searchteams.php?t=" + URLEncoder.encode(t, "UTF-8")).list("teams").firstOrNull { it.s("strSport") == "Soccer" }?.s("idTeam")
-            if (!id.isNullOrBlank()) add(api("eventsnext.php?id=$id"), "football") } }
+        attempt("PL season") { add(api("eventsseason.php?id=4328&s=$season"), "football") }
+        attempt("Championship") {
+            add(api("eventsnextleague.php?id=4329"), "football") { isMine(it) }
+            add(api("eventsseason.php?id=4329&s=$season"), "football") { isMine(it) } }
         attempt("UFC/Boxing") {
             api("all_leagues.php").list("leagues").filter { it.s("strSport") == "Fighting" }.forEach { l ->
                 val n = l.s("strLeague")
