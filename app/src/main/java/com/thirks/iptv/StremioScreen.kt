@@ -1,0 +1,199 @@
+package com.thirks.iptv
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val navy = Color(0xFF091321)
+private val panel = Color(0xFF14263C)
+private val muted = Color(0xFF9FB4CA)
+private val blue = Color(0xFF38BDF8)
+
+@Composable private fun SCard(m: StMeta, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(3.dp).onFocusChanged { focused = it.isFocused }
+        .border(if (focused) 2.dp else 1.dp, if (focused) blue else Color(0xFF263B51), RoundedCornerShape(12.dp))
+        .background(panel, RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(8.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(0.68f).background(navy, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+            Text(m.name.take(2).uppercase(), color = muted, style = MaterialTheme.typography.headlineMedium)
+            if (m.poster.startsWith("http")) AsyncImage(model = m.poster, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        }
+        Text(m.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+        Text(listOf(m.year, if (m.rating.isNotBlank()) "★ ${m.rating}" else "").filter { it.isNotBlank() }.joinToString("  "), color = muted, style = MaterialTheme.typography.labelSmall)
+    }
+}
+@Composable private fun SRow(enabled: Boolean = true, onClick: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).onFocusChanged { focused = it.isFocused }
+        .background(if (focused) Color(0xFF155D91) else panel, RoundedCornerShape(10.dp))
+        .clickable(enabled = enabled, onClick = onClick).padding(12.dp), content = content)
+}
+private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "Series"; else -> t.replaceFirstChar { it.uppercase() } }
+
+@Composable fun StremioScreen(play: (Channel) -> Unit) {
+    val ctx = LocalContext.current; val scope = rememberCoroutineScope()
+    var tab by remember { mutableStateOf("Discover") }
+    var rows by remember { mutableStateOf<List<Pair<String, StAddon?>>>(emptyList()) }
+    var rev by remember { mutableStateOf(0) }; var loadingAddons by remember { mutableStateOf(true) }
+    LaunchedEffect(rev) { loadingAddons = true; Stremio.ensureDefault(ctx); rows = Stremio.loadAll(rev > 0); loadingAddons = false }
+    val addons = remember(rows) { rows.mapNotNull { it.second } }
+    val cats = remember(addons) { addons.flatMap { Stremio.cats(it) }.filter { !it.searchOnly } }
+    var cat by remember(cats) { mutableStateOf(cats.firstOrNull()) }
+    var query by remember { mutableStateOf("") }; var active by remember { mutableStateOf("") }
+    var metas by remember { mutableStateOf<List<StMeta>>(emptyList()) }
+    var status by remember { mutableStateOf("") }; var loading by remember { mutableStateOf(false) }
+    var detail by remember { mutableStateOf<StMeta?>(null) }
+    var picked by remember { mutableStateOf<String?>(null) }
+    var found by remember { mutableStateOf<Pair<List<StSource>, Int>?>(null) }
+
+    LaunchedEffect(cat, active) {
+        val c = cat; if (c == null && active.isBlank()) return@LaunchedEffect
+        loading = true; status = ""
+        val r = withContext(Dispatchers.IO) { runCatching { if (active.isNotBlank()) Stremio.search(cats, active) else Stremio.catalog(c!!) } }
+        r.onFailure { if (it is CancellationException) throw it }
+        metas = r.getOrDefault(emptyList())
+        status = if (r.isFailure) "Could not load. Check your connection." else if (metas.isEmpty()) "Nothing found." else ""
+        loading = false
+    }
+    fun open(m: StMeta) {
+        detail = m
+        scope.launch {
+            val full = withContext(Dispatchers.IO) { runCatching { Stremio.fullMeta(m, addons, cat?.addonUrl) }.getOrNull() }
+            if (full != null && detail?.id == m.id) detail = full
+        }
+    }
+    fun openStreams(type: String, id: String, title: String) {
+        picked = title; found = null
+        scope.launch { found = runCatching { Stremio.streams(type, id, addons) }.getOrDefault(emptyList<StSource>() to 0) }
+    }
+    BackHandler(enabled = tab == "Discover" && (picked != null || detail != null)) { if (picked != null) picked = null else detail = null }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Stremio", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = blue, modifier = Modifier.padding(end = 8.dp))
+            FilterChip(selected = tab == "Discover", onClick = { tab = "Discover" }, label = { Text("Discover") })
+            FilterChip(selected = tab == "Add-ons", onClick = { tab = "Add-ons" }, label = { Text("Add-ons") })
+        }
+        when {
+            tab == "Add-ons" -> {
+                var input by remember { mutableStateOf("") }; var note by remember { mutableStateOf("") }; var working by remember { mutableStateOf(false) }
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Install an add-on", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Paste the add-on's manifest link (https:// or stremio://). For Real-Debrid, configure Torrentio on its website first, then paste the link it gives you. Links can contain your debrid key, so only the host is shown here.", color = muted, style = MaterialTheme.typography.bodySmall)
+                    ProviderField(input, { input = it }, "Add-on link", uri = true)
+                    Button(enabled = !working && input.isNotBlank(), onClick = {
+                        working = true; note = "Checking add-on..."
+                        scope.launch {
+                            val r = withContext(Dispatchers.IO) { runCatching { Stremio.install(input) } }
+                            r.fold({ a -> note = "Installed ${a.name}"; input = ""; rev++ }, { note = "Could not install. Check the link is an add-on manifest over HTTPS." })
+                            working = false
+                        }
+                    }) { Text("Install") }
+                    if (note.isNotBlank()) Text(note, color = muted)
+                    Text("Installed add-ons", color = Color.White, fontWeight = FontWeight.Bold)
+                    if (loadingAddons) Text("Loading add-ons...", color = muted)
+                    rows.forEach { (url, a) ->
+                        Column(Modifier.fillMaxWidth().background(panel, RoundedCornerShape(12.dp)).padding(12.dp)) {
+                            Text(a?.name ?: "Could not load this add-on", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text((if (a != null && a.version.isNotBlank()) "v${a.version} · " else "") + Stremio.host(url), color = muted, style = MaterialTheme.typography.labelSmall)
+                            if (a != null) Text(Stremio.provides(a), color = blue, style = MaterialTheme.typography.labelMedium)
+                            TextButton(onClick = { Stremio.remove(url); rev++ }) { Text("Remove") }
+                        }
+                    }
+                    TextButton(onClick = { rev++ }) { Text("Refresh add-ons") }
+                }
+            }
+            picked != null -> Column(Modifier.fillMaxSize()) {
+                TextButton(onClick = { picked = null }) { Text("‹ Back") }
+                Text(picked.orEmpty(), style = MaterialTheme.typography.titleLarge, color = Color.White)
+                val f = found
+                if (f == null) Text("Searching your stream add-ons...", color = muted)
+                else if (f.second == 0) Text("No stream add-on is installed for this title. Install one (for example Torrentio with your Real-Debrid key) under Add-ons.", color = muted)
+                else if (f.first.isEmpty()) Text("No streams found.", color = muted)
+                LazyColumn(Modifier.weight(1f)) {
+                    items(found?.first.orEmpty()) { s ->
+                        SRow(enabled = s.playable, onClick = { play(Channel(name = picked.orEmpty(), url = s.url, group = "Stremio", logo = detail?.poster.orEmpty(), type = "addon")) }) {
+                            Text(s.name, color = if (s.playable) Color.White else muted, fontWeight = FontWeight.SemiBold)
+                            if (s.detail.isNotBlank()) Text(s.detail, color = muted, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                            if (!s.playable) Text(s.note, color = Color(0xFFFFB3B3), style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+            detail != null -> {
+                val m = detail!!
+                var season by remember(m.id) { mutableStateOf<Int?>(null) }
+                val seasons = remember(m) { m.videos.map { it.season }.distinct() }
+                val sel = season ?: seasons.firstOrNull { it > 0 } ?: seasons.firstOrNull()
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(onClick = { detail = null }) { Text("‹ Back") }
+                    Text(m.name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Box(Modifier.width(120.dp).aspectRatio(0.68f).background(navy, RoundedCornerShape(8.dp))) {
+                            if (m.poster.startsWith("http")) AsyncImage(model = m.poster, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(listOf(m.year, m.genres, if (m.rating.isNotBlank()) "★ ${m.rating}" else "").filter { it.isNotBlank() }.joinToString("  |  "), color = muted)
+                            if (m.type != "series") Button(onClick = { openStreams(m.type, m.id, m.name) }) { Text("▶ Find streams") }
+                            Text(m.description.ifBlank { "No description available." }, color = Color.White)
+                        }
+                    }
+                    if (m.type == "series") {
+                        if (m.videos.isEmpty()) Text("No episode list from your add-ons yet.", color = muted)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            seasons.forEach { s -> FilterChip(selected = s == sel, onClick = { season = s }, label = { Text(if (s == 0) "Specials" else "Season $s") }) }
+                        }
+                        m.videos.filter { it.season == sel }.forEach { v ->
+                            SRow(onClick = { openStreams("series", v.id, "${m.name} S${v.season}E${v.episode}") }) {
+                                Text("${v.episode}. ${v.title.ifBlank { "Episode ${v.episode}" }}", color = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+            else -> Column(Modifier.fillMaxSize()) {
+                if (cats.isEmpty() && !loadingAddons) Text("No catalogues available. Open Add-ons and install Cinemeta (${Stremio.CINEMETA}) or another catalogue add-on.", color = muted)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    cats.forEach { c -> FilterChip(selected = c == cat && active.isBlank(), onClick = { cat = c; active = ""; query = "" }, label = { Text("${c.name} · ${typeLabel(c.type)}") }) }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.weight(1f)) { ProviderField(query, { query = it }, "Search movies and series") }
+                    Button(onClick = { active = query.trim() }) { Text("Search") }
+                    if (active.isNotBlank()) TextButton(onClick = { active = ""; query = "" }) { Text("Clear") }
+                }
+                if (loading) Text("Loading...", color = muted) else if (status.isNotBlank()) Text(status, color = muted)
+                LazyVerticalGrid(columns = GridCells.Adaptive(120.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp)) {
+                    items(metas) { m -> SCard(m) { open(m) } }
+                }
+                if (active.isBlank() && metas.size >= 20 && cat != null && !loading) TextButton(onClick = {
+                    val c = cat ?: return@TextButton
+                    scope.launch { loading = true
+                        val more = withContext(Dispatchers.IO) { runCatching { Stremio.catalog(c, null, metas.size) }.getOrDefault(emptyList()) }
+                        metas = (metas + more).distinctBy { it.id }; loading = false }
+                }) { Text("Load more") }
+            }
+        }
+    }
+}

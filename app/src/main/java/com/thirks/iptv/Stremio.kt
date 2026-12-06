@@ -1,0 +1,127 @@
+package com.thirks.iptv
+
+import android.content.Context
+import com.google.gson.JsonObject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+
+data class StAddon(val url: String, val name: String, val version: String, val description: String, val manifest: JsonObject)
+data class StCat(val addonUrl: String, val addon: String, val type: String, val id: String, val name: String, val search: Boolean, val searchOnly: Boolean)
+data class StVideo(val id: String, val title: String, val season: Int, val episode: Int)
+data class StMeta(val id: String, val type: String, val name: String, val poster: String = "", val background: String = "",
+                  val description: String = "", val rating: String = "", val year: String = "", val genres: String = "",
+                  val videos: List<StVideo> = emptyList())
+data class StSource(val addon: String, val name: String, val detail: String, val url: String, val playable: Boolean, val note: String)
+
+/** Stremio add-on client. Reuses Addons for storage and the hardened HTTPS-only fetch (no redirects, 200 only). */
+object Stremio {
+    const val CINEMETA = "https://v3-cinemeta.strem.io/manifest.json"
+    private val cache = ConcurrentHashMap<String, JsonObject>()
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+    private fun strs(o: JsonObject, k: String): List<String> =
+        o.get(k)?.takeIf { it.isJsonArray }?.asJsonArray?.filter { it.isJsonPrimitive }?.map { it.asString }.orEmpty()
+    private fun base(url: String) = url.removeSuffix("manifest.json")
+    /** Add-on links can contain debrid keys, so only the host is ever shown. */
+    fun host(url: String) = runCatching { java.net.URI(url).host }.getOrNull().orEmpty()
+
+    /** First run: install Cinemeta so there is something to browse. Never re-added after you remove it. */
+    fun ensureDefault(ctx: Context) {
+        val p = ctx.getSharedPreferences("stremio", 0)
+        if (!p.getBoolean("seeded", false)) { if (Addons.saved().isEmpty()) Addons.save(listOf(CINEMETA)); p.edit().putBoolean("seeded", true).apply() }
+    }
+    fun normalise(input: String): String {
+        var u = input.trim()
+        if (u.startsWith("stremio://")) u = "https://" + u.removePrefix("stremio://")
+        if (!u.endsWith("manifest.json")) u = u.trimEnd('/') + "/manifest.json"
+        return u
+    }
+    fun load(url: String, force: Boolean = false): StAddon {
+        val o = (if (force) null else cache[url]) ?: Addons.manifest(url).also { cache[url] = it }
+        return StAddon(url, Addons.str(o, "name").ifBlank { host(url) }, Addons.str(o, "version"), Addons.str(o, "description"), o)
+    }
+    fun install(input: String): StAddon { val u = normalise(input); val a = load(u, true); Addons.save((Addons.saved() + u).distinct()); return a }
+    fun remove(url: String) { Addons.save(Addons.saved() - url); cache.remove(url) }
+    suspend fun loadAll(force: Boolean): List<Pair<String, StAddon?>> = coroutineScope {
+        Addons.saved().map { u -> async(Dispatchers.IO) { u to runCatching { load(u, force) }.getOrNull() } }.awaitAll()
+    }
+
+    private fun resourceNames(a: StAddon): List<String> = a.manifest.get("resources")?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull {
+        if (it.isJsonPrimitive) it.asString else if (it.isJsonObject) Addons.str(it.asJsonObject, "name") else null }.orEmpty()
+    fun provides(a: StAddon): String {
+        val r = resourceNames(a); val n = cats(a).size
+        return listOfNotNull(if (n > 0) "$n catalogue${if (n == 1) "" else "s"}" else null, if ("meta" in r) "details" else null,
+            if ("stream" in r) "streams" else null, if ("subtitles" in r) "subtitles" else null).joinToString(" · ").ifBlank { "No supported resources" }
+    }
+    fun cats(a: StAddon): List<StCat> = Addons.rows(a.manifest, "catalogs").mapNotNull { o ->
+        val extras = Addons.rows(o, "extra")
+        val names = extras.map { Addons.str(it, "name") } + strs(o, "extraSupported")
+        val required = extras.filter { it.get("isRequired")?.takeIf { p -> p.isJsonPrimitive }?.asBoolean == true }.map { Addons.str(it, "name") } + strs(o, "extraRequired")
+        if (required.any { it != "search" }) null   // e.g. genre-only catalogues: skip
+        else StCat(a.url, a.name, Addons.str(o, "type"), Addons.str(o, "id"), Addons.str(o, "name").ifBlank { Addons.str(o, "id") }, "search" in names, "search" in required)
+    }.filter { it.type.isNotBlank() && it.id.isNotBlank() }
+
+    /** Does this add-on handle this resource for this type and id (e.g. stream for series tt123:1:2)? */
+    fun supports(a: StAddon, resource: String, type: String, id: String): Boolean {
+        val res = a.manifest.get("resources")?.takeIf { it.isJsonArray }?.asJsonArray ?: return false
+        val topTypes = strs(a.manifest, "types"); val topPrefix = strs(a.manifest, "idPrefixes")
+        fun ok(types: List<String>, prefixes: List<String>) = (types.isEmpty() || type in types) && (prefixes.isEmpty() || prefixes.any { id.startsWith(it) })
+        return res.any { r ->
+            if (r.isJsonPrimitive) r.asString == resource && ok(topTypes, topPrefix)
+            else if (r.isJsonObject && Addons.str(r.asJsonObject, "name") == resource) {
+                val o = r.asJsonObject; ok(strs(o, "types").ifEmpty { topTypes }, strs(o, "idPrefixes").ifEmpty { topPrefix }) } else false
+        }
+    }
+
+    private fun meta(o: JsonObject): StMeta? {
+        val id = Addons.str(o, "id"); if (id.isBlank()) return null
+        fun int(v: JsonObject, k: String) = v.get(k)?.takeIf { it.isJsonPrimitive }?.asString?.toDoubleOrNull()?.toInt() ?: 0
+        val vids = Addons.rows(o, "videos").mapNotNull { v ->
+            val vid = Addons.str(v, "id"); if (vid.isBlank()) null
+            else StVideo(vid, Addons.str(v, "title").ifBlank { Addons.str(v, "name") }, int(v, "season"), int(v, "episode").let { if (it == 0) int(v, "number") else it }) }
+            .sortedWith(compareBy<StVideo>({ if (it.season == 0) Int.MAX_VALUE else it.season }, { it.episode }))
+        return StMeta(id, Addons.str(o, "type"), Addons.str(o, "name"), Addons.str(o, "poster"), Addons.str(o, "background"), Addons.str(o, "description"),
+            Addons.str(o, "imdbRating"), Addons.str(o, "releaseInfo").ifBlank { Addons.str(o, "year") }, strs(o, "genres").joinToString(", "), vids)
+    }
+    fun catalog(c: StCat, search: String? = null, skip: Int = 0): List<StMeta> {
+        val extra = listOfNotNull(search?.takeIf { it.isNotBlank() }?.let { "search=${enc(it)}" }, if (skip > 0) "skip=$skip" else null).joinToString("&")
+        val path = "catalog/${enc(c.type)}/${enc(c.id)}" + (if (extra.isEmpty()) "" else "/$extra") + ".json"
+        return Addons.rows(Addons.get(base(c.addonUrl) + path), "metas").mapNotNull(::meta)
+    }
+    suspend fun search(cats: List<StCat>, q: String): List<StMeta> = coroutineScope {
+        cats.filter { it.search }.distinctBy { it.addonUrl + it.type }
+            .map { c -> async(Dispatchers.IO) { runCatching { catalog(c, q) }.getOrDefault(emptyList()) } }.awaitAll().flatten().distinctBy { it.id }
+    }
+    /** Full details (artwork, description, episodes) from an add-on that provides them, usually Cinemeta. */
+    fun fullMeta(m: StMeta, addons: List<StAddon>, hint: String?): StMeta {
+        val a = addons.sortedByDescending { it.url == hint }.firstOrNull { supports(it, "meta", m.type, m.id) } ?: return m
+        val o = Addons.get(base(a.url) + "meta/${enc(m.type)}/${enc(m.id)}.json").getAsJsonObject("meta") ?: return m
+        val full = meta(o) ?: return m
+        return full.copy(poster = full.poster.ifBlank { m.poster }, name = full.name.ifBlank { m.name })
+    }
+
+    private fun sources(a: StAddon, o: JsonObject): List<StSource> = Addons.rows(o, "streams").map { s ->
+        val url = Addons.str(s, "url")
+        val needsHeaders = s.get("behaviorHints")?.takeIf { it.isJsonObject }?.asJsonObject?.get("proxyHeaders")?.isJsonObject == true
+        val (ok, note) = when {
+            url.startsWith("https://") && !needsHeaders -> true to ""
+            needsHeaders -> false to "Needs custom request headers (not supported yet)"
+            url.isNotBlank() -> false to "Not an HTTPS link"
+            Addons.str(s, "infoHash").isNotBlank() -> false to "Torrent only. The add-on needs a debrid service configured"
+            Addons.str(s, "externalUrl").isNotBlank() -> false to "Opens in a browser (not supported)"
+            Addons.str(s, "ytId").isNotBlank() -> false to "YouTube (not supported)"
+            else -> false to "Unsupported stream" }
+        StSource(a.name, Addons.str(s, "name").replace("\n", " · ").ifBlank { a.name },
+            Addons.str(s, "title").ifBlank { Addons.str(s, "description") }.trim(), url, ok, note)
+    }
+    /** Asks every stream add-on that handles this id, in parallel. Returns the sources and how many add-ons were asked. */
+    suspend fun streams(type: String, id: String, addons: List<StAddon>): Pair<List<StSource>, Int> {
+        val targets = addons.filter { supports(it, "stream", type, id) }
+        val results = coroutineScope {
+            targets.map { a -> async(Dispatchers.IO) { runCatching { sources(a, Addons.get(base(a.url) + "stream/${enc(type)}/${enc(id)}.json")) }.getOrDefault(emptyList()) } }.awaitAll() }
+        return results.flatten().sortedByDescending { it.playable } to targets.size
+    }
+}
