@@ -1,4 +1,5 @@
 package com.thirks.iptv
+import androidx.compose.foundation.verticalScroll
 
 import android.content.Context
 import androidx.compose.foundation.background
