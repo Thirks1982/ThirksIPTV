@@ -336,7 +336,7 @@ object Sports {
 
     private fun normalizeTeam(raw: String): String {
         return raw.lowercase(Locale.ROOT)
-            .replace(Regex("\b(a?fc|cf|sc|rovers|wanderers|hotspur|albion|city|town|united|utd)\b"), "")
+            .replace(Regex("""\b(a?fc|cf|sc|rovers|wanderers|hotspur|albion|city|town|united|utd)\b"""), "")
             .replace(Regex("[^a-z0-9]"), "")
             .trim()
     }
@@ -368,9 +368,9 @@ object Sports {
         }
     }
 
-    private val sportChan = Regex("(?i)sport|espn|eurosport|tnt|\bbt\b|\bsky\b|dazn|premier|ppv|box office|viaplay|nba|nfl|nhl|mlb|\bf1\b|cricket|rugby|golf|tennis|ufc|fight|boxing|bein|supersport|setanta|mutv|motorsport|racing|football|soccer")
+    private val sportChan = Regex("""(?i)sport|espn|eurosport|tnt|\bbt\b|\bsky\b|dazn|premier|ppv|box office|viaplay|nba|nfl|nhl|mlb|\bf1\b|cricket|rugby|golf|tennis|ufc|fight|boxing|bein|supersport|setanta|mutv|motorsport|racing|football|soccer""")
     private val notSport = Regex("(?i)cinema|movie|film|kids|news|drama|series|documentar")
-    private val eventTitle = Regex("(?i)(\sv\s|\svs\.?\s|\sversus\s|\bufc\b|\bboxing\b|fight night|grand prix|^live\b|\blive:)")
+    private val eventTitle = Regex("""(?i)(\sv\s|\svs\.?\s|\sversus\s|\bufc\b|\bboxing\b|fight night|grand prix|^live\b|\blive:)""")
 
     /** Sports listings found in your own guide for the next 48 hours, merged across channels. Needs the EPG loaded. */
     fun guide(live: List<Channel>): List<SportEvent> {
@@ -432,8 +432,8 @@ object Sports {
 
     private fun variants(team: String): List<String> {
         val b = team.lowercase(Locale.ROOT)
-            .replace(Regex("\b(a?fc)\b"), "")
-            .replace(Regex("\s+"), " ")
+            .replace(Regex("""\b(a?fc)\b"""), "")
+            .replace(Regex("""\s+"""), " ")
             .trim()
         return listOf(
             b,
