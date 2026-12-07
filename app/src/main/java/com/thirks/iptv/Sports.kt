@@ -162,7 +162,6 @@ object Sports {
         }
         return res.sortedWith(compareByDescending<Triple<Channel, Int, String>> { it.second }.thenBy { it.first.name }).take(40).map { it.first to it.third }
     }
-}
 
     // ---- League tables (Premier League, Championship) ----
     private lateinit var tableFile: File
@@ -211,6 +210,7 @@ object Sports {
         tablesStatus = (if (out.isEmpty()) "No tables loaded" else "${out.size} table(s) loaded") + if (failed.isEmpty()) "" else " · unavailable: ${failed.joinToString()}"
     }
     fun isMineTeam(name: String) = myTeams.any { it.equals(name, true) }
+}
 
 @Composable
 fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composable () -> Unit) {

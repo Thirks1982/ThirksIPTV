@@ -162,6 +162,9 @@ class MainActivity : ComponentActivity() {
         }
     }
     val owner = ctx as? MainActivity
+    var liveGrp by remember { mutableStateOf<String?>(null) }
+    var liveChan by remember { mutableStateOf<Channel?>(null) }
+    fun resetLiveNav() { liveGrp = null; liveChan = null }
     fun stopPlayback() { player.stop(); player.clearMediaItems(); playing=null; full=false; playbackError=""; timedOut=false; resetLiveNav() }
     DisposableEffect(player, owner) {
         owner?.stopPlayback = { stopPlayback() }
@@ -183,9 +186,6 @@ class MainActivity : ComponentActivity() {
     }
     var movieDetails by remember { mutableStateOf<Channel?>(null) }
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }  // youtube id, title
-    var liveGrp by remember { mutableStateOf<String?>(null) }
-    var liveChan by remember { mutableStateOf<Channel?>(null) }
-    fun resetLiveNav() { liveGrp = null; liveChan = null }
     BackHandler(trailerKey!=null || full || movieDetails!=null || episodes!=null || tab!="Home") { if(trailerKey!=null) trailerKey=null else if(full) { full=false; resetLiveNav() } else if(movieDetails!=null) movieDetails=null else if(episodes!=null) episodes=null else tab="Home" }
     var guideMode by remember { mutableStateOf(false) }
     var sportsMode by remember { mutableStateOf("events") }  // events | tables | channels
