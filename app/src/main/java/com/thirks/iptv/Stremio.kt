@@ -55,6 +55,17 @@ object Stremio {
     /** Add-on links can contain debrid keys, so only the host is ever shown. */
     fun host(url: String) = runCatching { java.net.URI(url).host }.getOrNull().orEmpty()
 
+    private lateinit var hidePrefs: android.content.SharedPreferences
+    fun initHiding(ctx: Context) { hidePrefs = ctx.getSharedPreferences("stremio_hidden_cats", 0) }
+    private fun catKey(c: StCat) = c.addonUrl + "|" + c.type + "|" + c.id
+    fun isHidden(c: StCat) = ::hidePrefs.isInitialized && hidePrefs.getStringSet("hidden", emptySet())!!.contains(catKey(c))
+    fun setHidden(c: StCat, hidden: Boolean) {
+        if (!::hidePrefs.isInitialized) return
+        val s = hidePrefs.getStringSet("hidden", emptySet())!!.toMutableSet()
+        if (hidden) s.add(catKey(c)) else s.remove(catKey(c))
+        hidePrefs.edit().putStringSet("hidden", s).apply()
+    }
+
     /** Adds Cinemeta once (even if you already have other add-ons), so there is always a catalogue to browse. Never re-added after you remove it. */
     fun ensureDefault(ctx: Context) {
         val p = ctx.getSharedPreferences("stremio", 0)

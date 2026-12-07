@@ -54,6 +54,12 @@ class XtreamClient(private val x: Xtream) {
         val info = root.get("info")?.takeIf { it.isJsonObject }?.asJsonObject ?: JsonObject()
         return listOf("plot", "description", "cast", "actors", "director", "genre", "duration", "releasedate", "rating", "movie_image").associateWith { info.s(it) }
     }
+    /** Series synopsis, cast, genre, rating and cover. Mirrors movieInfo but for the series as a whole. */
+    fun seriesInfo(seriesId: String): Map<String, String> {
+        val root = api("get_series_info", "&series_id=$seriesId").asJsonObject
+        val info = root.get("info")?.takeIf { it.isJsonObject }?.asJsonObject ?: return emptyMap()
+        return listOf("plot", "cast", "genre", "director", "releaseDate", "rating", "cover").associateWith { info.s(it) }
+    }
     fun episodes(seriesId: String): List<Channel> {
         val eps = api("get_series_info", "&series_id=$seriesId").asJsonObject.getAsJsonObject("episodes") ?: return emptyList()
         return eps.entrySet().sortedBy { it.key.toIntOrNull() ?: 0 }.flatMap { (season, arr) ->

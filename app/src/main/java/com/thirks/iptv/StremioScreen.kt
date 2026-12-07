@@ -53,12 +53,16 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
 
 @Composable fun StremioScreen(play: (Channel) -> Unit) {
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { Stremio.initHiding(ctx) }
+    var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }
+    trailerKey?.let { (k, t) -> TrailerPlayer(k, t) { trailerKey = null }; return }
     var tab by remember { mutableStateOf("Discover") }
     var rows by remember { mutableStateOf<List<Pair<String, StAddon?>>>(emptyList()) }
     var rev by remember { mutableStateOf(0) }; var loadingAddons by remember { mutableStateOf(true) }
     LaunchedEffect(rev) { loadingAddons = true; Stremio.ensureDefault(ctx); rows = Stremio.loadAll(rev > 0); loadingAddons = false }
     val addons = remember(rows) { rows.mapNotNull { it.second } }
-    val cats = remember(addons) { addons.flatMap { Stremio.cats(it) }.filter { !it.searchOnly } }
+    var catRev by remember { mutableStateOf(0) }
+    val cats = remember(addons, catRev) { addons.flatMap { Stremio.cats(it) }.filter { !it.searchOnly && !Stremio.isHidden(it) } }
     var cat by remember(cats) { mutableStateOf(cats.firstOrNull()) }
     var query by remember { mutableStateOf("") }; var active by remember { mutableStateOf("") }
     var metas by remember { mutableStateOf<List<StMeta>>(emptyList()) }
@@ -111,6 +115,16 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
                         }
                     }) { Text("Install") }
                     if (note.isNotBlank()) Text(note, color = muted)
+                    Text("Catalogues", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Hide any catalogue you do not find useful for browsing, such as a debrid service's own download history.", color = muted, style = MaterialTheme.typography.bodySmall)
+                    val allCats = remember(rows, catRev) { rows.mapNotNull { it.second }.flatMap { Stremio.cats(it) }.filter { !it.searchOnly } }
+                    if (allCats.isEmpty()) Text("No browsable catalogues yet.", color = muted)
+                    allCats.forEach { c ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) { Text("${c.name} · ${typeLabel(c.type)}", color = Color.White); Text(c.addon, color = muted, style = MaterialTheme.typography.labelSmall) }
+                            Switch(checked = !Stremio.isHidden(c), onCheckedChange = { Stremio.setHidden(c, !it); catRev++ })
+                        }
+                    }
                     Text("Installed add-ons", color = Color.White, fontWeight = FontWeight.Bold)
                     if (loadingAddons) Text("Loading add-ons...", color = muted)
                     rows.forEach { (url, a) ->
@@ -157,7 +171,7 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(listOf(m.year, m.genres, if (m.rating.isNotBlank()) "★ ${m.rating}" else "").filter { it.isNotBlank() }.joinToString("  |  "), color = muted)
                             if (m.type != "series") Button(onClick = { openStreams(m.type, m.id, m.name) }) { Text("▶ Find streams") }
-                            if (m.trailer.isNotBlank()) OutlinedButton(onClick = { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=${m.trailer}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }) { Text("▶ Trailer") }
+                            if (m.trailer.isNotBlank()) OutlinedButton(onClick = { trailerKey = m.trailer to m.name }) { Text("▶ Trailer") }
                             Text(m.description.ifBlank { "No description available." }, color = Color.White)
                         }
                     }

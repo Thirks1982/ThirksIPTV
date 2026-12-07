@@ -37,9 +37,11 @@ object Ratings {
 
     /** "EN - Movie Name (2023) 4K" -> "Movie Name" and "2023". */
     fun clean(raw: String): Pair<String, String?> {
-        var t = raw.replace(Regex("^[A-Z]{2,3}\\s*[|\\-]\\s*"), "")
+        var t = raw
+        // Strip one or more leading tags such as "VIP:", "UK|", "4K:", "EN -" before the real title.
+        repeat(3) { t = t.replace(Regex("^\\s*[A-Z0-9]{1,6}\\s*[:|\\-]\\s*"), "") }
         val year = Regex("\\(((?:19|20)\\d{2})\\)").find(t)?.groupValues?.get(1) ?: Regex("(?:^|\\s)((?:19|20)\\d{2})\\s*$").find(t)?.groupValues?.get(1)
-        t = t.replace(Regex("\\[[^\\]]*]|\\([^)]*\\)"), "").replace(Regex("\\b(4K|UHD|FHD|HD|1080p|720p|MULTI|HDR)\\b", RegexOption.IGNORE_CASE), "")
+        t = t.replace(Regex("\\[[^\\]]*]|\\([^)]*\\)"), "").replace(Regex("\\b(4K|UHD|FHD|HD|SD|1080p|720p|MULTI|HDR|RAW|VIP)\\b", RegexOption.IGNORE_CASE), "")
         if (year != null) t = t.replace(Regex("\\s*[-|]?\\s*$year\\s*$"), "")
         return t.replace(Regex("\\s+"), " ").trim() to year
     }
@@ -53,9 +55,12 @@ object Ratings {
         val tk = tmdbKey; val ok = omdbKey
         if (tk.isNotBlank()) {
             val kind = if (series) "tv" else "movie"
-            val q = "https://api.themoviedb.org/3/search/$kind?api_key=${enc(tk)}&query=${enc(title)}&include_adult=false" +
-                (year?.let { if (series) "&first_air_date_year=$it" else "&year=$it" } ?: "")
-            val hit = get(q).get("results")?.takeIf { it.isJsonArray }?.asJsonArray?.firstOrNull { it.isJsonObject }?.asJsonObject
+            fun search(withYear: Boolean): JsonObject? {
+                val q = "https://api.themoviedb.org/3/search/$kind?api_key=${enc(tk)}&query=${enc(title)}&include_adult=false" +
+                    (if (withYear) year?.let { if (series) "&first_air_date_year=$it" else "&year=$it" } ?: "" else "")
+                return get(q).get("results")?.takeIf { it.isJsonArray }?.asJsonArray?.firstOrNull { it.isJsonObject }?.asJsonObject
+            }
+            val hit = (year?.let { search(true) }) ?: search(false)
             if (hit != null) {
                 r = r.copy(tmdb = "%.1f".format(hit.get("vote_average")?.asDouble ?: 0.0), tmdbVotes = hit.get("vote_count")?.asInt ?: 0, overview = hit.s("overview"))
                 runCatching {

@@ -20,20 +20,20 @@ fun Modifier.glass(shape: Shape = RoundedCornerShape(20.dp), focused: Boolean = 
     .background(tint, shape)
     .border(
         if (focused) 2.dp else 1.dp,
-        if (focused) Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0xFF38BDF8)))
+        if (focused) Brush.linearGradient(listOf(Color(0xFFFFFFFF), if (Theme.mode == "grey") Color(0xFFB9C2CC) else Color(0xFF38BDF8)))
         else Brush.linearGradient(listOf(Color(0x77FFFFFF), Color(0x0EFFFFFF))),
         shape)
 
 /** App backdrop: deep indigo-to-teal gradient with three soft colour glows for the glass to sit on. */
 fun Modifier.glassBackdrop(): Modifier = this
-    .background(Brush.linearGradient(listOf(Color(0xFF060A1C), Color(0xFF0E1A3F), Color(0xFF07263F))))
+    .background(if (Theme.mode == "grey") Brush.linearGradient(listOf(Color(0xFF17191C), Color(0xFF212429), Color(0xFF1B1D21)))
+                else Brush.linearGradient(listOf(Color(0xFF060A1C), Color(0xFF0E1A3F), Color(0xFF07263F))))
     .drawBehind {
         fun glow(c: Color, x: Float, y: Float, r: Float) {
             val center = Offset(size.width * x, size.height * y)
             drawCircle(Brush.radialGradient(listOf(c, Color.Transparent), center = center, radius = r), radius = r, center = center)
         }
         val r = size.maxDimension * 0.55f
-        glow(Color(0x6638BDF8), 0.10f, 0.05f, r)
-        glow(Color(0x559B5CFF), 0.95f, 0.50f, r)
-        glow(Color(0x4422D3EE), 0.25f, 1.00f, r)
+        if (Theme.mode == "grey") { glow(Color(0x33FFFFFF), 0.10f, 0.05f, r); glow(Color(0x22FFFFFF), 0.95f, 0.50f, r); glow(Color(0x18FFFFFF), 0.25f, 1.00f, r) }
+        else { glow(Color(0x6638BDF8), 0.10f, 0.05f, r); glow(Color(0x559B5CFF), 0.95f, 0.50f, r); glow(Color(0x4422D3EE), 0.25f, 1.00f, r) }
     }

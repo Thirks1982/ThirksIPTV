@@ -33,10 +33,14 @@ import java.util.TimeZone
 
 data class SportEvent(val id: String, val home: String, val away: String, val title: String,
                       val league: String, val kind: String, val start: Long)  // kind: football | ufc | boxing
+data class Standing(val pos: Int, val team: String, val played: Int, val win: Int, val draw: Int, val loss: Int, val gd: Int, val points: Int, val badge: String)
+
 
 /** Fixtures from TheSportsDB (free community API, key "3"), matched against your own channels and guide. */
 object Sports {
     val myTeams = listOf("Manchester United", "Oxford United")
+    // Known TheSportsDB team IDs, used directly so the free tier's team-search restriction (search is Arsenal-only) never applies.
+    private val teamIds = mapOf("Manchester United" to "133612", "Oxford United" to "134361")
     private val keys = listOf("123", "3")  // 123 is the current free key; 3 is the older test key
     private val gson = Gson()
     private lateinit var file: File
@@ -81,6 +85,8 @@ object Sports {
         attempt("League One") { add(api("eventsnextleague.php?id=4396"), "football") { isMine(it) } }
         attempt("Champions League") { add(api("eventsnextleague.php?id=4480"), "football") }
         attempt("UFC") { add(api("eventsnextleague.php?id=4443"), "ufc") }
+        // Direct per-team fixture lookups: the free tier returns one fixture per league, but several fixtures per team.
+        teamIds.forEach { (team, id) -> attempt("$team fixtures") { add(api("eventsnext.php?id=$id"), "football") } }
         val now = System.currentTimeMillis()
         val list = out.values.filter { it.start > now - 6 * 3600000L }.sortedBy { it.start }
         if (list.isNotEmpty()) { events = list; updated = now; runCatching { file.writeText(gson.toJson(list)) } }
@@ -158,6 +164,54 @@ object Sports {
     }
 }
 
+    // ---- League tables (Premier League, Championship) ----
+    private lateinit var tableFile: File
+    @Volatile var tables: Map<String, List<Standing>> = emptyMap(); private set
+    @Volatile var tablesUpdated = 0L; private set
+    @Volatile var tablesStatus = "Not loaded"; private set
+    private val leagueIds = linkedMapOf("Premier League" to "4328", "Championship" to "4329")
+
+    private fun JsonObject.i(k: String) = listOf(k, k.replaceFirstChar { it.uppercase() }).firstNotNullOfOrNull { key ->
+        get(key)?.takeIf { it.isJsonPrimitive }?.asString?.toDoubleOrNull()?.toInt() }
+
+    private fun parseTable(o: JsonObject): Standing? {
+        val team = o.s("strTeam").ifBlank { o.s("name") }; if (team.isBlank()) return null
+        // TheSportsDB's exact field names have varied by version, so each stat tries several known spellings.
+        fun pick(vararg keys: String) = keys.firstNotNullOfOrNull { o.i(it) } ?: 0
+        return Standing(
+            pos = pick("intRank", "rank", "intStanding"),
+            team = team,
+            played = pick("intPlayed", "played"),
+            win = pick("intWin", "win"),
+            draw = pick("intDraw", "draw"),
+            loss = pick("intLoss", "loss"),
+            gd = pick("intGoalDifference", "goalsdifference", "goaldifference"),
+            points = pick("intPoints", "total", "points"),
+            badge = o.s("strBadge").ifBlank { o.s("strTeamBadge") })
+    }
+    @Synchronized fun refreshTables(ctx: Context, force: Boolean) {
+        if (!::tableFile.isInitialized) {
+            tableFile = File(ctx.filesDir, "sports_tables.json")
+            if (tableFile.exists()) runCatching {
+                val type = object : com.google.gson.reflect.TypeToken<Map<String, List<Standing>>>() {}.type
+                tables = gson.fromJson(tableFile.readText(), type); tablesUpdated = tableFile.lastModified()
+            }
+        }
+        if (!force && tables.isNotEmpty() && System.currentTimeMillis() - tablesUpdated < 6 * 3600000L) return
+        val cal = java.util.Calendar.getInstance(); val y = cal.get(java.util.Calendar.YEAR)
+        val season = if (cal.get(java.util.Calendar.MONTH) >= 6) "$y-${y + 1}" else "${y - 1}-$y"
+        val out = LinkedHashMap<String, List<Standing>>(); val failed = mutableListOf<String>()
+        leagueIds.forEach { (name, id) ->
+            try {
+                val rows = api("lookuptable.php?l=$id&s=$season").list("table").mapNotNull(::parseTable).sortedBy { it.pos }
+                if (rows.isNotEmpty()) out[name] = rows
+            } catch (e: Exception) { failed += name }
+        }
+        if (out.isNotEmpty()) { tables = out; tablesUpdated = System.currentTimeMillis(); runCatching { tableFile.writeText(gson.toJson(tables)) } }
+        tablesStatus = (if (out.isEmpty()) "No tables loaded" else "${out.size} table(s) loaded") + if (failed.isEmpty()) "" else " · unavailable: ${failed.joinToString()}"
+    }
+    fun isMineTeam(name: String) = myTeams.any { it.equals(name, true) }
+
 @Composable
 fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composable () -> Unit) {
     val ctx = LocalContext.current
@@ -166,6 +220,7 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
     var filter by remember { mutableStateOf("All") }; var picked by remember { mutableStateOf<SportEvent?>(null) }
     fun load(force: Boolean) { if (!busy) scope.launch { busy = true; withContext(Dispatchers.IO) { runCatching { Sports.refresh(ctx, force) } }; busy = false; rev++ } }
     LaunchedEffect(Unit) { load(false) }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { Sports.refreshTables(ctx, false) } } }
     val fmt = remember { SimpleDateFormat("EEE d MMM · HH:mm", Locale.UK) }
     val blue = Color(0xFF38BDF8); val muted = Color(0xFF8FA3B5)
     val guideEvents by produceState<List<SportEvent>>(emptyList(), live.size, rev) { value = withContext(Dispatchers.Default) { Sports.guide(live) } }
@@ -213,5 +268,40 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
                 }
             },
             confirmButton = { TextButton(onClick = { picked = null }) { Text("Close") } })
+    }
+}
+
+@Composable fun TablesScreen() {
+    val ctx = LocalContext.current; val scope = rememberCoroutineScope()
+    var rev by remember { mutableStateOf(0) }; var busy by remember { mutableStateOf(false) }
+    fun load() { if (!busy) scope.launch { busy = true; withContext(Dispatchers.IO) { runCatching { Sports.refreshTables(ctx, true) } }; busy = false; rev++ } }
+    val muted = Color(0xFF8FA3B5); val blue = Color(0xFF38BDF8)
+    val fmt = remember { SimpleDateFormat("d MMM, HH:mm", Locale.UK) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row { TextButton(onClick = { load() }, enabled = !busy) { Text(if (busy) "Updating…" else "Refresh tables") } }
+        Text(Sports.tablesStatus + if (Sports.tablesUpdated > 0) " · updated ${fmt.format(Sports.tablesUpdated)}" else "", color = muted, style = MaterialTheme.typography.labelSmall)
+        if (Sports.tables.isEmpty() && !busy) Text("No tables yet. Tap Refresh tables.", color = muted)
+        Sports.tables.forEach { (league, rows) ->
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF14263C)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(league, fontWeight = FontWeight.Bold, color = blue, style = MaterialTheme.typography.titleMedium)
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Text("#", Modifier.width(24.dp), color = muted, style = MaterialTheme.typography.labelSmall)
+                    Text("Team", Modifier.weight(1f), color = muted, style = MaterialTheme.typography.labelSmall)
+                    Text("P", Modifier.width(28.dp), color = muted, style = MaterialTheme.typography.labelSmall)
+                    Text("GD", Modifier.width(36.dp), color = muted, style = MaterialTheme.typography.labelSmall)
+                    Text("Pts", Modifier.width(36.dp), color = muted, style = MaterialTheme.typography.labelSmall)
+                }
+                rows.forEach { r ->
+                    val mine = Sports.isMineTeam(r.team)
+                    Row(Modifier.fillMaxWidth().background(if (mine) Color(0x2238BDF8) else Color.Transparent, RoundedCornerShape(6.dp)).padding(vertical = 4.dp, horizontal = 2.dp)) {
+                        Text("${r.pos}", Modifier.width(24.dp), color = Color.White, fontWeight = if (mine) FontWeight.Bold else FontWeight.Normal)
+                        Text(r.team, Modifier.weight(1f), color = Color.White, fontWeight = if (mine) FontWeight.Bold else FontWeight.Normal, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text("${r.played}", Modifier.width(28.dp), color = Color.White)
+                        Text(if (r.gd > 0) "+${r.gd}" else "${r.gd}", Modifier.width(36.dp), color = Color.White)
+                        Text("${r.points}", Modifier.width(36.dp), color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
     }
 }

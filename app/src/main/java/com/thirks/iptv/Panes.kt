@@ -41,10 +41,11 @@ private val blue = Color(0xFF38BDF8)
  * Phones step through these one at a time. Big screens show all three side by side.
  * Programmes that already aired play from the provider's archive when the channel has one, so no separate catch-up screen is needed.
  */
-@Composable fun LiveBrowser(channels: List<Channel>, fav: Set<String>, wide: Boolean, onOpen: (Channel) -> Unit, onCatchUp: (Channel, Prog) -> Unit,
+@Composable fun LiveBrowser(channels: List<Channel>, fav: Set<String>, wide: Boolean,
+                            grp: String?, setGrp: (String?) -> Unit, chan: Channel?, setChan: (Channel?) -> Unit,
+                            onOpen: (Channel) -> Unit, onCatchUp: (Channel, Prog) -> Unit,
                             onFav: (Channel) -> Unit, top: @Composable () -> Unit) {
-    var grp by remember { mutableStateOf<String?>(null) }    // null = not chosen yet, "*" = all, "★" = favourites
-    var chan by remember { mutableStateOf<Channel?>(null) }
+    // grp: null = not chosen yet, "*" = all, "★" = favourites. Hoisted to MainActivity so exiting full-screen playback can reset it to Groups.
     var q by remember { mutableStateOf("") }
     var rev by remember { mutableStateOf(0) }
     val hm = remember { SimpleDateFormat("HH:mm", Locale.UK) }
@@ -57,15 +58,15 @@ private val blue = Color(0xFF38BDF8)
         else when (effective) { null -> emptyList(); "*" -> channels; "★" -> channels.filter { it.name in fav }; else -> channels.filter { it.group == effective } }
     }
     val title = when (effective) { "*" -> "All channels"; "★" -> "Favourites"; null -> ""; else -> (effective ?: "").ifBlank { "Uncategorised" } }
-    BackHandler(enabled = !wide && (chan != null || grp != null)) { if (chan != null) chan = null else { grp = null; q = "" } }
+    BackHandler(enabled = !wide && (chan != null || grp != null)) { if (chan != null) setChan(null) else { setGrp(null); q = "" } }
     LaunchedEffect(chan?.streamId) { val c = chan; if (c != null && Epg.now(c) == null && withContext(Dispatchers.IO) { Epg.fetchShort(c) }) rev++ }
 
     @Composable fun GroupList(mod: Modifier) {
         LazyColumn(mod) {
-            item { PaneItem(effective == "*", { grp = "*"; chan = null }) { Text("All channels", Modifier.weight(1f), color = Color.White); Text("${channels.size}", color = muted, style = MaterialTheme.typography.labelSmall) } }
-            item { PaneItem(effective == "★", { grp = "★"; chan = null }) { Text("★ Favourites", Modifier.weight(1f), color = Color.White) } }
+            item { PaneItem(effective == "*", { setGrp("*"); setChan(null) }) { Text("All channels", Modifier.weight(1f), color = Color.White); Text("${channels.size}", color = muted, style = MaterialTheme.typography.labelSmall) } }
+            item { PaneItem(effective == "★", { setGrp("★"); setChan(null) }) { Text("★ Favourites", Modifier.weight(1f), color = Color.White) } }
             items(groups) { g ->
-                PaneItem(effective == g, { grp = g; chan = null }) {
+                PaneItem(effective == g, { setGrp(g); setChan(null) }) {
                     Text(g.ifBlank { "Uncategorised" }, Modifier.weight(1f), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("${counts[g] ?: 0}", color = muted, style = MaterialTheme.typography.labelSmall)
                 }
@@ -76,7 +77,7 @@ private val blue = Color(0xFF38BDF8)
         LazyColumn(mod) {
             if (list.isEmpty()) item { Text(if (effective == "★") "No favourite channels yet. Open a channel and tap Favourite." else "No channels here. Check group visibility in Manage groups.", color = muted) }
             items(list) { c ->
-                PaneItem(chan?.streamId == c.streamId, { if (wide && chan?.streamId == c.streamId) onOpen(c) else chan = c }) {
+                PaneItem(chan?.streamId == c.streamId, { if (wide && chan?.streamId == c.streamId) onOpen(c) else setChan(c) }) {
                     if (c.logo.startsWith("http")) AsyncImage(model = c.logo, contentDescription = null, modifier = Modifier.size(40.dp).padding(end = 10.dp), contentScale = ContentScale.Fit)
                     Column(Modifier.weight(1f)) {
                         Text(c.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -146,9 +147,9 @@ private val blue = Color(0xFF38BDF8)
                 Box(Modifier.weight(1f).fillMaxHeight()) { chan?.let { GuidePane(it, Modifier.fillMaxSize()) } ?: Text("Select a channel to see its guide. Select it again to watch full screen.", color = muted) }
             }
         } else when {
-            chan != null -> Column(Modifier.fillMaxSize()) { TextButton(onClick = { chan = null }) { Text("‹ Channels") }; GuidePane(chan!!, Modifier.weight(1f)) }
+            chan != null -> Column(Modifier.fillMaxSize()) { TextButton(onClick = { setChan(null) }) { Text("‹ Channels") }; GuidePane(chan!!, Modifier.weight(1f)) }
             effective != null || q.isNotBlank() -> Column(Modifier.fillMaxSize()) {
-                Row(verticalAlignment = Alignment.CenterVertically) { TextButton(onClick = { grp = null; q = "" }) { Text("‹ Groups") }; Text(if (q.isNotBlank()) "Search results" else title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White) }
+                Row(verticalAlignment = Alignment.CenterVertically) { TextButton(onClick = { setGrp(null); q = "" }) { Text("‹ Groups") }; Text(if (q.isNotBlank()) "Search results" else title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White) }
                 ChannelList(Modifier.weight(1f))
             }
             else -> Column(Modifier.fillMaxSize()) { ProviderField(q, { q = it }, "Search channels"); Text("Choose a group", color = muted, style = MaterialTheme.typography.labelMedium); GroupList(Modifier.weight(1f)) }
