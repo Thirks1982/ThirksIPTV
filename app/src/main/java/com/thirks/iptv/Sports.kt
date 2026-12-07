@@ -115,7 +115,7 @@ object Sports {
             teamsFile = File(ctx.filesDir, "my_teams.json")
             if (teamsFile.exists()) {
                 runCatching {
-                    val saved = gson.fromJson(teamsFile.readText(), Array<String>::class.java)?.toList().orEmpty()
+                    val saved = gson.fromJson(teamsFile.readText(), Array<String>::class.java)?.filterNotNull().orEmpty()
                     if (saved.isNotEmpty()) myTeams = saved
                 }
             }
@@ -239,7 +239,14 @@ object Sports {
             file = File(ctx.filesDir, "sports.json")
             if (file.exists()) {
                 runCatching {
-                    events = gson.fromJson(file.readText(), Array<SportEvent>::class.java).toList()
+                    events = gson.fromJson(file.readText(), Array<SportEvent>::class.java)
+                        ?.filterNotNull()?.map { cached ->
+                            SportEvent(
+                                cached.id.orEmpty(), cached.home.orEmpty(), cached.away.orEmpty(),
+                                cached.title.orEmpty(), cached.league.orEmpty(), cached.kind.orEmpty(),
+                                cached.start, cached.score.orEmpty(), cached.liveStatus.orEmpty()
+                            )
+                        }?.filter { it.id.isNotBlank() && it.title.isNotBlank() }.orEmpty()
                     updated = file.lastModified()
                 }
             }
@@ -621,14 +628,14 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
 
         val now = System.currentTimeMillis()
         val liveNow = shown.filter {
-            it.liveStatus.isNotBlank() && it.liveStatus != "FT" || now in it.start..Sports.end(it)
+            !it.liveStatus.isNullOrBlank() && it.liveStatus != "FT" || now in it.start..Sports.end(it)
         }
         val finished = shown.filter { it.liveStatus == "FT" }
         val upcoming = shown.filter { it !in liveNow && it !in finished && it.start > now - 2 * 3600000L }
 
         @Composable
         fun EventCard(e: SportEvent) {
-            val isLive = (e.liveStatus.isNotBlank() && e.liveStatus != "FT") || (System.currentTimeMillis() in e.start..Sports.end(e))
+            val isLive = (!e.liveStatus.isNullOrBlank() && e.liveStatus != "FT") || (System.currentTimeMillis() in e.start..Sports.end(e))
             val mine = Sports.isMine(e)
             Column(
                 Modifier
