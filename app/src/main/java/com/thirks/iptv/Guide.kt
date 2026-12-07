@@ -30,7 +30,7 @@ import kotlinx.coroutines.delay
     Text("Xtream XMLTV · $matched / ${channels.size} visible channels matched · ${Epg.count()} programmes",style=MaterialTheme.typography.labelSmall)
     Text(if(Epg.updated>0) "Last refresh: ${date.format(Epg.updated)} · ${Epg.status}" else Epg.status,style=MaterialTheme.typography.labelSmall)
     Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick=refresh,enabled=!busy){Text(if(busy)"Refreshing…" else "Refresh EPG")};TextButton(onClick={offset--}){Text("−1h")};TextButton(onClick={offset=0}){Text("Now")};TextButton(onClick={offset++}){Text("+1h")}}
-    OutlinedTextField(query,{query=it},label={Text("Find channel")},singleLine=true,modifier=Modifier.fillMaxWidth())
+    ProviderField(query,{query=it},"Find channel")
     if(matched==0)Text("No matching guide data. Refresh EPG to check your provider.",color=accent)
     val scroll=rememberScrollState()
     Row(Modifier.fillMaxWidth()){

@@ -146,7 +146,8 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
                 var season by remember(m.id) { mutableStateOf<Int?>(null) }
                 val seasons = remember(m) { m.videos.map { it.season }.distinct() }
                 val sel = season ?: seasons.firstOrNull { it > 0 } ?: seasons.firstOrNull()
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val dScroll = rememberScrollState()
+                Column(Modifier.fillMaxSize().tvScroll(dScroll).verticalScroll(dScroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton(onClick = { detail = null }) { Text("‹ Back") }
                     Text(m.name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
