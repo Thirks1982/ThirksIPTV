@@ -1,5 +1,6 @@
 package com.thirks.iptv
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -35,51 +36,122 @@ private val blue = Color(0xFF38BDF8)
         verticalAlignment = Alignment.CenterVertically, content = content)
 }
 
-/** Live TV for big screens: groups down the left, channels shown straight away on the right. */
-@Composable fun LivePanes(channels: List<Channel>, fav: Set<String>, playing: Channel?, onPlay: (Channel) -> Unit, top: @Composable () -> Unit) {
-    var sel by remember { mutableStateOf<String?>(null) }   // null = all channels, "★" = favourites
-    val groups = remember(channels) { val present = channels.map { it.group }.toSet(); Store.allGroups("live").filter { it in present } }
-    val counts = remember(channels) { channels.groupingBy { it.group }.eachCount() }
+/**
+ * Live TV: groups, then channels, then that channel's guide, then full screen.
+ * Phones step through these one at a time. Big screens show all three side by side.
+ * Programmes that already aired play from the provider's archive when the channel has one, so no separate catch-up screen is needed.
+ */
+@Composable fun LiveBrowser(channels: List<Channel>, fav: Set<String>, wide: Boolean, onOpen: (Channel) -> Unit, onCatchUp: (Channel, Prog) -> Unit,
+                            onFav: (Channel) -> Unit, top: @Composable () -> Unit) {
+    var grp by remember { mutableStateOf<String?>(null) }    // null = not chosen yet, "*" = all, "★" = favourites
+    var chan by remember { mutableStateOf<Channel?>(null) }
+    var q by remember { mutableStateOf("") }
     var rev by remember { mutableStateOf(0) }
     val hm = remember { SimpleDateFormat("HH:mm", Locale.UK) }
-    LaunchedEffect(playing?.streamId) { val c = playing; if (c != null && c.type == "live" && Epg.now(c) == null && withContext(Dispatchers.IO) { Epg.fetchShort(c) }) rev++ }
-    val shown = remember(channels, sel, fav, rev) { when (sel) { null -> channels; "★" -> channels.filter { it.name in fav }; else -> channels.filter { it.group == sel } } }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        top()
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            LazyColumn(Modifier.width(210.dp).fillMaxHeight()) {
-                item { PaneItem(sel == null, { sel = null }) { Text("All channels", Modifier.weight(1f), color = Color.White); Text("${channels.size}", color = muted, style = MaterialTheme.typography.labelSmall) } }
-                item { PaneItem(sel == "★", { sel = "★" }) { Text("★ Favourites", Modifier.weight(1f), color = Color.White) } }
-                items(groups) { g ->
-                    PaneItem(sel == g, { sel = g }) {
-                        Text(g.ifBlank { "Uncategorised" }, Modifier.weight(1f), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${counts[g] ?: 0}", color = muted, style = MaterialTheme.typography.labelSmall)
-                    }
+    val dm = remember { SimpleDateFormat("EEE HH:mm", Locale.UK) }
+    val groups = remember(channels) { val present = channels.map { it.group }.toSet(); Store.allGroups("live").filter { it in present } }
+    val counts = remember(channels) { channels.groupingBy { it.group }.eachCount() }
+    val effective = if (wide) (grp ?: "*") else grp
+    val list = remember(channels, effective, q, fav, rev) {
+        if (q.isNotBlank()) channels.filter { it.name.contains(q, true) }
+        else when (effective) { null -> emptyList(); "*" -> channels; "★" -> channels.filter { it.name in fav }; else -> channels.filter { it.group == effective } }
+    }
+    val title = when (effective) { "*" -> "All channels"; "★" -> "Favourites"; null -> ""; else -> (effective ?: "").ifBlank { "Uncategorised" } }
+    BackHandler(enabled = !wide && (chan != null || grp != null)) { if (chan != null) chan = null else { grp = null; q = "" } }
+    LaunchedEffect(chan?.streamId) { val c = chan; if (c != null && Epg.now(c) == null && withContext(Dispatchers.IO) { Epg.fetchShort(c) }) rev++ }
+
+    @Composable fun GroupList(mod: Modifier) {
+        LazyColumn(mod) {
+            item { PaneItem(effective == "*", { grp = "*"; chan = null }) { Text("All channels", Modifier.weight(1f), color = Color.White); Text("${channels.size}", color = muted, style = MaterialTheme.typography.labelSmall) } }
+            item { PaneItem(effective == "★", { grp = "★"; chan = null }) { Text("★ Favourites", Modifier.weight(1f), color = Color.White) } }
+            items(groups) { g ->
+                PaneItem(effective == g, { grp = g; chan = null }) {
+                    Text(g.ifBlank { "Uncategorised" }, Modifier.weight(1f), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${counts[g] ?: 0}", color = muted, style = MaterialTheme.typography.labelSmall)
                 }
             }
-            LazyColumn(Modifier.weight(1f).fillMaxHeight()) {
-                if (shown.isEmpty()) item { Text(if (sel == "★") "No favourite channels yet. Favourite a channel from the player." else "No channels here. Check group visibility in Manage groups.", color = muted) }
-                items(shown) { c ->
-                    PaneItem(playing?.type == "live" && playing.streamId == c.streamId, { onPlay(c) }) {
-                        if (c.logo.startsWith("http")) AsyncImage(model = c.logo, contentDescription = null, modifier = Modifier.size(40.dp).padding(end = 10.dp), contentScale = ContentScale.Fit)
-                        Column(Modifier.weight(1f)) {
-                            Text(c.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            val nowP = Epg.now(c); val nextP = Epg.next(c)
-                            if (nowP == null) Text("No guide data", color = muted, style = MaterialTheme.typography.labelSmall)
-                            else {
-                                Text("${hm.format(nowP.start)}–${hm.format(nowP.stop)}  ${nowP.title}", color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
-                                LinearProgressIndicator(progress = { ((System.currentTimeMillis() - nowP.start).toFloat() / (nowP.stop - nowP.start)).coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).height(3.dp), color = blue, trackColor = Color(0x22FFFFFF))
-                                if (nextP != null) Text("Next ${hm.format(nextP.start)}  ${nextP.title}", color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
-                            }
-                            if (playing?.type == "live" && playing.streamId == c.streamId)
-                                Epg.forChannel(c).filter { it.start > System.currentTimeMillis() }.drop(1).take(5).forEach {
-                                    Text("${hm.format(it.start)}  ${it.title}", color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall) }
+        }
+    }
+    @Composable fun ChannelList(mod: Modifier) {
+        LazyColumn(mod) {
+            if (list.isEmpty()) item { Text(if (effective == "★") "No favourite channels yet. Open a channel and tap Favourite." else "No channels here. Check group visibility in Manage groups.", color = muted) }
+            items(list) { c ->
+                PaneItem(chan?.streamId == c.streamId, { if (wide && chan?.streamId == c.streamId) onOpen(c) else chan = c }) {
+                    if (c.logo.startsWith("http")) AsyncImage(model = c.logo, contentDescription = null, modifier = Modifier.size(40.dp).padding(end = 10.dp), contentScale = ContentScale.Fit)
+                    Column(Modifier.weight(1f)) {
+                        Text(c.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val nowP = Epg.now(c)
+                        if (nowP == null) Text("No guide data", color = muted, style = MaterialTheme.typography.labelSmall)
+                        else {
+                            Text("${hm.format(nowP.start)}–${hm.format(nowP.stop)}  ${nowP.title}", color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                            LinearProgressIndicator(progress = { ((System.currentTimeMillis() - nowP.start).toFloat() / (nowP.stop - nowP.start)).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).height(3.dp), color = blue, trackColor = Color(0x22FFFFFF))
                         }
-                        if (c.archiveDays > 0) Text("⟲ ${c.archiveDays}d", color = blue, style = MaterialTheme.typography.labelSmall)
+                    }
+                    if (c.archiveDays > 0) Text("⟲ ${c.archiveDays}d", color = blue, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
+    @Composable fun GuidePane(c: Channel, mod: Modifier) {
+        val now = System.currentTimeMillis(); val progs = Epg.forChannel(c)
+        val nowP = progs.firstOrNull { it.start <= now && now < it.stop }
+        val later = progs.filter { it.start >= now }.take(10)
+        val earlier = if (c.archiveDays > 0) progs.filter { it.stop <= now && it.start > now - 24 * 3600000L }.takeLast(10).reversed() else emptyList()
+        LazyColumn(mod, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (c.logo.startsWith("http")) AsyncImage(model = c.logo, contentDescription = null, modifier = Modifier.size(48.dp).padding(end = 10.dp), contentScale = ContentScale.Fit)
+                    Column { Text(c.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White); Text(c.group.ifBlank { "Uncategorised" }, color = muted, style = MaterialTheme.typography.labelSmall) }
+                }
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { onOpen(c) }) { Text("▶ Watch full screen") }
+                    OutlinedButton(onClick = { onFav(c) }) { Text(if (c.name in fav) "★ Favourite" else "☆ Favourite") }
+                }
+            }
+            if (nowP == null && later.isEmpty()) item { Text("No guide data for this channel yet. Refresh the guide under Live TV > Guide.", color = muted) }
+            if (nowP != null) {
+                item { Text("ON NOW", color = blue, style = MaterialTheme.typography.labelSmall) }
+                item {
+                    PaneItem(true, { onOpen(c) }) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${hm.format(nowP.start)}–${hm.format(nowP.stop)}  ${nowP.title}", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            LinearProgressIndicator(progress = { ((now - nowP.start).toFloat() / (nowP.stop - nowP.start)).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(3.dp), color = blue, trackColor = Color(0x22FFFFFF))
+                            if (nowP.desc.isNotBlank()) Text(nowP.desc, color = muted, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
             }
+            if (later.isNotEmpty()) {
+                item { Text("COMING UP", color = blue, style = MaterialTheme.typography.labelSmall) }
+                items(later) { g -> PaneItem(false, { onOpen(c) }) { Column(Modifier.weight(1f)) {
+                    Text("${hm.format(g.start)}  ${g.title}", color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (g.desc.isNotBlank()) Text(g.desc, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall) } } }
+            }
+            if (earlier.isNotEmpty()) {
+                item { Text("EARLIER · WATCH FROM THE START", color = blue, style = MaterialTheme.typography.labelSmall) }
+                items(earlier) { g -> PaneItem(false, { onCatchUp(c, g) }) { Text("${dm.format(g.start)}  ${g.title}", Modifier.weight(1f), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("▶", color = blue) } }
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (wide || (grp == null && chan == null)) top()
+        if (wide) {
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GroupList(Modifier.width(200.dp).fillMaxHeight())
+                Column(Modifier.weight(1f).fillMaxHeight()) { ProviderField(q, { q = it }, "Search channels"); ChannelList(Modifier.weight(1f)) }
+                Box(Modifier.weight(1f).fillMaxHeight()) { chan?.let { GuidePane(it, Modifier.fillMaxSize()) } ?: Text("Select a channel to see its guide. Select it again to watch full screen.", color = muted) }
+            }
+        } else when {
+            chan != null -> Column(Modifier.fillMaxSize()) { TextButton(onClick = { chan = null }) { Text("‹ Channels") }; GuidePane(chan!!, Modifier.weight(1f)) }
+            effective != null || q.isNotBlank() -> Column(Modifier.fillMaxSize()) {
+                Row(verticalAlignment = Alignment.CenterVertically) { TextButton(onClick = { grp = null; q = "" }) { Text("‹ Groups") }; Text(if (q.isNotBlank()) "Search results" else title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White) }
+                ChannelList(Modifier.weight(1f))
+            }
+            else -> Column(Modifier.fillMaxSize()) { ProviderField(q, { q = it }, "Search channels"); Text("Choose a group", color = muted, style = MaterialTheme.typography.labelMedium); GroupList(Modifier.weight(1f)) }
         }
     }
 }

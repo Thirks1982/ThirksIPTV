@@ -15,7 +15,7 @@ data class StCat(val addonUrl: String, val addon: String, val type: String, val 
 data class StVideo(val id: String, val title: String, val season: Int, val episode: Int)
 data class StMeta(val id: String, val type: String, val name: String, val poster: String = "", val background: String = "",
                   val description: String = "", val rating: String = "", val year: String = "", val genres: String = "",
-                  val videos: List<StVideo> = emptyList())
+                  val videos: List<StVideo> = emptyList(), val trailer: String = "")
 data class StSource(val addon: String, val name: String, val detail: String, val url: String, val playable: Boolean, val note: String)
 
 /** Stremio add-on client. Reuses Addons for storage and the hardened HTTPS-only fetch (no redirects, 200 only). */
@@ -111,7 +111,9 @@ object Stremio {
             else StVideo(vid, Addons.str(v, "title").ifBlank { Addons.str(v, "name") }, int(v, "season"), int(v, "episode").let { if (it == 0) int(v, "number") else it }) }
             .sortedWith(compareBy<StVideo>({ if (it.season == 0) Int.MAX_VALUE else it.season }, { it.episode }))
         return StMeta(id, Addons.str(o, "type"), Addons.str(o, "name"), Addons.str(o, "poster"), Addons.str(o, "background"), Addons.str(o, "description"),
-            Addons.str(o, "imdbRating"), Addons.str(o, "releaseInfo").ifBlank { Addons.str(o, "year") }, strs(o, "genres").joinToString(", "), vids)
+            Addons.str(o, "imdbRating"), Addons.str(o, "releaseInfo").ifBlank { Addons.str(o, "year") }, strs(o, "genres").joinToString(", "), vids,
+            Addons.rows(o, "trailers").firstOrNull { Addons.str(it, "type").equals("Trailer", true) }?.let { Addons.str(it, "source") }.orEmpty()
+                .ifBlank { Addons.rows(o, "trailerStreams").firstOrNull()?.let { Addons.str(it, "ytId") }.orEmpty() })
     }
     fun catalog(c: StCat, search: String? = null, skip: Int = 0): List<StMeta> {
         val extra = listOfNotNull(search?.takeIf { it.isNotBlank() }?.let { "search=${enc(it)}" }, if (skip > 0) "skip=$skip" else null).joinToString("&")

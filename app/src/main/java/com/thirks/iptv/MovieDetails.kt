@@ -4,7 +4,10 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import kotlinx.coroutines.delay
@@ -16,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable fun MovieDetailsScreen(movie: Channel, back: () -> Unit, play: () -> Unit, onChanged: () -> Unit = {}) {
+    val ctx = LocalContext.current
     var onList by remember(movie) { mutableStateOf(Library.inWatch(Library.watch(), movie)) }
     val watchFocus = remember { FocusRequester() }
     LaunchedEffect(movie) { delay(150); runCatching { watchFocus.requestFocus() } }
@@ -44,6 +48,8 @@ import kotlinx.coroutines.withContext
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     Button(onClick=play, modifier=Modifier.focusRequester(watchFocus)) { Text("Watch now") }
                     OutlinedButton(onClick={ Library.toggleWatch(movie); onList = Library.inWatch(Library.watch(), movie); onChanged() }) { Text(if (onList) "✓ On watchlist" else "＋ Add to watchlist") }
+                    rating?.trailer.orEmpty().takeIf { it.isNotBlank() }?.let { key ->
+                        OutlinedButton(onClick={ runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$key")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }) { Text("▶ Trailer") } }
                 }
             }
         }

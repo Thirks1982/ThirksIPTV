@@ -9,13 +9,29 @@ object NetTools {
     private fun open(url: String): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
         connectTimeout = 8000; readTimeout = 12000; setRequestProperty("User-Agent", "ThirksIPTV") }
 
-    /** Public IP, place and network operator. A VPN shows the VPN's address and operator instead of your ISP. */
-    fun ipInfo(): String = try {
-        val j = open("https://ipinfo.io/json").inputStream.bufferedReader().use { JsonParser.parseString(it.readText()).asJsonObject }
-        fun s(k: String) = j.get(k)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
-        "IP address: ${s("ip")}\nLocation: ${listOf(s("city"), s("region"), s("country")).filter { it.isNotBlank() }.joinToString(", ")}\nNetwork: ${s("org")}\n" +
-            "If the network is your home ISP, you are not on a VPN."
-    } catch (e: Exception) { "Could not check your IP address (${e.javaClass.simpleName})." }
+    private fun why(e: Exception) = e.javaClass.simpleName + (e.message?.let { ": " + it.take(70) } ?: "")
+    private fun text(url: String) = open(url).inputStream.bufferedReader().use { it.readText() }
+
+    /** Public IP, place and network operator. A VPN shows the VPN's address and operator instead of your ISP. Tries three services. */
+    fun ipInfo(): String {
+        val errors = mutableListOf<String>()
+        try {
+            val j = JsonParser.parseString(text("https://ipinfo.io/json")).asJsonObject
+            fun s(k: String) = j.get(k)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+            return "IP address: ${s("ip")}\nLocation: ${listOf(s("city"), s("region"), s("country")).filter { it.isNotBlank() }.joinToString(", ")}\nNetwork: ${s("org")}\n" +
+                "If the network is your home ISP, you are not on a VPN."
+        } catch (e: Exception) { errors += "ipinfo.io: " + why(e) }
+        try {
+            val m = text("https://www.cloudflare.com/cdn-cgi/trace").lineSequence().mapNotNull { l -> l.split("=", limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
+            if (m["ip"].isNullOrBlank()) error("no address")
+            return "IP address: ${m["ip"]}\nCountry: ${m["loc"].orEmpty()}\n(Checked with Cloudflare, which does not show the network operator.)"
+        } catch (e: Exception) { errors += "cloudflare: " + why(e) }
+        try {
+            val ip = JsonParser.parseString(text("https://api.ipify.org?format=json")).asJsonObject.get("ip").asString
+            return "IP address: $ip\n(Checked with ipify, which shows the address only.)"
+        } catch (e: Exception) { errors += "ipify: " + why(e) }
+        return "Could not check your IP address. Is the device online?\n" + errors.joinToString("\n")
+    }
 
     /** Downloads up to 30 MB for at most 10 seconds from Cloudflare's public speed endpoint. */
     fun speedTest(): String = try {

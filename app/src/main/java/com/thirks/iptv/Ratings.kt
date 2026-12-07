@@ -9,7 +9,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-data class Rating(val imdb: String = "", val imdbVotes: String = "", val tmdb: String = "", val tmdbVotes: Int = 0, val overview: String = "")
+data class Rating(val imdb: String = "", val imdbVotes: String = "", val tmdb: String = "", val tmdbVotes: Int = 0, val overview: String = "", val trailer: String = "")
 
 /** IMDb scores come from OMDb and TMDB scores from TMDB. Both need a free key you add in Settings. Keys stay on this device. */
 object Ratings {
@@ -47,7 +47,7 @@ object Ratings {
     fun lookup(name: String, series: Boolean): Rating? {
         if (!enabled || !::p.isInitialized) return null
         val (title, year) = clean(name); if (title.isBlank()) return null
-        val ck = "r:" + (if (series) "s" else "m") + ":" + title.lowercase() + ":" + year.orEmpty()
+        val ck = "r2:" + (if (series) "s" else "m") + ":" + title.lowercase() + ":" + year.orEmpty()
         p.getString(ck, null)?.let { s -> runCatching { gson.fromJson(s, Rating::class.java) }.getOrNull()?.let { return it } }
         var r = Rating(); var imdbId = ""
         val tk = tmdbKey; val ok = omdbKey
@@ -58,6 +58,12 @@ object Ratings {
             val hit = get(q).get("results")?.takeIf { it.isJsonArray }?.asJsonArray?.firstOrNull { it.isJsonObject }?.asJsonObject
             if (hit != null) {
                 r = r.copy(tmdb = "%.1f".format(hit.get("vote_average")?.asDouble ?: 0.0), tmdbVotes = hit.get("vote_count")?.asInt ?: 0, overview = hit.s("overview"))
+                runCatching {
+                    val vids = get("https://api.themoviedb.org/3/$kind/${hit.get("id").asInt}/videos?api_key=${enc(tk)}").get("results")?.takeIf { it.isJsonArray }?.asJsonArray?.filter { it.isJsonObject }?.map { it.asJsonObject }.orEmpty()
+                        .filter { it.s("site") == "YouTube" }
+                    val best = vids.firstOrNull { it.s("type") == "Trailer" && it.get("official")?.asBoolean == true } ?: vids.firstOrNull { it.s("type") == "Trailer" } ?: vids.firstOrNull { it.s("type") == "Teaser" }
+                    if (best != null) r = r.copy(trailer = best.s("key"))
+                }
                 if (ok.isNotBlank()) imdbId = get("https://api.themoviedb.org/3/$kind/${hit.get("id").asInt}/external_ids?api_key=${enc(tk)}").s("imdb_id")
             }
         }

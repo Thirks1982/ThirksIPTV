@@ -157,6 +157,7 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(listOf(m.year, m.genres, if (m.rating.isNotBlank()) "★ ${m.rating}" else "").filter { it.isNotBlank() }.joinToString("  |  "), color = muted)
                             if (m.type != "series") Button(onClick = { openStreams(m.type, m.id, m.name) }) { Text("▶ Find streams") }
+                            if (m.trailer.isNotBlank()) OutlinedButton(onClick = { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=${m.trailer}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }) { Text("▶ Trailer") }
                             Text(m.description.ifBlank { "No description available." }, color = Color.White)
                         }
                     }
