@@ -58,7 +58,7 @@ private val blue = Color(0xFF38BDF8)
 class MainActivity : ComponentActivity() {
     var stopPlayback: (() -> Unit)? = null
     override fun onStop() { stopPlayback?.invoke(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
-    override fun onCreate(b: Bundle?) { super.onCreate(b); Store.init(this); Addons.init(this); Ratings.init(this); Theme.init(this); setContent { MaterialTheme(colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Color(0xFF22D3EE), onSecondary=navy, secondaryContainer=Color(0x6638BDF8), onSecondaryContainer=Color.White, background=navy, onBackground=Color.White, surface=Color(0xFF14263C), onSurface=Color.White, surfaceVariant=Color(0xFF1B2D44), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=navy, contentColor=Color.White) { App() } } } }
+    override fun onCreate(b: Bundle?) { super.onCreate(b); CrashDiagnostics.install(this); Store.init(this); Addons.init(this); Ratings.init(this); Theme.init(this); setContent { MaterialTheme(colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Color(0xFF22D3EE), onSecondary=navy, secondaryContainer=Color(0x6638BDF8), onSecondaryContainer=Color.White, background=navy, onBackground=Color.White, surface=Color(0xFF14263C), onSurface=Color.White, surfaceVariant=Color(0xFF1B2D44), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=navy, contentColor=Color.White) { App() } } } }
 }
 @Composable fun Tile(label: String, action: () -> Unit) {
     var focus by remember { mutableStateOf(false) }
@@ -105,7 +105,6 @@ class MainActivity : ComponentActivity() {
         val load = DefaultLoadControl.Builder().setBufferDurationsMs(20000, 60000, 2500, 5000).build()
         ExoPlayer.Builder(ctx).setMediaSourceFactory(DefaultMediaSourceFactory(ctx).setDataSourceFactory(http)).setLoadControl(load).build()
     }
-    remember(player) { StreamStats.attach(player) }
     var playbackError by remember { mutableStateOf("") }
     var lastPlaybackDiagnostic by remember { mutableStateOf("Not tested this session") }
     var connectionReport by remember { mutableStateOf("") }
@@ -133,16 +132,18 @@ class MainActivity : ComponentActivity() {
         val url = try { StreamUrl.resolve(c, Store.state.xtream) } catch (_: Exception) {
             playbackError = "Invalid stream address. Refresh the catalogue and retry."; return
         }
+        try {
         player.stop(); player.clearMediaItems()
         val start = if (c.type == "live") 0L else Library.resumeFrom(c); resumedFrom = start
         player.setMediaItem(MediaItem.fromUri(url), start); player.prepare(); player.playWhenReady = true
+        } catch (e: Exception) { CrashDiagnostics.record("Playback setup", e); playbackError = "Playback setup failed (${e.javaClass.simpleName})." }
     }
     var autoRetries by remember { mutableStateOf(0) }
     LaunchedEffect(playing?.url) { autoRetries = 0 }
     // Live streams that sit in "buffering" for 15 seconds are reconnected automatically, up to 3 times.
-    LaunchedEffect(playing, playbackState, autoRetries) {
+    LaunchedEffect(playing, playbackState, autoRetries, playbackError) {
         if (playing?.type == "live" && playbackState == Player.STATE_BUFFERING && playbackError.isEmpty() && autoRetries < 3) {
-            delay(15000); if (player.playbackState == Player.STATE_BUFFERING) { autoRetries++; retryPlayback() }
+            delay(15000); if (player.playbackState == Player.STATE_BUFFERING && playbackError.isEmpty()) { autoRetries++; retryPlayback() }
         }
     }
     @Composable fun PlaybackStatus() {
@@ -160,7 +161,7 @@ class MainActivity : ComponentActivity() {
     LaunchedEffect(player, playing) {
         streamInfo = ""; StreamStats.reset()
         while (playing != null) {
-            streamInfo = StreamStats.describe(player)
+            streamInfo = try { StreamStats.describe(player) } catch (e: Exception) { CrashDiagnostics.record("Stream statistics", e); "Stream statistics unavailable"; }
             delay(1000)
         }
     }
@@ -168,11 +169,12 @@ class MainActivity : ComponentActivity() {
     var liveGrp by remember { mutableStateOf<String?>(null) }
     var liveChan by remember { mutableStateOf<Channel?>(null) }
     fun resetLiveNav() { liveGrp = null; liveChan = null }
-    fun savePosNow() { val c = playing; if (c != null && c.type != "live" && player.duration > 0) Library.savePos(c, player.currentPosition, player.duration) }
+    fun savePosNow() { val c = playing; if (c != null && c.type != "live" && player.duration > 0) try { Library.savePos(c, player.currentPosition, player.duration) } catch (e: Exception) { CrashDiagnostics.record("Save playback position", e) } }
     fun stopPlayback() { savePosNow(); player.stop(); player.clearMediaItems(); playing=null; full=false; playbackError=""; timedOut=false; resetLiveNav() }
     DisposableEffect(player, owner) {
+        StreamStats.attach(player)
         owner?.stopPlayback = { stopPlayback() }
-        onDispose { owner?.stopPlayback = null; player.release() }
+        onDispose { owner?.stopPlayback = null; StreamStats.detach(player); player.release() }
     }
     DisposableEffect(playing, owner) {
         if (playing != null) owner?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -234,7 +236,7 @@ class MainActivity : ComponentActivity() {
         val exitFocus = remember { FocusRequester() }
         LaunchedEffect(controls) { delay(250); runCatching { if (controls) exitFocus.requestFocus() else rootFocus.requestFocus() } }
         
-        LaunchedEffect(interaction, controls, playbackError, timedOut, playbackState) { if (controls && playbackError.isEmpty() && !timedOut && playbackState == Player.STATE_READY) { delay(5000); controls=false; rootFocus.requestFocus() } }
+        LaunchedEffect(interaction, controls, playbackError, timedOut, playbackState) { if (controls && playbackError.isEmpty() && !timedOut && playbackState == Player.STATE_READY) { delay(5000); controls=false; runCatching { rootFocus.requestFocus() } } }
         LaunchedEffect(playbackError, timedOut, playbackState) { if (playbackError.isNotEmpty() || timedOut || playbackState == Player.STATE_IDLE) controls=true }
         Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(rootFocus).onPreviewKeyEvent { e ->
             if (e.type != KeyEventType.KeyDown) false else when(e.key) {
@@ -326,6 +328,10 @@ class MainActivity : ComponentActivity() {
                             Text("Ratings (optional)",color=blue); Text("Free keys from themoviedb.org (TMDB scores) and omdbapi.com (IMDb scores). Stored on this device only.",color=muted)
                             ProviderField(tmdb,{tmdb=it},"TMDB API key (v3)",password=true); ProviderField(omdb,{omdb=it},"OMDb API key (IMDb scores)",password=true)
                             Button(onClick={Ratings.tmdbKey=tmdb.trim(); Ratings.omdbKey=omdb.trim(); status="Rating keys saved"}) { Text("Save rating keys") }
+                            Text("Local crash diagnostics",color=blue)
+                            val crashReport = remember { CrashDiagnostics.read() }
+                            Text(crashReport.ifBlank { "No recorded crashes or guarded playback failures." }, color=muted)
+                            if (crashReport.isNotBlank()) TextButton(onClick={ val clipboard=ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager; clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Crash diagnostics",crashReport)) }) { Text("Copy safe crash report") }
                             Text("Network tools",color=blue); Text("Check your connection before blaming a stream.",color=muted)
                             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                 Button(enabled=!netBusy,onClick={ netBusy=true; netText="Checking your IP address..."; scope.launch { netText=withContext(Dispatchers.IO){ NetTools.ipInfo() }; netBusy=false } }) { Text("IP address check") }

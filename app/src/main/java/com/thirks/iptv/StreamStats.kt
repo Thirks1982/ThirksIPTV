@@ -13,11 +13,17 @@ object StreamStats {
     private var measured = 0f
     private var lastTick = 0L
 
+    private val analytics = object : AnalyticsListener {
+        override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) { dropped += droppedFrames }
+    }
+    private val metadata = VideoFrameMetadataListener { _, _, _, _ -> frames.incrementAndGet() }
     fun attach(player: ExoPlayer) {
-        player.setVideoFrameMetadataListener(VideoFrameMetadataListener { _, _, _, _ -> frames.incrementAndGet() })
-        player.addAnalyticsListener(object : AnalyticsListener {
-            override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) { dropped += droppedFrames }
-        })
+        player.setVideoFrameMetadataListener(metadata)
+        player.addAnalyticsListener(analytics)
+    }
+    fun detach(player: ExoPlayer) {
+        player.removeAnalyticsListener(analytics)
+        player.clearVideoFrameMetadataListener(metadata)
     }
     fun reset() { dropped = 0; measured = 0f; frames.set(0); lastTick = 0L }
 

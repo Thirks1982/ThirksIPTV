@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -46,7 +47,7 @@ private val blue = Color(0xFF38BDF8)
                             onOpen: (Channel) -> Unit, onCatchUp: (Channel, Prog) -> Unit,
                             onFav: (Channel) -> Unit, top: @Composable () -> Unit) {
     // grp: null = not chosen yet, "*" = all, "★" = favourites. Hoisted to MainActivity so exiting full-screen playback can reset it to Groups.
-    var q by remember { mutableStateOf("") }
+    var q by rememberSaveable { mutableStateOf("") }
     var rev by remember { mutableStateOf(0) }
     val hm = remember { SimpleDateFormat("HH:mm", Locale.UK) }
     val dm = remember { SimpleDateFormat("EEE HH:mm", Locale.UK) }
@@ -58,7 +59,7 @@ private val blue = Color(0xFF38BDF8)
         else when (effective) { null -> emptyList(); "*" -> channels; "★" -> channels.filter { it.name in fav }; else -> channels.filter { it.group == effective } }
     }
     val title = when (effective) { "*" -> "All channels"; "★" -> "Favourites"; null -> ""; else -> (effective ?: "").ifBlank { "Uncategorised" } }
-    BackHandler(enabled = !wide && (chan != null || grp != null)) { if (chan != null) setChan(null) else { setGrp(null); q = "" } }
+    BackHandler(enabled = !wide && (chan != null || grp != null || q.isNotBlank())) { if (chan != null) setChan(null) else { setGrp(null); q = "" } }
     LaunchedEffect(chan?.streamId) { val c = chan; if (c != null && Epg.now(c) == null && withContext(Dispatchers.IO) { Epg.fetchShort(c) }) rev++ }
 
     @Composable fun GroupList(mod: Modifier) {
@@ -146,14 +147,20 @@ private val blue = Color(0xFF38BDF8)
                 Column(Modifier.weight(1f).fillMaxHeight()) { ProviderField(q, { q = it }, "Search channels"); ChannelList(Modifier.weight(1f)) }
                 Box(Modifier.weight(1f).fillMaxHeight()) { chan?.let { GuidePane(it, Modifier.fillMaxSize()) } ?: Text("Select a channel to see its guide. Select it again to watch full screen.", color = muted) }
             }
-        } else when {
-            chan != null -> Column(Modifier.fillMaxSize()) { TextButton(onClick = { setChan(null) }) { Text("‹ Channels") }; GuidePane(chan!!, Modifier.weight(1f)) }
-            effective != null || q.isNotBlank() -> Column(Modifier.fillMaxSize()) {
+        } else if (chan != null) {
+            Column(Modifier.fillMaxSize()) { TextButton(onClick = { setChan(null) }) { Text("‹ Channels") }; GuidePane(chan, Modifier.weight(1f)) }
+        } else Column(Modifier.fillMaxSize()) {
+            // Keep the editor at the same composition position as results change.
+            ProviderField(q, { q = it }, "Search channels")
+            if (effective != null || q.isNotBlank()) {
                 Row(verticalAlignment = Alignment.CenterVertically) { TextButton(onClick = { setGrp(null); q = "" }) { Text("‹ Groups") }; Text(if (q.isNotBlank()) "Search results" else title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White) }
                 ChannelList(Modifier.weight(1f))
+            } else {
+                Text("Choose a group", color = muted, style = MaterialTheme.typography.labelMedium)
+                GroupList(Modifier.weight(1f))
             }
-            else -> Column(Modifier.fillMaxSize()) { ProviderField(q, { q = it }, "Search channels"); Text("Choose a group", color = muted, style = MaterialTheme.typography.labelMedium); GroupList(Modifier.weight(1f)) }
         }
+
     }
 }
 
