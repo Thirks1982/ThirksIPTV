@@ -6,7 +6,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-feature android:name="android.software.leanback" android:required="false"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
-    <application android:banner="@drawable/banner" android:roundIcon="@mipmap/ic_launcher_round" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:label="ThirksIPTV" android:usesCleartextTraffic="true"
+    <application android:largeHeap="true" android:banner="@drawable/banner" android:roundIcon="@mipmap/ic_launcher_round" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:label="ThirksIPTV" android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true" android:banner="@drawable/banner" android:icon="@mipmap/ic_launcher" android:logo="@drawable/logo_mark">
             <intent-filter>

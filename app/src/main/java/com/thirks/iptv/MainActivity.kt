@@ -102,7 +102,7 @@ class MainActivity : ComponentActivity() {
     var episodes by remember { mutableStateOf<List<Channel>?>(null) }; var query by remember { mutableStateOf("") }
     val player=remember {
         val http = DefaultHttpDataSource.Factory().setConnectTimeoutMs(8000).setReadTimeoutMs(10000).setAllowCrossProtocolRedirects(true)
-        val load = DefaultLoadControl.Builder().setBufferDurationsMs(20000, 60000, 2500, 5000).build()
+        val load = PlayerMemory.loadControl(ctx)
         ExoPlayer.Builder(ctx).setMediaSourceFactory(DefaultMediaSourceFactory(ctx).setDataSourceFactory(http)).setLoadControl(load).build()
     }
     var playbackError by remember { mutableStateOf("") }
