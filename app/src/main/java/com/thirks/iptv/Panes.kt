@@ -197,8 +197,21 @@ private val blue = Color(0xFF38BDF8)
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(list) { c -> Box(Modifier.width(width.dp)) { MediaCard(c, poster) { action(c) } } } }
 }
 
+@Composable private fun ContinueRow(list: List<WatchProgress>, action: (Channel) -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(list) { w ->
+            Column(Modifier.width(150.dp)) {
+                MediaCard(w.item, true) { action(w.item) }
+                LinearProgressIndicator(progress = { (w.pos.toFloat() / w.dur).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp).height(3.dp), color = blue, trackColor = Color(0x22FFFFFF))
+                Text("${fmtTime(w.pos)} of ${fmtTime(w.dur)}", color = muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp))
+            }
+        }
+    }
+}
+
 /** Home is one vertical list of rows, so the remote can scroll down to every section. */
-@Composable fun HomeScreen(count: Int, expiry: String?, recent: List<Channel>, watch: List<Channel>, live: List<Channel>, movies: List<Channel>, series: List<Channel>,
+@Composable fun HomeScreen(count: Int, expiry: String?, recent: List<Channel>, cont: List<WatchProgress>, watch: List<Channel>, live: List<Channel>, movies: List<Channel>, series: List<Channel>,
                            onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
@@ -212,6 +225,7 @@ private val blue = Color(0xFF38BDF8)
             }
         }
         if (count == 0) item { Tile("Connect your IPTV source") { go("Settings") } }
+        if (cont.isNotEmpty()) item { Section("Continue watching") { ContinueRow(cont, onPlay) } }
         if (recent.isNotEmpty()) item { Section("Recently watched") { CardRow(recent, true, 150, onPlay) } }
         if (watch.isNotEmpty()) item { Section("Watchlist") { CardRow(watch, true, 130, onOpen) } }
         if (live.isNotEmpty()) item { Section("Live channels") { CardRow(live.take(40), false, 150, onPlay) } }

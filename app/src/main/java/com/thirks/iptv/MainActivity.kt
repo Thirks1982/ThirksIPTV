@@ -97,6 +97,8 @@ class MainActivity : ComponentActivity() {
     var tab by remember { mutableStateOf("Home") }; var tick by remember { mutableStateOf(0) }
     var status by remember { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf<Channel?>(null) }; var full by remember { mutableStateOf(false) }
+    var menuPrompt by remember { mutableStateOf(false) }   // Menu button: mini player or close
+    var resumedFrom by remember { mutableStateOf(0L) }
     var episodes by remember { mutableStateOf<List<Channel>?>(null) }; var query by remember { mutableStateOf("") }
     val player=remember {
         val http = DefaultHttpDataSource.Factory().setConnectTimeoutMs(8000).setReadTimeoutMs(10000).setAllowCrossProtocolRedirects(true)
@@ -132,7 +134,8 @@ class MainActivity : ComponentActivity() {
             playbackError = "Invalid stream address. Refresh the catalogue and retry."; return
         }
         player.stop(); player.clearMediaItems()
-        player.setMediaItem(MediaItem.fromUri(url)); player.prepare(); player.playWhenReady = true
+        val start = if (c.type == "live") 0L else Library.resumeFrom(c); resumedFrom = start
+        player.setMediaItem(MediaItem.fromUri(url), start); player.prepare(); player.playWhenReady = true
     }
     var autoRetries by remember { mutableStateOf(0) }
     LaunchedEffect(playing?.url) { autoRetries = 0 }
@@ -165,7 +168,8 @@ class MainActivity : ComponentActivity() {
     var liveGrp by remember { mutableStateOf<String?>(null) }
     var liveChan by remember { mutableStateOf<Channel?>(null) }
     fun resetLiveNav() { liveGrp = null; liveChan = null }
-    fun stopPlayback() { player.stop(); player.clearMediaItems(); playing=null; full=false; playbackError=""; timedOut=false; resetLiveNav() }
+    fun savePosNow() { val c = playing; if (c != null && c.type != "live" && player.duration > 0) Library.savePos(c, player.currentPosition, player.duration) }
+    fun stopPlayback() { savePosNow(); player.stop(); player.clearMediaItems(); playing=null; full=false; playbackError=""; timedOut=false; resetLiveNav() }
     DisposableEffect(player, owner) {
         owner?.stopPlayback = { stopPlayback() }
         onDispose { owner?.stopPlayback = null; player.release() }
@@ -174,7 +178,7 @@ class MainActivity : ComponentActivity() {
         if (playing != null) owner?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { owner?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
-    fun play(c: Channel) { if(c.url.isNotBlank()) { if(c.type=="live" && playing?.url==c.url && player.playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; playing=c; retryPlayback(); Library.addRecent(c) } }
+    fun play(c: Channel) { if(c.url.isNotBlank()) { if(c.type=="live" && playing?.url==c.url && player.playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; savePosNow(); playing=c; retryPlayback(); Library.addRecent(c) } }
     fun step(d: Int) { val c = playing ?: return; if (c.type != "live") return; val l = Store.visible("live"); val i = l.indexOfFirst { it.streamId == c.streamId }; if (i >= 0) play(l[(i + d + l.size) % l.size]) }
     LaunchedEffect(playing?.streamId) { val c = playing; if (c != null && c.type == "live" && Epg.now(c) == null) { if (withContext(Dispatchers.IO) { Epg.fetchShort(c) }) tick++ } }
     fun work(block: () -> Unit) { if(!busy) scope.launch { busy=true; status="Working..."; try { withContext(Dispatchers.IO) { block() }; status=Store.status; tick++ } catch(e: Exception) { status="Request failed. Check your source and connection." } finally { tick++; busy=false } } }
@@ -186,6 +190,7 @@ class MainActivity : ComponentActivity() {
     }
     var movieDetails by remember { mutableStateOf<Channel?>(null) }
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }  // youtube id, title
+    LaunchedEffect(playing) { val c = playing; if (c != null && c.type != "live") { while (true) { delay(5000); if (player.isPlaying) savePosNow() } } }
     BackHandler(trailerKey!=null || full || movieDetails!=null || episodes!=null || tab!="Home") { if(trailerKey!=null) trailerKey=null else if(full) { full=false; resetLiveNav() } else if(movieDetails!=null) movieDetails=null else if(episodes!=null) episodes=null else tab="Home" }
     var guideMode by remember { mutableStateOf(false) }
     var sportsMode by remember { mutableStateOf("events") }  // events | tables | channels
@@ -213,6 +218,12 @@ class MainActivity : ComponentActivity() {
         }
     }
     trailerKey?.let { (key,title) -> TrailerPlayer(key, title) { trailerKey = null }; return }
+    if (menuPrompt && playing != null) AlertDialog(
+        onDismissRequest = { menuPrompt = false },
+        title = { Text("Player") },
+        text = { Text(playing?.name.orEmpty()) },
+        confirmButton = { Button(onClick = { menuPrompt = false; if (full) { full = false; resetLiveNav() } else full = true }) { Text(if (full) "Mini player" else "Full screen") } },
+        dismissButton = { Row { TextButton(onClick = { menuPrompt = false; stopPlayback() }) { Text("Close player") }; TextButton(onClick = { menuPrompt = false }) { Text("Cancel") } } })
     if (full) {
         var controls by remember { mutableStateOf(true) }
         var interaction by remember { mutableStateOf(0) }
@@ -228,7 +239,7 @@ class MainActivity : ComponentActivity() {
             if (e.type != KeyEventType.KeyDown) false else when(e.key) {
                 Key.DirectionCenter, Key.Enter -> if (!controls) { controls=true; interaction++; true } else { interaction++; false }
                 Key.DirectionUp, Key.DirectionDown -> if (!controls && playing?.type=="live") { step(if(e.key==Key.DirectionUp) -1 else 1); controls=true; interaction++; true } else { interaction++; false }
-                Key.Menu -> { player.stop(); playing=null; full=false; resetLiveNav(); true }
+                Key.Menu -> { menuPrompt = true; true }
                 Key.ChannelUp, Key.ChannelDown -> { step(if(e.key==Key.ChannelUp) 1 else -1); controls=true; interaction++; true }
                 else -> { if(controls) interaction++; false }
             }
@@ -238,19 +249,21 @@ class MainActivity : ComponentActivity() {
             if (controls) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(14.dp).glass(RoundedCornerShape(26.dp), tint=Color(0x99060A1C)).padding(16.dp)) {
                 Text(playing?.name.orEmpty(), color=blue, style=MaterialTheme.typography.titleLarge)
                 Text(streamInfo, color=Color.White)
+                if (resumedFrom > 30_000L && playing?.type != "live") Text("Resumed from ${fmtTime(resumedFrom)}", color=Color(0xFF9FB4CA))
                 PlaybackStatus()
                 playing?.let { c -> if(c.type=="live") Text("Now: ${Epg.now(c)?.title ?: "No guide data"}  |  Next: ${Epg.next(c)?.title ?: "-"}") }
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     if(playing?.type=="live") { Button(onClick={step(-1);interaction++}){Text("Previous")}; Button(onClick={step(1);interaction++}){Text("Next")} }
                     Button(onClick={if(player.isPlaying) player.pause() else player.play();interaction++}, modifier=Modifier.focusRequester(exitFocus)){Text("Play / pause")}
                     Button(onClick={showTracks=true;interaction++}){Text("Subtitles & audio")}
+                    if (resumedFrom > 30_000L && playing?.type != "live") Button(onClick={ player.seekTo(0); resumedFrom = 0L; interaction++ }){Text("Start over")}
                     Button(onClick={full=false; resetLiveNav()}){Text("Exit full screen")}
                 }
             }
         }
         return
     }
-    BoxWithConstraints(Modifier.fillMaxSize().glassBackdrop().padding(12.dp).onPreviewKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && playing != null) { player.stop(); playing = null; true } else if (full && playing?.type == "live" && e.type == KeyEventType.KeyDown && e.key in listOf(Key.DirectionUp, Key.DirectionDown, Key.ChannelUp, Key.ChannelDown)) { step(if (e.key == Key.DirectionUp || e.key == Key.ChannelDown) -1 else 1); true } else false }) {
+    BoxWithConstraints(Modifier.fillMaxSize().glassBackdrop().padding(12.dp).onPreviewKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && playing != null) { menuPrompt = true; true } else if (full && playing?.type == "live" && e.type == KeyEventType.KeyDown && e.key in listOf(Key.DirectionUp, Key.DirectionDown, Key.ChannelUp, Key.ChannelDown)) { step(if (e.key == Key.DirectionUp || e.key == Key.ChannelDown) -1 else 1); true } else false }) {
         val wide=isTelevision(ctx) || maxWidth>=720.dp
         @Composable fun LiveSwitch() { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { FilterChip(selected=!guideMode,onClick={guideMode=false},label={Text("Channels")}); FilterChip(selected=guideMode,onClick={guideMode=true},label={Text("Guide")}) } }
         @Composable fun SportsSwitch() { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { FilterChip(selected=sportsMode=="events",onClick={sportsMode="events"},label={Text("Events")}); FilterChip(selected=sportsMode=="tables",onClick={sportsMode="tables"},label={Text("Tables")}); FilterChip(selected=sportsMode=="channels",onClick={sportsMode="channels"},label={Text("Channels")}) } }
@@ -350,7 +363,7 @@ class MainActivity : ComponentActivity() {
                         { c -> fav = if(c.name in fav) fav-c.name else fav+c.name; prefs.edit().putStringSet("names",fav).apply() }) {
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) { LiveSwitch(); OutlinedButton(onClick={groupType="live";tab="Manage Groups"}) { Text("⚙  Manage groups") } } }
                     "Catch-up" -> CatchUpScreen(remember(tick){Store.visible("live")}) { play(it) }
-                    "Home" -> HomeScreen(Store.state.channels.size, acct?.get("Expires"), remember(tick,playing){Library.recent()}, watch, remember(tick){Store.visible("live")}, remember(tick){Store.visible("movie")}, remember(tick){Store.visible("series")},
+                    "Home" -> HomeScreen(Store.state.channels.size, acct?.get("Expires"), remember(tick,playing){Library.recent()}, remember(tick,playing){Library.progress()}, watch, remember(tick){Store.visible("live")}, remember(tick){Store.visible("movie")}, remember(tick){Store.visible("series")},
                         { play(it) },
                         { c -> if(c.type=="movie") movieDetails=c else if(c.type=="series") { tab="Series"; scope.launch { openItem=c; episodes=withContext(Dispatchers.IO){ runCatching { Store.client()?.episodes(c.seriesId).orEmpty() }.getOrDefault(emptyList()) } } } else play(c) },
                         { select(it) })
