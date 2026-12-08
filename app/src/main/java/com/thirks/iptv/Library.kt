@@ -16,7 +16,7 @@ object Library {
     private lateinit var p: SharedPreferences
     private val gson = Gson()
     fun init(ctx: Context) { p = ctx.getSharedPreferences("library", 0) }
-    fun id(c: Channel) = if (c.type == "series") "series:" + c.seriesId else c.type + ":" + c.streamId.ifBlank { c.name }
+    fun id(c: Channel) = if (c.type == "stremio") "stremio:${c.group}:${c.streamId}" else if (c.type == "series") "series:" + c.seriesId else c.type + ":" + c.streamId.ifBlank { c.name }
     private fun read(k: String): List<Channel> = runCatching { gson.fromJson(p.getString(k, "[]"), Array<Channel>::class.java).toList() }.getOrDefault(emptyList())
     fun recent(): List<Channel> = if (::p.isInitialized) read("recent") else emptyList()
     fun addRecent(c: Channel) {

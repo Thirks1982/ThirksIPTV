@@ -189,6 +189,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     var movieDetails by remember { mutableStateOf<Channel?>(null) }
+    var stremioOpen by remember { mutableStateOf<Channel?>(null) }   // a Stremio title opened from the Home watchlist
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }  // youtube id, title
     LaunchedEffect(playing) { val c = playing; if (c != null && c.type != "live") { while (true) { delay(5000); if (player.isPlaying) savePosNow() } } }
     BackHandler(trailerKey!=null || full || movieDetails!=null || episodes!=null || tab!="Home") { if(trailerKey!=null) trailerKey=null else if(full) { full=false; resetLiveNav() } else if(movieDetails!=null) movieDetails=null else if(episodes!=null) episodes=null else tab="Home" }
@@ -365,9 +366,9 @@ class MainActivity : ComponentActivity() {
                     "Catch-up" -> CatchUpScreen(remember(tick){Store.visible("live")}) { play(it) }
                     "Home" -> HomeScreen(Store.state.channels.size, acct?.get("Expires"), remember(tick,playing){Library.recent()}, remember(tick,playing){Library.progress()}, watch, remember(tick){Store.visible("live")}, remember(tick){Store.visible("movie")}, remember(tick){Store.visible("series")},
                         { play(it) },
-                        { c -> if(c.type=="movie") movieDetails=c else if(c.type=="series") { tab="Series"; scope.launch { openItem=c; episodes=withContext(Dispatchers.IO){ runCatching { Store.client()?.episodes(c.seriesId).orEmpty() }.getOrDefault(emptyList()) } } } else play(c) },
+                        { c -> if(c.type=="stremio") { stremioOpen=c; select("Stremio Add-ons") } else if(c.type=="movie") movieDetails=c else if(c.type=="series") { tab="Series"; scope.launch { openItem=c; episodes=withContext(Dispatchers.IO){ runCatching { Store.client()?.episodes(c.seriesId).orEmpty() }.getOrDefault(emptyList()) } } } else play(c) },
                         { select(it) })
-                    "Stremio Add-ons" -> StremioScreen { play(it); full = true }
+                    "Stremio Add-ons" -> StremioScreen({ watch = Library.watch() }, stremioOpen, { stremioOpen = null }) { play(it); full = true }
                     "Recordings" -> Text("Recording support is planned for a future build.")
                     else -> { if(tab=="Home") { Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(26.dp), tint=Color(0x2238BDF8)).padding(16.dp)) { Column { Text("YOUR ENTERTAINMENT CENTRE",color=blue,style=MaterialTheme.typography.labelSmall); Text("Live. Sport. Cinema.",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold); Text("${Store.state.channels.size} items in your library"+(acct?.get("Expires")?.let{" · Expires $it"}?:""),color=muted); Row { TextButton(onClick={select("Live TV")}){Text("Watch live")}; TextButton(onClick={select("Sports Centre")}){Text("Sports Centre")} } } }; if(Store.state.channels.isEmpty()) Tile("Connect your IPTV source") {tab="Settings"}
                         val recent=remember(tick,playing){Library.recent()}

@@ -56,8 +56,35 @@ object Stremio {
     fun host(url: String) = runCatching { java.net.URI(url).host }.getOrNull().orEmpty()
 
     private lateinit var hidePrefs: android.content.SharedPreferences
-    fun initHiding(ctx: Context) { hidePrefs = ctx.getSharedPreferences("stremio_hidden_cats", 0) }
-    private fun catKey(c: StCat) = c.addonUrl + "|" + c.type + "|" + c.id
+    fun initHiding(ctx: Context) {
+        hidePrefs = ctx.getSharedPreferences("stremio_hidden_cats", 0)
+        if (!hidePrefs.getBoolean("hashed_keys_v1", false)) {
+            val hidden = hidePrefs.getStringSet("hidden", emptySet()).orEmpty().map(::hashKey).toSet()
+            val order = hidePrefs.getString("order", "").orEmpty().split('\u0001').filter { it.isNotEmpty() }.map(::hashKey)
+            hidePrefs.edit().putStringSet("hidden", hidden).putString("order", order.joinToString("\u0001")).putBoolean("hashed_keys_v1", true).apply()
+        }
+    }
+    private fun hashKey(value: String) = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+    private fun catKey(c: StCat) = hashKey(c.addonUrl + "|" + c.type + "|" + c.id)
+    /** Catalogues in your saved order; ones you have never moved keep their natural order after the moved ones. */
+    fun sorted(list: List<StCat>): List<StCat> {
+        if (!::hidePrefs.isInitialized) return list
+        val saved = hidePrefs.getString("order", "").orEmpty().split('\u0001').filter { it.isNotEmpty() }
+        val idx = saved.withIndex().associate { it.value to it.index }
+        return list.sortedBy { idx[catKey(it)] ?: Int.MAX_VALUE }
+    }
+    private fun saveOrder(keys: List<String>) { if (::hidePrefs.isInitialized) hidePrefs.edit().putString("order", keys.joinToString("\u0001")).apply() }
+    fun move(list: List<StCat>, c: StCat, delta: Int) {
+        val keys = sorted(list).map { catKey(it) }.toMutableList()
+        val i = keys.indexOf(catKey(c)); val j = i + delta
+        if (i < 0 || j < 0 || j >= keys.size) return
+        keys.removeAt(i); keys.add(j, catKey(c)); saveOrder(keys)
+    }
+    fun moveToTop(list: List<StCat>, c: StCat) {
+        val keys = sorted(list).map { catKey(it) }.toMutableList()
+        if (keys.remove(catKey(c))) { keys.add(0, catKey(c)); saveOrder(keys) }
+    }
     fun isHidden(c: StCat) = ::hidePrefs.isInitialized && hidePrefs.getStringSet("hidden", emptySet())!!.contains(catKey(c))
     fun setHidden(c: StCat, hidden: Boolean) {
         if (!::hidePrefs.isInitialized) return
@@ -129,11 +156,11 @@ object Stremio {
     fun catalog(c: StCat, search: String? = null, skip: Int = 0): List<StMeta> {
         val extra = listOfNotNull(search?.takeIf { it.isNotBlank() }?.let { "search=${enc(it)}" }, if (skip > 0) "skip=$skip" else null).joinToString("&")
         val path = "catalog/${enc(c.type)}/${enc(c.id)}" + (if (extra.isEmpty()) "" else "/$extra") + ".json"
-        return Addons.rows(fetch(base(c.addonUrl) + path), "metas").mapNotNull(::meta)
+        return Addons.rows(fetch(base(c.addonUrl) + path), "metas").mapNotNull(::meta).map { if (it.type.isBlank()) it.copy(type = c.type) else it }
     }
     suspend fun search(cats: List<StCat>, q: String): List<StMeta> = coroutineScope {
-        cats.filter { it.search }.distinctBy { it.addonUrl + it.type }
-            .map { c -> async(Dispatchers.IO) { runCatching { catalog(c, q) }.getOrDefault(emptyList()) } }.awaitAll().flatten().distinctBy { it.id }
+        cats.filter { it.search }.distinctBy { Triple(it.addonUrl, it.type, it.id) }
+            .map { c -> async(Dispatchers.IO) { runCatching { catalog(c, q) }.getOrDefault(emptyList()) } }.awaitAll().flatten().distinctBy { it.type to it.id }
     }
     /** Full details (artwork, description, episodes) from an add-on that provides them, usually Cinemeta. */
     fun fullMeta(m: StMeta, addons: List<StAddon>, hint: String?): StMeta {

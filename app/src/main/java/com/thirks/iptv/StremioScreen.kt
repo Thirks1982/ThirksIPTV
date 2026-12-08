@@ -51,9 +51,12 @@ private val blue = Color(0xFF38BDF8)
 }
 private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "Series"; else -> t.replaceFirstChar { it.uppercase() } }
 
-@Composable fun StremioScreen(play: (Channel) -> Unit) {
+/** A Stremio title stored as a Channel so it can live in the same watchlist as your Xtream movies and series. */
+private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group = m.type, logo = m.poster, type = "stremio", streamId = m.id, plot = m.description, rating = m.rating)
+
+@Composable fun StremioScreen(onWatchChanged: () -> Unit = {}, initial: Channel? = null, onInitialConsumed: () -> Unit = {}, play: (Channel) -> Unit) {
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { Stremio.initHiding(ctx) }
+    remember(ctx) { Stremio.initHiding(ctx) }   // synchronous, so hidden and reordered catalogues apply from the first frame
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }
     trailerKey?.let { (k, t) -> TrailerPlayer(k, t) { trailerKey = null }; return }
     var tab by remember { mutableStateOf("Discover") }
@@ -62,19 +65,28 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
     LaunchedEffect(rev) { loadingAddons = true; Stremio.ensureDefault(ctx); rows = Stremio.loadAll(rev > 0); loadingAddons = false }
     val addons = remember(rows) { rows.mapNotNull { it.second } }
     var catRev by remember { mutableStateOf(0) }
-    val cats = remember(addons, catRev) { addons.flatMap { Stremio.cats(it) }.filter { !it.searchOnly && !Stremio.isHidden(it) } }
+    val searchCats = remember(addons, catRev) { Stremio.sorted(addons.flatMap { Stremio.cats(it) }).filter { !Stremio.isHidden(it) } }
+    val cats = remember(searchCats) { searchCats.filter { !it.searchOnly } }
     var cat by remember(cats) { mutableStateOf(cats.firstOrNull()) }
     var query by remember { mutableStateOf("") }; var active by remember { mutableStateOf("") }
     var metas by remember { mutableStateOf<List<StMeta>>(emptyList()) }
     var status by remember { mutableStateOf("") }; var loading by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<StMeta?>(null) }
+    var showWatch by remember { mutableStateOf(false) }
+    val watchMetas = remember(showWatch, detail) { Library.watch().filter { it.type == "stremio" }.map { StMeta(it.streamId, it.group, it.name, poster = it.logo, description = it.plot, rating = it.rating) } }
     var picked by remember { mutableStateOf<String?>(null) }
+    var pickedId by remember { mutableStateOf("") }
+    var pickedType by remember { mutableStateOf("") }
+    var detailRequest by remember { mutableStateOf(0) }
+    var pageRequest by remember { mutableStateOf(0) }
     var found by remember { mutableStateOf<Pair<List<StSource>, Int>?>(null) }
 
-    LaunchedEffect(cat, active) {
-        val c = cat; if (c == null && active.isBlank()) return@LaunchedEffect
+    LaunchedEffect(cat, active, searchCats, showWatch) {
+        pageRequest++
+        metas = emptyList(); loading = false; status = ""
+        val c = cat; if (showWatch || (c == null && active.isBlank())) return@LaunchedEffect
         loading = true; status = ""
-        val r = withContext(Dispatchers.IO) { runCatching { if (active.isNotBlank()) Stremio.search(cats, active) else Stremio.catalog(c!!) } }
+        val r = withContext(Dispatchers.IO) { runCatching { if (active.isNotBlank()) Stremio.search(searchCats, active) else Stremio.catalog(c!!) } }
         r.onFailure { if (it is CancellationException) throw it }
         metas = r.getOrDefault(emptyList())
         status = if (r.isFailure) "Could not load: ${r.exceptionOrNull()?.let { Stremio.reason(it) }}" else if (metas.isEmpty()) "Nothing found." else ""
@@ -82,14 +94,26 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
     }
     fun open(m: StMeta) {
         detail = m
+        val request = ++detailRequest
         scope.launch {
             val full = withContext(Dispatchers.IO) { runCatching { Stremio.fullMeta(m, addons, cat?.addonUrl) }.getOrNull() }
-            if (full != null && detail?.id == m.id) detail = full
+            if (full != null && request == detailRequest && detail?.id == m.id && detail?.type == m.type) detail = full
         }
     }
+    // Opened from the Home watchlist: jump straight to that title's page once the add-ons have loaded.
+    LaunchedEffect(initial, addons) {
+        val c = initial
+        if (c != null && addons.isNotEmpty()) { tab = "Discover"; open(StMeta(c.streamId, c.group, c.name, poster = c.logo, description = c.plot, rating = c.rating)); onInitialConsumed() }
+    }
     fun openStreams(type: String, id: String, title: String) {
-        picked = title; found = null
-        scope.launch { found = runCatching { Stremio.streams(type, id, addons) }.getOrDefault(emptyList<StSource>() to 0) }
+        pickedId = id; pickedType = type; picked = title; found = null
+    }
+    LaunchedEffect(picked, pickedId, pickedType, addons, tab) {
+        if (picked == null || tab != "Discover") return@LaunchedEffect
+        found = null
+        val result = runCatching { Stremio.streams(pickedType, pickedId, addons) }
+        result.onFailure { if (it is CancellationException) throw it }
+        found = result.getOrDefault(emptyList<StSource>() to 0)
     }
     BackHandler(enabled = tab == "Discover" && (picked != null || detail != null)) { if (picked != null) picked = null else detail = null }
 
@@ -102,7 +126,8 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
         when {
             tab == "Add-ons" -> {
                 var input by remember { mutableStateOf("") }; var note by remember { mutableStateOf("") }; var working by remember { mutableStateOf(false) }
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val manageScroll = rememberScrollState()
+                Column(Modifier.fillMaxSize().tvScroll(manageScroll).verticalScroll(manageScroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Install an add-on", color = Color.White, fontWeight = FontWeight.Bold)
                     Text("Paste the add-on's manifest link (https:// or stremio://). For Real-Debrid, configure Torrentio on its website first, then paste the link it gives you. Links can contain your debrid key, so only the host is shown here.", color = muted, style = MaterialTheme.typography.bodySmall)
                     ProviderField(input, { input = it }, "Add-on link", uri = true)
@@ -116,12 +141,15 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
                     }) { Text("Install") }
                     if (note.isNotBlank()) Text(note, color = muted)
                     Text("Catalogues", color = Color.White, fontWeight = FontWeight.Bold)
-                    Text("Hide any catalogue you do not find useful for browsing, such as a debrid service's own download history.", color = muted, style = MaterialTheme.typography.bodySmall)
-                    val allCats = remember(rows, catRev) { rows.mapNotNull { it.second }.flatMap { Stremio.cats(it) }.filter { !it.searchOnly } }
+                    Text("Use Top, ▲ and ▼ to choose the order catalogues appear in Discover. Switch off any you do not find useful, such as a debrid service's own download history.", color = muted, style = MaterialTheme.typography.bodySmall)
+                    val allCats = remember(rows, catRev) { Stremio.sorted(rows.mapNotNull { it.second }.flatMap { Stremio.cats(it) }) }
                     if (allCats.isEmpty()) Text("No browsable catalogues yet.", color = muted)
                     allCats.forEach { c ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) { Text("${c.name} · ${typeLabel(c.type)}", color = Color.White); Text(c.addon, color = muted, style = MaterialTheme.typography.labelSmall) }
+                            TextButton(onClick = { Stremio.moveToTop(allCats, c); catRev++ }) { Text("Top") }
+                            TextButton(onClick = { Stremio.move(allCats, c, -1); catRev++ }) { Text("▲") }
+                            TextButton(onClick = { Stremio.move(allCats, c, 1); catRev++ }) { Text("▼") }
                             Switch(checked = !Stremio.isHidden(c), onCheckedChange = { Stremio.setHidden(c, !it); catRev++ })
                         }
                     }
@@ -147,7 +175,7 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
                 else if (f.first.isEmpty()) Text("No streams found." + Stremio.lastErrors.joinToString("") { "\n$it" }, color = muted)
                 LazyColumn(Modifier.weight(1f)) {
                     items(found?.first.orEmpty()) { s ->
-                        SRow(enabled = s.playable, onClick = { play(Channel(name = picked.orEmpty(), url = s.url, group = "Stremio", logo = detail?.poster.orEmpty(), type = "addon")) }) {
+                        SRow(enabled = s.playable, onClick = { play(Channel(name = picked.orEmpty(), url = s.url, group = "Stremio", logo = detail?.poster.orEmpty(), type = "addon", streamId = "$pickedType:$pickedId")) }) {
                             Text(s.name, color = if (s.playable) Color.White else muted, fontWeight = FontWeight.SemiBold)
                             if (s.detail.isNotBlank()) Text(s.detail, color = muted, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                             if (!s.playable) Text(s.note, color = Color(0xFFFFB3B3), style = MaterialTheme.typography.labelSmall)
@@ -171,6 +199,8 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(listOf(m.year, m.genres, if (m.rating.isNotBlank()) "★ ${m.rating}" else "").filter { it.isNotBlank() }.joinToString("  |  "), color = muted)
                             if (m.type != "series") Button(onClick = { openStreams(m.type, m.id, m.name) }) { Text("▶ Find streams") }
+                            var onList by remember(m.id) { mutableStateOf(Library.inWatch(Library.watch(), stremioChannel(m))) }
+                            OutlinedButton(onClick = { Library.toggleWatch(stremioChannel(m)); onList = Library.inWatch(Library.watch(), stremioChannel(m)); onWatchChanged() }) { Text(if (onList) "✓ On watchlist" else "＋ Add to watchlist") }
                             if (m.trailer.isNotBlank()) OutlinedButton(onClick = { trailerKey = m.trailer to m.name }) { Text("▶ Trailer") }
                             Text(m.description.ifBlank { "No description available." }, color = Color.White)
                         }
@@ -191,22 +221,31 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
             else -> Column(Modifier.fillMaxSize()) {
                 if (cats.isEmpty() && !loadingAddons) Text("No catalogues available. Open Add-ons and install Cinemeta (${Stremio.CINEMETA}) or another catalogue add-on.", color = muted)
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    cats.forEach { c -> FilterChip(selected = c == cat && active.isBlank(), onClick = { cat = c; active = ""; query = "" }, label = { Text("${c.name} · ${typeLabel(c.type)}") }) }
+                    FilterChip(selected = showWatch, onClick = { showWatch = true; active = ""; query = "" }, label = { Text("＋ Watchlist") })
+                    cats.forEach { c -> FilterChip(selected = !showWatch && c == cat && active.isBlank(), onClick = { showWatch = false; cat = c; active = ""; query = "" }, label = { Text("${c.name} · ${typeLabel(c.type)}") }) }
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(Modifier.weight(1f)) { ProviderField(query, { query = it }, "Search movies and series") }
-                    Button(onClick = { active = query.trim() }) { Text("Search") }
+                    Button(onClick = { showWatch = false; active = query.trim() }) { Text("Search") }
                     if (active.isNotBlank()) TextButton(onClick = { active = ""; query = "" }) { Text("Clear") }
                 }
-                if (loading) Text("Loading...", color = muted) else if (status.isNotBlank()) Text(status, color = muted)
+                if (showWatch) { if (watchMetas.isEmpty()) Text("Nothing on your Stremio watchlist yet. Open a title and tap Add to watchlist.", color = muted) } else if (loading) Text("Loading...", color = muted) else if (status.isNotBlank()) Text(status, color = muted)
                 LazyVerticalGrid(columns = GridCells.Adaptive(120.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp)) {
-                    items(metas) { m -> SCard(m) { open(m) } }
+                    items(if (showWatch) watchMetas else metas) { m -> SCard(m) { open(m) } }
                 }
-                if (active.isBlank() && metas.size >= 20 && cat != null && !loading) TextButton(onClick = {
+                if (!showWatch && active.isBlank() && metas.size >= 20 && cat != null && !loading) TextButton(onClick = {
                     val c = cat ?: return@TextButton
-                    scope.launch { loading = true
-                        val more = withContext(Dispatchers.IO) { runCatching { Stremio.catalog(c, null, metas.size) }.getOrDefault(emptyList()) }
-                        metas = (metas + more).distinctBy { it.id }; loading = false }
+                    val request = ++pageRequest
+                    val offset = metas.size
+                    loading = true
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) { runCatching { Stremio.catalog(c, null, offset) } }
+                        if (request == pageRequest && cat == c && active.isBlank() && !showWatch) {
+                            result.onSuccess { more -> metas = (metas + more).distinctBy { it.type to it.id }; if (more.isEmpty()) status = "No more titles." }
+                            result.onFailure { status = "Could not load more: ${Stremio.reason(it)}" }
+                            loading = false
+                        }
+                    }
                 }) { Text("Load more") }
             }
         }
