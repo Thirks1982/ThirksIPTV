@@ -180,7 +180,7 @@ class MainActivity : ComponentActivity() {
         if (playing != null) owner?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { owner?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
-    fun play(c: Channel) { if(c.url.isNotBlank()) { if(c.type=="live" && playing?.url==c.url && player.playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; savePosNow(); playing=c; retryPlayback(); Library.addRecent(c) } }
+    fun play(c: Channel) { if(c.url.isNotBlank()) { if(c.type=="live" && playing?.url==c.url && player.playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; savePosNow(); PlayerOptions.setSpeed(player, 1f); playing=c; retryPlayback(); Library.addRecent(c) } }
     fun step(d: Int) { val c = playing ?: return; if (c.type != "live") return; val l = Store.visible("live"); val i = l.indexOfFirst { it.streamId == c.streamId }; if (i >= 0) play(l[(i + d + l.size) % l.size]) }
     LaunchedEffect(playing?.streamId) { val c = playing; if (c != null && c.type == "live" && Epg.now(c) == null) { if (withContext(Dispatchers.IO) { Epg.fetchShort(c) }) tick++ } }
     fun work(block: () -> Unit) { if(!busy) scope.launch { busy=true; status="Working..."; try { withContext(Dispatchers.IO) { block() }; status=Store.status; tick++ } catch(e: Exception) { status="Request failed. Check your source and connection." } finally { tick++; busy=false } } }
@@ -234,12 +234,34 @@ class MainActivity : ComponentActivity() {
         if (showTracks) TrackPicker(player) { showTracks = false }
         val rootFocus = remember { FocusRequester() }
         val exitFocus = remember { FocusRequester() }
-        LaunchedEffect(controls) { delay(250); runCatching { if (controls) exitFocus.requestFocus() else rootFocus.requestFocus() } }
+        val seekFocus = remember { FocusRequester() }
+        var seekMode by remember { mutableStateOf(false) }      // remote left/right keep seeking while the timeline is in use
+        var barFocused by remember { mutableStateOf(false) }
+        var seekNote by remember { mutableStateOf("") }
+        val seekableNow = remember(playing, playbackState) { PlayerControls.canSeek(player, playing?.type) }
+        LaunchedEffect(seekNote) { if (seekNote.isNotEmpty()) { delay(1200); seekNote = "" } }
+        LaunchedEffect(controls) { if (!controls) { seekMode = false; barFocused = false } }
+        val transportKey: (KeyEvent) -> Boolean = { e ->
+            val code = e.nativeKeyEvent.keyCode; val rep = e.nativeKeyEvent.repeatCount
+            when (code) {
+                android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN -> { seekMode = false; false }
+                android.view.KeyEvent.KEYCODE_DPAD_LEFT, android.view.KeyEvent.KEYCODE_DPAD_RIGHT ->
+                    if (seekableNow && (!controls || seekMode || barFocused)) {
+                        val delta = PlayerControls.holdDelta(rep)
+                        if (delta > 0L) seekNote = PlayerControls.seekBy(player, if (code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) delta else -delta)
+                        seekMode = true; controls = true; interaction++; true
+                    } else false
+                android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER ->
+                    if (controls && barFocused && rep == 0) { PlayerControls.togglePlay(player); interaction++; true } else false
+                else -> { val handled = PlayerControls.mediaKey(player, code, seekableNow, rep) { seekNote = it }; if (handled) { controls = true; interaction++ }; handled }
+            }
+        }
+        LaunchedEffect(controls) { delay(250); runCatching { if (controls) (if (seekMode && seekableNow) seekFocus else exitFocus).requestFocus() else rootFocus.requestFocus() } }
         
         LaunchedEffect(interaction, controls, playbackError, timedOut, playbackState) { if (controls && playbackError.isEmpty() && !timedOut && playbackState == Player.STATE_READY) { delay(5000); controls=false; runCatching { rootFocus.requestFocus() } } }
         LaunchedEffect(playbackError, timedOut, playbackState) { if (playbackError.isNotEmpty() || timedOut || playbackState == Player.STATE_IDLE) controls=true }
         Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(rootFocus).onPreviewKeyEvent { e ->
-            if (e.type != KeyEventType.KeyDown) false else when(e.key) {
+            if (e.type != KeyEventType.KeyDown) false else if (transportKey(e)) true else when(e.key) {
                 Key.DirectionCenter, Key.Enter -> if (!controls) { controls=true; interaction++; true } else { interaction++; false }
                 Key.DirectionUp, Key.DirectionDown -> if (!controls && playing?.type=="live") { step(if(e.key==Key.DirectionUp) -1 else 1); controls=true; interaction++; true } else { interaction++; false }
                 Key.Menu -> { menuPrompt = true; true }
@@ -247,18 +269,23 @@ class MainActivity : ComponentActivity() {
                 else -> { if(controls) interaction++; false }
             }
         }.focusable()) {
-            AndroidView(factory={ PlayerView(it).apply { this.player=player; useController=false; isFocusable=false; descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS } }, modifier=Modifier.fillMaxSize(), update={if(it.player !== player) it.player=player}, onRelease={it.player=null})
+            AndroidView(factory={ PlayerView(it).apply { this.player=player; useController=false; isFocusable=false; descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS } }, modifier=Modifier.fillMaxSize(), update={ if(it.player !== player) it.player=player; it.resizeMode=PlayerOptions.aspect.resizeMode }, onRelease={it.player=null})
             Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { controls=!controls; interaction++ } })
+            if (seekNote.isNotEmpty()) Text(seekNote, color=Color.White, style=MaterialTheme.typography.headlineSmall, modifier=Modifier.align(Alignment.Center).background(Color(0x99000000), RoundedCornerShape(12.dp)).padding(horizontal=18.dp, vertical=10.dp))
             if (controls) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(14.dp).glass(RoundedCornerShape(26.dp), tint=Color(0x99060A1C)).padding(16.dp)) {
                 Text(playing?.name.orEmpty(), color=blue, style=MaterialTheme.typography.titleLarge)
                 Text(streamInfo, color=Color.White)
                 if (resumedFrom > 30_000L && playing?.type != "live") Text("Resumed from ${fmtTime(resumedFrom)}", color=Color(0xFF9FB4CA))
                 PlaybackStatus()
                 playing?.let { c -> if(c.type=="live") Text("Now: ${Epg.now(c)?.title ?: "No guide data"}  |  Next: ${Epg.next(c)?.title ?: "-"}") }
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                SeekBar(player, seekableNow, playing?.type=="live", seekFocus, { barFocused = it }, { interaction++ }, Modifier.fillMaxWidth())
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     if(playing?.type=="live") { Button(onClick={step(-1);interaction++}){Text("Previous")}; Button(onClick={step(1);interaction++}){Text("Next")} }
                     Button(onClick={if(player.isPlaying) player.pause() else player.play();interaction++}, modifier=Modifier.focusRequester(exitFocus)){Text("Play / pause")}
+                    if (seekableNow) { Button(onClick={seekNote=PlayerControls.seekBy(player,-PlayerControls.SKIP_MS);interaction++}){Text("−10s")}; Button(onClick={seekNote=PlayerControls.seekBy(player,PlayerControls.SKIP_MS);interaction++}){Text("+10s")} }
                     Button(onClick={showTracks=true;interaction++}){Text("Subtitles & audio")}
+                    if (seekableNow) Button(onClick={PlayerOptions.cycleSpeed(player);interaction++}){Text("Speed ${PlayerOptions.speedLabel()}")}
+                    Button(onClick={PlayerOptions.cycleAspect();interaction++}){Text("Aspect: ${PlayerOptions.aspect.label}")}
                     if (resumedFrom > 30_000L && playing?.type != "live") Button(onClick={ player.seekTo(0); resumedFrom = 0L; interaction++ }){Text("Start over")}
                     Button(onClick={full=false; resetLiveNav()}){Text("Exit full screen")}
                 }
