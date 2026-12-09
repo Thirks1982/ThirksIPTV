@@ -355,6 +355,7 @@ class MainActivity : ComponentActivity() {
                             Text("Ratings (optional)",color=blue); Text("Free keys from themoviedb.org (TMDB scores) and omdbapi.com (IMDb scores). Stored on this device only.",color=muted)
                             ProviderField(tmdb,{tmdb=it},"TMDB API key (v3)",password=true); ProviderField(omdb,{omdb=it},"OMDb API key (IMDb scores)",password=true)
                             Button(onClick={Ratings.tmdbKey=tmdb.trim(); Ratings.omdbKey=omdb.trim(); status="Rating keys saved"}) { Text("Save rating keys") }
+                            LinkTesterSection()
                             Text("Local crash diagnostics",color=blue)
                             val crashReport = remember { CrashDiagnostics.read() }
                             Text(crashReport.ifBlank { "No recorded crashes or guarded playback failures." }, color=muted)
