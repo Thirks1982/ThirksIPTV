@@ -6,12 +6,15 @@
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-feature android:name="android.software.leanback" android:required="false"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
-    <application android:largeHeap="true" android:banner="@drawable/banner" android:roundIcon="@drawable/logo_mark" android:icon="@drawable/logo_mark" android:allowBackup="false" android:label="ThirksIPTV" android:usesCleartextTraffic="true"
+    <application android:largeHeap="true" android:banner="@drawable/banner" android:roundIcon="@mipmap/tv_launcher_round" android:icon="@mipmap/tv_launcher" android:allowBackup="false" android:label="ThirksIPTV" android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
-        <activity android:name=".MainActivity" android:exported="true" android:banner="@drawable/banner" android:icon="@drawable/logo_mark" android:logo="@drawable/logo_mark">
+        <activity android:name=".MainActivity" android:exported="true" android:banner="@drawable/banner" android:icon="@mipmap/tv_launcher" android:logo="@mipmap/tv_launcher">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
             </intent-filter>
         </activity>
