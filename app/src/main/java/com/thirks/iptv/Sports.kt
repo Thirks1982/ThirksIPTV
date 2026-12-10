@@ -851,16 +851,13 @@ fun TablesScreen() {
                     label = { Text(league) }
                 )
             }
-            if (allRows.size > 8) {
-                Button(onClick = { showFullTable = !showFullTable }) {
-                    Text(if (showFullTable) "Show compact table" else "Show full table (${allRows.size})")
-                }
-            }
+
             TextButton(onClick = { load() }, enabled = !busy) {
                 Text(if (busy) "Updating…" else "Refresh")
             }
         }
 
+        if (allRows.size > 8) Button(onClick = { showFullTable = !showFullTable }, modifier = Modifier.fillMaxWidth()) { Text(if (showFullTable) "Collapse league" else "Expand full league (${allRows.size} teams)") }
         Text(
             Sports.tablesStatus + if (Sports.tablesUpdated > 0) " · updated ${fmt.format(Sports.tablesUpdated)}" else "",
             color = muted,

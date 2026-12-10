@@ -119,7 +119,7 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Stremio", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = blue, modifier = Modifier.padding(end = 8.dp))
+            Text("Add-ons", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = blue, modifier = Modifier.padding(end = 8.dp))
             FilterChip(selected = tab == "Discover", onClick = { tab = "Discover" }, label = { Text("Discover") })
             FilterChip(selected = tab == "Add-ons", onClick = { tab = "Add-ons" }, label = { Text("Add-ons") })
         }
@@ -179,9 +179,11 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                     if (pickedType == "series" && show != null && episode != null) {
                         item { EpisodeStreamingOptions(show.name, show.id, episode.season, episode.episode) }
                     }
-                    items(found?.first.orEmpty()) { s ->
+                    items(found?.first.orEmpty().distinctBy { Triple(it.url, it.name, it.detail) }) { s ->
                         SRow(enabled = s.playable, onClick = { play(Channel(name = picked.orEmpty(), url = s.url, group = "Stremio", logo = detail?.poster.orEmpty(), type = "addon", streamId = "$pickedType:$pickedId")) }) {
                             Text(s.name, color = if (s.playable) Color.White else muted, fontWeight = FontWeight.SemiBold)
+                            val sizeLabel = Regex("""(?i)\b\d+(?:[.,]\d+)?\s*(?:GiB|MiB|GB|MB|TB)\b""").find(s.name + " " + s.detail)?.value
+                            Text(sizeLabel ?: "Size not supplied", color = blue, style = MaterialTheme.typography.labelMedium)
                             if (s.detail.isNotBlank()) Text(s.detail, color = muted, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                             if (!s.playable) Text(s.note, color = Color(0xFFFFB3B3), style = MaterialTheme.typography.labelSmall)
                         }
