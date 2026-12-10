@@ -18,10 +18,10 @@ import androidx.compose.ui.unit.dp
 fun Modifier.glass(shape: Shape = RoundedCornerShape(20.dp), focused: Boolean = false, tint: Color = Color.Transparent): Modifier = this
     .background(Brush.verticalGradient(listOf(Color(0x33FFFFFF), Color(0x12FFFFFF))), shape)
     .background(tint, shape)
-    .background(if (focused) Color(0x6638BDF8) else Color.Transparent, shape)
+    .background(if (focused) Color(0xAA155E75) else Color.Transparent, shape)
     .border(
-        if (focused) 4.dp else 1.dp,
-        if (focused) Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0xFF00C8FF)))
+        if (focused) 5.dp else 1.dp,
+        if (focused) Brush.linearGradient(listOf(Color.White, Color.White))
         else Brush.linearGradient(listOf(Color(0x77FFFFFF), Color(0x0EFFFFFF))),
         shape)
 
