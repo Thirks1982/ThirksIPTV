@@ -189,7 +189,21 @@ object WhereToWatch {
         return fresh
     }
 
-    private fun linkOrNull(o: JSONObject, field: String): String? = o.optString(field).takeIf { it.contains("://") }
+    private fun linkOrNull(o: JSONObject, field: String): String? = o.optString(field).takeIf { it.contains("://") && Uri.parse(it).scheme?.lowercase(Locale.ROOT) !in listOf("file", "content", "javascript", "intent", "data") }
+
+    suspend fun episodeSources(key: String, hit: TitleHit, region: String, season: Int, episode: Int): ApiResult<List<WmSource>> = withContext(Dispatchers.IO) {
+        try {
+            val (code, body) = httpGet("https://api.watchmode.com/v1/title/tv-${hit.id}/episodes/?apiKey=${Uri.encode(key.trim())}&regions=${Uri.encode(region)}&season=$season&episode=$episode")
+            if (code !in 200..299) return@withContext fail<List<WmSource>>("Episode data unavailable (HTTP $code). Your plan may not include it.")
+            val arr = JSONArray(body)
+            val row = (0 until arr.length()).map { arr.getJSONObject(it) }.firstOrNull { it.optInt("season_number", -1) == season && it.optInt("episode_number", -1) == episode }
+                ?: return@withContext fail<List<WmSource>>("No matching episode data.")
+            val src = row.optJSONArray("sources") ?: return@withContext fail<List<WmSource>>("No episode source data.")
+            ApiResult((0 until src.length()).map { src.getJSONObject(it) }.filter { it.optString("region") == region }.map {
+                WmSource(it.optString("name"), it.optString("type"), linkOrNull(it, "web_url"), linkOrNull(it, "android_url"), linkOrNull(it, "android_tv_url"))
+            }.distinct(), null)
+        } catch (e: Exception) { fail<List<WmSource>>(networkError(e)) }
+    }
 
     suspend fun watchmode(key: String, hit: TitleHit, region: String): ApiResult<List<WmSource>> = withContext(Dispatchers.IO) {
         try {
@@ -363,6 +377,32 @@ private data class WtwCached(val time: Long, val hit: WhereToWatch.TitleHit, val
 private val wtwCache = object : LinkedHashMap<String, WtwCached>(64, 0.75f, true) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, WtwCached>?): Boolean = size > 100
 }
+private fun readAvailability(ctx: Context, key: String): WtwCached? = try {
+    val raw = ctx.getSharedPreferences("wtw_availability", Context.MODE_PRIVATE).getString(key, null)
+    val o = JSONObject(raw ?: "{}")
+    val time = o.getLong("time")
+    if (System.currentTimeMillis() - time !in 0 until 86400000L) null else {
+        fun names(k: String): List<String> {
+            val arr = o.getJSONArray(k)
+            return (0 until arr.length()).map { arr.getString(it) }
+        }
+        WtwCached(time, WhereToWatch.TitleHit(o.getInt("id"), o.getString("media"), o.getString("label")),
+            WhereToWatch.Availability(o.getString("region"), names("sub"), names("free"), names("rent"), names("buy"), o.optString("link").takeIf { it.startsWith("https://") }))
+    }
+} catch (_: Exception) { null }
+
+private fun saveAvailability(ctx: Context, key: String, value: WtwCached) {
+    val a = value.availability
+    val o = JSONObject().put("time", value.time).put("id", value.hit.id).put("media", value.hit.media)
+        .put("label", value.hit.label).put("region", a.region).put("sub", JSONArray(a.subscription))
+        .put("free", JSONArray(a.free)).put("rent", JSONArray(a.rent)).put("buy", JSONArray(a.buy)).put("link", a.tmdbLink)
+    val prefs = ctx.getSharedPreferences("wtw_availability", Context.MODE_PRIVATE)
+    val edit = prefs.edit()
+    val entries = prefs.all
+    if (entries.size >= 100) entries.keys.take(entries.size - 99).forEach { edit.remove(it) }
+    edit.putString(key, o.toString()).apply()
+}
+
 private fun serviceHome(label: String): String? = when (label) {
     "NOW" -> "https://www.nowtv.com/"
     "Netflix" -> "https://www.netflix.com/"
@@ -401,7 +441,7 @@ fun WhereToWatchCard(movieName: String, series: Boolean = false, imdb: String = 
             if (tmdbKey.isBlank()) { message = "Add your TMDB key in Settings first."; return@LaunchedEffect }
             val (title, year) = Ratings.clean(movieName)
             val cacheKey = "$identity:$region"
-            val cached = wtwCache[cacheKey]?.takeIf { attempt == 0 && System.currentTimeMillis() - it.time < 86400000L }
+            val cached = if (attempt == 0) (wtwCache[cacheKey]?.takeIf { System.currentTimeMillis() - it.time in 0 until 86400000L } ?: readAvailability(ctx, cacheKey)) else null
             val hit = if (cached != null) cached.hit else {
                 val found = WhereToWatch.findMovie(tmdbKey, title, year ?: yearHint.take(4).takeIf { it.matches(Regex("[0-9]{4}")) }, if (series) "tv" else "movie", imdb)
                 found.data ?: run { message = found.error ?: "Title not found."; return@LaunchedEffect }
@@ -410,7 +450,7 @@ fun WhereToWatchCard(movieName: String, series: Boolean = false, imdb: String = 
                 val a = WhereToWatch.availability(tmdbKey, hit, region)
                 avail = a.data
                 a.error?.let { message = it }
-                a.data?.let { wtwCache[cacheKey] = WtwCached(System.currentTimeMillis(), hit, it) }
+                a.data?.let { val entry = WtwCached(System.currentTimeMillis(), hit, it); wtwCache[cacheKey] = entry; saveAvailability(ctx, cacheKey, entry) }
             }
             val wmKey = Ratings.watchmodeKey
             if (wmKey.isNotBlank()) {
@@ -427,7 +467,7 @@ fun WhereToWatchCard(movieName: String, series: Boolean = false, imdb: String = 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide where to watch" else "Where to watch") }
         if (expanded) {
-            Text("Also available on your services ($region)", color = wtwAccent)
+            Text(if (series) "Series availability ($region) — individual episodes may differ" else "Also available on your services ($region)", color = wtwAccent)
             if (loading) Text("Checking where it streams…", color = wtwMuted)
             if (message.isNotBlank()) Text(message, color = wtwMuted)
             if (launchMessage.isNotBlank()) Text(launchMessage, color = wtwMuted)
@@ -467,6 +507,45 @@ fun WhereToWatchCard(movieName: String, series: Boolean = false, imdb: String = 
                 (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Streaming diagnostics", report))
             }) { Text("Copy streaming diagnostics") }
             Text("Availability: JustWatch via TMDB. Links: Watchmode.", color = wtwMuted)
+        }
+    }
+}
+
+@Composable
+fun EpisodeStreamingOptions(show: String, imdb: String, season: Int, episode: Int) {
+    val ctx = LocalContext.current
+    var expanded by remember(show, imdb, season, episode) { mutableStateOf(WhereToWatchPrefs.auto(ctx)) }
+    var message by remember(show, imdb, season, episode) { mutableStateOf("") }
+    var sources by remember(show, imdb, season, episode) { mutableStateOf<List<WhereToWatch.WmSource>>(emptyList()) }
+    var done by remember(show, imdb, season, episode) { mutableStateOf(false) }
+    val region = Locale.getDefault().country.ifBlank { "GB" }.uppercase(Locale.ROOT)
+    LaunchedEffect(expanded, show, imdb, season, episode) {
+        if (!expanded || done) return@LaunchedEffect
+        message = "Checking episode availability…"
+        if (Ratings.tmdbKey.isBlank() || Ratings.watchmodeKey.isBlank()) {
+            message = "Episode lookup requires TMDB and Watchmode keys."; return@LaunchedEffect
+        }
+        val (title, year) = Ratings.clean(show)
+        val hit = WhereToWatch.findMovie(Ratings.tmdbKey, title, year, "tv", imdb).data
+        if (hit == null) { message = "Could not identify series."; return@LaunchedEffect }
+        val r = WhereToWatch.episodeSources(Ratings.watchmodeKey, hit, region, season, episode)
+        sources = r.data.orEmpty()
+        message = r.error ?: if (sources.isEmpty()) "No confirmed episode sources." else ""
+        done = true
+    }
+    Column(Modifier.fillMaxWidth()) {
+        TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide episode streaming options" else "Where to watch this episode") }
+        if (expanded) {
+            Text("Season $season · Episode $episode ($region)", color = wtwAccent)
+            if (message.isNotBlank()) Text(message, color = wtwMuted)
+            val mine = WhereToWatchPrefs.services(ctx)
+            val tv = (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION || ctx.packageManager.hasSystemFeature("amazon.hardware.fire_tv")
+            sources.filter { it.type in listOf("sub", "free", "ads") && WhereToWatch.isMine(it.name, mine) }.forEach { source ->
+                val url = if (tv) source.tvUrl ?: source.webUrl ?: source.androidUrl else source.webUrl ?: source.androidUrl
+                if (url != null) Button(onClick = { val r = LinkTester.open(ctx, url, "", "", false); if (r != "Sent") message = r }) { Text("Open episode on ${source.name}") }
+                else Text("${source.name}: episode listed, direct link unavailable", color = wtwMuted)
+            }
+            Text("Episode data: Watchmode. Series availability does not confirm this episode.", color = wtwMuted)
         }
     }
 }
