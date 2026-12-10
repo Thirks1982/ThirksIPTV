@@ -62,7 +62,11 @@ private val blue = Color(0xFF38BDF8)
 class MainActivity : ComponentActivity() {
     var stopPlayback: (() -> Unit)? = null
     override fun onStop() { stopPlayback?.invoke(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
-    override fun onCreate(b: Bundle?) { super.onCreate(b); CrashDiagnostics.install(this); Store.init(this); Addons.init(this); Ratings.init(this); Theme.init(this); setContent { MaterialTheme(colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Color(0xFF22D3EE), onSecondary=navy, secondaryContainer=Color(0x6638BDF8), onSecondaryContainer=Color.White, background=navy, onBackground=Color.White, surface=Color(0xFF14263C), onSurface=Color.White, surfaceVariant=Color(0xFF1B2D44), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=navy, contentColor=Color.White) { App() } } } }
+    override fun onCreate(b: Bundle?) { super.onCreate(b); CrashDiagnostics.install(this); coil.Coil.setImageLoader(coil.ImageLoader.Builder(applicationContext).memoryCache { coil.memory.MemoryCache.Builder(applicationContext).maxSizeBytes((Runtime.getRuntime().maxMemory()/10).coerceIn(16L*1024*1024,32L*1024*1024).toInt()).build() }.diskCache { coil.disk.DiskCache.Builder().directory(java.io.File(cacheDir,"image_cache")).maxSizeBytes(250L*1024*1024).build() }.build()); Store.init(this); Addons.init(this); Ratings.init(this); Theme.init(this); setContent { MaterialTheme(colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Color(0xFF22D3EE), onSecondary=navy, secondaryContainer=Color(0x6638BDF8), onSecondaryContainer=Color.White, background=navy, onBackground=Color.White, surface=Color(0xFF14263C), onSurface=Color.White, surfaceVariant=Color(0xFF1B2D44), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=navy, contentColor=Color.White) { App() } } } }
+}
+@Composable private fun RemoteButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Button(onClick=onClick, modifier=modifier.onFocusChanged { focused=it.hasFocus }, colors=ButtonDefaults.buttonColors(containerColor=if(focused) Color.White else Color(0xFF263648), contentColor=if(focused) navy else Color.White), border=BorderStroke(if(focused) 3.dp else 1.dp, if(focused) blue else Color(0xFF526579)), content=content)
 }
 @Composable fun Tile(label: String, action: () -> Unit) {
     var focus by remember { mutableStateOf(false) }
@@ -315,15 +319,17 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 playing?.let { c -> if(c.type=="live") Text("Now: ${Epg.now(c)?.title ?: "No guide data"}  |  Next: ${Epg.next(c)?.title ?: "-"}") }
                 SeekBar(player, seekableNow, playing?.type=="live", seekFocus, { barFocused = it }, { interaction++ }, Modifier.fillMaxWidth())
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    if(playing?.type=="live") { Button(onClick={step(-1);interaction++}){Text("Previous")}; Button(onClick={step(1);interaction++}){Text("Next")} }
-                    Button(onClick={if(player.isPlaying) player.pause() else player.play();interaction++}, modifier=Modifier.focusRequester(exitFocus)){Text("Play / pause")}
-                    if (seekableNow) { Button(onClick={seekNote=PlayerControls.seekBy(player,-PlayerControls.SKIP_MS);interaction++}){Text("−10s")}; Button(onClick={seekNote=PlayerControls.seekBy(player,PlayerControls.SKIP_MS);interaction++}){Text("+10s")} }
-                    Button(onClick={showTracks=true;interaction++}){Text("Subtitles & audio")}
-                    if (seekableNow) Button(onClick={PlayerOptions.cycleSpeed(player);interaction++}){Text("Speed ${PlayerOptions.speedLabel()}")}
-                    Button(onClick={PlayerOptions.cycleAspect();interaction++}){Text("Aspect: ${PlayerOptions.aspect.label}")}
-                    if (resumedFrom > 30_000L && playing?.type != "live") Button(onClick={ player.seekTo(0); resumedFrom = 0L; interaction++ }){Text("Start over")}
-                    Button(onClick={full=false; resetLiveNav()}){Text("Exit full screen")}
-                    Button(onClick={stopPlayback()}){Text("✕ Close")}
+                    if(playing?.type=="live") { RemoteButton(onClick={step(-1);interaction++}){Text("Previous")}; RemoteButton(onClick={step(1);interaction++}){Text("Next")} }
+                    RemoteButton(onClick={if(player.isPlaying) player.pause() else player.play();interaction++}, modifier=Modifier.focusRequester(exitFocus)){Text("Play / pause")}
+                    if (seekableNow) { RemoteButton(onClick={seekNote=PlayerControls.seekBy(player,-PlayerControls.SKIP_MS);interaction++}){Text("−10s")}; RemoteButton(onClick={seekNote=PlayerControls.seekBy(player,PlayerControls.SKIP_MS);interaction++}){Text("+10s")} }
+                    RemoteButton(onClick={showTracks=true;interaction++}){Text("Subtitles & audio")}
+                    if (seekableNow) RemoteButton(onClick={PlayerOptions.cycleSpeed(player);interaction++}){Text("Speed ${PlayerOptions.speedLabel()}")}
+                    RemoteButton(onClick={PlayerOptions.cycleAspect();interaction++}){Text("Aspect: ${PlayerOptions.aspect.label}")}
+                    if (resumedFrom > 30_000L && playing?.type != "live") RemoteButton(onClick={ player.seekTo(0); resumedFrom = 0L; interaction++ }){Text("Start over")}
+                    RemoteButton(onClick={full=false; resetLiveNav()}){Text("Exit full screen")}
+                    if(playing?.type=="movie") RemoteButton(onClick={val c=playing; stopPlayback(); movieDetails=c}){Text("Return to details")}
+                    if(playing?.type=="episode" && episodes!=null) RemoteButton(onClick={stopPlayback(); tab="Series"}){Text("Return to details")}
+                    RemoteButton(onClick={stopPlayback()}){Text("✕ Close")}
                 }
             }
         }
@@ -366,6 +372,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         }
                         LaunchedEffect(tv) { if (tv) fields[0].requestFocus() }
                         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                            Text("Memory & storage", style=MaterialTheme.typography.titleLarge, color=blue)
+                            Text(PlayerMemory.describe())
+                            Text("Heap used: ${(Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory())/1048576} MB · Free storage: ${ctx.filesDir.usableSpace/1048576} MB")
+                            Text("EPG: ${java.io.File(ctx.filesDir,\"epg.json\").length()/1024} KB · Catalogue: ${java.io.File(ctx.filesDir,\"state.json\").length()/1024} KB")
                             Text("IPTV provider", style=MaterialTheme.typography.titleLarge, color=blue)
                             if (tv) Text("Use Up/Down to select a field. Press OK to edit, then Save.", color=muted)
                             ProviderField(host,{host=it},"Xtream server URL",fieldMod(0),uri=true)
