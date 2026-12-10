@@ -788,7 +788,7 @@ fun TablesScreen() {
     var rev by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var selectedLeague by remember { mutableStateOf("Premier League") }
-    var showFullTable by remember { mutableStateOf(false) }
+    var showFullTable by remember(selectedLeague) { mutableStateOf(true) }
 
     fun load() {
         if (!busy) scope.launch {
@@ -800,10 +800,8 @@ fun TablesScreen() {
     }
 
     LaunchedEffect(Unit) {
-        if (Sports.tables.isEmpty()) {
-            withContext(Dispatchers.IO) { runCatching { Sports.refreshTables(ctx, false) } }
-            rev++
-        }
+        withContext(Dispatchers.IO) { runCatching { Sports.refreshTables(ctx, false) } }
+        rev++
     }
 
     val blue = Color(0xFF38BDF8)
@@ -857,7 +855,7 @@ fun TablesScreen() {
             }
         }
 
-        if (allRows.size > 8) Button(onClick = { showFullTable = !showFullTable }, modifier = Modifier.fillMaxWidth()) { Text(if (showFullTable) "Collapse league" else "Expand full league (${allRows.size} teams)") }
+        if (allRows.isNotEmpty()) Button(onClick = { showFullTable = !showFullTable }, modifier = Modifier.fillMaxWidth()) { Text(if (showFullTable) "Collapse league" else "Expand full league (${allRows.size} teams)") }
         Text(
             Sports.tablesStatus + if (Sports.tablesUpdated > 0) " · updated ${fmt.format(Sports.tablesUpdated)}" else "",
             color = muted,
