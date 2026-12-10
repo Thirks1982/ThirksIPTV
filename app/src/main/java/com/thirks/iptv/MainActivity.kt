@@ -64,15 +64,15 @@ class MainActivity : ComponentActivity() {
     override fun onStop() { stopPlayback?.invoke(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
     override fun onCreate(b: Bundle?) { super.onCreate(b); CrashDiagnostics.install(this); coil.Coil.setImageLoader(coil.ImageLoader.Builder(applicationContext).memoryCache { coil.memory.MemoryCache.Builder(applicationContext).maxSizeBytes((Runtime.getRuntime().maxMemory()/10).coerceIn(16L*1024*1024,32L*1024*1024).toInt()).build() }.diskCache { coil.disk.DiskCache.Builder().directory(java.io.File(cacheDir,"image_cache")).maxSizeBytes(250L*1024*1024).build() }.build()); Store.init(this); Addons.init(this); Ratings.init(this); Theme.init(this); setContent { MaterialTheme(colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Color(0xFF22D3EE), onSecondary=navy, secondaryContainer=Color(0x6638BDF8), onSecondaryContainer=Color.White, background=navy, onBackground=Color.White, surface=Color(0xFF14263C), onSurface=Color.White, surfaceVariant=Color(0xFF1B2D44), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=navy, contentColor=Color.White) { App() } } } }
 }
-@Composable private fun RemoteButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+@Composable fun RemoteButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    Button(onClick=onClick, modifier=modifier.onFocusChanged { focused=it.hasFocus }, colors=ButtonDefaults.buttonColors(containerColor=if(focused) Color.White else Color(0xFF263648), contentColor=if(focused) navy else Color.White), border=BorderStroke(if(focused) 3.dp else 1.dp, if(focused) blue else Color(0xFF526579)), content={ CompositionLocalProvider(LocalContentColor provides if(focused) Color.Black else Color.White) { content(this@Button) } })
+    Button(onClick=onClick, modifier=modifier.onFocusChanged { focused=it.hasFocus }, colors=ButtonDefaults.buttonColors(containerColor=if(focused) Color.White else Color(0xFF263648), contentColor=if(focused) navy else Color.White), border=BorderStroke(if(focused) 5.dp else 1.dp, if(focused) blue else Color(0xFF526579)), content={ CompositionLocalProvider(LocalContentColor provides if(focused) Color.Black else Color.White) { content(this@Button) } })
 }
 @Composable fun Tile(label: String, action: () -> Unit) {
     var focus by remember { mutableStateOf(false) }
-    Surface(color=if(focus) Color(0x6638BDF8) else panel, shape=RoundedCornerShape(16.dp), border=BorderStroke(1.dp, if(focus) Color(0xCCFFFFFF) else Color(0x33FFFFFF)), modifier=Modifier.fillMaxWidth().padding(vertical=3.dp).onFocusChanged { focus=it.isFocused }.clickable(onClick=action)) { Text(label, Modifier.padding(14.dp), color=Color.White) }
+    Surface(color=if(focus) Color.White else panel, shape=RoundedCornerShape(16.dp), border=BorderStroke(if(focus) 4.dp else 1.dp, if(focus) blue else Color(0x33FFFFFF)), modifier=Modifier.fillMaxWidth().padding(vertical=3.dp).onFocusChanged { focus=it.isFocused }.clickable(onClick=action)) { Text(label, Modifier.padding(14.dp), color=if(focus) Color.Black else Color.White) }
 }
-private fun cleanPosterTitle(name: String): String = name.replace(Regex("""(?i)^\s*(?:(?:4K|8K|UHD|FHD|HD|SD|1080P|2160P)(?:-[A-Z0-9]+)?|UK|US|GB)\s*[-:|]\s*"""), "").replace(Regex("""\s*\((?:19|20)\d{2}\)\s*$"""), "").trim().ifBlank { name }
+fun cleanPosterTitle(name: String): String = name.replace(Regex("""(?i)^\s*(?:(?:4K|8K|UHD|FHD|HD|SD|1080P|2160P)(?:-[A-Z0-9]+)?|UK|US|GB)\s*[-:|]\s*"""), "").replace(Regex("""\s*\((?:19|20)\d{2}\)\s*$"""), "").trim().ifBlank { name }
 @Composable fun MediaCard(c: Channel, poster: Boolean, action: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(3.dp).onFocusChanged { focused=it.isFocused }
@@ -88,7 +88,7 @@ private fun cleanPosterTitle(name: String): String = name.replace(Regex("""(?i)^
         Text(if(poster) cleanPosterTitle(c.name) else c.name, color=Color.White, fontWeight=FontWeight.SemiBold, maxLines=2, overflow=TextOverflow.Ellipsis, modifier=Modifier.padding(top=6.dp))
         val year = Regex("""\(((?:19|20)\d{2})\)\s*$""").find(c.name)?.groupValues?.get(1).orEmpty()
         val quality = Regex("""(?i)^\s*(4K|8K|UHD|FHD|HD|SD|1080P|2160P)\b""").find(c.name)?.value?.uppercase().orEmpty()
-        val detail = if(poster) listOf(year,quality).filter { it.isNotBlank() }.joinToString(" · ") else c.group.ifBlank { c.type.uppercase() }
+        val detail = if(poster) listOf(year,quality,c.rating.takeIf { it.isNotBlank() && it!="0" && it!="0.0" }?.let { "★ $it" }.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ") else c.group.ifBlank { c.type.uppercase() }
         if(detail.isNotBlank()) Text(detail, color=muted, maxLines=1, overflow=TextOverflow.Ellipsis, style=MaterialTheme.typography.labelSmall)
     }
 }
@@ -104,10 +104,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     else -> Icons.Filled.Settings
 }
 @Composable private fun NavRail(tabs: List<String>, tab: String, select: (String)->Unit) {
-    var expanded by remember { mutableStateOf(true) }
+    var expanded by remember { mutableStateOf(false) }
     val symbols = mapOf("Home" to "⌂", "Live TV" to "▣", "Sports Centre" to "★", "Movies" to "▶", "Series" to "▤", "Favourites" to "♡", "Recordings" to "●", "Add-ons" to "⊞", "Settings" to "⚙")
-    Column(Modifier.width(if(expanded) 184.dp else 64.dp).fillMaxHeight().background(Color(0xCC0C192B), RoundedCornerShape(16.dp)).verticalScroll(rememberScrollState()).padding(6.dp)) {
-        Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(8.dp), verticalAlignment=Alignment.CenterVertically) {
+    Column(Modifier.width(if(expanded) 184.dp else 64.dp).fillMaxHeight().onFocusChanged { expanded=it.hasFocus }.background(Color(0xDD0C192B), RoundedCornerShape(16.dp)).verticalScroll(rememberScrollState()).padding(6.dp)) {
+        Row(Modifier.fillMaxWidth().clickable { expanded = true }.padding(8.dp), verticalAlignment=Alignment.CenterVertically) {
             androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark), contentDescription=if(expanded) "Collapse menu" else "Expand menu", modifier=Modifier.size(32.dp))
             if(expanded) { Spacer(Modifier.width(6.dp)); Text("ThirksIPTV", color=blue, fontWeight=FontWeight.Bold) }
         }
@@ -498,8 +498,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     "Recordings" -> Text("Recording support is planned for a future build.")
                     else -> { if(tab=="Home") { Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(26.dp), tint=Color(0x2238BDF8)).padding(16.dp)) { Column { Text("YOUR ENTERTAINMENT CENTRE",color=blue,style=MaterialTheme.typography.labelSmall); Text("Live. Sport. Cinema.",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold); Text("${Store.state.channels.size} items in your library"+(acct?.get("Expires")?.let{" · Expires $it"}?:""),color=muted); Row { TextButton(onClick={select("Live TV")}){Text("Watch live")}; TextButton(onClick={select("Sports Centre")}){Text("Sports Centre")} } } }; if(Store.state.channels.isEmpty()) Tile("Connect your IPTV source") {tab="Settings"}
                         val recent=remember(tick,playing){Library.recent()}
-                        if(recent.isNotEmpty()) { Text("Recently watched",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold); androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(recent) { c -> Box(Modifier.width(150.dp)) { MediaCard(c,c.type!="live") { if(c.type=="movie") movieDetails=c else play(c) } } } } }
-                        if(watch.isNotEmpty()) { Text("Watchlist",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold); androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(watch) { c -> Box(Modifier.width(120.dp)) { MediaCard(c,true) { select(if(c.type=="series") "Series" else "Movies"); category="＋" } } } } } }
+                        if(tab=="Home" && recent.isNotEmpty()) { Text("Recently watched",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold); androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(recent) { c -> Box(Modifier.width(150.dp)) { MediaCard(c,c.type!="live") { if(c.type=="movie") movieDetails=c else play(c) } } } } }
+                        if(tab=="Home" && watch.isNotEmpty()) { Text("Watchlist",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold); androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(watch) { c -> Box(Modifier.width(120.dp)) { MediaCard(c,true) { select(if(c.type=="series") "Series" else "Movies"); category="＋" } } } } } }
                         Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { if(tab!="Home") Text(tab, style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold); Spacer(Modifier.weight(1f)); IconButton(onClick={searchOpen=!searchOpen; if(!searchOpen) query=""}) { Icon(if(searchOpen) Icons.Filled.Close else Icons.Filled.Search, contentDescription=if(searchOpen) "Close search" else "Search", tint=blue) } }; if(tab=="Sports Centre") Text("LIVE SPORTS  /  Channel discovery",color=blue)
                         if(searchOpen) ProviderField(query,{query=it},"Search channels and titles")
                         val list=remember(tab,tick,episodes,query,fav) { (episodes ?: when(tab) { "Movies"->Store.visible("movie"); "Series"->Store.visible("series"); "Sports Centre"->Store.visible("live").filter { Regex("sport|football|soccer|cricket|rugby|tennis|f1|racing|espn",RegexOption.IGNORE_CASE).containsMatchIn(it.group+" "+it.name) }; "Favourites"->Store.state.channels.filter{it.name in fav}; "Catch-up"->Store.visible("live").filter{it.archiveDays>0}; else->Store.visible("live") }).filter{it.name.contains(query,true)} }
@@ -507,6 +507,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         if(tab=="Sports Centre") SportsSwitch()
                         if(tab in listOf("Live TV","Movies","Series") && episodes==null) OutlinedButton(onClick={groupType=when(tab){"Movies"->"movie";"Series"->"series";else->"live"};tab="Manage Groups"}) { Text("⚙  Manage groups") }; if(episodes!=null) Tile("Back to series") {episodes=null}
                         if(episodes!=null) openItem?.let { s ->
+                            Text(cleanPosterTitle(s.name), style=MaterialTheme.typography.headlineMedium, fontWeight=FontWeight.Bold)
                             var seriesRating by remember(s) { mutableStateOf<Rating?>(null) }
                             var seriesInfo by remember(s) { mutableStateOf<Map<String,String>>(emptyMap()) }
                             LaunchedEffect(s) { if(Ratings.enabled) seriesRating = withContext(Dispatchers.IO) { runCatching { Ratings.lookup(s.name,true) }.getOrNull() } }
@@ -522,17 +523,19 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         if(episodes==null && tab in listOf("Live TV","Movies","Series","Sports Centre")) {
                             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                                 FilterChip(selected=category==null,onClick={category=null},label={Text("All")})
-                                FilterChip(selected=category=="★",onClick={category="★"},label={Text("★ Favourites")}); if(tab=="Movies"||tab=="Series") FilterChip(selected=category=="＋",onClick={category="＋"},label={Text("＋ Watchlist")})
+                                FilterChip(selected=category=="★",onClick={category="★"},label={Text("★ Favourites")}); if(tab=="Movies"||tab=="Series") { FilterChip(selected=category=="＋",onClick={category="＋"},label={Text("＋ Watchlist")}); FilterChip(selected=category=="history",onClick={category="history"},label={Text("History")}); FilterChip(selected=category=="new",onClick={category="new"},label={Text("Recently added")}) }
                                 categories.forEach { g -> FilterChip(selected=category==g,onClick={category=g},label={Text(g.ifBlank{"Uncategorised"})}) }
                             }
                         }
-                        val shown=if(episodes!=null) list else if(category=="★") list.filter{it.name in fav} else if(category=="＋") list.filter{ch->Library.inWatch(watch,ch)} else if(category==null || category !in categories) list else list.filter{it.group==category}
+                        var seasonFilter by remember(episodes) { mutableStateOf<String?>(null) }
+                        if(episodes!=null) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { FilterChip(selected=seasonFilter==null,onClick={seasonFilter=null},label={Text("All seasons")}); list.mapNotNull { Regex("^S(\\d+)E").find(it.name)?.groupValues?.get(1) }.distinct().forEach { n -> FilterChip(selected=seasonFilter==n,onClick={seasonFilter=n},label={Text("Season $n")}) } }
+                        val shown=if(episodes!=null) list.filter { seasonFilter==null || it.name.startsWith("S${seasonFilter}E") } else if(category=="★") list.filter{it.name in fav} else if(category=="＋") list.filter{ch->Library.inWatch(watch,ch)} else if(category=="history") recent.mapNotNull { r -> list.firstOrNull { Library.id(it)==Library.id(r) } } else if(category=="new") list.filter { it.addedAt>0 }.sortedByDescending { it.addedAt } else if(category==null || category !in categories) list else list.filter{it.group==category}
                         fun open(c:Channel) { if(c.type=="movie") movieDetails=c else if(c.type=="series") scope.launch { openItem=c; try { episodes=withContext(Dispatchers.IO){Store.client()?.episodes(c.seriesId).orEmpty()} } catch(e:Exception){status="Could not load episodes"} } else play(c) }
                         Text("${shown.size} results",color=muted,style=MaterialTheme.typography.labelSmall)
                         if(tab in listOf("Movies","Series") && episodes==null || tab=="Sports Centre" || tab=="Home") {
                             LazyVerticalGrid(columns=GridCells.Adaptive(if(tab in listOf("Movies","Series")) Theme.posterWidth.dp else 155.dp),modifier=Modifier.weight(1f),contentPadding=PaddingValues(vertical=6.dp)) { items(shown){c->MediaCard(c,tab in listOf("Movies","Series")){open(c)}} }
                         } else LazyColumn(Modifier.weight(1f)) { items(shown) { c -> Tile(c.name + if(tab=="Live TV") "  |  ${Epg.now(c)?.title ?: "No guide data"}" else "") { open(c) } } }
-                        if(shown.isEmpty()) Text("No matching content. Check group visibility or sync your provider in Settings.",color=muted)
+                        if(shown.isEmpty()) Text(if(category=="new") "No provider addition dates available. Sync your provider in Settings." else "No matching content. Check group visibility or sync your provider in Settings.",color=muted)
                         if(tab=="Catch-up") playing?.let { c -> if(c.archiveDays>0) { val past=Epg.forChannel(c).filter{it.stop<System.currentTimeMillis()}.takeLast(20); LazyColumn(Modifier.heightIn(max=160.dp)) {items(past){g->Tile(SimpleDateFormat("EEE HH:mm",Locale.UK).format(g.start)+"  "+g.title){Store.client()?.let{play(c.copy(url=it.catchupUrl(c.streamId,g.start,(g.stop-g.start)/60000)))}}}} } }; Text(status) }
                 }
             } }
