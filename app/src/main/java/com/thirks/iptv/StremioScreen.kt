@@ -55,7 +55,7 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
 /** A Stremio title stored as a Channel so it can live in the same watchlist as your Xtream movies and series. */
 private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group = m.type, logo = m.poster, type = "stremio", streamId = m.id, plot = m.description, rating = m.rating)
 
-@Composable fun StremioScreen(onWatchChanged: () -> Unit = {}, initial: Channel? = null, onInitialConsumed: () -> Unit = {}, play: (Channel) -> Unit) {
+@Composable fun StremioScreen(onWatchChanged: () -> Unit = {}, initial: Channel? = null, onInitialConsumed: () -> Unit = {}, onPlaybackOrigin: (Channel) -> Unit = {}, play: (Channel) -> Unit) {
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
     remember(ctx) { Stremio.initHiding(ctx) }   // synchronous, so hidden and reordered catalogues apply from the first frame
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }
@@ -210,7 +210,7 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                         item { EpisodeStreamingOptions(show.name, show.id, episode.season, episode.episode) }
                     }
                     items(shown) { s ->
-                        SRow(enabled = s.playable, onClick = { play(Channel(name = picked.orEmpty(), url = s.url, group = "Stremio", logo = detail?.poster.orEmpty(), type = "addon", streamId = "$pickedType:$pickedId")) }) {
+                        SRow(enabled = s.playable, onClick = { detail?.let { onPlaybackOrigin(stremioChannel(it)) }; play(Channel(name = picked.orEmpty(), url = s.url, group = "Stremio", logo = detail?.poster.orEmpty(), type = "addon", streamId = "$pickedType:$pickedId")) }) {
                             Text(s.name, color = if (s.playable) Color.White else muted, fontWeight = FontWeight.SemiBold)
                             val sizeLabel = Regex("""(?i)\b\d+(?:[.,]\d+)?\s*(?:GiB|MiB|GB|MB|TB)\b""").find(s.name + " " + s.detail)?.value
                             val raw = s.name + " " + s.detail
