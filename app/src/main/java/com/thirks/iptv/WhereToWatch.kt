@@ -63,7 +63,7 @@ object WhereToWatch {
 
     /** Names ending in " Channel" are add-on channels sold through another service (for example "... Amazon Channel"), so they are not counted. */
     fun isMine(providerName: String, selected: List<String>): Boolean =
-        serviceLabel(providerName) in selected
+        serviceLabel(providerName)?.let { it in selected } == true
 
     fun serviceLabel(name: String): String? {
         val n = name.trim()
@@ -213,7 +213,7 @@ object WhereToWatch {
                             val o = arr.getJSONObject(i)
                             out.add(WmSource(o.optString("name"), o.optString("type"), linkOrNull(o, "web_url"), linkOrNull(o, "android_url"), linkOrNull(o, "android_tv_url")))
                         }
-                        ApiResult<List<WmSource>>(out.distinctBy { Triple(it.name, it.type, it.webUrl) }, null)
+                        ApiResult<List<WmSource>>(out.distinct(), null)
                     }
                 }
             }
@@ -433,7 +433,7 @@ fun WhereToWatchCard(movieName: String, series: Boolean = false, imdb: String = 
             if (launchMessage.isNotBlank()) Text(launchMessage, color = wtwMuted)
             providers.forEach { label ->
                 val matching = included.filter { WhereToWatch.serviceLabel(it.name) == label }
-                val urls = matching.flatMap { if (tv) listOf(it.tvUrl, it.webUrl, it.androidUrl) else listOf(it.androidUrl, it.webUrl) }.filterNotNull().distinct()
+                val urls = (if (tv) matching.map { it.tvUrl } + matching.map { it.webUrl } + matching.map { it.androidUrl } else matching.map { it.webUrl } + matching.map { it.androidUrl }).filterNotNull().distinct()
                 Text(label, color = wtwAccent)
                 if (urls.isNotEmpty()) {
                     Button(onClick = {
