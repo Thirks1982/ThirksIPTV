@@ -377,7 +377,12 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         fun select(t:String) { movieDetails=null; tab=t; episodes=null; query=""; category=null; more=false }
         Row(Modifier.fillMaxSize(), horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         if(wide && !full && tab!="Live TV") NavRail(tabs,tab,::select)
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.weight(1f).fillMaxHeight()) {
+            if(wide && !full) {
+                var clock by remember { mutableStateOf(SimpleDateFormat("HH:mm",Locale.UK).format(java.util.Date())) }
+                LaunchedEffect(Unit) { while(true) { clock=SimpleDateFormat("HH:mm",Locale.UK).format(java.util.Date()); delay(15000) } }
+                Row(Modifier.fillMaxWidth().padding(bottom=4.dp),verticalAlignment=Alignment.CenterVertically) { Spacer(Modifier.weight(1f)); Text(clock,color=Color.White,fontWeight=FontWeight.SemiBold) }
+            }
             if(wide && !full && tab=="Live TV") {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) {
                     Text("ThirksIPTV", color=blue, fontWeight=FontWeight.Bold)
