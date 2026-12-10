@@ -58,11 +58,11 @@ import java.util.Locale
 private val navy = Color(0xFF091321)
 private val panel = Color(0x1FFFFFFF)
 private val muted = Color(0xFF9FB4CA)
-private val blue = Color(0xFF38BDF8)
+private val blue: Color get() = Theme.accent
 class MainActivity : ComponentActivity() {
     var stopPlayback: (() -> Unit)? = null
     override fun onStop() { stopPlayback?.invoke(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
-    override fun onCreate(b: Bundle?) { super.onCreate(b); CrashDiagnostics.install(this); coil.Coil.setImageLoader(coil.ImageLoader.Builder(applicationContext).memoryCache { coil.memory.MemoryCache.Builder(applicationContext).maxSizeBytes((Runtime.getRuntime().maxMemory()/10).coerceIn(16L*1024*1024,32L*1024*1024).toInt()).build() }.diskCache { coil.disk.DiskCache.Builder().directory(java.io.File(cacheDir,"image_cache")).maxSizeBytes(250L*1024*1024).build() }.build()); Store.init(this); Addons.init(this); Ratings.init(this); Theme.init(this); setContent { MaterialTheme(colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Color(0xFF22D3EE), onSecondary=navy, secondaryContainer=Color(0x6638BDF8), onSecondaryContainer=Color.White, background=navy, onBackground=Color.White, surface=Color(0xFF14263C), onSurface=Color.White, surfaceVariant=Color(0xFF1B2D44), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=navy, contentColor=Color.White) { App() } } } }
+    override fun onCreate(b: Bundle?) { super.onCreate(b); CrashDiagnostics.install(this); coil.Coil.setImageLoader(coil.ImageLoader.Builder(applicationContext).memoryCache { coil.memory.MemoryCache.Builder(applicationContext).maxSizeBytes((Runtime.getRuntime().maxMemory()/10).coerceIn(16L*1024*1024,32L*1024*1024).toInt()).build() }.diskCache { coil.disk.DiskCache.Builder().directory(java.io.File(cacheDir,"image_cache")).maxSizeBytes(250L*1024*1024).build() }.build()); Store.init(this); Addons.init(this); Ratings.init(this); Theme.init(this); setContent { MaterialTheme(colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Theme.accent, onSecondary=navy, secondaryContainer=Theme.accent.copy(alpha=0.35f), onSecondaryContainer=Color.White, background=Theme.base, onBackground=Color.White, surface=Theme.panel, onSurface=Color.White, surfaceVariant=Color(0xFF1B2D44), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=Theme.base, contentColor=Color.White) { App() } } } }
 }
 @Composable fun RemoteButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     var focused by remember { mutableStateOf(false) }
@@ -103,10 +103,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     "Add-ons" -> Icons.Filled.Extension
     else -> Icons.Filled.Settings
 }
+@Composable private fun NavGlyph(tab: String, tint: Color) {
+    if(tab=="Sports Centre") Icon(androidx.compose.ui.res.painterResource(R.drawable.sports_glass_ball),contentDescription="Sports",tint=Color.Unspecified,modifier=Modifier.size(26.dp))
+    else Icon(navIcon(tab),contentDescription=tab,tint=tint)
+}
 @Composable private fun NavRail(tabs: List<String>, tab: String, select: (String)->Unit) {
     var expanded by remember { mutableStateOf(false) }
     val symbols = mapOf("Home" to "⌂", "Live TV" to "▣", "Sports Centre" to "★", "Movies" to "▶", "Series" to "▤", "Favourites" to "♡", "Recordings" to "●", "Add-ons" to "⊞", "Settings" to "⚙")
-    Column(Modifier.width(if(expanded) 184.dp else 64.dp).fillMaxHeight().onFocusChanged { expanded=it.hasFocus }.background(Color(0xDD0C192B), RoundedCornerShape(16.dp)).verticalScroll(rememberScrollState()).padding(6.dp)) {
+    Column(Modifier.width(if(expanded) 184.dp else 64.dp).fillMaxHeight().onFocusChanged { expanded=it.hasFocus }.background(Theme.panel, RoundedCornerShape(16.dp)).verticalScroll(rememberScrollState()).padding(6.dp)) {
         Row(Modifier.fillMaxWidth().clickable { expanded = true }.padding(8.dp), verticalAlignment=Alignment.CenterVertically) {
             androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark), contentDescription=if(expanded) "Collapse menu" else "Expand menu", modifier=Modifier.size(32.dp))
             if(expanded) { Spacer(Modifier.width(6.dp)); Text("ThirksIPTV", color=blue, fontWeight=FontWeight.Bold) }
@@ -114,7 +118,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         tabs.forEach { t ->
             var focused by remember { mutableStateOf(false) }
             Row(Modifier.fillMaxWidth().padding(vertical=3.dp).onFocusChanged { focused=it.isFocused }.glass(RoundedCornerShape(10.dp),focused,if(tab==t) Color(0x4438BDF8) else Color.Transparent).clickable { select(t) }.padding(10.dp), verticalAlignment=Alignment.CenterVertically) {
-                Icon(navIcon(t), contentDescription=t, tint=if(tab==t || focused) blue else muted)
+                NavGlyph(t,if(tab==t || focused) blue else muted)
                 if(expanded) { Spacer(Modifier.width(10.dp)); Text(t, color=if(tab==t || focused) Color.White else muted, maxLines=1) }
             }
         }
@@ -441,7 +445,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             Button(modifier=fieldMod(6),enabled=!busy,onClick={work { Store.importPlaylist(url.trim()); Store.status="Playlist imported" }}) {Text("Import playlist")}
                             Text(status,color=muted)
                             acct?.let { a -> Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).padding(12.dp)) { Text("Account",fontWeight=FontWeight.Bold,color=blue); a.entries.forEach { e -> Text("${e.key}: ${e.value}") } } }
-                            Text("Appearance",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { FilterChip(selected=Theme.mode=="blue",onClick={Theme.set("blue")},label={Text("Electric blue")}); FilterChip(selected=Theme.mode=="grey",onClick={Theme.set("grey")},label={Text("Grey glass")}) }
+                            Text("Appearance",color=blue); Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) { listOf("aurora" to "Aurora Glass", "cinema" to "Cinema Glass", "adaptive" to "Adaptive Glass", "grey" to "Grey Glass").forEach { (id,label) -> FilterChip(selected=Theme.mode==id,onClick={Theme.set(id)},label={Text(label)}) } }
                             Text("Poster size",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Small","Medium","Large").forEach { size -> FilterChip(selected=Theme.posterSize==size,onClick={Theme.changePosterSize(size)},label={Text(size)}) } }
                             Text("Ratings (optional)",color=blue); Text("Free keys from themoviedb.org (TMDB scores) and omdbapi.com (IMDb scores). Stored on this device only.",color=muted)
                             ProviderField(tmdb,{tmdb=it},"TMDB API key (v3)",password=true); ProviderField(omdb,{omdb=it},"OMDb API key (IMDb scores)",password=true); ProviderField(wm,{wm=it},"Watchmode API key (direct links for Where to watch)",password=true)
@@ -551,13 +555,13 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                                 Spacer(Modifier.width(10.dp)); Text("ThirksIPTV",style=MaterialTheme.typography.titleLarge,color=blue)
                             }
                             Spacer(Modifier.height(16.dp))
-                            tabs.forEach { t -> NavigationDrawerItem(label={Text(t)},selected=tab==t,onClick={select(t);more=false},icon={Icon(navIcon(t),contentDescription=null)}) }
+                            tabs.forEach { t -> NavigationDrawerItem(label={Text(t)},selected=tab==t,onClick={select(t);more=false},icon={NavGlyph(t,MaterialTheme.colorScheme.onSurface)}) }
                             TextButton(onClick={more=false}) { Text("Close menu") }
                         }
                     }
                 }
                 NavigationBar(containerColor=Color(0xFF101F32)) {
-                    listOf("Home","Live TV","Sports Centre","Movies","More").forEach { t -> NavigationBarItem(selected=if(t=="More") more || tab !in listOf("Home","Live TV","Sports Centre","Movies") else tab==t,onClick={if(t=="More") more=!more else {select(t);more=false}},icon={Icon(if(t=="More") Icons.Filled.Menu else navIcon(t),contentDescription=t)},label={Text(if(t=="Sports Centre") "Sports" else t,maxLines=1)}) }
+                    listOf("Home","Live TV","Sports Centre","Movies","More").forEach { t -> NavigationBarItem(selected=if(t=="More") more || tab !in listOf("Home","Live TV","Sports Centre","Movies") else tab==t,onClick={if(t=="More") more=!more else {select(t);more=false}},icon={if(t=="More") Icon(Icons.Filled.Menu,contentDescription=t) else NavGlyph(t,MaterialTheme.colorScheme.onSurface)},label={Text(if(t=="Sports Centre") "Sports" else t,maxLines=1)}) }
                 }
             }
         }
