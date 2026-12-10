@@ -66,17 +66,15 @@ private val blue = Color(0xFF38BDF8)
     BackHandler(enabled = !wide && (chan != null || grp != null || q.isNotBlank())) { if (chan != null) setChan(null) else { setGrp(null); q = "" } }
     LaunchedEffect(chan) { val c = chan; if (c != null && Epg.now(c) == null && withContext(Dispatchers.IO) { Epg.fetchShort(c) }) rev++ }
 
-    val groupFocus = remember { FocusRequester() }
-    val channelFocus = remember { FocusRequester() }
     val selectedFocus = remember { FocusRequester() }
     val channelState = rememberLazyListState()
     LaunchedEffect(wide) { if (wide && chan != null) { val index = list.indexOf(chan); if (index >= 0) { channelState.scrollToItem(index); withFrameNanos { }; runCatching { selectedFocus.requestFocus() } } } }
     @Composable fun GroupList(mod: Modifier) {
         LazyColumn(mod) {
-            item { PaneItem(effective == "*", { setGrp("*"); setChan(null) }, if (wide) Modifier.focusRequester(groupFocus).focusProperties { right = channelFocus } else Modifier) { Text("All channels", Modifier.weight(1f), color = Color.White); Text("${channels.size}", color = muted, style = MaterialTheme.typography.labelSmall) } }
+            item { PaneItem(effective == "*", { setGrp("*"); setChan(null) }, Modifier) { Text("All channels", Modifier.weight(1f), color = Color.White); Text("${channels.size}", color = muted, style = MaterialTheme.typography.labelSmall) } }
             item { PaneItem(effective == "★", { setGrp("★"); setChan(null) }) { Text("★ Favourites", Modifier.weight(1f), color = Color.White) } }
             items(groups) { g ->
-                PaneItem(effective == g, { setGrp(g); setChan(null) }, if (wide) Modifier.focusProperties { right = channelFocus } else Modifier) {
+                PaneItem(effective == g, { setGrp(g); setChan(null) }, Modifier) {
                     Text(g.ifBlank { "Uncategorised" }, Modifier.weight(1f), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("${counts[g] ?: 0}", color = muted, style = MaterialTheme.typography.labelSmall)
                 }
@@ -87,7 +85,7 @@ private val blue = Color(0xFF38BDF8)
         LazyColumn(mod, state = channelState) {
             if (list.isEmpty()) item { Text(if (effective == "★") "No favourite channels yet. Open a channel and tap Favourite." else "No channels here. Check group visibility in Manage groups.", color = muted) }
             items(list) { c ->
-                PaneItem(chan == c, { if (wide && chan == c) onOpen(c) else { setChan(c); if (wide) onPreview(c) } }, if (wide) Modifier.then(if (c == list.firstOrNull()) Modifier.focusRequester(channelFocus) else Modifier).then(if (c == chan) Modifier.focusRequester(selectedFocus) else Modifier).focusProperties { left = groupFocus } else Modifier) {
+                PaneItem(chan == c, { if (wide && chan == c) onOpen(c) else { setChan(c); if (wide) onPreview(c) } }, if (wide && c == chan) Modifier.focusRequester(selectedFocus) else Modifier) {
                     if (c.logo.startsWith("http")) AsyncImage(model = c.logo, contentDescription = null, modifier = Modifier.size(40.dp).padding(end = 10.dp), contentScale = ContentScale.Fit)
                     Column(Modifier.weight(1f)) {
                         Text(c.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
