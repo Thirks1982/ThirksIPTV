@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -34,10 +35,10 @@ private val blue = Color(0xFF38BDF8)
 @Composable private fun SCard(m: StMeta, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(3.dp).onFocusChanged { focused = it.isFocused }
-        .glass(RoundedCornerShape(18.dp), focused).clickable(onClick = onClick).padding(8.dp)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(0.68f).background(navy, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+        .glass(RoundedCornerShape(12.dp), focused).clickable(onClick = onClick).padding(4.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f/3f).clip(RoundedCornerShape(10.dp)).background(navy), contentAlignment = Alignment.Center) {
             Text(m.name.take(2).uppercase(), color = muted, style = MaterialTheme.typography.headlineMedium)
-            if (m.poster.startsWith("http")) AsyncImage(model = m.poster, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (m.poster.startsWith("http")) AsyncImage(model = m.poster, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         }
         Text(m.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
         Text(listOf(m.year, if (m.rating.isNotBlank()) "★ ${m.rating}" else "").filter { it.isNotBlank() }.joinToString("  "), color = muted, style = MaterialTheme.typography.labelSmall)
@@ -232,7 +233,7 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                     Text(m.name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         Box(Modifier.width(120.dp).aspectRatio(0.68f).background(navy, RoundedCornerShape(8.dp))) {
-                            if (m.poster.startsWith("http")) AsyncImage(model = m.poster, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            if (m.poster.startsWith("http")) AsyncImage(model = m.poster, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(listOf(m.year, m.genres, if (m.rating.isNotBlank()) "★ ${m.rating}" else "").filter { it.isNotBlank() }.joinToString("  |  "), color = muted)
@@ -269,7 +270,7 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                     if (active.isNotBlank()) TextButton(onClick = { active = ""; query = "" }) { Text("Clear") }
                 }
                 if (showWatch) { if (watchMetas.isEmpty()) Text("Nothing on your Stremio watchlist yet. Open a title and tap Add to watchlist.", color = muted) } else if (loading) Text("Loading...", color = muted) else if (status.isNotBlank()) Text(status, color = muted)
-                LazyVerticalGrid(columns = GridCells.Adaptive(120.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp)) {
+                LazyVerticalGrid(columns = GridCells.Adaptive(Theme.posterWidth.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp)) {
                     items(if (showWatch) watchMetas else metas) { m -> SCard(m) { open(m) } }
                 }
                 if (!showWatch && active.isBlank() && metas.size >= 20 && cat != null && !loading) TextButton(onClick = {

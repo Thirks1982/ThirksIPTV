@@ -9,6 +9,9 @@ import androidx.compose.runtime.setValue
 object Theme {
     private var p: android.content.SharedPreferences? = null
     var mode by mutableStateOf("blue"); private set
-    fun init(ctx: Context) { p = ctx.getSharedPreferences("theme", 0); mode = p?.getString("mode", "blue") ?: "blue" }
+    var posterSize by mutableStateOf("Medium"); private set
+    val posterWidth: Int get() = when(posterSize) { "Small" -> 100; "Large" -> 160; else -> 128 }
+    fun setPosterSize(size: String) { posterSize = size; p?.edit()?.putString("posterSize", size)?.apply() }
+    fun init(ctx: Context) { p = ctx.getSharedPreferences("theme", 0); mode = p?.getString("mode", "blue") ?: "blue"; posterSize = p?.getString("posterSize", "Medium") ?: "Medium" }
     fun set(m: String) { mode = m; p?.edit()?.putString("mode", m)?.apply() }
 }

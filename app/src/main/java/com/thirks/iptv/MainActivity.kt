@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,11 +68,11 @@ class MainActivity : ComponentActivity() {
 @Composable fun MediaCard(c: Channel, poster: Boolean, action: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(3.dp).onFocusChanged { focused=it.isFocused }
-        .glass(RoundedCornerShape(18.dp), focused).clickable(onClick=action).padding(10.dp)) {
+        .glass(RoundedCornerShape(12.dp), focused, if (poster && !focused) Color(0x00000000) else Color.Transparent).clickable(onClick=action).padding(if(poster) 4.dp else 10.dp)) {
         if(poster) {
-            Box(Modifier.fillMaxWidth().aspectRatio(0.72f).background(navy, RoundedCornerShape(8.dp)), contentAlignment=Alignment.Center) {
+            Box(Modifier.fillMaxWidth().aspectRatio(2f/3f).clip(RoundedCornerShape(10.dp)).background(navy), contentAlignment=Alignment.Center) {
                 Text(c.name.take(2).uppercase(), color=muted, style=MaterialTheme.typography.headlineMedium)
-                if(c.logo.startsWith("https://") || c.logo.startsWith("http://")) AsyncImage(model=c.logo, contentDescription=null, modifier=Modifier.fillMaxSize(), contentScale=ContentScale.Crop)
+                if(c.logo.startsWith("https://") || c.logo.startsWith("http://")) AsyncImage(model=c.logo, contentDescription=null, modifier=Modifier.fillMaxSize(), contentScale=ContentScale.Fit)
             }
         } else if(c.logo.startsWith("https://") || c.logo.startsWith("http://")) {
             AsyncImage(model=c.logo, contentDescription=null, modifier=Modifier.fillMaxWidth().height(48.dp), contentScale=ContentScale.Fit)
@@ -81,11 +82,19 @@ class MainActivity : ComponentActivity() {
     }
 }
 @Composable private fun NavRail(tabs: List<String>, tab: String, select: (String)->Unit) {
-    Column(Modifier.width(172.dp).fillMaxHeight().glass(RoundedCornerShape(24.dp)).verticalScroll(rememberScrollState()).padding(8.dp)) {
-        Row(Modifier.padding(8.dp), verticalAlignment=Alignment.CenterVertically) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark), contentDescription="ThirksIPTV", modifier=Modifier.size(36.dp)); Spacer(Modifier.width(8.dp)); Text("ThirksIPTV", color=blue, fontWeight=FontWeight.Bold, style=MaterialTheme.typography.titleLarge) }
+    var expanded by remember { mutableStateOf(true) }
+    val symbols = mapOf("Home" to "⌂", "Live TV" to "▣", "Sports Centre" to "★", "Movies" to "▶", "Series" to "▤", "Favourites" to "♡", "Recordings" to "●", "Add-ons" to "⊞", "Settings" to "⚙")
+    Column(Modifier.width(if(expanded) 184.dp else 64.dp).fillMaxHeight().background(Color(0xCC0C192B), RoundedCornerShape(16.dp)).verticalScroll(rememberScrollState()).padding(6.dp)) {
+        Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(8.dp), verticalAlignment=Alignment.CenterVertically) {
+            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark), contentDescription=if(expanded) "Collapse menu" else "Expand menu", modifier=Modifier.size(32.dp))
+            if(expanded) { Spacer(Modifier.width(6.dp)); Text("ThirksIPTV", color=blue, fontWeight=FontWeight.Bold) }
+        }
         tabs.forEach { t ->
             var focused by remember { mutableStateOf(false) }
-            Text(t, color=if(tab==t || focused) Color.White else muted, modifier=Modifier.fillMaxWidth().padding(vertical=2.dp).onFocusChanged { focused=it.isFocused }.background(if(focused) Color(0x6638BDF8) else if(tab==t) panel else Color.Transparent,RoundedCornerShape(8.dp)).clickable { select(t) }.padding(12.dp))
+            Row(Modifier.fillMaxWidth().padding(vertical=3.dp).onFocusChanged { focused=it.isFocused }.glass(RoundedCornerShape(10.dp),focused,if(tab==t) Color(0x4438BDF8) else Color.Transparent).clickable { select(t) }.padding(10.dp), verticalAlignment=Alignment.CenterVertically) {
+                Text(symbols[t] ?: "•", color=if(tab==t || focused) blue else muted, style=MaterialTheme.typography.titleLarge)
+                if(expanded) { Spacer(Modifier.width(10.dp)); Text(t, color=if(tab==t || focused) Color.White else muted, maxLines=1) }
+            }
         }
     }
 }
@@ -374,6 +383,7 @@ class MainActivity : ComponentActivity() {
                             Text(status,color=muted)
                             acct?.let { a -> Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).padding(12.dp)) { Text("Account",fontWeight=FontWeight.Bold,color=blue); a.entries.forEach { e -> Text("${e.key}: ${e.value}") } } }
                             Text("Appearance",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { FilterChip(selected=Theme.mode=="blue",onClick={Theme.set("blue")},label={Text("Electric blue")}); FilterChip(selected=Theme.mode=="grey",onClick={Theme.set("grey")},label={Text("Grey glass")}) }
+                            Text("Poster size",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Small","Medium","Large").forEach { size -> FilterChip(selected=Theme.posterSize==size,onClick={Theme.setPosterSize(size)},label={Text(size)}) } }
                             Text("Ratings (optional)",color=blue); Text("Free keys from themoviedb.org (TMDB scores) and omdbapi.com (IMDb scores). Stored on this device only.",color=muted)
                             ProviderField(tmdb,{tmdb=it},"TMDB API key (v3)",password=true); ProviderField(omdb,{omdb=it},"OMDb API key (IMDb scores)",password=true); ProviderField(wm,{wm=it},"Watchmode API key (direct links for Where to watch)",password=true)
                             Button(onClick={Ratings.tmdbKey=tmdb.trim(); Ratings.omdbKey=omdb.trim(); Ratings.watchmodeKey=wm.trim(); status="Rating keys saved"}) { Text("Save rating keys") }
@@ -463,7 +473,7 @@ class MainActivity : ComponentActivity() {
                         fun open(c:Channel) { if(c.type=="movie") movieDetails=c else if(c.type=="series") scope.launch { openItem=c; try { episodes=withContext(Dispatchers.IO){Store.client()?.episodes(c.seriesId).orEmpty()} } catch(e:Exception){status="Could not load episodes"} } else play(c) }
                         Text("${shown.size} results",color=muted,style=MaterialTheme.typography.labelSmall)
                         if(tab in listOf("Movies","Series") && episodes==null || tab=="Sports Centre" || tab=="Home") {
-                            LazyVerticalGrid(columns=GridCells.Adaptive(if(tab in listOf("Movies","Series")) 120.dp else 155.dp),modifier=Modifier.weight(1f),contentPadding=PaddingValues(vertical=6.dp)) { items(shown){c->MediaCard(c,tab in listOf("Movies","Series")){open(c)}} }
+                            LazyVerticalGrid(columns=GridCells.Adaptive(if(tab in listOf("Movies","Series")) Theme.posterWidth.dp else 155.dp),modifier=Modifier.weight(1f),contentPadding=PaddingValues(vertical=6.dp)) { items(shown){c->MediaCard(c,tab in listOf("Movies","Series")){open(c)}} }
                         } else LazyColumn(Modifier.weight(1f)) { items(shown) { c -> Tile(c.name + if(tab=="Live TV") "  |  ${Epg.now(c)?.title ?: "No guide data"}" else "") { open(c) } } }
                         if(shown.isEmpty()) Text("No matching content. Check group visibility or sync your provider in Settings.",color=muted)
                         if(tab=="Catch-up") playing?.let { c -> if(c.archiveDays>0) { val past=Epg.forChannel(c).filter{it.stop<System.currentTimeMillis()}.takeLast(20); LazyColumn(Modifier.heightIn(max=160.dp)) {items(past){g->Tile(SimpleDateFormat("EEE HH:mm",Locale.UK).format(g.start)+"  "+g.title){Store.client()?.let{play(c.copy(url=it.catchupUrl(c.streamId,g.start,(g.stop-g.start)/60000)))}}}} } }; Text(status) }
