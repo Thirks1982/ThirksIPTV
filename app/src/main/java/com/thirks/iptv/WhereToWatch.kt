@@ -63,7 +63,13 @@ object WhereToWatch {
 
     /** Names ending in " Channel" are add-on channels sold through another service (for example "... Amazon Channel"), so they are not counted. */
     fun isMine(providerName: String, selected: List<String>): Boolean =
-        !providerName.trim().endsWith(" channel", ignoreCase = true) && services.any { it.label in selected && it.matches(providerName) }
+        serviceLabel(providerName)?.let { it in selected } == true
+
+    fun serviceLabel(name: String): String? {
+        val n = name.trim()
+        if (n.endsWith(" channel", true) || n.contains("via amazon", true) || n.contains("amazon channel", true) || n.contains("prime video channel", true)) return null
+        return services.firstOrNull { it.matches(n) }?.label
+    }
 
     private fun <T> fail(message: String): ApiResult<T> = ApiResult(null, message)
 
@@ -123,20 +129,27 @@ object WhereToWatch {
     }
 
     /** Finds a movie by cleaned playlist title (and year when known). */
-    suspend fun findMovie(key: String, title: String, year: String?): ApiResult<TitleHit> = withContext(Dispatchers.IO) {
+    suspend fun findMovie(key: String, title: String, year: String?, media: String = "movie", imdb: String = ""): ApiResult<TitleHit> = withContext(Dispatchers.IO) {
         try {
             var result: ApiResult<TitleHit>? = null
+            if (Regex("tt[0-9]+").matches(imdb)) {
+                val (code, body) = httpGet("https://api.themoviedb.org/3/find/$imdb?api_key=${Uri.encode(key.trim())}&external_source=imdb_id")
+                if (code in 200..299) {
+                    val o = JSONObject(body).optJSONArray(if (media == "tv") "tv_results" else "movie_results")?.optJSONObject(0)
+                    if (o != null) return@withContext ApiResult(TitleHit(o.getInt("id"), media, o.optString(if (media == "tv") "name" else "title")), null)
+                }
+            }
             for (withYear in if (year != null) listOf(true, false) else listOf(false)) {
                 if (result != null) break
-                val yearPart = if (withYear) "&year=$year" else ""
-                val (code, body) = httpGet("https://api.themoviedb.org/3/search/movie?api_key=${Uri.encode(key.trim())}&language=en-GB&include_adult=false&query=${Uri.encode(title.trim())}$yearPart")
+                val yearPart = if (withYear) (if (media == "tv") "&first_air_date_year=$year" else "&year=$year") else ""
+                val (code, body) = httpGet("https://api.themoviedb.org/3/search/$media?api_key=${Uri.encode(key.trim())}&language=en-GB&include_adult=false&query=${Uri.encode(title.trim())}$yearPart")
                 if (code == 401) { result = fail<TitleHit>("TMDB rejected the key (HTTP 401). Check it in Settings."); break }
                 if (code !in 200..299) { result = fail<TitleHit>("TMDB error (HTTP $code)"); break }
                 val o = JSONObject(body).optJSONArray("results")?.optJSONObject(0)
                 if (o != null) {
-                    val date = o.optString("release_date")
+                    val date = o.optString(if (media == "tv") "first_air_date" else "release_date")
                     val y = if (date.length >= 4) date.substring(0, 4) else "?"
-                    result = ApiResult<TitleHit>(TitleHit(o.getInt("id"), "movie", "${o.optString("title")} ($y) · movie"), null)
+                    result = ApiResult<TitleHit>(TitleHit(o.getInt("id"), media, "${o.optString(if (media == "tv") "name" else "title")} ($y)"), null)
                 }
             }
             result ?: fail<TitleHit>("Couldn't find this title on TMDB.")
@@ -164,10 +177,10 @@ object WhereToWatch {
     } catch (e: Exception) { null }
 
     /** Watchmode sources with a 24-hour cache per title and region, so each title costs the free quota at most once a day. */
-    suspend fun watchmodeCached(ctx: Context, key: String, hit: TitleHit, region: String): ApiResult<List<WmSource>> {
+    suspend fun watchmodeCached(ctx: Context, key: String, hit: TitleHit, region: String, refresh: Boolean = false): ApiResult<List<WmSource>> {
         val prefs = ctx.applicationContext.getSharedPreferences("where_to_watch", Context.MODE_PRIVATE)
         val cacheKey = "wm:${hit.media}:${hit.id}:$region"
-        prefs.getString(cacheKey, null)?.let { saved -> decodeSources(saved)?.let { return ApiResult<List<WmSource>>(it, null) } }
+        if (!refresh) prefs.getString(cacheKey, null)?.let { saved -> decodeSources(saved)?.let { return ApiResult<List<WmSource>>(it, null) } }
         val fresh = watchmode(key, hit, region)
         val data = fresh.data
         if (fresh.error == null && data != null) {
@@ -176,7 +189,21 @@ object WhereToWatch {
         return fresh
     }
 
-    private fun linkOrNull(o: JSONObject, field: String): String? = o.optString(field).takeIf { it.contains("://") }
+    private fun linkOrNull(o: JSONObject, field: String): String? = o.optString(field).takeIf { it.contains("://") && Uri.parse(it).scheme?.lowercase(Locale.ROOT) !in listOf("file", "content", "javascript", "intent", "data") }
+
+    suspend fun episodeSources(key: String, hit: TitleHit, region: String, season: Int, episode: Int): ApiResult<List<WmSource>> = withContext(Dispatchers.IO) {
+        try {
+            val (code, body) = httpGet("https://api.watchmode.com/v1/title/tv-${hit.id}/episodes/?apiKey=${Uri.encode(key.trim())}&regions=${Uri.encode(region)}&season=$season&episode=$episode")
+            if (code !in 200..299) return@withContext fail<List<WmSource>>("Episode data unavailable (HTTP $code). Your plan may not include it.")
+            val arr = JSONArray(body)
+            val row = (0 until arr.length()).map { arr.getJSONObject(it) }.firstOrNull { it.optInt("season_number", -1) == season && it.optInt("episode_number", -1) == episode }
+                ?: return@withContext fail<List<WmSource>>("No matching episode data.")
+            val src = row.optJSONArray("sources") ?: return@withContext fail<List<WmSource>>("No episode source data.")
+            ApiResult((0 until src.length()).map { src.getJSONObject(it) }.filter { it.optString("region") == region }.map {
+                WmSource(it.optString("name"), it.optString("type"), linkOrNull(it, "web_url"), linkOrNull(it, "android_url"), linkOrNull(it, "android_tv_url"))
+            }.distinct(), null)
+        } catch (e: Exception) { fail<List<WmSource>>(networkError(e)) }
+    }
 
     suspend fun watchmode(key: String, hit: TitleHit, region: String): ApiResult<List<WmSource>> = withContext(Dispatchers.IO) {
         try {
@@ -200,7 +227,7 @@ object WhereToWatch {
                             val o = arr.getJSONObject(i)
                             out.add(WmSource(o.optString("name"), o.optString("type"), linkOrNull(o, "web_url"), linkOrNull(o, "android_url"), linkOrNull(o, "android_tv_url")))
                         }
-                        ApiResult<List<WmSource>>(out.distinctBy { Triple(it.name, it.type, it.webUrl) }, null)
+                        ApiResult<List<WmSource>>(out.distinct(), null)
                     }
                 }
             }
@@ -226,6 +253,7 @@ fun WhereToWatchSection(tmdbKey: String, savedWmKey: String = "") {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var region by remember { mutableStateOf(Locale.getDefault().country.ifBlank { "GB" }.uppercase(Locale.ROOT)) }
+    var auto by remember { mutableStateOf(WhereToWatchPrefs.auto(ctx)) }
     val mine = remember { mutableStateListOf<String>().apply { addAll(WhereToWatchPrefs.services(ctx)) } }
     var status by remember { mutableStateOf("") }
     var hits by remember { mutableStateOf<List<WhereToWatch.TitleHit>>(emptyList()) }
@@ -240,7 +268,8 @@ fun WhereToWatchSection(tmdbKey: String, savedWmKey: String = "") {
         attempts.add(WtwAttempt("${LinkTester.stamp()}  $label: $result", result.startsWith("Sent")))
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Where to watch (experimental)", color = wtwAccent)
+        Text("Where to watch", color = wtwAccent)
+        TextButton(onClick = { auto = !auto; WhereToWatchPrefs.setAuto(ctx, auto) }) { Text("Automatic checks: ${if (auto) "On" else "Off"}") }
         Text("Finds where a title streams using your TMDB key above. Availability data is from JustWatch, via TMDB. ★ marks the services you tick, and your ticks are also used on movie pages.", color = wtwMuted)
         ProviderField(query, { query = it }, "Movie or series title")
         ProviderField(region, { region = it.uppercase(Locale.ROOT).take(2) }, "Country code (for example GB)")
@@ -295,6 +324,7 @@ fun WhereToWatchSection(tmdbKey: String, savedWmKey: String = "") {
             Text("$star${s.name} · ${s.type} · web ${if (s.webUrl != null) "✓" else "✗"} · app ${if (s.androidUrl != null) "✓" else "✗"} · TV ${if (s.tvUrl != null) "✓" else "✗"}", color = wtwMuted)
             s.webUrl?.let { u -> Button(onClick = { open("${s.name} web link", u) }) { Text("Open ${s.name} (web link)") } }
             s.androidUrl?.let { u -> Button(onClick = { open("${s.name} app link", u) }) { Text("Open ${s.name} (app link)") } }
+            s.tvUrl?.let { u -> Button(onClick = { open("${s.name} TV link", u) }) { Text("Open ${s.name} (TV link)") } }
         }
         attempts.forEach { a ->
             Column(Modifier.fillMaxWidth()) {
@@ -317,7 +347,7 @@ fun WhereToWatchSection(tmdbKey: String, savedWmKey: String = "") {
                 if (a != null) report.append("TMDB: subscription ${names(a.subscription, mine)}; free ${names(a.free, mine)}; rent ${names(a.rent, mine)}; buy ${names(a.buy, mine)}\n")
                 if (wmDone) {
                     report.append("Watchmode: ${sources.size} sources\n")
-                    sources.forEach { report.append("  ${it.name} · ${it.type} · web ${it.webUrl ?: "none"} · app ${if (it.androidUrl != null) "yes" else "no"} · TV ${if (it.tvUrl != null) "yes" else "no"}\n") }
+                    sources.forEach { report.append("  ${it.name} · ${it.type} · web ${if (it.webUrl != null) "yes" else "no"} · app ${if (it.androidUrl != null) "yes" else "no"} · TV ${if (it.tvUrl != null) "yes" else "no"}\n") }
                 }
                 attempts.forEach { report.append(it.line()).append("\n") }
                 val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -331,6 +361,8 @@ fun WhereToWatchSection(tmdbKey: String, savedWmKey: String = "") {
 object WhereToWatchPrefs {
     private val defaults = WhereToWatch.services.map { it.label }
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("where_to_watch", Context.MODE_PRIVATE)
+    fun auto(ctx: Context) = prefs(ctx).getBoolean("auto", true)
+    fun setAuto(ctx: Context, enabled: Boolean) { prefs(ctx).edit().putBoolean("auto", enabled).apply() }
     fun services(ctx: Context): List<String> {
         val saved = prefs(ctx).getString("services2", null) ?: return defaults
         return saved.split(",").filter { it.isNotBlank() }
@@ -340,75 +372,180 @@ object WhereToWatchPrefs {
     }
 }
 
-/** Movie-page button. Looks the movie up from its cleaned playlist title, lists where it streams, and opens the person's own services. */
-@Composable
-fun WhereToWatchCard(movieName: String) {
-    val ctx = LocalContext.current
-    var expanded by remember(movieName) { mutableStateOf(false) }
-    var attempt by remember(movieName) { mutableStateOf(0) }
-    var loading by remember(movieName) { mutableStateOf(false) }
-    var loaded by remember(movieName) { mutableStateOf(false) }
-    var message by remember(movieName) { mutableStateOf("") }
-    var avail by remember(movieName) { mutableStateOf<WhereToWatch.Availability?>(null) }
-    var sources by remember(movieName) { mutableStateOf<List<WhereToWatch.WmSource>>(emptyList()) }
-    var haveWmKey by remember(movieName) { mutableStateOf(false) }
-    val mine = remember(expanded) { WhereToWatchPrefs.services(ctx) }
-    LaunchedEffect(expanded, attempt, movieName) {
-        if (!expanded || loaded) return@LaunchedEffect
-        loading = true; message = ""
-        val tmdbKey = Ratings.tmdbKey
-        if (tmdbKey.isBlank()) { message = "Add your TMDB key in Settings first."; loading = false; return@LaunchedEffect }
-        val (title, year) = Ratings.clean(movieName)
-        val region = Locale.getDefault().country.ifBlank { "GB" }.uppercase(Locale.ROOT)
-        val found = WhereToWatch.findMovie(tmdbKey, title, year)
-        val hit = found.data
-        if (hit == null) { message = found.error ?: "Couldn't find this title on TMDB."; loading = false; return@LaunchedEffect }
-        val a = WhereToWatch.availability(tmdbKey, hit, region)
-        avail = a.data
-        a.error?.let { message = it }
-        val wmKey = Ratings.watchmodeKey
-        haveWmKey = wmKey.isNotBlank()
-        if (haveWmKey) {
-            val s = WhereToWatch.watchmodeCached(ctx, wmKey, hit, region)
-            sources = s.data ?: emptyList()
-            s.error?.let { message = it }
+
+private data class WtwCached(val time: Long, val hit: WhereToWatch.TitleHit, val availability: WhereToWatch.Availability)
+private val wtwCache = object : LinkedHashMap<String, WtwCached>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, WtwCached>?): Boolean = size > 100
+}
+private fun readAvailability(ctx: Context, key: String): WtwCached? = try {
+    val raw = ctx.getSharedPreferences("wtw_availability", Context.MODE_PRIVATE).getString(key, null)
+    val o = JSONObject(raw ?: "{}")
+    val time = o.getLong("time")
+    if (System.currentTimeMillis() - time !in 0 until 86400000L) null else {
+        fun names(k: String): List<String> {
+            val arr = o.getJSONArray(k)
+            return (0 until arr.length()).map { arr.getString(it) }
         }
-        loaded = message.isEmpty(); loading = false
+        WtwCached(time, WhereToWatch.TitleHit(o.getInt("id"), o.getString("media"), o.getString("label")),
+            WhereToWatch.Availability(o.getString("region"), names("sub"), names("free"), names("rent"), names("buy"), o.optString("link").takeIf { it.startsWith("https://") }))
     }
-    val links = sources.filter { it.webUrl != null && WhereToWatch.isMine(it.name, mine) }.sortedBy { if (it.type == "sub") 0 else 1 }.distinctBy { it.name }
+} catch (_: Exception) { null }
+
+private fun saveAvailability(ctx: Context, key: String, value: WtwCached) {
+    val a = value.availability
+    val o = JSONObject().put("time", value.time).put("id", value.hit.id).put("media", value.hit.media)
+        .put("label", value.hit.label).put("region", a.region).put("sub", JSONArray(a.subscription))
+        .put("free", JSONArray(a.free)).put("rent", JSONArray(a.rent)).put("buy", JSONArray(a.buy)).put("link", a.tmdbLink)
+    val prefs = ctx.getSharedPreferences("wtw_availability", Context.MODE_PRIVATE)
+    val edit = prefs.edit()
+    val entries = prefs.all
+    if (entries.size >= 100) entries.keys.take(entries.size - 99).forEach { edit.remove(it) }
+    edit.putString(key, o.toString()).apply()
+}
+
+private fun serviceHome(label: String): String? = when (label) {
+    "NOW" -> "https://www.nowtv.com/"
+    "Netflix" -> "https://www.netflix.com/"
+    "Prime Video" -> "https://www.primevideo.com/"
+    "Disney+" -> "https://www.disneyplus.com/"
+    "Apple TV+" -> "https://tv.apple.com/"
+    "HBO Max" -> "https://www.hbomax.com/"
+    "Paramount+" -> "https://www.paramountplus.com/"
+    "BBC iPlayer" -> "https://www.bbc.co.uk/iplayer"
+    "ITVX" -> "https://www.itv.com/"
+    "Channel 4" -> "https://www.channel4.com/"
+    else -> null
+}
+
+@Composable
+fun WhereToWatchCard(movieName: String, series: Boolean = false, imdb: String = "", yearHint: String = "") {
+    val ctx = LocalContext.current
+    val identity = listOf(movieName, series.toString(), imdb, yearHint).joinToString("|")
+    var expanded by remember(identity) { mutableStateOf(WhereToWatchPrefs.auto(ctx)) }
+    var details by remember(identity) { mutableStateOf(false) }
+    var attempt by remember(identity) { mutableStateOf(0) }
+    var loading by remember(identity) { mutableStateOf(false) }
+    var loaded by remember(identity) { mutableStateOf(false) }
+    var message by remember(identity) { mutableStateOf("") }
+    var launchMessage by remember(identity) { mutableStateOf("") }
+    var avail by remember(identity) { mutableStateOf<WhereToWatch.Availability?>(null) }
+    var sources by remember(identity) { mutableStateOf<List<WhereToWatch.WmSource>>(emptyList()) }
+    val mine = remember(identity, expanded) { WhereToWatchPrefs.services(ctx) }
+    val region = Locale.getDefault().country.ifBlank { "GB" }.uppercase(Locale.ROOT)
+    val tv = (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION || ctx.packageManager.hasSystemFeature("amazon.hardware.fire_tv")
+    LaunchedEffect(expanded, attempt, identity) {
+        if (!expanded || loaded) return@LaunchedEffect
+        loading = true; message = ""; launchMessage = ""; avail = null; sources = emptyList()
+        try {
+            val tmdbKey = Ratings.tmdbKey
+            if (tmdbKey.isBlank()) { message = "Add your TMDB key in Settings first."; return@LaunchedEffect }
+            val (title, year) = Ratings.clean(movieName)
+            val cacheKey = "$identity:$region"
+            val cached = if (attempt == 0) (wtwCache[cacheKey]?.takeIf { System.currentTimeMillis() - it.time in 0 until 86400000L } ?: readAvailability(ctx, cacheKey)) else null
+            val hit = if (cached != null) cached.hit else {
+                val found = WhereToWatch.findMovie(tmdbKey, title, year ?: yearHint.take(4).takeIf { it.matches(Regex("[0-9]{4}")) }, if (series) "tv" else "movie", imdb)
+                found.data ?: run { message = found.error ?: "Title not found."; return@LaunchedEffect }
+            }
+            if (cached != null) avail = cached.availability else {
+                val a = WhereToWatch.availability(tmdbKey, hit, region)
+                avail = a.data
+                a.error?.let { message = it }
+                a.data?.let { val entry = WtwCached(System.currentTimeMillis(), hit, it); wtwCache[cacheKey] = entry; saveAvailability(ctx, cacheKey, entry) }
+            }
+            val wmKey = Ratings.watchmodeKey
+            if (wmKey.isNotBlank()) {
+                val r = WhereToWatch.watchmodeCached(ctx, wmKey, hit, region, attempt > 0)
+                sources = r.data.orEmpty()
+                r.error?.let { message = listOf(message, it).filter { x -> x.isNotBlank() }.joinToString("; ") }
+            }
+            loaded = true
+        } finally { loading = false }
+    }
+    val included = sources.filter { it.type.lowercase(Locale.ROOT) in listOf("sub", "free", "ads") }
+    val a = avail
+    val providers = ((a?.subscription.orEmpty() + a?.free.orEmpty()).mapNotNull { WhereToWatch.serviceLabel(it) } + included.mapNotNull { WhereToWatch.serviceLabel(it.name) }).distinct().filter { it in mine }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide where to watch" else "Where to watch") }
         if (expanded) {
+            Text(if (series) "Series availability ($region) — individual episodes may differ" else "Also available on your services ($region)", color = wtwAccent)
             if (loading) Text("Checking where it streams…", color = wtwMuted)
-            if (message.isNotEmpty()) {
-                Text(message, color = wtwMuted)
-                if (!loading) TextButton(onClick = { loaded = false; attempt += 1 }) { Text("Try again") }
+            if (message.isNotBlank()) Text(message, color = wtwMuted)
+            if (launchMessage.isNotBlank()) Text(launchMessage, color = wtwMuted)
+            providers.forEach { label ->
+                val matching = included.filter { WhereToWatch.serviceLabel(it.name) == label }
+                val urls = (if (tv) matching.map { it.tvUrl } + matching.map { it.webUrl } + matching.map { it.androidUrl } else matching.map { it.webUrl } + matching.map { it.androidUrl }).filterNotNull().distinct()
+                Text(label, color = wtwAccent)
+                if (urls.isNotEmpty()) {
+                    Button(onClick = {
+                        val result = LinkTester.open(ctx, urls.first(), "", "", false)
+                        launchMessage = if (result == "Sent") "" else result
+                    }) { Text("Open on $label") }
+                    urls.drop(1).take(2).forEachIndexed { i, url ->
+                        TextButton(onClick = { val r = LinkTester.open(ctx, url, "", "", false); launchMessage = if (r == "Sent") "" else r }) { Text("Try alternative link ${i + 1}") }
+                    }
+                } else Text("Direct title link unavailable.", color = wtwMuted)
+                serviceHome(label)?.let { home ->
+                    TextButton(onClick = { val r = LinkTester.open(ctx, home, "", "", false); launchMessage = if (r == "Sent") "" else r }) { Text("Open $label home (not title)") }
+                }
             }
-            avail?.let { a ->
-                val none = a.subscription.isEmpty() && a.free.isEmpty() && a.rent.isEmpty() && a.buy.isEmpty()
-                if (none) Text("No availability data for ${a.region}.", color = wtwMuted)
-                else Text("Streaming in ${a.region}\nSubscription: ${names(a.subscription, mine)}\nFree or with ads: ${names(a.free, mine)}\nRent: ${names(a.rent, mine)}\nBuy: ${names(a.buy, mine)}", color = wtwMuted)
+            if (!loading && providers.isEmpty() && loaded) Text(if (a == null || (a.subscription + a.free + a.rent + a.buy).isEmpty()) "Availability unknown." else "No matching subscription or free services found.", color = wtwMuted)
+            TextButton(onClick = { details = !details }) { Text(if (details) "Hide all streaming options" else "View all streaming options") }
+            if (details) {
+                a?.let { Text("Subscription: ${names(it.subscription, mine)}\nFree or with ads: ${names(it.free, mine)}\nRent: ${names(it.rent, mine)}\nBuy: ${names(it.buy, mine)}", color = wtwMuted) }
+                a?.tmdbLink?.let { link -> TextButton(onClick = { val r = LinkTester.open(ctx, link, "", "", false); launchMessage = if (r == "Sent") "" else r }) { Text("Full list (TMDB / JustWatch)") } }
             }
-            links.forEach { s ->
-                Button(onClick = { val r = LinkTester.open(ctx, s.webUrl.orEmpty(), "", "", false); if (r != "Sent") message = r }) { Text("Open on ${s.name}") }
+            TextButton(onClick = { loaded = false; attempt++ }, enabled = !loading) { Text("Refresh availability") }
+            TextButton(onClick = {
+                val report = buildString {
+                    appendLine("Where to watch: $region; TV=$tv")
+                    appendLine("TMDB subscription: ${a?.subscription.orEmpty().joinToString()}")
+                    appendLine("TMDB free: ${a?.free.orEmpty().joinToString()}")
+                    appendLine("Selected: ${mine.joinToString()}")
+                    sources.forEach { appendLine("${it.name} | ${it.type} | web=${it.webUrl != null} app=${it.androidUrl != null} TV=${it.tvUrl != null}") }
+                    appendLine(message)
+                }
+                (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Streaming diagnostics", report))
+            }) { Text("Copy streaming diagnostics") }
+            Text("Availability: JustWatch via TMDB. Links: Watchmode.", color = wtwMuted)
+        }
+    }
+}
+
+@Composable
+fun EpisodeStreamingOptions(show: String, imdb: String, season: Int, episode: Int) {
+    val ctx = LocalContext.current
+    var expanded by remember(show, imdb, season, episode) { mutableStateOf(WhereToWatchPrefs.auto(ctx)) }
+    var message by remember(show, imdb, season, episode) { mutableStateOf("") }
+    var sources by remember(show, imdb, season, episode) { mutableStateOf<List<WhereToWatch.WmSource>>(emptyList()) }
+    var done by remember(show, imdb, season, episode) { mutableStateOf(false) }
+    val region = Locale.getDefault().country.ifBlank { "GB" }.uppercase(Locale.ROOT)
+    LaunchedEffect(expanded, show, imdb, season, episode) {
+        if (!expanded || done) return@LaunchedEffect
+        message = "Checking episode availability…"
+        if (Ratings.tmdbKey.isBlank() || Ratings.watchmodeKey.isBlank()) {
+            message = "Episode lookup requires TMDB and Watchmode keys."; return@LaunchedEffect
+        }
+        val (title, year) = Ratings.clean(show)
+        val hit = WhereToWatch.findMovie(Ratings.tmdbKey, title, year, "tv", imdb).data
+        if (hit == null) { message = "Could not identify series."; return@LaunchedEffect }
+        val r = WhereToWatch.episodeSources(Ratings.watchmodeKey, hit, region, season, episode)
+        sources = r.data.orEmpty()
+        message = r.error ?: if (sources.isEmpty()) "No confirmed episode sources." else ""
+        done = true
+    }
+    Column(Modifier.fillMaxWidth()) {
+        TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide episode streaming options" else "Where to watch this episode") }
+        if (expanded) {
+            Text("Season $season · Episode $episode ($region)", color = wtwAccent)
+            if (message.isNotBlank()) Text(message, color = wtwMuted)
+            val mine = WhereToWatchPrefs.services(ctx)
+            val tv = (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION || ctx.packageManager.hasSystemFeature("amazon.hardware.fire_tv")
+            sources.filter { it.type in listOf("sub", "free", "ads") && WhereToWatch.isMine(it.name, mine) }.forEach { source ->
+                val url = if (tv) source.tvUrl ?: source.webUrl ?: source.androidUrl else source.webUrl ?: source.androidUrl
+                if (url != null) Button(onClick = { val r = LinkTester.open(ctx, url, "", "", false); if (r != "Sent") message = r }) { Text("Open episode on ${source.name}") }
+                else Text("${source.name}: episode listed, direct link unavailable", color = wtwMuted)
             }
-            if (loaded && links.isEmpty()) {
-                val a = avail
-                val onMine = a != null && (a.subscription + a.free).any { WhereToWatch.isMine(it, mine) }
-                Text(
-                    when {
-                        !haveWmKey && onMine -> "On your services. Add a free Watchmode key in Settings for a direct link."
-                        !haveWmKey -> "Add a free Watchmode key in Settings for direct links to your services."
-                        onMine -> "On your services, but Watchmode has no direct link for it."
-                        else -> "Not on any of your services in ${a?.region ?: "your region"}."
-                    },
-                    color = wtwMuted
-                )
-            }
-            avail?.tmdbLink?.let { link ->
-                TextButton(onClick = { val r = LinkTester.open(ctx, link, "", "", false); if (r != "Sent") message = r }) { Text("Full list (TMDB / JustWatch page)") }
-            }
-            Text(if (haveWmKey) "Availability: JustWatch via TMDB. Links: Watchmode." else "Availability: JustWatch via TMDB.", color = wtwMuted)
+            Text("Episode data: Watchmode. Series availability does not confirm this episode.", color = wtwMuted)
         }
     }
 }

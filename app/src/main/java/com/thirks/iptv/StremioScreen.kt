@@ -174,6 +174,11 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                 else if (f.second == 0) Text("No stream add-on is installed for this title. Install one (for example Torrentio with your Real-Debrid key) under Add-ons.", color = muted)
                 else if (f.first.isEmpty()) Text("No streams found." + Stremio.lastErrors.joinToString("") { "\n$it" }, color = muted)
                 LazyColumn(Modifier.weight(1f)) {
+                    val show = detail
+                    val episode = show?.videos?.firstOrNull { it.id == pickedId }
+                    if (pickedType == "series" && show != null && episode != null) {
+                        item { EpisodeStreamingOptions(show.name, show.id, episode.season, episode.episode) }
+                    }
                     items(found?.first.orEmpty()) { s ->
                         SRow(enabled = s.playable, onClick = { play(Channel(name = picked.orEmpty(), url = s.url, group = "Stremio", logo = detail?.poster.orEmpty(), type = "addon", streamId = "$pickedType:$pickedId")) }) {
                             Text(s.name, color = if (s.playable) Color.White else muted, fontWeight = FontWeight.SemiBold)
@@ -205,6 +210,7 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                             Text(m.description.ifBlank { "No description available." }, color = Color.White)
                         }
                     }
+                    WhereToWatchCard(m.name, m.type == "series", m.id, m.year)
                     if (m.type == "series") {
                         if (m.videos.isEmpty()) Text("No episode list from your add-ons yet.", color = muted)
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

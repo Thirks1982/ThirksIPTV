@@ -438,6 +438,7 @@ class MainActivity : ComponentActivity() {
                                 seriesRating?.trailer?.takeIf{it.isNotBlank()}?.let { k -> TextButton(onClick={trailerKey=k to s.name}) { Text("▶ Trailer") } } }
                             val scores=listOfNotNull(seriesRating?.imdb?.takeIf{it.isNotBlank()}?.let{"IMDb $it"}, seriesRating?.tmdb?.takeIf{it.isNotBlank()&&it!="0.0"}?.let{"TMDB $it"})
                             if(scores.isNotEmpty()) Text(scores.joinToString("   ·   "),color=Color(0xFFFFD166),fontWeight=FontWeight.Bold)
+                            WhereToWatchCard(s.name, series = true)
                             Text(seriesInfo["plot"].orEmpty().ifBlank{seriesRating?.overview.orEmpty()}.ifBlank{s.plot}.ifBlank{"Synopsis unavailable."}, color=muted, maxLines=4, overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         }
                         val categories=remember(list,tick){ val present=list.map{it.group}.toSet(); Store.allGroups(when(tab){"Movies"->"movie";"Series"->"series";else->"live"}).filter{it in present} }

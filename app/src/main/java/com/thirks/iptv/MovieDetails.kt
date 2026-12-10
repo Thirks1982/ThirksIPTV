@@ -100,7 +100,7 @@ fun MovieDetailsScreen(
                         style = MaterialTheme.typography.labelSmall
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Button(onClick = play, modifier = Modifier.focusRequester(watchFocus)) { Text("Watch now") }
                     OutlinedButton(onClick = {
                         Library.toggleWatch(movie)
