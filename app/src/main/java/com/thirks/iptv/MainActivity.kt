@@ -133,10 +133,6 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     val cachePrefs=remember { ctx.getSharedPreferences("video_cache",0) }
     var cacheEnabled by remember { mutableStateOf(cachePrefs.getBoolean("enabled",false)) }
     val http = remember { DefaultHttpDataSource.Factory().setConnectTimeoutMs(8000).setReadTimeoutMs(20000).setAllowCrossProtocolRedirects(true) }
-    var vlcLive by remember { mutableStateOf(cachePrefs.getBoolean("vlc_live",false)) }
-    var vlcMovies by remember { mutableStateOf(cachePrefs.getBoolean("vlc_movies",false)) }
-    var vlcSeries by remember { mutableStateOf(cachePrefs.getBoolean("vlc_series",false)) }
-    var useVlc by remember { mutableStateOf(false) }
     var textureMode by remember { mutableStateOf(cachePrefs.getBoolean("texture",true)) }
     var silentTest by remember { mutableStateOf(cachePrefs.getBoolean("silent_test",false)) }
     var standardBuffer by remember { mutableStateOf(cachePrefs.getBoolean("standard_buffer",true)) }
@@ -196,13 +192,13 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     LaunchedEffect(playing?.url) { autoRetries = 0 }
     // Live streams that sit in "buffering" for 15 seconds are reconnected automatically, up to 3 times.
     LaunchedEffect(playing, playbackState, autoRetries, playbackError) {
-        if (!useVlc && playing?.type == "live" && playbackState == Player.STATE_BUFFERING && playbackError.isEmpty() && autoRetries < 3) {
+        if (playing?.type == "live" && playbackState == Player.STATE_BUFFERING && playbackError.isEmpty() && autoRetries < 3) {
             delay(15000); if (player.playbackState == Player.STATE_BUFFERING && playbackError.isEmpty()) { autoRetries++; retryPlayback() }
         }
     }
     LaunchedEffect(playing, playbackState, autoRetries, playbackError) {
         val c = playing ?: return@LaunchedEffect
-        if (!useVlc && c.type != "live" && playbackState == Player.STATE_BUFFERING && playbackError.isEmpty() && autoRetries < 2) {
+        if (c.type != "live" && playbackState == Player.STATE_BUFFERING && playbackError.isEmpty() && autoRetries < 2) {
             delay(25000)
             if (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING) {
                 autoRetries++
@@ -233,8 +229,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var liveGrp by remember { mutableStateOf<String?>(null) }
     var liveChan by remember { mutableStateOf<Channel?>(null) }
     fun resetLiveNav() { /* Keep browsing selection when returning from playback. */ }
-    fun savePosNow() { val c = playing; if (!useVlc && c != null && c.type != "live" && player.duration > 0) try { Library.savePos(c, player.currentPosition, player.duration) } catch (e: Exception) { CrashDiagnostics.record("Save playback position", e) } }
-    fun stopPlayback() { savePosNow(); player.stop(); player.clearMediaItems(); playing=null; useVlc=false; full=false; playbackError=""; timedOut=false; resetLiveNav() }
+    fun savePosNow() { val c = playing; if (c != null && c.type != "live" && player.duration > 0) try { Library.savePos(c, player.currentPosition, player.duration) } catch (e: Exception) { CrashDiagnostics.record("Save playback position", e) } }
+    fun stopPlayback() { savePosNow(); player.stop(); player.clearMediaItems(); playing=null; full=false; playbackError=""; timedOut=false; resetLiveNav() }
     DisposableEffect(player, owner) {
         StreamStats.attach(player)
         owner?.stopPlayback = { stopPlayback() }
@@ -244,7 +240,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         if (playing != null) owner?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { owner?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
-    fun play(c: Channel) { if(c.url.isNotBlank()) { if(c.type=="live" && playing?.url==c.url && player.playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; savePosNow(); PlayerOptions.setSpeed(player, 1f); playing=c; useVlc=when(c.type) { "live" -> vlcLive; "episode" -> vlcSeries; else -> vlcMovies }; if(useVlc) { player.stop(); player.clearMediaItems(); full=true } else retryPlayback(); Library.addRecent(c) } }
+    fun play(c: Channel) { if(c.url.isNotBlank()) { if(c.type=="live" && playing?.url==c.url && player.playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; savePosNow(); PlayerOptions.setSpeed(player, 1f); playing=c; retryPlayback(); Library.addRecent(c) } }
     fun step(d: Int) { val c = playing ?: return; if (c.type != "live") return; val l = Store.visible("live"); val i = l.indexOfFirst { it.streamId == c.streamId }; if (i >= 0) play(l[(i + d + l.size) % l.size]) }
     LaunchedEffect(playing?.streamId) { val c = playing; if (c != null && c.type == "live" && Epg.now(c) == null) { if (withContext(Dispatchers.IO) { Epg.fetchShort(c) }) tick++ } }
     fun work(block: () -> Unit) { if(!busy) scope.launch { busy=true; status="Working..."; try { withContext(Dispatchers.IO) { block() }; status=Store.status; tick++ } catch(e: Exception) { status="Request failed. Check your source and connection." } finally { tick++; busy=false } } }
@@ -285,10 +281,6 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
     }
     trailerKey?.let { (key,title) -> TrailerPlayer(key, title) { trailerKey = null }; return }
-    if (useVlc && playing != null) {
-        VlcScreen(playing!!, onClose={stopPlayback()}, onExo={ position -> useVlc=false; full=true; retryPlayback(position) }, onStep={step(it)})
-        return
-    }
     if (full) {
         var controls by remember { mutableStateOf(true) }
         var interaction by remember { mutableStateOf(0) }
@@ -361,7 +353,6 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     RemoteButton(onClick={if(player.playWhenReady) player.pause() else player.play();interaction++}, modifier=Modifier.focusRequester(exitFocus)){Text("Play / pause")}
                     if (seekableNow) { RemoteButton(onClick={seekNote=PlayerControls.seekBy(player,-PlayerControls.SKIP_MS);interaction++}){Text("−10s")}; RemoteButton(onClick={seekNote=PlayerControls.seekBy(player,PlayerControls.SKIP_MS);interaction++}){Text("+10s")} }
                     RemoteButton(onClick={showTracks=true;interaction++}){Text("Subtitles & audio")}
-                    if (seekableNow) RemoteButton(onClick={PlayerOptions.cycleSpeed(player);interaction++}){Text("Speed ${PlayerOptions.speedLabel()}")}
                     RemoteButton(onClick={PlayerOptions.cycleAspect();interaction++}){Text("Aspect: ${PlayerOptions.aspect.label}")}
                     if (resumedFrom > 30_000L && playing?.type != "live") RemoteButton(onClick={ player.seekTo(0); resumedFrom = 0L; interaction++ }){Text("Start over")}
                     RemoteButton(onClick={full=false; resetLiveNav()}){Text("Exit full screen")}
@@ -410,11 +401,6 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         }
                         LaunchedEffect(tv) { if (tv) runCatching { fields[0].requestFocus() } }
                         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                            Text("Playback engine (experimental)", style=MaterialTheme.typography.titleLarge, color=blue)
-                            Row(verticalAlignment=Alignment.CenterVertically) { Text("Live TV: LibVLC"); Switch(checked=vlcLive,onCheckedChange={vlcLive=it; cachePrefs.edit().putBoolean("vlc_live",it).apply()}) }
-                            Row(verticalAlignment=Alignment.CenterVertically) { Text("Movies: LibVLC"); Switch(checked=vlcMovies,onCheckedChange={vlcMovies=it; cachePrefs.edit().putBoolean("vlc_movies",it).apply()}) }
-                            Row(verticalAlignment=Alignment.CenterVertically) { Text("Series: LibVLC"); Switch(checked=vlcSeries,onCheckedChange={vlcSeries=it; cachePrefs.edit().putBoolean("vlc_series",it).apply()}) }
-                            Text("Off = ExoPlayer. Applies to next stream. LibVLC uses full screen only.")
                             Text("Playback compatibility", style=MaterialTheme.typography.titleLarge, color=blue)
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Alternate video surface (TextureView)"); Switch(checked=textureMode,onCheckedChange={textureMode=it; cachePrefs.edit().putBoolean("texture",it).apply()}) }
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Standard Media3 buffering"); Switch(checked=standardBuffer,onCheckedChange={standardBuffer=it; cachePrefs.edit().putBoolean("standard_buffer",it).apply()}) }
