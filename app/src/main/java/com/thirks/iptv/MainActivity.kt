@@ -68,10 +68,11 @@ class MainActivity : ComponentActivity() {
     var focus by remember { mutableStateOf(false) }
     Surface(color=if(focus) Color(0x6638BDF8) else panel, shape=RoundedCornerShape(16.dp), border=BorderStroke(1.dp, if(focus) Color(0xCCFFFFFF) else Color(0x33FFFFFF)), modifier=Modifier.fillMaxWidth().padding(vertical=3.dp).onFocusChanged { focus=it.isFocused }.clickable(onClick=action)) { Text(label, Modifier.padding(14.dp), color=Color.White) }
 }
+private fun cleanPosterTitle(name: String): String = name.replace(Regex("""(?i)^\s*(?:(?:4K|8K|UHD|FHD|HD|SD|1080P|2160P)(?:-[A-Z0-9]+)?|UK|US|GB)\s*[-:|]\s*"""), "").replace(Regex("""\s*\((?:19|20)\d{2}\)\s*$"""), "").trim().ifBlank { name }
 @Composable fun MediaCard(c: Channel, poster: Boolean, action: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(3.dp).onFocusChanged { focused=it.isFocused }
-        .glass(RoundedCornerShape(12.dp), focused, if (poster && !focused) Color(0x00000000) else Color.Transparent).clickable(onClick=action).padding(if(poster) 4.dp else 10.dp)) {
+        .then(if(poster && !focused) Modifier else Modifier.glass(RoundedCornerShape(12.dp), focused, Color.Transparent)).clickable(onClick=action).padding(if(poster) 4.dp else 10.dp)) {
         if(poster) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f/3f).clip(RoundedCornerShape(10.dp)).background(navy), contentAlignment=Alignment.Center) {
                 Text(c.name.take(2).uppercase(), color=muted, style=MaterialTheme.typography.headlineMedium)
@@ -80,8 +81,11 @@ class MainActivity : ComponentActivity() {
         } else if(c.logo.startsWith("https://") || c.logo.startsWith("http://")) {
             AsyncImage(model=c.logo, contentDescription=null, modifier=Modifier.fillMaxWidth().height(48.dp), contentScale=ContentScale.Fit)
         }
-        Text(c.name, color=Color.White, fontWeight=FontWeight.SemiBold, maxLines=2, overflow=TextOverflow.Ellipsis, modifier=Modifier.padding(top=6.dp))
-        Text(c.group.ifBlank { c.type.uppercase() }, color=muted, maxLines=1, overflow=TextOverflow.Ellipsis, style=MaterialTheme.typography.labelSmall)
+        Text(if(poster) cleanPosterTitle(c.name) else c.name, color=Color.White, fontWeight=FontWeight.SemiBold, maxLines=2, overflow=TextOverflow.Ellipsis, modifier=Modifier.padding(top=6.dp))
+        val year = Regex("""\(((?:19|20)\d{2})\)\s*$""").find(c.name)?.groupValues?.get(1).orEmpty()
+        val quality = Regex("""(?i)^\s*(4K|8K|UHD|FHD|HD|SD|1080P|2160P)\b""").find(c.name)?.value?.uppercase().orEmpty()
+        val detail = if(poster) listOf(year,quality).filter { it.isNotBlank() }.joinToString(" · ") else c.group.ifBlank { c.type.uppercase() }
+        if(detail.isNotBlank()) Text(detail, color=muted, maxLines=1, overflow=TextOverflow.Ellipsis, style=MaterialTheme.typography.labelSmall)
     }
 }
 private fun navIcon(tab: String): ImageVector = when(tab) {
