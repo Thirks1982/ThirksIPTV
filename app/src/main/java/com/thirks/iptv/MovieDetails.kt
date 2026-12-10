@@ -115,6 +115,7 @@ fun MovieDetailsScreen(
                 }
             }
         }
+        WhereToWatchCard(movie.name)
         Text("Synopsis", style = MaterialTheme.typography.titleLarge)
         Text(
             info["plot"].orEmpty()

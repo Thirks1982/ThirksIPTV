@@ -22,6 +22,9 @@ object Ratings {
     var omdbKey: String
         get() = if (::p.isInitialized) p.getString("omdb", "").orEmpty() else ""
         set(v) { if (::p.isInitialized) p.edit().putString("omdb", v).apply() }
+    var watchmodeKey: String
+        get() = if (::p.isInitialized) p.getString("watchmode", "").orEmpty() else ""
+        set(v) { if (::p.isInitialized) p.edit().putString("watchmode", v).apply() }
     val enabled: Boolean get() = tmdbKey.isNotBlank() || omdbKey.isNotBlank()
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")

@@ -328,7 +328,7 @@ class MainActivity : ComponentActivity() {
                         var host by remember { mutableStateOf(Store.state.xtream?.host.orEmpty()) }
                         var user by remember { mutableStateOf(Store.state.xtream?.user.orEmpty()) }
                         var pass by remember { mutableStateOf(Store.state.xtream?.pass.orEmpty()) }
-                        var tmdb by remember { mutableStateOf(Ratings.tmdbKey) }; var omdb by remember { mutableStateOf(Ratings.omdbKey) }
+                        var tmdb by remember { mutableStateOf(Ratings.tmdbKey) }; var omdb by remember { mutableStateOf(Ratings.omdbKey) }; var wm by remember { mutableStateOf(Ratings.watchmodeKey) }
                         var netText by remember { mutableStateOf("") }; var netBusy by remember { mutableStateOf(false) }
                         val tv = isTelevision(ctx)
                         val fields = remember { List(7) { FocusRequester() } }
@@ -367,9 +367,9 @@ class MainActivity : ComponentActivity() {
                             acct?.let { a -> Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).padding(12.dp)) { Text("Account",fontWeight=FontWeight.Bold,color=blue); a.entries.forEach { e -> Text("${e.key}: ${e.value}") } } }
                             Text("Appearance",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { FilterChip(selected=Theme.mode=="blue",onClick={Theme.set("blue")},label={Text("Electric blue")}); FilterChip(selected=Theme.mode=="grey",onClick={Theme.set("grey")},label={Text("Grey glass")}) }
                             Text("Ratings (optional)",color=blue); Text("Free keys from themoviedb.org (TMDB scores) and omdbapi.com (IMDb scores). Stored on this device only.",color=muted)
-                            ProviderField(tmdb,{tmdb=it},"TMDB API key (v3)",password=true); ProviderField(omdb,{omdb=it},"OMDb API key (IMDb scores)",password=true)
-                            Button(onClick={Ratings.tmdbKey=tmdb.trim(); Ratings.omdbKey=omdb.trim(); status="Rating keys saved"}) { Text("Save rating keys") }
-                            WhereToWatchSection(tmdb)
+                            ProviderField(tmdb,{tmdb=it},"TMDB API key (v3)",password=true); ProviderField(omdb,{omdb=it},"OMDb API key (IMDb scores)",password=true); ProviderField(wm,{wm=it},"Watchmode API key (direct links for Where to watch)",password=true)
+                            Button(onClick={Ratings.tmdbKey=tmdb.trim(); Ratings.omdbKey=omdb.trim(); Ratings.watchmodeKey=wm.trim(); status="Rating keys saved"}) { Text("Save rating keys") }
+                            WhereToWatchSection(tmdb, wm)
                             LinkTesterSection()
                             Text("Local crash diagnostics",color=blue)
                             val crashReport = remember { CrashDiagnostics.read() }
