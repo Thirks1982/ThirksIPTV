@@ -4,7 +4,7 @@ package com.thirks.iptv
 data class Channel(val name: String, val url: String, val group: String = "", val logo: String = "",
                    val tvgId: String = "", val country: String = "", val type: String = "live",
                    val streamId: String = "", val archiveDays: Int = 0, val plot: String = "",
-                   val rating: String = "", val seriesId: String = "")
+                   val rating: String = "", val seriesId: String = "", val addedAt: Long = 0L)
 data class Rule(val mode: String, val field: String, val pattern: String)
 data class Profile(val name: String, val rules: List<Rule>)
 data class Xtream(val host: String = "", val user: String = "", val pass: String = "")
