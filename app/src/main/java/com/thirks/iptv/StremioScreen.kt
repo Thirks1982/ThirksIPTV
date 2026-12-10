@@ -205,6 +205,7 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                             Text(m.description.ifBlank { "No description available." }, color = Color.White)
                         }
                     }
+                    WhereToWatchCard(m.name, m.type == "series", m.id, m.year)
                     if (m.type == "series") {
                         if (m.videos.isEmpty()) Text("No episode list from your add-ons yet.", color = muted)
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
