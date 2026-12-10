@@ -47,13 +47,23 @@ object WhereToWatch {
     data class WmSource(val name: String, val type: String, val webUrl: String?, val androidUrl: String?, val tvUrl: String?)
     class MyService(val label: String, val matches: (String) -> Boolean)
 
+    /** Matching is by the provider names TMDB and Watchmode use. Rent/buy shops (Amazon Video, Apple TV Store) are deliberately not matched. */
     val services = listOf(
         MyService("Netflix") { it.contains("netflix", ignoreCase = true) },
         MyService("Prime Video") { it.contains("prime video", ignoreCase = true) || it.contains("amazon prime", ignoreCase = true) },
-        MyService("NOW") { it.equals("Now TV", ignoreCase = true) || it.equals("NOW", ignoreCase = true) }
+        MyService("NOW") { it.equals("NOW", ignoreCase = true) || it.startsWith("Now TV", ignoreCase = true) || it.startsWith("NOW ", ignoreCase = true) },
+        MyService("Disney+") { it.contains("disney plus", ignoreCase = true) || it.contains("disney+", ignoreCase = true) },
+        MyService("Apple TV+") { it.contains("apple tv plus", ignoreCase = true) || it.contains("apple tv+", ignoreCase = true) },
+        MyService("HBO Max") { it.contains("hbo max", ignoreCase = true) || it.equals("Max", ignoreCase = true) },
+        MyService("Paramount+") { it.contains("paramount plus", ignoreCase = true) || it.contains("paramount+", ignoreCase = true) },
+        MyService("BBC iPlayer") { it.contains("iplayer", ignoreCase = true) },
+        MyService("ITVX") { it.contains("itvx", ignoreCase = true) || it.contains("itv hub", ignoreCase = true) },
+        MyService("Channel 4") { it.contains("channel 4", ignoreCase = true) || it.equals("All 4", ignoreCase = true) }
     )
 
-    fun isMine(providerName: String, selected: List<String>): Boolean = services.any { it.label in selected && it.matches(providerName) }
+    /** Names ending in " Channel" are add-on channels sold through another service (for example "... Amazon Channel"), so they are not counted. */
+    fun isMine(providerName: String, selected: List<String>): Boolean =
+        !providerName.trim().endsWith(" channel", ignoreCase = true) && services.any { it.label in selected && it.matches(providerName) }
 
     private fun <T> fail(message: String): ApiResult<T> = ApiResult(null, message)
 
@@ -319,14 +329,14 @@ fun WhereToWatchSection(tmdbKey: String, savedWmKey: String = "") {
 
 /** The services the person owns. Saved on this device; used by the Settings probe and the movie-page button. */
 object WhereToWatchPrefs {
-    private val defaults = listOf("Netflix", "Prime Video", "NOW")
+    private val defaults = WhereToWatch.services.map { it.label }
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("where_to_watch", Context.MODE_PRIVATE)
     fun services(ctx: Context): List<String> {
-        val saved = prefs(ctx).getString("services", null) ?: return defaults
+        val saved = prefs(ctx).getString("services2", null) ?: return defaults
         return saved.split(",").filter { it.isNotBlank() }
     }
     fun saveServices(ctx: Context, list: List<String>) {
-        prefs(ctx).edit().putString("services", list.joinToString(",")).apply()
+        prefs(ctx).edit().putString("services2", list.joinToString(",")).apply()
     }
 }
 
@@ -383,7 +393,17 @@ fun WhereToWatchCard(movieName: String) {
                 Button(onClick = { val r = LinkTester.open(ctx, s.webUrl.orEmpty(), "", "", false); if (r != "Sent") message = r }) { Text("Open on ${s.name}") }
             }
             if (loaded && links.isEmpty()) {
-                Text(if (!haveWmKey) "Add a free Watchmode key in Settings for direct links to your services." else "No direct link found for your services.", color = wtwMuted)
+                val a = avail
+                val onMine = a != null && (a.subscription + a.free).any { WhereToWatch.isMine(it, mine) }
+                Text(
+                    when {
+                        !haveWmKey && onMine -> "On your services. Add a free Watchmode key in Settings for a direct link."
+                        !haveWmKey -> "Add a free Watchmode key in Settings for direct links to your services."
+                        onMine -> "On your services, but Watchmode has no direct link for it."
+                        else -> "Not on any of your services in ${a?.region ?: "your region"}."
+                    },
+                    color = wtwMuted
+                )
             }
             avail?.tmdbLink?.let { link ->
                 TextButton(onClick = { val r = LinkTester.open(ctx, link, "", "", false); if (r != "Sent") message = r }) { Text("Full list (TMDB / JustWatch page)") }
