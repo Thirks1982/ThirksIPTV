@@ -251,6 +251,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
     }
     var movieDetails by remember { mutableStateOf<Channel?>(null) }
+    var addonOrigin by remember { mutableStateOf<Channel?>(null) }
     var stremioOpen by remember { mutableStateOf<Channel?>(null) }   // a Stremio title opened from the Home watchlist
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }  // youtube id, title
     LaunchedEffect(playing) { val c = playing; if (c != null && c.type != "live") { while (true) { delay(5000); if (player.isPlaying) savePosNow() } } }
@@ -356,6 +357,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     RemoteButton(onClick={PlayerOptions.cycleAspect();interaction++}){Text("Aspect: ${PlayerOptions.aspect.label}")}
                     if (resumedFrom > 30_000L && playing?.type != "live") RemoteButton(onClick={ player.seekTo(0); resumedFrom = 0L; interaction++ }){Text("Start over")}
                     RemoteButton(onClick={full=false; resetLiveNav()}){Text("Exit full screen")}
+                    if(playing?.type=="addon" && addonOrigin!=null) RemoteButton(onClick={stopPlayback(); tab="Add-ons"; stremioOpen=addonOrigin}){Text("Return to details")}
                     if(playing?.type=="movie") RemoteButton(onClick={val c=playing; stopPlayback(); movieDetails=c}){Text("Return to details")}
                     if(playing?.type=="episode" && episodes!=null) RemoteButton(onClick={stopPlayback(); tab="Series"}){Text("Return to details")}
                     RemoteButton(onClick={stopPlayback()}){Text("✕ Close")}
@@ -494,7 +496,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         { play(it) },
                         { c -> if(c.type=="stremio") { stremioOpen=c; select("Add-ons") } else if(c.type=="movie") movieDetails=c else if(c.type=="series") { tab="Series"; scope.launch { openItem=c; episodes=withContext(Dispatchers.IO){ runCatching { Store.client()?.episodes(c.seriesId).orEmpty() }.getOrDefault(emptyList()) } } } else play(c) },
                         { select(it) })
-                    "Add-ons" -> StremioScreen({ watch = Library.watch() }, stremioOpen, { stremioOpen = null }) { play(it); full = true }
+                    "Add-ons" -> StremioScreen({ watch = Library.watch() }, stremioOpen, { stremioOpen = null }, onPlaybackOrigin={addonOrigin=it}) { play(it); full = true }
                     "Recordings" -> Text("Recording support is planned for a future build.")
                     else -> { if(tab=="Home") { Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(26.dp), tint=Color(0x2238BDF8)).padding(16.dp)) { Column { Text("YOUR ENTERTAINMENT CENTRE",color=blue,style=MaterialTheme.typography.labelSmall); Text("Live. Sport. Cinema.",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold); Text("${Store.state.channels.size} items in your library"+(acct?.get("Expires")?.let{" · Expires $it"}?:""),color=muted); Row { TextButton(onClick={select("Live TV")}){Text("Watch live")}; TextButton(onClick={select("Sports Centre")}){Text("Sports Centre")} } } }; if(Store.state.channels.isEmpty()) Tile("Connect your IPTV source") {tab="Settings"}
                         val recent=remember(tick,playing){Library.recent()}
