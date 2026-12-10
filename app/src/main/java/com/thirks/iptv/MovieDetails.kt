@@ -69,14 +69,18 @@ fun MovieDetailsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         TextButton(onClick = back) { Text("Back to library") }
-        Text(movie.name, style = MaterialTheme.typography.headlineMedium)
+        val backdrop=info["backdrop"].orEmpty()
+        if(backdrop.startsWith("http")) BoxWithConstraints(Modifier.fillMaxWidth()) {
+            AsyncImage(model=backdrop,contentDescription=null,modifier=Modifier.fillMaxWidth().heightIn(max=260.dp).aspectRatio(16f/9f),contentScale=androidx.compose.ui.layout.ContentScale.Crop)
+        }
+        Text(cleanPosterTitle(movie.name), style = MaterialTheme.typography.headlineMedium, fontWeight=FontWeight.Bold)
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             AsyncImage(
                 model = info["movie_image"].orEmpty().ifBlank { movie.logo },
                 contentDescription = null,
                 modifier = Modifier
-                    .width(120.dp)
-                    .height(180.dp)
+                    .width(150.dp)
+                    .height(225.dp)
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -101,7 +105,7 @@ fun MovieDetailsScreen(
                     )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(onClick = play, modifier = Modifier.focusRequester(watchFocus)) { Text("Watch now") }
+                    RemoteButton(onClick = play, modifier = Modifier.focusRequester(watchFocus)) { Text("Watch now") }
                     OutlinedButton(onClick = {
                         Library.toggleWatch(movie)
                         onList = Library.inWatch(Library.watch(), movie)
