@@ -521,6 +521,22 @@ object Sports {
         )
     }
 
+    fun expectedTeams(name: String) = if (name == "Premier League") 20 else 24
+    private fun espnTable(name: String): List<Standing> {
+        val slug = when(name) { "Premier League" -> "eng.1"; "Championship" -> "eng.2"; else -> "eng.3" }
+        val root = fetchJson("https://site.api.espn.com/apis/v2/sports/soccer/$slug/standings")
+        return root.list("children").flatMap { child ->
+            val standings = child.get("standings")?.takeIf { it.isJsonObject }?.asJsonObject ?: return@flatMap emptyList<Standing>()
+            standings.list("entries").mapNotNull { entry ->
+                val team = entry.get("team")?.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
+                val stats = entry.list("stats")
+                fun stat(vararg keys: String): Int = stats.firstOrNull { it.s("name") in keys || it.s("type") in keys }?.s("value")?.toDoubleOrNull()?.toInt() ?: 0
+                val title = team.s("displayName").ifBlank { team.s("name") }
+                if (title.isBlank()) null else Standing(stat("rank"), title, stat("gamesPlayed"), stat("wins"), stat("ties","draws"), stat("losses"), stat("pointDifferential","goalDifference"), stat("points"), team.list("logos").firstOrNull()?.s("href").orEmpty())
+            }
+        }.distinctBy { it.team }.let { rows -> if(rows.all { it.pos > 0 }) rows.sortedBy { it.pos } else rows.sortedWith(compareByDescending<Standing> { it.points }.thenByDescending { it.gd }).mapIndexed { i, row -> row.copy(pos=i+1) } }
+    }
+
     @Synchronized
     fun refreshTables(ctx: Context, force: Boolean) {
         ensureTeamsLoaded(ctx)
@@ -534,7 +550,7 @@ object Sports {
                 }
             }
         }
-        if (!force && tables.isNotEmpty() && System.currentTimeMillis() - tablesUpdated < 6 * 3600000L) return
+        if (!force && leagueIds.keys.all { (tables[it]?.size ?: 0) >= expectedTeams(it) } && System.currentTimeMillis() - tablesUpdated < 6 * 3600000L) return
         val cal = Calendar.getInstance()
         val y = cal.get(Calendar.YEAR)
         val season = if (cal.get(Calendar.MONTH) >= 6) "$y-${y + 1}" else "${y - 1}-$y"
@@ -542,8 +558,11 @@ object Sports {
         val failed = mutableListOf<String>()
         leagueIds.forEach { (name, id) ->
             try {
-                val rows = tsdbApi("lookuptable.php?l=$id&s=$season").list("table").mapNotNull(::parseTable).sortedBy { it.pos }
+                val primary = runCatching { espnTable(name) }.getOrDefault(emptyList())
+                val fallback = if(primary.size >= expectedTeams(name)) emptyList() else runCatching { tsdbApi("lookuptable.php?l=$id&s=$season").list("table").mapNotNull(::parseTable).sortedBy { it.pos } }.getOrDefault(emptyList())
+                val rows = listOf(primary, fallback, tables[name].orEmpty()).maxByOrNull { it.size }.orEmpty()
                 if (rows.isNotEmpty()) out[name] = rows
+                if (rows.size < expectedTeams(name)) failed += name
             } catch (_: Exception) {
                 failed += name
             }
@@ -809,7 +828,7 @@ fun TablesScreen() {
     val fmt = remember { SimpleDateFormat("EEE d MMM · HH:mm", Locale.UK) }
 
     val availableLeagues = remember(rev) {
-        Sports.tables.keys.toList().ifEmpty { listOf("Premier League", "Championship", "League One") }
+        listOf("Premier League", "Championship", "League One")
     }
     if (selectedLeague !in availableLeagues && availableLeagues.isNotEmpty()) {
         selectedLeague = availableLeagues.first()
@@ -855,7 +874,8 @@ fun TablesScreen() {
             }
         }
 
-        if (allRows.isNotEmpty()) Button(onClick = { showFullTable = !showFullTable }, modifier = Modifier.fillMaxWidth()) { Text(if (showFullTable) "Collapse league" else "Expand full league (${allRows.size} teams)") }
+        if (allRows.size > 8) Button(onClick = { showFullTable = !showFullTable }, modifier = Modifier.fillMaxWidth()) { Text(if (showFullTable) "Collapse league" else "Expand full league (${allRows.size} teams)") }
+        if (allRows.isNotEmpty() && allRows.size < Sports.expectedTeams(selectedLeague)) Text("Partial standings: ${allRows.size} of ${Sports.expectedTeams(selectedLeague)} teams available", color = Color(0xFFFFD166))
         Text(
             Sports.tablesStatus + if (Sports.tablesUpdated > 0) " · updated ${fmt.format(Sports.tablesUpdated)}" else "",
             color = muted,
