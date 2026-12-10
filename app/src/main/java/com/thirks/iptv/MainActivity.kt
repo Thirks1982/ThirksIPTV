@@ -235,6 +235,8 @@ class MainActivity : ComponentActivity() {
         val rootFocus = remember { FocusRequester() }
         val exitFocus = remember { FocusRequester() }
         val seekFocus = remember { FocusRequester() }
+        val optCtx = androidx.compose.ui.platform.LocalContext.current
+        remember { PlayerOptions.init(optCtx) }
         var seekMode by remember { mutableStateOf(false) }      // remote left/right keep seeking while the timeline is in use
         var barFocused by remember { mutableStateOf(false) }
         var seekNote by remember { mutableStateOf("") }
@@ -270,7 +272,19 @@ class MainActivity : ComponentActivity() {
             }
         }.focusable()) {
             AndroidView(factory={ PlayerView(it).apply { this.player=player; useController=false; isFocusable=false; descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS } }, modifier=Modifier.fillMaxSize(), update={ if(it.player !== player) it.player=player; it.resizeMode=PlayerOptions.aspect.resizeMode }, onRelease={it.player=null})
-            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { controls=!controls; interaction++ } })
+            Box(Modifier.fillMaxSize().pointerInput(seekableNow) {
+                detectTapGestures(
+                    onDoubleTap = { o ->
+                        if (seekableNow) {
+                            val third = size.width / 3f
+                            val d = if (o.x < third) -PlayerControls.SKIP_MS else if (o.x > 2 * third) PlayerControls.SKIP_MS else 0L
+                            if (d != 0L) { seekNote = PlayerControls.seekBy(player, d); controls = true; interaction++ }
+                            else { PlayerControls.togglePlay(player); controls = true; interaction++ }
+                        }
+                    },
+                    onTap = { controls = !controls; interaction++ }
+                )
+            })
             if (seekNote.isNotEmpty()) Text(seekNote, color=Color.White, style=MaterialTheme.typography.headlineSmall, modifier=Modifier.align(Alignment.Center).background(Color(0x99000000), RoundedCornerShape(12.dp)).padding(horizontal=18.dp, vertical=10.dp))
             if (controls) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(14.dp).glass(RoundedCornerShape(26.dp), tint=Color(0x99060A1C)).padding(16.dp)) {
                 Text(playing?.name.orEmpty(), color=blue, style=MaterialTheme.typography.titleLarge)

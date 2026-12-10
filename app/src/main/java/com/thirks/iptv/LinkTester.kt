@@ -31,24 +31,22 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * v0.16.1 experimental link tester. Opens other apps from a title or a link so we can learn what each app really accepts.
- * "Sent" only means Android accepted the link; the person records what they actually saw.
+ * Experimental link tester. Opens other apps from a title or link so we can learn what each app really accepts.
+ * "Sent" only means Android accepted the link; the person records what they actually saw, per attempt.
  */
 object LinkTester {
-    data class Preset(val label: String, val template: String, val tvFlags: Boolean = false, val appOnly: Boolean = false)
+    data class Preset(val label: String, val template: String, val tvFlags: Boolean = false)
 
     val presets = listOf(
         Preset("Netflix: search (web link)", "https://www.netflix.com/search?q={title}"),
-        Preset("Netflix: search (nflx link)", "nflx://www.netflix.com/search?q={title}"),
         Preset("Netflix: title page by ID", "https://www.netflix.com/title/{id}"),
         Preset("Netflix: title page by ID (TV launch flags)", "https://www.netflix.com/title/{id}", tvFlags = true),
-        Preset("Netflix: open the app only", "", appOnly = true)
+        Preset("Netflix: open the app (web link)", "https://www.netflix.com/browse")
     )
 
     fun stamp(): String = SimpleDateFormat("HH:mm:ss", Locale.UK).format(Date())
 
     fun run(ctx: Context, p: Preset, title: String, id: String): String {
-        if (p.appOnly) return openNetflix(ctx)
         if ("{id}" in p.template && id.isBlank()) return "Enter a title ID first"
         if ("{title}" in p.template && title.isBlank()) return "Enter a title first"
         return open(ctx, p.template, title, id, p.tvFlags)
@@ -64,16 +62,6 @@ object LinkTester {
         return send(ctx, intent)
     }
 
-    private fun openNetflix(ctx: Context): String {
-        val targets = listOf("com.netflix.ninja" to Intent.CATEGORY_LEANBACK_LAUNCHER, "com.netflix.mediaclient" to Intent.CATEGORY_LAUNCHER)
-        for ((pkg, category) in targets) {
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(category).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            val result = send(ctx, intent)
-            if (result == "Sent") return "Sent (package $pkg)"
-        }
-        return "Netflix app not found"
-    }
-
     private fun send(ctx: Context, intent: Intent): String = try {
         ctx.startActivity(intent); "Sent"
     } catch (e: ActivityNotFoundException) {
@@ -82,8 +70,15 @@ object LinkTester {
         CrashDiagnostics.record("Link tester", e); "Failed (${e.javaClass.simpleName})"
     }
 
-    fun report(title: String, id: String, log: List<String>): String =
-        "ThirksIPTV link tester\nDevice: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\nTitle: $title   ID: $id\n" + log.joinToString("\n")
+    fun report(title: String, id: String, log: List<Attempt>): String =
+        "ThirksIPTV link tester\nDevice: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\nTitle: $title   ID: $id\n" +
+            log.joinToString("\n") { it.line() }
+}
+
+/** One test attempt. `seen` is filled in by the person when they come back to the app. */
+class Attempt(val text: String, val sent: Boolean) {
+    var seen by mutableStateOf("")
+    fun line(): String = if (seen.isEmpty()) text else "$text  → saw: $seen"
 }
 
 private val testerAccent = Color(0xFF38BDF8)
@@ -95,27 +90,29 @@ fun LinkTesterSection() {
     var title by remember { mutableStateOf("Breaking Bad") }
     var netflixId by remember { mutableStateOf("70143836") }
     var custom by remember { mutableStateOf("") }
-    var awaiting by remember { mutableStateOf(false) }
-    val log = remember { mutableStateListOf<String>() }
-    fun record(label: String, result: String) { log.add("${LinkTester.stamp()}  $label: $result"); awaiting = result.startsWith("Sent") }
+    val log = remember { mutableStateListOf<Attempt>() }
+    fun record(label: String, result: String) { log.add(Attempt("${LinkTester.stamp()}  $label: $result", result.startsWith("Sent"))) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Link tester (experimental)", color = testerAccent)
-        Text("Tries opening another app from a title. \"Sent\" only means Android accepted the link. When you come back, tap what you saw. The Breaking Bad ID is from memory and may need correcting.", color = testerMuted)
+        Text("Tries opening another app from a title. \"Sent\" only means Android accepted the link. When you come back, tap what you saw under each attempt.", color = testerMuted)
         ProviderField(title, { title = it }, "Title to search")
         ProviderField(netflixId, { netflixId = it }, "Netflix title ID (optional)")
         LinkTester.presets.forEach { p -> Button(onClick = { record(p.label, LinkTester.run(ctx, p, title, netflixId)) }) { Text(p.label) } }
         ProviderField(custom, { custom = it }, "Custom link ({title} and {id} are filled in)", uri = true)
         Button(enabled = custom.isNotBlank(), onClick = { record("Custom link", LinkTester.open(ctx, custom, title, netflixId, false)) }) { Text("Open custom link") }
-        if (awaiting && log.isNotEmpty()) {
-            Text("What did you see?", color = testerAccent)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Title page", "Search results", "App home only", "Nothing happened").forEach { seen ->
-                    TextButton(onClick = { log[log.lastIndex] = log.last() + "  -> saw: $seen"; awaiting = false }) { Text(seen) }
+        log.forEach { a ->
+            Column(Modifier.fillMaxWidth()) {
+                Text(a.line(), color = testerMuted)
+                if (a.sent && a.seen.isEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Title page", "Search results", "App home only", "Nothing happened").forEach { seen ->
+                            TextButton(onClick = { a.seen = seen }) { Text(seen) }
+                        }
+                    }
                 }
             }
         }
         if (log.isNotEmpty()) {
-            Text(log.joinToString("\n"), color = testerMuted)
             TextButton(onClick = {
                 val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("Link tester results", LinkTester.report(title, netflixId, log)))

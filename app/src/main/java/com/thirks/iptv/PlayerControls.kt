@@ -1,5 +1,7 @@
 package com.thirks.iptv
 
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -43,11 +45,20 @@ enum class AspectMode(val label: String, val resizeMode: Int) {
     fun next(): AspectMode { val all = values(); return all[(ordinal + 1) % all.size] }
 }
 
-/** Options that survive leaving and re-entering full screen. Speed is reset to 1x for every new title. */
+/** Aspect survives leaving full screen and app restarts. Speed is reset to 1x for every new title. */
 object PlayerOptions {
     var aspect by mutableStateOf(AspectMode.Fit)
     var speed by mutableStateOf(1f)
     private val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+    private var prefs: SharedPreferences? = null
+
+    /** Loads the saved aspect setting once. Safe to call repeatedly. */
+    fun init(ctx: Context) {
+        if (prefs != null) return
+        val p = ctx.applicationContext.getSharedPreferences("thirks_player_options", Context.MODE_PRIVATE)
+        prefs = p
+        aspect = try { AspectMode.valueOf(p.getString("aspect", null) ?: "Fit") } catch (e: Exception) { AspectMode.Fit }
+    }
 
     fun setSpeed(player: Player, value: Float) {
         speed = value
@@ -58,7 +69,10 @@ object PlayerOptions {
         setSpeed(player, if (i < 0) 1f else speeds[(i + 1) % speeds.size])
     }
     fun speedLabel(): String = if (speed == speed.toInt().toFloat()) "${speed.toInt()}×" else "$speed×"
-    fun cycleAspect() { aspect = aspect.next() }
+    fun cycleAspect() {
+        aspect = aspect.next()
+        try { prefs?.edit()?.putString("aspect", aspect.name)?.apply() } catch (e: Exception) { CrashDiagnostics.record("Aspect preference", e) }
+    }
 }
 
 object PlayerControls {
