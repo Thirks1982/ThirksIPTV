@@ -30,13 +30,13 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 
 private val muted = Color(0xFF9FB4CA)
-private val blue = Color(0xFF38BDF8)
+private val blue: Color get() = Theme.accent
 
 /** One selectable row in a list pane. Glass, with a bright focus ring for the remote. */
 @Composable fun PaneItem(selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Row(modifier.fillMaxWidth().padding(vertical = 2.dp).onFocusChanged { focused = it.isFocused }
-        .glass(RoundedCornerShape(14.dp), focused, if (selected) Color(0x4438BDF8) else Color.Transparent)
+        .glass(RoundedCornerShape(14.dp), focused, if (selected) Theme.accent.copy(alpha=0.25f) else Color.Transparent)
         .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, content = content)
 }
@@ -244,11 +244,15 @@ private val blue = Color(0xFF38BDF8)
 @Composable private fun ContinueRow(list: List<WatchProgress>, action: (Channel) -> Unit) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(list) { w ->
-            Column(Modifier.width(150.dp)) {
-                MediaCard(w.item, true) { action(w.item) }
-                LinearProgressIndicator(progress = { (w.pos.toFloat() / w.dur).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp).height(3.dp), color = blue, trackColor = Color(0x22FFFFFF))
-                Text("${fmtTime(w.pos)} of ${fmtTime(w.dur)}", color = muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp))
+            var focused by remember { mutableStateOf(false) }
+            Column(Modifier.width(218.dp).padding(3.dp).onFocusChanged { focused=it.isFocused }.glass(RoundedCornerShape(12.dp),focused).clickable { action(w.item) }.padding(5.dp)) {
+                Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).background(Theme.base,RoundedCornerShape(8.dp)), contentAlignment=Alignment.Center) {
+                    AsyncImage(model=w.item.logo,contentDescription=null,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
+                }
+                Text(cleanPosterTitle(w.item.name),color=Color.White,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.SemiBold)
+                LinearProgressIndicator(progress = { (w.pos.toFloat() / w.dur.coerceAtLeast(1L)).coerceIn(0f, 1f) },
+                    modifier=Modifier.fillMaxWidth().padding(vertical=5.dp).height(4.dp),color=blue,trackColor=Color(0x33FFFFFF))
+                Text("${fmtTime((w.dur-w.pos).coerceAtLeast(0L))} remaining",color=muted,style=MaterialTheme.typography.labelSmall)
             }
         }
     }
@@ -257,14 +261,48 @@ private val blue = Color(0xFF38BDF8)
 /** Home is one vertical list of rows, so the remote can scroll down to every section. */
 @Composable fun HomeScreen(count: Int, expiry: String?, recent: List<Channel>, cont: List<WatchProgress>, watch: List<Channel>, live: List<Channel>, movies: List<Channel>, series: List<Channel>,
                            onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit) {
+    val featured=remember(movies,cont) { cont.firstOrNull { it.item.type=="movie" }?.item ?: movies.firstOrNull { it.logo.startsWith("http") } ?: movies.firstOrNull() }
+    var backdrop by remember(featured) { mutableStateOf("") }
+    LaunchedEffect(featured) {
+        if(featured!=null && featured.streamId.isNotBlank()) backdrop=withContext(Dispatchers.IO) { runCatching { Store.client()?.movieInfo(featured.streamId)?.get("backdrop").orEmpty() }.getOrDefault("") }
+    }
+    val context=androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(featured,backdrop,Theme.mode) {
+        Theme.setArtworkAccent(null)
+        if(Theme.mode=="adaptive" && featured!=null) {
+            val url=backdrop.ifBlank { featured.logo }
+            if(url.startsWith("http")) {
+                val accent=withContext(Dispatchers.IO) { runCatching {
+                    val request=coil.request.ImageRequest.Builder(context).data(url).size(64).allowHardware(false).build()
+                    val drawable=(coil.Coil.imageLoader(context).execute(request) as? coil.request.SuccessResult)?.drawable as? android.graphics.drawable.BitmapDrawable
+                    val bmp=drawable?.bitmap ?: return@runCatching null
+                    var best=0f; var result: Color?=null
+                    val hsv=FloatArray(3)
+                    for(y in 0 until bmp.height step 3) for(x in 0 until bmp.width step 3) {
+                        android.graphics.Color.colorToHSV(bmp.getPixel(x,y),hsv)
+                        val score=hsv[1]*hsv[2]
+                        if(score>best) { best=score; result=Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0],0.55f,1f))) }
+                    }
+                    result
+                }.getOrNull() }
+                Theme.setArtworkAccent(accent)
+            }
+        }
+    }
+    DisposableEffect(Unit) { onDispose { Theme.setArtworkAccent(null) } }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
-            Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(26.dp), tint = Color(0x2238BDF8)).padding(16.dp)) {
-                Column {
-                    Text("YOUR ENTERTAINMENT CENTRE", color = blue, style = MaterialTheme.typography.labelSmall)
-                    Text("Live. Sport. Cinema.", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text("$count items in your library" + (expiry?.let { " · Expires $it" } ?: ""), color = muted)
-                    Row { TextButton(onClick = { go("Live TV") }) { Text("Watch live") }; TextButton(onClick = { go("Sports Centre") }) { Text("Sports Centre") }; TextButton(onClick = { go("Movies") }) { Text("Movies") } }
+            Box(Modifier.fillMaxWidth().heightIn(min=220.dp).glass(RoundedCornerShape(20.dp))) {
+                if(featured!=null) AsyncImage(model=backdrop.ifBlank { featured.logo },contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=if(backdrop.isNotBlank()) ContentScale.Crop else ContentScale.Fit,alignment=Alignment.CenterEnd)
+                Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Theme.base,Theme.base.copy(alpha=0.85f),Theme.base.copy(alpha=0.08f)))))
+                Column(Modifier.fillMaxWidth(0.72f).padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Text(if(featured!=null) "FEATURED MOVIE" else "YOUR ENTERTAINMENT CENTRE",color=blue,style=MaterialTheme.typography.labelSmall)
+                    Text(featured?.let { cleanPosterTitle(it.name) } ?: "Live. Sport. Cinema.",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold,color=Color.White)
+                    Text(if(featured!=null) listOf(featured.rating.takeIf{it.isNotBlank()}?.let{"★ $it"}.orEmpty(),featured.group).filter{it.isNotBlank()}.joinToString(" · ") else "$count items in your library",color=muted,maxLines=1)
+                    if(featured!=null) Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        RemoteButton(onClick={onPlay(featured)}) { Text("▶ Watch now") }
+                        RemoteButton(onClick={onOpen(featured)}) { Text("Details") }
+                    } else RemoteButton(onClick={go("Live TV")}) { Text("Watch live") }
                 }
             }
         }
@@ -273,6 +311,7 @@ private val blue = Color(0xFF38BDF8)
         if (recent.isNotEmpty()) item { Section("Recently watched") { CardRow(recent, true, 150, onPlay) } }
         if (watch.isNotEmpty()) item { Section("Watchlist") { CardRow(watch, true, 130, onOpen) } }
         if (live.isNotEmpty()) item { Section("Live channels") { CardRow(live.take(40), false, 150, onPlay) } }
+        if (movies.any { it.addedAt>0 }) item { Section("Recently added") { CardRow(movies.filter { it.addedAt>0 }.sortedByDescending { it.addedAt }.take(20),true,130,onOpen) } }
         if (movies.isNotEmpty()) item { Section("Movies") { CardRow(movies.take(30), true, 120, onOpen) } }
         if (series.isNotEmpty()) item { Section("Series") { CardRow(series.take(30), true, 120, onOpen) } }
     }
