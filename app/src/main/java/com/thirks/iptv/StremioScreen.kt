@@ -170,6 +170,35 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                 TextButton(onClick = { picked = null }) { Text("‹ Back") }
                 Text(picked.orEmpty(), style = MaterialTheme.typography.titleLarge, color = Color.White)
                 val f = found
+                var sort by remember(pickedId) { mutableStateOf("Default") }
+                var filter by remember(pickedId) { mutableStateOf("All") }
+                fun sizeMb(source: StSource): Double? {
+                    val match = Regex("""(?i)\b(\d+(?:[.,]\d+)?)\s*(GiB|MiB|GB|MB|TB)\b""").find(source.name + " " + source.detail) ?: return null
+                    val n = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
+                    return n * when (match.groupValues[2].uppercase()) { "TB" -> 1000000.0; "GB" -> 1000.0; "GIB" -> 1073.741824; "MIB" -> 1.048576; else -> 1.0 }
+                }
+                fun resolution(source: StSource): Int {
+                    val t = source.name + " " + source.detail
+                    return when { Regex("2160p|4k|uhd", RegexOption.IGNORE_CASE).containsMatchIn(t) -> 2160; t.contains("1080", true) -> 1080; t.contains("720", true) -> 720; else -> 0 }
+                }
+                val filtered = f?.first.orEmpty().distinctBy { Triple(it.url, it.name, it.detail) }.filter {
+                    when (filter) { "4K" -> resolution(it) == 2160; "1080p" -> resolution(it) == 1080; "Playable" -> it.playable; else -> true }
+                }
+                val shown = when(sort) {
+                    "Smallest" -> filtered.sortedBy { sizeMb(it) ?: Double.MAX_VALUE }
+                    "Largest" -> filtered.sortedByDescending { sizeMb(it) ?: -1.0 }
+                    "Quality" -> filtered.sortedByDescending { resolution(it) }
+                    else -> filtered
+                }
+                if (f != null && f.first.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("All", "4K", "1080p", "Playable").forEach { option -> FilterChip(selected = filter == option, onClick = { filter = option }, label = { Text(option) }) }
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Default", "Smallest", "Largest", "Quality").forEach { option -> FilterChip(selected = sort == option, onClick = { sort = option }, label = { Text(option) }) }
+                    }
+                    Text("${shown.size} streams · format labels from add-on text", color = muted, style = MaterialTheme.typography.labelSmall)
+                }
                 if (f == null) Text("Searching your stream add-ons...", color = muted)
                 else if (f.second == 0) Text("No stream add-on is installed for this title. Install one (for example Torrentio with your Real-Debrid key) under Add-ons.", color = muted)
                 else if (f.first.isEmpty()) Text("No streams found." + Stremio.lastErrors.joinToString("") { "\n$it" }, color = muted)
@@ -179,11 +208,13 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                     if (pickedType == "series" && show != null && episode != null) {
                         item { EpisodeStreamingOptions(show.name, show.id, episode.season, episode.episode) }
                     }
-                    items(found?.first.orEmpty().distinctBy { Triple(it.url, it.name, it.detail) }) { s ->
+                    items(shown) { s ->
                         SRow(enabled = s.playable, onClick = { play(Channel(name = picked.orEmpty(), url = s.url, group = "Stremio", logo = detail?.poster.orEmpty(), type = "addon", streamId = "$pickedType:$pickedId")) }) {
                             Text(s.name, color = if (s.playable) Color.White else muted, fontWeight = FontWeight.SemiBold)
                             val sizeLabel = Regex("""(?i)\b\d+(?:[.,]\d+)?\s*(?:GiB|MiB|GB|MB|TB)\b""").find(s.name + " " + s.detail)?.value
-                            Text(sizeLabel ?: "Size not supplied", color = blue, style = MaterialTheme.typography.labelMedium)
+                            val raw = s.name + " " + s.detail
+                            val badges = listOf("4K" to "2160p|\\b4k\\b", "1080p" to "1080p", "Dolby Vision" to "Dolby[ ._-]?Vision|\\bDV\\b", "HDR10+" to "HDR10\\+", "HDR" to "\\bHDR10?\\b", "Atmos" to "Atmos", "HEVC" to "HEVC|[xh]265", "5.1" to "\\b5[.]1\\b").filter { Regex(it.second, RegexOption.IGNORE_CASE).containsMatchIn(raw) }.map { it.first }
+                            Text((listOf(sizeLabel ?: "Size not supplied") + badges).joinToString("  ·  "), color = blue, style = MaterialTheme.typography.labelMedium)
                             if (s.detail.isNotBlank()) Text(s.detail, color = muted, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                             if (!s.playable) Text(s.note, color = Color(0xFFFFB3B3), style = MaterialTheme.typography.labelSmall)
                         }
