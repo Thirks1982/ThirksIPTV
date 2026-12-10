@@ -124,7 +124,6 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var tab by remember { mutableStateOf("Home") }; var tick by remember { mutableStateOf(0) }
     var status by remember { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf<Channel?>(null) }; var full by remember { mutableStateOf(false) }
-    var menuPrompt by remember { mutableStateOf(false) }   // Menu button: mini player or close
     var resumedFrom by remember { mutableStateOf(0L) }
     var episodes by remember { mutableStateOf<List<Channel>?>(null) }; var query by remember { mutableStateOf("") }; var searchOpen by remember(tab) { mutableStateOf(false) }
     val player=remember {
@@ -248,12 +247,6 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
     }
     trailerKey?.let { (key,title) -> TrailerPlayer(key, title) { trailerKey = null }; return }
-    if (menuPrompt && playing != null) AlertDialog(
-        onDismissRequest = { menuPrompt = false },
-        title = { Text("Player") },
-        text = { Text(playing?.name.orEmpty()) },
-        confirmButton = { Button(onClick = { menuPrompt = false; if (full) { full = false; resetLiveNav() } else full = true }) { Text(if (full) "Mini player" else "Full screen") } },
-        dismissButton = { Row { TextButton(onClick = { menuPrompt = false; stopPlayback() }) { Text("Close player") }; TextButton(onClick = { menuPrompt = false }) { Text("Cancel") } } })
     if (full) {
         var controls by remember { mutableStateOf(true) }
         var interaction by remember { mutableStateOf(0) }
@@ -293,7 +286,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             if (e.type != KeyEventType.KeyDown) false else if (transportKey(e)) true else when(e.key) {
                 Key.DirectionCenter, Key.Enter -> if (!controls) { controls=true; interaction++; true } else { interaction++; false }
                 Key.DirectionUp, Key.DirectionDown -> if (!controls && playing?.type=="live") { step(if(e.key==Key.DirectionUp) -1 else 1); controls=true; interaction++; true } else { interaction++; false }
-                Key.Menu -> { menuPrompt = true; true }
+                Key.Menu -> { full = false; resetLiveNav(); true }
                 Key.ChannelUp, Key.ChannelDown -> { step(if(e.key==Key.ChannelUp) 1 else -1); controls=true; interaction++; true }
                 else -> { if(controls) interaction++; false }
             }
@@ -336,7 +329,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
         return
     }
-    BoxWithConstraints(Modifier.fillMaxSize().glassBackdrop().padding(12.dp).onPreviewKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && playing != null) { menuPrompt = true; true } else if (full && playing?.type == "live" && e.type == KeyEventType.KeyDown && e.key in listOf(Key.DirectionUp, Key.DirectionDown, Key.ChannelUp, Key.ChannelDown)) { step(if (e.key == Key.DirectionUp || e.key == Key.ChannelDown) -1 else 1); true } else false }) {
+    BoxWithConstraints(Modifier.fillMaxSize().glassBackdrop().padding(12.dp).onPreviewKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && playing != null) { full = !full; true } else if (full && playing?.type == "live" && e.type == KeyEventType.KeyDown && e.key in listOf(Key.DirectionUp, Key.DirectionDown, Key.ChannelUp, Key.ChannelDown)) { step(if (e.key == Key.DirectionUp || e.key == Key.ChannelDown) -1 else 1); true } else false }) {
         val wide=isTelevision(ctx) || maxWidth>=720.dp
         @Composable fun LiveSwitch() { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { FilterChip(selected=!guideMode,onClick={guideMode=false},label={Text("Channels")}); FilterChip(selected=guideMode,onClick={guideMode=true},label={Text("Guide")}) } }
         @Composable fun SportsSwitch() { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { FilterChip(selected=sportsMode=="events",onClick={sportsMode="events"},label={Text("Events")}); FilterChip(selected=sportsMode=="tables",onClick={sportsMode="tables"},label={Text("Tables")}); FilterChip(selected=sportsMode=="channels",onClick={sportsMode="channels"},label={Text("Channels")}) } }
