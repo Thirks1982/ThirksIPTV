@@ -28,10 +28,10 @@ object PlayerMemory {
 
     @Suppress("UNUSED_PARAMETER")
     fun loadControl(ctx: Context): DefaultLoadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(15000, 30000, 2500, 5000)
+        .setBufferDurationsMs(15000, 50000, 2500, 5000)
         .setTargetBufferBytes(targetBytes())
-        .setPrioritizeTimeOverSizeThresholds(false)   // stop loading at the byte cap even if the time target is not reached
+        .setPrioritizeTimeOverSizeThresholds(true) // allow minimum time buffer even at byte target
         .build()
 
-    fun describe(): String = "Heap limit ${Runtime.getRuntime().maxMemory() / (1024 * 1024)} MB, player buffer cap ${targetBytes() / (1024 * 1024)} MB"
+    fun describe(): String = "Heap limit ${Runtime.getRuntime().maxMemory() / (1024 * 1024)} MB, player buffer target ${targetBytes() / (1024 * 1024)} MB"
 }
