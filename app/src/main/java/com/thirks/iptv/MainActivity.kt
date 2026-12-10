@@ -130,8 +130,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var playing by remember { mutableStateOf<Channel?>(null) }; var full by remember { mutableStateOf(false) }
     var resumedFrom by remember { mutableStateOf(0L) }
     var episodes by remember { mutableStateOf<List<Channel>?>(null) }; var query by remember { mutableStateOf("") }; var searchOpen by remember(tab) { mutableStateOf(false) }
+    val cachePrefs=remember { ctx.getSharedPreferences("video_cache",0) }
+    var cacheEnabled by remember { mutableStateOf(cachePrefs.getBoolean("enabled",false)) }
+    val http = remember { DefaultHttpDataSource.Factory().setConnectTimeoutMs(8000).setReadTimeoutMs(10000).setAllowCrossProtocolRedirects(true) }
     val player=remember {
-        val http = DefaultHttpDataSource.Factory().setConnectTimeoutMs(8000).setReadTimeoutMs(10000).setAllowCrossProtocolRedirects(true)
         val load = PlayerMemory.loadControl(ctx)
         ExoPlayer.Builder(ctx).setMediaSourceFactory(DefaultMediaSourceFactory(ctx).setDataSourceFactory(http)).setLoadControl(load).build()
     }
@@ -165,7 +167,9 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         try {
         player.stop(); player.clearMediaItems()
         val start = if (c.type == "live") 0L else Library.resumeFrom(c); resumedFrom = start
-        player.setMediaItem(MediaItem.fromUri(url), start); player.prepare(); player.playWhenReady = true
+        val item=MediaItem.fromUri(url)
+        val sourceFactory=DefaultMediaSourceFactory(ctx).setDataSourceFactory(if(cacheEnabled && c.type!="live") PlayerMemory.cachedFactory(ctx,http) else http)
+        player.setMediaSource(sourceFactory.createMediaSource(item), start); player.prepare(); player.playWhenReady = true
         } catch (e: Exception) { CrashDiagnostics.record("Playback setup", e); playbackError = "Playback setup failed (${e.javaClass.simpleName})." }
     }
     var autoRetries by remember { mutableStateOf(0) }
@@ -374,6 +378,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement=Arrangement.spacedBy(6.dp)) {
                             Text("Memory & storage", style=MaterialTheme.typography.titleLarge, color=blue)
                             Text(PlayerMemory.describe())
+                            Row(verticalAlignment=Alignment.CenterVertically) { Text("Experimental video disk cache (1 GB)"); Switch(checked=cacheEnabled,onCheckedChange={cacheEnabled=it; cachePrefs.edit().putBoolean("enabled",it).apply()}) }
+                            Text("Applies to next movie or episode playback. Live TV bypasses cache.")
                             Text("Heap used: ${(Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory())/1048576} MB · Free storage: ${ctx.filesDir.usableSpace/1048576} MB")
                             Text("EPG: ${java.io.File(ctx.filesDir,\"epg.json\").length()/1024} KB · Catalogue: ${java.io.File(ctx.filesDir,\"state.json\").length()/1024} KB")
                             Text("IPTV provider", style=MaterialTheme.typography.titleLarge, color=blue)
