@@ -65,6 +65,8 @@ object StreamStats {
         }
         a?.let { parts += listOfNotNull(name(it.sampleMimeType), when (it.channelCount) { 6 -> "5.1"; 2 -> "2.0"; 1 -> "mono"; in 3..Int.MAX_VALUE -> "${it.channelCount}ch"; else -> null }).joinToString(" ") }
         parts += "$dropped dropped"
+        parts += "%.1f scheduled fps".format(measured)
+        parts += when(player.playbackState) { androidx.media3.common.Player.STATE_BUFFERING -> "BUFFERING"; androidx.media3.common.Player.STATE_READY -> "READY"; androidx.media3.common.Player.STATE_ENDED -> "ENDED"; else -> "IDLE" }
         if (videoDecoder.isNotBlank()) parts += "Video: $videoDecoder"
         if (audioDecoder.isNotBlank()) parts += "Audio: $audioDecoder"
         parts += "buffer ${player.totalBufferedDuration / 1000}s"
