@@ -168,7 +168,7 @@ class MainActivity : ComponentActivity() {
     val owner = ctx as? MainActivity
     var liveGrp by remember { mutableStateOf<String?>(null) }
     var liveChan by remember { mutableStateOf<Channel?>(null) }
-    fun resetLiveNav() { liveGrp = null; liveChan = null }
+    fun resetLiveNav() { /* Keep browsing selection when returning from playback. */ }
     fun savePosNow() { val c = playing; if (c != null && c.type != "live" && player.duration > 0) try { Library.savePos(c, player.currentPosition, player.duration) } catch (e: Exception) { CrashDiagnostics.record("Save playback position", e) } }
     fun stopPlayback() { savePosNow(); player.stop(); player.clearMediaItems(); playing=null; full=false; playbackError=""; timedOut=false; resetLiveNav() }
     DisposableEffect(player, owner) {
@@ -416,7 +416,7 @@ class MainActivity : ComponentActivity() {
                             dismissButton={ Row { TextButton(onClick={ val l=all.toMutableList(); l.remove(g); l.add(0,g); Store.setGroupOrder(groupType,l); tick++; moving=null }){Text("Move to top")}; TextButton(onClick={moving=null}){Text("Cancel")} } }) }
                         LazyColumn(Modifier.weight(1f)) { items(all.withIndex().filter{it.value.contains(groupQuery,true)}.toList()) { iv -> val g=iv.value; Row(Modifier.fillMaxWidth().clickable { Store.setHidden(groupType,if(g in hidden) hidden-g else hidden+g);tick++ }.padding(8.dp),verticalAlignment=Alignment.CenterVertically) { Text("${iv.index+1}. "+g.ifBlank{"Uncategorised"},Modifier.weight(1f)); TextButton(onClick={moving=g;posText=""}){Text("Move")}; Switch(checked=g !in hidden,onCheckedChange={Store.setHidden(groupType,if(it) hidden-g else hidden+g);tick++}) } } }
                     }
-                    "LivePanes" -> LiveBrowser(remember(tick){Store.visible("live")}, fav, wide, liveGrp, {liveGrp=it}, liveChan, {liveChan=it}, { play(it); full=true },
+                    "LivePanes" -> LiveBrowser(remember(tick){Store.visible("live")}, fav, wide, liveGrp, {liveGrp=it}, liveChan, {liveChan=it}, { if (playing != it) play(it); full=true },
                         { c, g -> Store.client()?.let { x -> play(c.copy(url=x.catchupUrl(c.streamId,g.start,(g.stop-g.start)/60000))); full=true } },
                         { c -> fav = if(c.name in fav) fav-c.name else fav+c.name; prefs.edit().putStringSet("names",fav).apply() },
                         { c -> if(playing != c) play(c) },
