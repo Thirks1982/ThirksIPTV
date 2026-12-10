@@ -6,7 +6,7 @@ android {
         applicationId = "com.thirks.iptv"
         minSdk = 23   // Fire OS 5+
         targetSdk = 34
-        versionCode = 45; versionName = "0.19.2"
+        versionCode = 46; versionName = "0.19.3"
     }
     buildFeatures { compose = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
@@ -22,6 +22,7 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.activity:activity-compose:1.9.2")
     implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-database:1.4.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
     implementation("com.google.code.gson:gson:2.10.1")
