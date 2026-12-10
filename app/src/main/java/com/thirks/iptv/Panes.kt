@@ -45,7 +45,7 @@ private val blue = Color(0xFF38BDF8)
 @Composable fun LiveBrowser(channels: List<Channel>, fav: Set<String>, wide: Boolean,
                             grp: String?, setGrp: (String?) -> Unit, chan: Channel?, setChan: (Channel?) -> Unit,
                             onOpen: (Channel) -> Unit, onCatchUp: (Channel, Prog) -> Unit,
-                            onFav: (Channel) -> Unit, top: @Composable () -> Unit) {
+                            onFav: (Channel) -> Unit, onPreview: (Channel) -> Unit, preview: @Composable (Modifier) -> Unit, top: @Composable () -> Unit) {
     // grp: null = not chosen yet, "*" = all, "★" = favourites. Hoisted to MainActivity so exiting full-screen playback can reset it to Groups.
     var q by rememberSaveable { mutableStateOf("") }
     var rev by remember { mutableStateOf(0) }
@@ -78,7 +78,7 @@ private val blue = Color(0xFF38BDF8)
         LazyColumn(mod) {
             if (list.isEmpty()) item { Text(if (effective == "★") "No favourite channels yet. Open a channel and tap Favourite." else "No channels here. Check group visibility in Manage groups.", color = muted) }
             items(list) { c ->
-                PaneItem(chan?.streamId == c.streamId, { if (wide && chan?.streamId == c.streamId) onOpen(c) else setChan(c) }) {
+                PaneItem(chan == c, { if (wide && chan == c) onOpen(c) else { setChan(c); if (wide) onPreview(c) } }) {
                     if (c.logo.startsWith("http")) AsyncImage(model = c.logo, contentDescription = null, modifier = Modifier.size(40.dp).padding(end = 10.dp), contentScale = ContentScale.Fit)
                     Column(Modifier.weight(1f)) {
                         Text(c.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -142,10 +142,40 @@ private val blue = Color(0xFF38BDF8)
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (wide || (grp == null && chan == null)) top()
         if (wide) {
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GroupList(Modifier.width(200.dp).fillMaxHeight())
-                Column(Modifier.weight(1f).fillMaxHeight()) { ProviderField(q, { q = it }, "Search channels"); ChannelList(Modifier.weight(1f)) }
-                Box(Modifier.weight(1f).fillMaxHeight()) { chan?.let { GuidePane(it, Modifier.fillMaxSize()) } ?: Text("Select a channel to see its guide. Select it again to watch full screen.", color = muted) }
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(0.75f).fillMaxHeight()) {
+                    Text("CATEGORIES", color = blue, style = MaterialTheme.typography.labelMedium)
+                    GroupList(Modifier.weight(1f))
+                }
+                Column(Modifier.weight(1.2f).fillMaxHeight()) {
+                    ProviderField(q, { q = it }, "Search channels")
+                    Text("$title · ${list.size}", color = blue, style = MaterialTheme.typography.labelMedium)
+                    ChannelList(Modifier.weight(1f))
+                }
+                Column(Modifier.weight(1.65f).fillMaxHeight()) {
+                    preview(Modifier.weight(1f).fillMaxWidth())
+                    chan?.let { c ->
+                        Text(c.name, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Epg.now(c)?.let { g ->
+                            Text(g.title, color = blue, fontWeight = FontWeight.SemiBold)
+                            if (g.desc.isNotBlank()) Text(g.desc, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        Row { TextButton(onClick = { onOpen(c) }) { Text("Full screen") }; TextButton(onClick = { onFav(c) }) { Text(if (c.name in fav) "★ Favourite" else "☆ Favourite") } }
+                    }
+                }
+            }
+            chan?.let { c ->
+                Text("NOW & NEXT · ${c.name}", color = blue, style = MaterialTheme.typography.labelMedium)
+                val upcoming = Epg.forChannel(c).filter { it.stop > System.currentTimeMillis() }.take(6)
+                if (upcoming.isEmpty()) Text("No guide data", color = muted)
+                else LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(upcoming) { g ->
+                        Column(Modifier.width(155.dp).glass(RoundedCornerShape(8.dp), tint = if (g.start <= System.currentTimeMillis()) Color(0x4438BDF8) else Color.Transparent).padding(8.dp)) {
+                            Text("${hm.format(g.start)}–${hm.format(g.stop)}", color = muted, style = MaterialTheme.typography.labelSmall)
+                            Text(g.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
             }
         } else if (chan != null) {
             Column(Modifier.fillMaxSize()) { TextButton(onClick = { setChan(null) }) { Text("‹ Channels") }; GuidePane(chan, Modifier.weight(1f)) }
