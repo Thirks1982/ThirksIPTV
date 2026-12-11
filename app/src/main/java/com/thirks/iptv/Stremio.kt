@@ -11,7 +11,7 @@ import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 
 data class StAddon(val url: String, val name: String, val version: String, val description: String, val manifest: JsonObject)
-data class StCat(val addonUrl: String, val addon: String, val type: String, val id: String, val name: String, val search: Boolean, val searchOnly: Boolean)
+data class StCat(val addonUrl: String, val addon: String, val type: String, val id: String, val name: String, val search: Boolean, val searchOnly: Boolean, val pagination:Boolean = false)
 data class StVideo(val id: String, val title: String, val season: Int, val episode: Int)
 data class StMeta(val id: String, val type: String, val name: String, val poster: String = "", val background: String = "",
                   val description: String = "", val rating: String = "", val year: String = "", val genres: String = "",
@@ -109,7 +109,7 @@ object Stremio {
         return StAddon(url, Addons.str(o, "name").ifBlank { host(url) }, Addons.str(o, "version"), Addons.str(o, "description"), o)
     }
     fun install(input: String): StAddon { val u = normalise(input); val a = load(u, true); Addons.save((Addons.saved() + u).distinct()); return a }
-    fun remove(url: String) { Addons.save(Addons.saved() - url); cache.remove(url) }
+    fun remove(url: String) { Addons.save(Addons.saved() - url); cache.remove(url); clearCatalogues() }
     suspend fun loadAll(force: Boolean): List<Pair<String, StAddon?>> = coroutineScope {
         Addons.saved().map { u -> async(Dispatchers.IO) { u to runCatching { load(u, force) }.getOrNull() } }.awaitAll()
     }
@@ -126,7 +126,7 @@ object Stremio {
         val names = extras.map { Addons.str(it, "name") } + strs(o, "extraSupported")
         val required = extras.filter { it.get("isRequired")?.takeIf { p -> p.isJsonPrimitive }?.asBoolean == true }.map { Addons.str(it, "name") } + strs(o, "extraRequired")
         if (required.any { it != "search" }) null   // e.g. genre-only catalogues: skip
-        else StCat(a.url, a.name, Addons.str(o, "type"), Addons.str(o, "id"), Addons.str(o, "name").ifBlank { Addons.str(o, "id") }, "search" in names, "search" in required)
+        else StCat(a.url, a.name, Addons.str(o, "type"), Addons.str(o, "id"), Addons.str(o, "name").ifBlank { Addons.str(o, "id") }, "search" in names, "search" in required, "skip" in names)
     }.filter { it.type.isNotBlank() && it.id.isNotBlank() }
 
     /** Does this add-on handle this resource for this type and id (e.g. stream for series tt123:1:2)? */
@@ -153,10 +153,27 @@ object Stremio {
             Addons.rows(o, "trailers").firstOrNull { Addons.str(it, "type").equals("Trailer", true) }?.let { Addons.str(it, "source") }.orEmpty()
                 .ifBlank { Addons.rows(o, "trailerStreams").firstOrNull()?.let { Addons.str(it, "ytId") }.orEmpty() })
     }
+    data class Browse(val titles:List<StMeta>,val offset:Int,val ended:Boolean,val time:Long=android.os.SystemClock.elapsedRealtime())
+    private val browse=object:LinkedHashMap<String,Browse>(16,0.75f,true){
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,Browse>?)=size>12
+    }
+    private val pages=object:LinkedHashMap<String,Pair<Long,List<StMeta>>>(32,0.75f,true){
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,Pair<Long,List<StMeta>>>?)=size>48
+    }
+    private const val ttl=1800000L
+    fun lastCatalogue(cats:List<StCat>)=cats.firstOrNull { catKey(it)==hidePrefs.getString("last_catalogue","") } ?: cats.firstOrNull()
+    fun selectCatalogue(c:StCat){hidePrefs.edit().putString("last_catalogue",catKey(c)).apply()}
+    @Synchronized fun savedBrowse(c:StCat):Browse?=browse[catKey(c)]?.takeIf{android.os.SystemClock.elapsedRealtime()-it.time<ttl}
+    @Synchronized fun saveBrowse(c:StCat,b:Browse){if(b.titles.size<=1500)browse[catKey(c)]=b else browse.remove(catKey(c))}
+    @Synchronized fun clearCatalogues(){browse.clear();pages.clear()}
     fun catalog(c: StCat, search: String? = null, skip: Int = 0): List<StMeta> {
         val extra = listOfNotNull(search?.takeIf { it.isNotBlank() }?.let { "search=${enc(it)}" }, if (skip > 0) "skip=$skip" else null).joinToString("&")
         val path = "catalog/${enc(c.type)}/${enc(c.id)}" + (if (extra.isEmpty()) "" else "/$extra") + ".json"
-        return Addons.rows(fetch(base(c.addonUrl) + path), "metas").mapNotNull(::meta).map { if (it.type.isBlank()) it.copy(type = c.type) else it }
+        val key=hashKey(c.addonUrl+path)
+        synchronized(this){pages[key]?.takeIf{android.os.SystemClock.elapsedRealtime()-it.first<ttl}?.let{return it.second}}
+        val result=Addons.rows(fetch(base(c.addonUrl) + path), "metas").mapNotNull(::meta).map { if (it.type.isBlank()) it.copy(type = c.type) else it }
+        if(result.size<=500) synchronized(this){pages[key]=android.os.SystemClock.elapsedRealtime() to result}
+        return result
     }
     suspend fun search(cats: List<StCat>, q: String): List<StMeta> = coroutineScope {
         cats.filter { it.search }.distinctBy { Triple(it.addonUrl, it.type, it.id) }
