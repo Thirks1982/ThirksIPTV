@@ -45,7 +45,8 @@ data class SportEvent(
     val start: Long,
     val score: String = "",
     val liveStatus: String = "",
-    val phase: String = ""
+    val phase: String = "",
+    val leagueSlug: String = ""
 )
 
 data class Standing(
@@ -185,7 +186,7 @@ object Sports {
         )
     }
 
-    private fun parseEspnEvent(o: JsonObject, fallbackLeague: String): SportEvent? {
+    private fun parseEspnEvent(o: JsonObject, fallbackLeague: String, slug: String = ""): SportEvent? {
         val rawDate = o.s("date")
         val t = runCatching { espnIsoShort.parse(rawDate)!!.time }.getOrNull()
             ?: runCatching { iso.parse(rawDate.take(19))!!.time }.getOrNull()
@@ -207,8 +208,12 @@ object Sports {
         val state = statusType?.s("state").orEmpty() // "pre", "in", "post"
         val shortDetail = statusType?.s("shortDetail").orEmpty()
 
-        val homeScore = homeComp.s("score")
-        val awayScore = awayComp.s("score")
+        fun scoreOf(c:JsonObject):String {
+            val raw=c.s("score").ifBlank { c.obj("score")?.s("displayValue").orEmpty().ifBlank { c.obj("score")?.s("value").orEmpty() } }
+            return raw.toDoubleOrNull()?.takeIf { it.isFinite() && it>=0 && it==it.toInt().toDouble() }?.toInt()?.toString().orEmpty()
+        }
+        val homeScore = scoreOf(homeComp)
+        val awayScore = scoreOf(awayComp)
         val scoreText = if ((state == "in" || state == "post") && homeScore.isNotBlank() && awayScore.isNotBlank()) {
             "$homeScore - $awayScore"
         } else ""
@@ -230,7 +235,7 @@ object Sports {
             kind = "football",
             start = t,
             score = scoreText,
-            liveStatus = liveStatusText, phase = state
+            liveStatus = liveStatusText, phase = state, leagueSlug = slug.ifBlank { o.obj("league")?.s("slug").orEmpty() }
         )
     }
 
@@ -238,7 +243,7 @@ object Sports {
     fun refresh(ctx: Context, force: Boolean) {
         ensureTeamsLoaded(ctx)
         if (!::file.isInitialized) {
-            file = File(ctx.filesDir, "sports_v2.json")
+            file = File(ctx.filesDir, "sports_v3.json")
             if (file.exists()) {
                 runCatching {
                     events = gson.fromJson(file.readText(), Array<SportEvent>::class.java)
@@ -246,7 +251,7 @@ object Sports {
                             SportEvent(
                                 cached.id.orEmpty(), cached.home.orEmpty(), cached.away.orEmpty(),
                                 cached.title.orEmpty(), cached.league.orEmpty(), cached.kind.orEmpty(),
-                                cached.start, cached.score.orEmpty(), cached.liveStatus.orEmpty(), cached.phase.orEmpty()
+                                cached.start, cached.score.orEmpty(), cached.liveStatus.orEmpty(), cached.phase.orEmpty(), cached.leagueSlug.orEmpty()
                             )
                         }?.filter { it.id.isNotBlank() && it.title.isNotBlank() }.orEmpty()
                     updated = file.lastModified()
@@ -359,7 +364,7 @@ object Sports {
             cal.add(Calendar.DAY_OF_YEAR,count-1)
             val end=espnDateRange.format(cal.time)
             val json=fetchJson("https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/scoreboard?dates=$start-$end&limit=100")
-            rows.addAll(json.list("events").mapNotNull { parseEspnEvent(it,name) })
+            rows.addAll(json.list("events").mapNotNull { parseEspnEvent(it,name,slug) })
             cal.add(Calendar.DAY_OF_YEAR,1)
             remaining-=count
         }
@@ -368,10 +373,10 @@ object Sports {
     @Volatile private var fixtureHistory:List<SportEvent> = emptyList()
     private val fixtureMemory=java.util.concurrent.ConcurrentHashMap<String,List<SportEvent>>()
     private fun fixtureKey(team:String)=team.trim().lowercase(Locale.ROOT)
-    private fun fixtureFile(ctx:Context,team:String)=File(ctx.filesDir,"fixtures_v2_"+fixtureKey(team).hashCode()+".json")
+    private fun fixtureFile(ctx:Context,team:String)=File(ctx.filesDir,"fixtures_v3_"+fixtureKey(team).hashCode()+".json")
     fun cachedFixtures(ctx:Context,team:String):List<SportEvent> {
         return fixtureMemory[fixtureKey(team)] ?: runCatching {
-            gson.fromJson(fixtureFile(ctx,team).readText(),Array<SportEvent>::class.java).filterNotNull().map { it.copy(phase=it.phase.orEmpty()) }
+            gson.fromJson(fixtureFile(ctx,team).readText(),Array<SportEvent>::class.java).filterNotNull().map { it.copy(phase=it.phase.orEmpty(),leagueSlug=it.leagueSlug.orEmpty()) }
         }.getOrDefault(emptyList()).also { if(it.isNotEmpty()) fixtureMemory[fixtureKey(team)]=it }
     }
     fun fixtureCacheExists(ctx:Context,team:String)=fixtureFile(ctx,team).exists()
@@ -416,7 +421,7 @@ object Sports {
         if(rows.none { it.start<now }) tsdbTeamIds.entries.firstOrNull { it.key.equals(team,true) }?.value?.let { tid ->
             runCatching { tsdbApi("eventslast.php?id=$tid").list("results").mapNotNull { parseTsdb(it,"football") }.filter { forTeam(it,team) }.let { rows.addAll(it); if(it.isNotEmpty()) successful=true } }
         }
-        val result=(rows+events.filter { forTeam(it,team) }+old).distinctBy { it.id }.filter { it.start in (now-14*86400000L)..(now+42*86400000L) }.sortedBy { it.start }
+        val result=(rows+events.filter { forTeam(it,team) }+old).groupBy { it.id }.values.map { versions -> versions.first().let { newest -> versions.firstOrNull { it.score.isNotBlank() }?.let { scored -> newest.copy(score=scored.score,leagueSlug=newest.leagueSlug.ifBlank { scored.leagueSlug }) } ?: newest } }.filter { it.start in (now-14*86400000L)..(now+42*86400000L) }.sortedBy { it.start }
         fixtureMemory[fixtureKey(team)]=result
         if(successful) runCatching { cache.writeText(gson.toJson(result)) }
         return result
@@ -545,18 +550,17 @@ object Sports {
 
     /** Guide matches require both teams; general sports channels are explicitly unverified. */
     fun channelsFor(e: SportEvent, live: List<Channel>): List<Pair<Channel, String>> {
-        val kw=keywords[e.kind] ?: keywords.getValue("football")
         val from=e.start-90*60000L
         val to=e.start+90*60000L
         val result=ArrayList<Triple<Channel,Int,String>>()
         val known=channelsOf(e).orEmpty().toSet()
         for(c in live) {
-            val sport=kw.containsMatchIn(c.name)||kw.containsMatchIn(c.group)||sportChan.containsMatchIn(c.name+" "+c.group)
+            if(c.url.isBlank() || c.name.trim().startsWith("#") || Regex("""^[\s#=*_\-]+$""").matches(c.name)) continue
             if(c in known) { result+=Triple(c,120,"Listed in provider guide"); continue }
+            if(replay.containsMatchIn(c.name+" "+c.group)) continue
             val p=Epg.forChannel(c).filter { it.start in from..to && !replay.containsMatchIn(it.title) && fixtureMatch(e,it.title+" "+it.desc) }.minByOrNull { kotlin.math.abs(it.start-e.start) }
             if(p!=null) { result+=Triple(c,110,"Guide match: "+p.title.take(60)); continue }
-            if(fixtureMatch(e,c.name)) { result+=Triple(c,90,"Both teams in channel name • unverified"); continue }
-            if(sport && !notSport.containsMatchIn(c.name+" "+c.group)) result+=Triple(c,10,"Possible sports channel • unverified")
+            if(fixtureMatch(e,c.name)) result+=Triple(c,90,"Both teams in channel name • time unverified")
         }
         return result.sortedWith(compareByDescending<Triple<Channel,Int,String>>{it.second}.thenBy{it.first.name}).distinctBy{it.first.streamId.ifBlank{it.first.name}}.take(40).map{it.first to it.third}
     }
@@ -857,7 +861,7 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
                 val m = matches
                 when {
                     m == null -> Text("Searching your channels…")
-                    m.isEmpty() -> Text("No matching channels in your visible Live TV groups. Check group visibility or your profile filter.")
+                    m.isEmpty() -> Text("No matching channel found in your provider guide or channel names. Try closer to kick-off or refresh the EPG.")
                     else -> LazyColumn(Modifier.heightIn(max = 360.dp)) {
                         items(m) { (c, why) ->
                             TextButton(onClick = { play(c); picked = null }) {
