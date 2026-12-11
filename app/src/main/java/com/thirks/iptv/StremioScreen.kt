@@ -27,10 +27,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val navy = Color(0xFF091321)
+private val navy: Color get() = Theme.base
 private val panel = Color(0x1FFFFFFF)
 private val muted = Color(0xFF9FB4CA)
-private val blue = Color(0xFF38BDF8)
+private val blue: Color get() = Theme.accent
 
 @Composable private fun SCard(m: StMeta, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
