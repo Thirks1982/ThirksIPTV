@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
@@ -43,7 +44,7 @@ import org.json.JSONObject
 object WhereToWatch {
     class ApiResult<T>(val data: T?, val error: String?)
     data class TitleHit(val id: Int, val media: String, val label: String)
-    data class Availability(val region: String, val subscription: List<String>, val free: List<String>, val rent: List<String>, val buy: List<String>, val tmdbLink: String?)
+    data class Availability(val region: String, val subscription: List<String>, val free: List<String>, val rent: List<String>, val buy: List<String>, val tmdbLink: String?, val logos: Map<String,String> = emptyMap())
     data class WmSource(val name: String, val type: String, val webUrl: String?, val androidUrl: String?, val tvUrl: String?)
     class MyService(val label: String, val matches: (String) -> Boolean)
 
@@ -122,8 +123,18 @@ object WhereToWatch {
                     val a = res?.optJSONArray(k) ?: return emptyList()
                     return (0 until a.length()).map { a.getJSONObject(it).optString("provider_name") }
                 }
+                val logos=mutableMapOf<String,String>()
+                for(kind in listOf("flatrate","ads","free","rent","buy")) {
+                    val entries=res?.optJSONArray(kind) ?: continue
+                    for(i in 0 until entries.length()) {
+                        val o=entries.optJSONObject(i) ?: continue
+                        val label=serviceLabel(o.optString("provider_name")) ?: continue
+                        val path=o.optString("logo_path")
+                        if(path.startsWith("/")) logos[label]="https://image.tmdb.org/t/p/w92$path"
+                    }
+                }
                 val link = res?.optString("link").orEmpty()
-                ApiResult<Availability>(Availability(region, names("flatrate"), names("ads") + names("free"), names("rent"), names("buy"), link.takeIf { it.startsWith("http") }), null)
+                ApiResult<Availability>(Availability(region, names("flatrate"), names("ads") + names("free"), names("rent"), names("buy"), link.takeIf { it.startsWith("http") },logos), null)
             }
         } catch (e: Exception) { fail<Availability>(networkError(e)) }
     }
@@ -241,7 +252,7 @@ class WtwAttempt(val text: String, val sent: Boolean) {
     fun line(): String = if (seen.isEmpty()) text else "$text  → saw: $seen"
 }
 
-private val wtwAccent = Color(0xFF38BDF8)
+private val wtwAccent: Color get() = Theme.accent
 private val wtwMuted = Color(0xFF9FB4CA)
 
 private fun names(list: List<String>, mine: List<String>): String =
@@ -387,7 +398,7 @@ private fun readAvailability(ctx: Context, key: String): WtwCached? = try {
             return (0 until arr.length()).map { arr.getString(it) }
         }
         WtwCached(time, WhereToWatch.TitleHit(o.getInt("id"), o.getString("media"), o.getString("label")),
-            WhereToWatch.Availability(o.getString("region"), names("sub"), names("free"), names("rent"), names("buy"), o.optString("link").takeIf { it.startsWith("https://") }))
+            WhereToWatch.Availability(o.getString("region"), names("sub"), names("free"), names("rent"), names("buy"), o.optString("link").takeIf { it.startsWith("https://") },o.optJSONObject("logos")?.let { logos -> logos.keys().asSequence().associateWith { logos.optString(it) } }.orEmpty()))
     }
 } catch (_: Exception) { null }
 
@@ -395,7 +406,7 @@ private fun saveAvailability(ctx: Context, key: String, value: WtwCached) {
     val a = value.availability
     val o = JSONObject().put("time", value.time).put("id", value.hit.id).put("media", value.hit.media)
         .put("label", value.hit.label).put("region", a.region).put("sub", JSONArray(a.subscription))
-        .put("free", JSONArray(a.free)).put("rent", JSONArray(a.rent)).put("buy", JSONArray(a.buy)).put("link", a.tmdbLink)
+        .put("free", JSONArray(a.free)).put("rent", JSONArray(a.rent)).put("buy", JSONArray(a.buy)).put("link", a.tmdbLink).put("logos",JSONObject(a.logos))
     val prefs = ctx.getSharedPreferences("wtw_availability", Context.MODE_PRIVATE)
     val edit = prefs.edit()
     val entries = prefs.all
@@ -474,7 +485,10 @@ fun WhereToWatchCard(movieName: String, series: Boolean = false, imdb: String = 
             providers.forEach { label ->
                 val matching = included.filter { WhereToWatch.serviceLabel(it.name) == label }
                 val urls = (if (tv) matching.map { it.tvUrl } + matching.map { it.webUrl } + matching.map { it.androidUrl } else matching.map { it.webUrl } + matching.map { it.androidUrl }).filterNotNull().distinct()
-                Text(label, color = wtwAccent)
+                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    a?.logos?.get(label)?.let { url -> coil.compose.AsyncImage(model=url,contentDescription=null,modifier=Modifier.size(40.dp)) }
+                    Text(label,color=wtwAccent)
+                }
                 if (urls.isNotEmpty()) {
                     Button(onClick = {
                         val result = LinkTester.open(ctx, urls.first(), "", "", false)
