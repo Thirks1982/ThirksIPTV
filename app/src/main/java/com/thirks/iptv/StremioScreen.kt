@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -32,10 +33,10 @@ private val panel = Color(0x1FFFFFFF)
 private val muted = Color(0xFF9FB4CA)
 private val blue: Color get() = Theme.accent
 
-@Composable private fun SCard(m: StMeta, onClick: () -> Unit) {
+@Composable private fun SCard(m: StMeta, onFocused: (StMeta)->Unit = {}, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val tv=isTelevision(LocalContext.current)
-    Column(Modifier.fillMaxWidth().padding(if(tv) 5.dp else 3.dp).onFocusChanged { focused = it.isFocused }.focusLift(tv && focused)
+    Column(Modifier.fillMaxWidth().padding(if(tv) 5.dp else 3.dp).onFocusChanged { focused = it.isFocused; if(focused) onFocused(m) }.focusLift(tv && focused)
         .then(if(focused) Modifier.glass(RoundedCornerShape(14.dp),true) else Modifier.clip(RoundedCornerShape(14.dp))).clickable(onClick = onClick).padding(4.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f/3f).clip(RoundedCornerShape(10.dp)).background(navy), contentAlignment = Alignment.Center) {
             Text(m.name.take(2).uppercase(), color = muted, style = MaterialTheme.typography.headlineMedium)
@@ -51,7 +52,7 @@ private val blue: Color get() = Theme.accent
         .glass(RoundedCornerShape(16.dp), focused, if (focused) Theme.accent.copy(alpha=0.12f) else Color.Transparent)
         .clickable(enabled = enabled, onClick = onClick).padding(12.dp), content = content)
 }
-private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "Series"; else -> t.replaceFirstChar { it.uppercase() } }
+private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "TV shows"; else -> t.replaceFirstChar { it.uppercase() } }
 
 /** A Stremio title stored as a Channel so it can live in the same watchlist as your Xtream movies and series. */
 private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group = m.type, logo = m.poster, type = "stremio", streamId = m.id, plot = m.description, rating = m.rating)
@@ -128,6 +129,28 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
     }
     BackHandler(enabled = tab == "Discover" && (picked != null || detail != null)) { if (picked != null) picked = null else detail = null }
 
+    val artworkBrowse=isTelevision(ctx) && tab=="Discover" && detail==null && picked==null
+    val displayed=if(showWatch) watchMetas else metas
+    var focusedMeta by remember(cat,active,showWatch,refresh) { mutableStateOf<StMeta?>(null) }
+    var browseArt by remember { mutableStateOf("") }
+    val browseCache=remember { object:LinkedHashMap<String,String>(32,0.75f,true){override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,String>?)=size>32} }
+    LaunchedEffect(artworkBrowse,displayed.firstOrNull()) {
+        if(artworkBrowse && (focusedMeta==null || displayed.none{it.id==focusedMeta?.id && it.type==focusedMeta?.type})) focusedMeta=displayed.firstOrNull()
+    }
+    LaunchedEffect(artworkBrowse,focusedMeta,cat,active,showWatch,refresh) {
+        val m=focusedMeta
+        if(!artworkBrowse || m==null) { browseArt="";return@LaunchedEffect }
+        kotlinx.coroutines.delay(450)
+        val key=m.type+":"+m.id+":"+m.background+":"+m.poster
+        browseArt=browseCache[key] ?: withContext(Dispatchers.IO) {
+            m.background.takeIf{it.startsWith("http")} ?: runCatching{Ratings.backdrop(m.name,m.type=="series")}.getOrDefault("").ifBlank{m.poster}
+        }.also{browseCache[key]=it}
+    }
+    Box(Modifier.fillMaxSize()) {
+    if(artworkBrowse && browseArt.startsWith("http")) {
+        AsyncImage(model=coil.request.ImageRequest.Builder(ctx).data(browseArt).crossfade(300).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Theme.base.copy(alpha=0.72f),Theme.base.copy(alpha=0.83f),Theme.base.copy(alpha=0.95f)))))
+    }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Add-ons", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = blue, modifier = Modifier.padding(end = 8.dp))
@@ -294,7 +317,7 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                 }
                 if (showWatch) { if (watchMetas.isEmpty()) Text("Nothing on your Stremio watchlist yet. Open a title and tap Add to watchlist.", color = muted) } else if (loading) Text("Loading...", color = muted) else if (status.isNotBlank()) Text(status, color = muted)
                 LazyVerticalGrid(columns = GridCells.Adaptive(Theme.posterWidth.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp)) {
-                    items(if (showWatch) watchMetas else metas) { m -> SCard(m) { open(m) } }
+                    items(displayed) { m -> SCard(m,onFocused={if(artworkBrowse) focusedMeta=it}) { open(m) } }
                 }
                 if (!showWatch && active.isBlank() && metas.isNotEmpty() && cat != null && !loading && !ended) TextButton(onClick = {
                     val c = cat ?: return@TextButton
@@ -319,5 +342,6 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                 }) { Text("Load more") }
             }
         }
+    }
     }
 }
