@@ -2,6 +2,8 @@ package com.thirks.iptv
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -25,6 +27,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -45,9 +48,10 @@ private val blue: Color get() = Theme.accent
 /** One selectable row in a list pane. Glass, with a bright focus ring for the remote. */
 @Composable fun PaneItem(selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    Row(modifier.fillMaxWidth().padding(vertical = 2.dp).onFocusChanged { focused = it.isFocused }
+    val tv=isTelevision(LocalContext.current)
+    Row(modifier.fillMaxWidth().padding(vertical = if(tv) 1.dp else 2.dp).onFocusChanged { focused = it.isFocused }
         .then(if(focused || selected) Modifier.glass(RoundedCornerShape(14.dp),focused,if(selected) Theme.accent.copy(alpha=0.14f) else Color.Transparent) else Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0x08FFFFFF)))
-        .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
+        .clickable(onClick = onClick).padding(horizontal = if(tv) 8.dp else 12.dp, vertical = if(tv) Theme.tvRowPadding.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically, content = content)
 }
 
@@ -60,6 +64,7 @@ private val blue: Color get() = Theme.accent
                             grp: String?, setGrp: (String?) -> Unit, chan: Channel?, setChan: (Channel?) -> Unit,
                             onOpen: (Channel) -> Unit, onCatchUp: (Channel, Prog) -> Unit,
                             onFav: (Channel) -> Unit, onPreview: (Channel) -> Unit, onClosePreview: () -> Unit, previewPlaying: Boolean, onTogglePreview: () -> Unit, preview: @Composable (Modifier) -> Unit, top: @Composable () -> Unit) {
+    val tv=isTelevision(LocalContext.current)
     // grp: null = not chosen yet, "*" = all, "★" = favourites. Hoisted to MainActivity so exiting full-screen playback can reset it to Groups.
     var q by rememberSaveable { mutableStateOf("") }
     var rev by remember { mutableStateOf(0) }
@@ -96,14 +101,14 @@ private val blue: Color get() = Theme.accent
             if (list.isEmpty()) item { Text(if (effective == "★") "No favourite channels yet. Open a channel and tap Favourite." else "No channels here. Check group visibility in Manage groups.", color = muted) }
             items(list) { c ->
                 PaneItem(chan == c, { if (wide && chan == c) onOpen(c) else { setChan(c); if (wide) onPreview(c) } }, if (wide && c == chan) Modifier.focusRequester(selectedFocus) else Modifier) {
-                    ChannelLogo(c,Modifier.size(40.dp)); Spacer(Modifier.width(8.dp))
+                    ChannelLogo(c,Modifier.size(if(tv) Theme.tvLogoSize.dp else 40.dp)); Spacer(Modifier.width(if(tv) 6.dp else 8.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(c.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(c.name, color = Color.White, fontWeight = if(tv) FontWeight.Medium else FontWeight.SemiBold, style=MaterialTheme.typography.bodyLarge,maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val nowP = Epg.now(c)
                         if (nowP == null) Text("No guide data", color = muted, style = MaterialTheme.typography.labelSmall)
                         else {
                             Text("${hm.format(nowP.start)}–${hm.format(nowP.stop)}  ${nowP.title}", color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
-                            LinearProgressIndicator(progress = { ((System.currentTimeMillis() - nowP.start).toFloat() / (nowP.stop - nowP.start)).coerceIn(0f, 1f) },
+                            if(!tv || Theme.tvDensity=="Large") LinearProgressIndicator(progress = { ((System.currentTimeMillis() - nowP.start).toFloat() / (nowP.stop - nowP.start).coerceAtLeast(1L)).coerceIn(0f, 1f) },
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).height(3.dp), color = blue, trackColor = Color(0x22FFFFFF))
                         }
                     }
@@ -160,28 +165,29 @@ private val blue: Color get() = Theme.accent
         if (wide || (grp == null && chan == null)) top()
         if (wide) {
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Column(Modifier.weight(0.75f).fillMaxHeight()) {
+                Column(Modifier.weight(if(tv) 0.85f else 0.75f).fillMaxHeight()) {
                     Text("CATEGORIES", color = blue, style = MaterialTheme.typography.labelMedium)
                     GroupList(Modifier.weight(1f))
                 }
-                Column(Modifier.weight(1.2f).fillMaxHeight()) {
-                    ProviderField(q, { q = it }, "Search channels")
+                Column(Modifier.weight(if(tv) 1.5f else 1.2f).fillMaxHeight()) {
+                    ProviderField(q, { q = it }, "Search channels",compact=tv)
                     Text("$title · ${list.size}", color = blue, style = MaterialTheme.typography.labelMedium)
                     ChannelList(Modifier.weight(1f))
                 }
-                Column(Modifier.weight(1.65f).fillMaxHeight()) {
-                    preview(Modifier.weight(1f).fillMaxWidth())
+                Column(Modifier.weight(if(tv) 1.35f else 1.65f).fillMaxHeight(),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                    if(tv) Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).clip(RoundedCornerShape(10.dp)).background(Color(0xAA000000))) { preview(Modifier.matchParentSize()) }
+                    else preview(Modifier.weight(1f).fillMaxWidth())
                     chan?.let { c ->
                         Text(c.name, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Epg.now(c)?.let { g ->
                             Text(g.title, color = blue, fontWeight = FontWeight.SemiBold)
                             if (g.desc.isNotBlank()) Text(g.desc, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)) { RemoteButton(onClick={onOpen(c)}) { Text("Full screen") }; RemoteButton(onClick=onTogglePreview) { Text(if(previewPlaying) "Pause" else "Play") }; RemoteButton(onClick=onClosePreview) { Text("Close") } }; TextButton(onClick={onFav(c)}) { Text(if(c.name in fav) "★ Favourite" else "☆ Favourite") }
+                        Row(Modifier.fillMaxWidth().then(if(tv) Modifier.horizontalScroll(rememberScrollState()) else Modifier),horizontalArrangement=Arrangement.spacedBy(4.dp)) { RemoteButton(onClick={onOpen(c)}) { Text("Full screen") }; RemoteButton(onClick=onTogglePreview) { Text(if(previewPlaying) "Pause" else "Play") }; RemoteButton(onClick=onClosePreview) { Text("Close") } }; TextButton(onClick={onFav(c)}) { Text(if(c.name in fav) "★ Favourite" else "☆ Favourite") }
                     }
                 }
             }
-            chan?.let { c ->
+            if(!tv || Theme.tvDensity=="Large") chan?.let { c ->
                 Text("NOW & NEXT · ${c.name}", color = blue, style = MaterialTheme.typography.labelMedium)
                 val upcoming = Epg.forChannel(c).filter { it.stop > System.currentTimeMillis() }.take(6)
                 if (upcoming.isEmpty()) Text("No guide data", color = muted)
