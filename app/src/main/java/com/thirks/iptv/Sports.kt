@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -43,7 +44,8 @@ data class SportEvent(
     val kind: String,
     val start: Long,
     val score: String = "",
-    val liveStatus: String = ""
+    val liveStatus: String = "",
+    val phase: String = ""
 )
 
 data class Standing(
@@ -144,7 +146,7 @@ object Sports {
         c.connectTimeout = 10000
         c.readTimeout = 15000
         c.setRequestProperty("User-Agent", "ThirksIPTV/1.0 (Android)")
-        return c.inputStream.bufferedReader().use { JsonParser.parseString(it.readText()).asJsonObject }
+        return try { c.inputStream.bufferedReader().use { JsonParser.parseString(it.readText()).asJsonObject } } finally { c.disconnect() }
     }
 
     private fun tsdbApi(path: String): JsonObject {
@@ -228,7 +230,7 @@ object Sports {
             kind = "football",
             start = t,
             score = scoreText,
-            liveStatus = liveStatusText
+            liveStatus = liveStatusText, phase = state
         )
     }
 
@@ -244,7 +246,7 @@ object Sports {
                             SportEvent(
                                 cached.id.orEmpty(), cached.home.orEmpty(), cached.away.orEmpty(),
                                 cached.title.orEmpty(), cached.league.orEmpty(), cached.kind.orEmpty(),
-                                cached.start, cached.score.orEmpty(), cached.liveStatus.orEmpty()
+                                cached.start, cached.score.orEmpty(), cached.liveStatus.orEmpty(), cached.phase.orEmpty()
                             )
                         }?.filter { it.id.isNotBlank() && it.title.isNotBlank() }.orEmpty()
                     updated = file.lastModified()
@@ -338,6 +340,41 @@ object Sports {
     private val guideEnd = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val guideText = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+    fun loadTeams(ctx:Context) { ensureTeamsLoaded(ctx) }
+    fun forTeam(e:SportEvent,team:String):Boolean = teamMatches(e.home,team)||teamMatches(e.away,team)
+    fun finished(e:SportEvent,now:Long):Boolean = e.phase=="post" || e.liveStatus=="FT" || (e.phase!="in" && now>=end(e))
+    fun liveNow(e:SportEvent,now:Long):Boolean = !finished(e,now) && (e.phase=="in" || now in e.start until end(e))
+    fun pastListing(e:SportEvent,now:Long):Boolean {
+        if(finished(e,now)) return true
+        if(replay.containsMatchIn(e.title)) return true
+        if(channelsOf(e)!=null) {
+            val description=guideText[e.id] ?: e.title
+            val old=events.filter { it.kind=="football" && fixtureMatch(it,description) }.minByOrNull { kotlin.math.abs(it.start-e.start) }
+            if(old!=null && finished(old,now) && e.start-old.start>90*60000L) return true
+        }
+        return false
+    }
+    /** Wider date window for fixtures, independent of IPTV listings and Events cache. */
+    @Synchronized fun teamFixtures(ctx:Context,team:String,force:Boolean):List<SportEvent> {
+        val cache=File(ctx.cacheDir,"fixtures_"+team.lowercase(Locale.ROOT).hashCode()+".json")
+        val old=runCatching { gson.fromJson(cache.readText(),Array<SportEvent>::class.java).filterNotNull().map { it.copy(phase=it.phase.orEmpty()) } }.getOrDefault(emptyList())
+        if(!force && cache.exists() && System.currentTimeMillis()-cache.lastModified()<30*60000L) return old
+        val cal=Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+        cal.add(Calendar.DAY_OF_YEAR,-14)
+        val start=espnDateRange.format(cal.time)
+        cal.add(Calendar.DAY_OF_YEAR,56)
+        val end=espnDateRange.format(cal.time)
+        val leagues=espnLeagues+mapOf("esp.1" to "La Liga","ger.1" to "Bundesliga","sco.1" to "Scottish Premiership")
+        val rows=ArrayList<SportEvent>()
+        for((slug,name) in leagues) {
+            runCatching {
+                fetchJson("https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/scoreboard?dates=$start-$end&limit=200").list("events").mapNotNull { parseEspnEvent(it,name) }.filter { forTeam(it,team) }.let { rows.addAll(it) }
+            }
+        }
+        val result=(rows+events.filter { forTeam(it,team) }+old).distinctBy { it.id }.filter { it.start>System.currentTimeMillis()-15*86400000L }.sortedBy { it.start }
+        if(rows.isNotEmpty()) runCatching { cache.writeText(gson.toJson(result)) }
+        return result
+    }
     fun channelsOf(e: SportEvent): List<Channel>? = guideChannels[e.id]
     fun end(e: SportEvent) = guideEnd[e.id] ?: (e.start + duration(e))
 
@@ -421,7 +458,7 @@ object Sports {
             val hit=api.filter { a -> kotlin.math.abs(ge.start-a.start)<=90*60000L && fixtureMatch(a,text) && !replay.containsMatchIn(ge.title) }.minByOrNull { kotlin.math.abs(ge.start-it.start) }
             if(hit==null) ge else {
                 matched.add(hit.id)
-                ge.copy(home=hit.home,away=hit.away,league=hit.league.ifBlank{ge.league},score=hit.score,liveStatus=hit.liveStatus,kind=hit.kind)
+                ge.copy(home=hit.home,away=hit.away,league=hit.league.ifBlank{ge.league},score=hit.score,liveStatus=hit.liveStatus,kind=hit.kind,phase=hit.phase)
             }
         }
         return (enriched+api.filterNot{it.id in matched}).sortedBy{it.start}
@@ -577,6 +614,10 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
     var filter by remember { mutableStateOf("All") }
     var picked by remember { mutableStateOf<SportEvent?>(null) }
     var showTeamPicker by remember { mutableStateOf(false) }
+    val preferences=remember { ctx.getSharedPreferences("sports_ui",0) }
+    var showPast by remember { mutableStateOf(preferences.getBoolean("showPast",false)) }
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while(true) { kotlinx.coroutines.delay(30000); now=System.currentTimeMillis() } }
 
     fun load(force: Boolean) {
         if (!busy) scope.launch {
@@ -596,8 +637,8 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
     val guideEvents by produceState<List<SportEvent>>(emptyList(), live.size, rev) {
         value = withContext(Dispatchers.Default) { Sports.guide(live) }
     }
-    val shown = remember(rev, filter, guideEvents) {
-        Sports.merge(Sports.events, guideEvents).filter { Sports.matches(it, filter) }
+    val shown = remember(rev, filter, guideEvents,showPast,now) {
+        Sports.merge(Sports.events, guideEvents).filter { Sports.matches(it, filter) && (showPast || !Sports.pastListing(it,now)) }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -612,6 +653,7 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
             listOf("All", "My teams", "Premier League", "Championship", "Champions League", "UFC", "Boxing").forEach { f ->
                 FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(f) })
             }
+            FilterChip(selected=showPast,onClick={showPast=!showPast;preferences.edit().putBoolean("showPast",showPast).apply()},label={Text("Show past fixtures")})
             OutlinedButton(onClick = { showTeamPicker = true }) {
                 Text("★ Teams (${Sports.myTeams.size})")
             }
@@ -634,16 +676,13 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
             Text("No events for this filter. Tap Refresh, or check your connection.", color = muted)
         }
 
-        val now = System.currentTimeMillis()
-        val liveNow = shown.filter {
-            !it.liveStatus.isNullOrBlank() && it.liveStatus != "FT" || now in it.start..Sports.end(it)
-        }
-        val finished = shown.filter { it.liveStatus == "FT" }
-        val upcoming = shown.filter { it !in liveNow && it !in finished && it.start > now - 2 * 3600000L }
+        val finished=shown.filter { Sports.pastListing(it,now) }
+        val liveNow=shown.filter { it !in finished && Sports.liveNow(it,now) }
+        val upcoming=shown.filter { it !in finished && it !in liveNow && it.start>=now }
 
         @Composable
         fun EventCard(e: SportEvent) {
-            val isLive = (!e.liveStatus.isNullOrBlank() && e.liveStatus != "FT") || (System.currentTimeMillis() in e.start..Sports.end(e))
+            val isLive = !Sports.pastListing(e,now) && Sports.liveNow(e,now)
             val mine = Sports.isMine(e)
             Column(
                 Modifier
@@ -677,8 +716,8 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.labelMedium
                         )
-                    } else if (e.liveStatus == "FT") {
-                        Text("FT", color = Color(0xFF34D399), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                    } else if (Sports.finished(e,now)) {
+                        Text(e.liveStatus.ifBlank{"Past"}, color = Color(0xFF34D399), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
                     }
                     Text(fmt.format(e.start), color = blue, style = MaterialTheme.typography.labelMedium)
                     Text(e.league + if (mine) " · ★ My team" else "", color = muted, style = MaterialTheme.typography.labelMedium)
@@ -695,7 +734,7 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
             if (upcoming.isEmpty()) item { Text("No upcoming events for this filter.", color = muted) }
             items(upcoming) { EventCard(it) }
             if (finished.isNotEmpty()) {
-                item { Text("RECENT RESULTS · ${finished.size}", color = Color(0xFF34D399), fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp)) }
+                item { Text("PAST FIXTURES / REPLAYS · ${finished.size}", color = Color(0xFF34D399), fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp)) }
                 items(finished) { EventCard(it) }
             }
         }
@@ -790,7 +829,7 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
 }
 
 @Composable
-fun TablesScreen() {
+fun TablesScreen(onTeam:(String)->Unit = {}) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var rev by remember { mutableStateOf(0) }
@@ -896,11 +935,13 @@ fun TablesScreen() {
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 items(displayedRows) { row ->
                     val mine = Sports.isMineTeam(row.team)
+                    var focused by remember(row.team) { mutableStateOf(false) }
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (mine) Color(0xFF1D3A5A) else Color(0xFF14263C))
+                            .onFocusChanged { focused=it.isFocused }
+                            .glass(RoundedCornerShape(10.dp),focused,if(mine) Theme.accent.copy(alpha=0.15f) else Color.Transparent)
+                            .clickable { onTeam(row.team) }
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
