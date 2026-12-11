@@ -286,7 +286,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }  // youtube id, title
     LaunchedEffect(playing) { val c = playing; if (c != null && c.type != "live") { while (true) { delay(5000); if (player.isPlaying) savePosNow() } } }
     BackHandler(trailerKey!=null || full || movieDetails!=null || episodes!=null || tab!="Home") { if(trailerKey!=null) trailerKey=null else if(full) { full=false; resetLiveNav() } else if(movieDetails!=null) movieDetails=null else if(episodes!=null) episodes=null else tab="Home" }
-    var guideMode by remember { mutableStateOf(false) }
+    var guideMode by remember { mutableStateOf(isTelevision(ctx)) }
     var fixtureTeam by remember { mutableStateOf<String?>(null) }
     var sportsMode by remember { mutableStateOf("events") }  // events | tables | channels
     var watch by remember { mutableStateOf(Library.watch()) }
@@ -458,7 +458,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 }
             }
             @Composable fun Content(mod: Modifier) { Column(mod) {
-                when(if(movieDetails!=null) "MovieDetails" else if(tab=="Live TV" && guideMode) "LiveGuide" else if(tab=="Sports Centre" && sportsMode=="events") "SportsEvents" else if(tab=="Sports Centre" && sportsMode=="fixtures") "SportsFixtures" else if(tab=="Sports Centre" && sportsMode=="tables") "SportsTables" else if(tab=="Live TV") "LivePanes" else tab) {
+                when(if(movieDetails!=null) "MovieDetails" else if(tab=="Live TV" && (guideMode || tvLayout)) "LiveGuide" else if(tab=="Sports Centre" && sportsMode=="events") "SportsEvents" else if(tab=="Sports Centre" && sportsMode=="fixtures") "SportsFixtures" else if(tab=="Sports Centre" && sportsMode=="tables") "SportsTables" else if(tab=="Live TV") "LivePanes" else tab) {
                     "MovieDetails" -> {
                         val movie = movieDetails!!
                         MovieDetailsScreen(movie, { movieDetails=null }, { movieDetails=null; play(movie); full=true }, { watch = Library.watch() }, { k -> trailerKey = k to movie.name })
@@ -536,7 +536,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             acct?.let { a -> Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).padding(12.dp)) { Text("Account",fontWeight=FontWeight.Bold,color=blue); a.entries.forEach { e -> Text("${e.key}: ${e.value}") } } }
                             }
                             if(section=="Appearance") {
-                            Text("Appearance",color=blue); Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) { listOf("aurora" to "Aurora Glass", "cinema" to "Cinema Glass", "adaptive" to "Adaptive Glass", "grey" to "Grey Glass").forEach { (id,label) -> FilterChip(selected=Theme.mode==id,onClick={Theme.set(id)},label={Text(label)}) } }
+                            Text("Appearance",color=blue); Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) { listOf("aurora" to "Aurora Glass", "cinema" to "Cinema Glass", "adaptive" to "Adaptive Glass", "grey" to "Grey Glass", "dark" to "Dark Glass").forEach { (id,label) -> FilterChip(selected=Theme.mode==id,onClick={Theme.set(id)},label={Text(label)}) } }
                             Text("TV interface density",color=blue)
                             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Compact","Standard","Large").forEach { size -> FilterChip(selected=Theme.tvDensity==size,onClick={Theme.changeTvDensity(size)},label={Text(size)}) } }
                             Text("Adjusts TV text and channel/guide spacing. Phone layout is unchanged.",color=muted,style=MaterialTheme.typography.bodySmall)
@@ -586,10 +586,6 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         val cats=remember(tick){Store.visible("live").map{it.group}.distinct().sorted()}
                         var showGroups by remember { mutableStateOf(false) }
                         if(tvLayout) {
-                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically) {
-                                LiveSwitch()
-                                TvCommand(onClick={showGroups=true}) { Text("Groups: "+when(category){null->"All";"★"->"Favourites";else->category.orEmpty().ifBlank{"Uncategorised"}},maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.widthIn(max=220.dp)) }
-                            }
                             if(showGroups) androidx.compose.ui.window.Dialog(onDismissRequest={showGroups=false},properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
                                 Box(Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.88f),contentAlignment=Alignment.CenterStart) {
                                     Column(Modifier.width(280.dp).fillMaxHeight().glass(RoundedCornerShape(20.dp),tint=Theme.panel.copy(alpha=1f)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -613,7 +609,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         }
                         GuideScreen(remember(tick,category,fav){Store.visible("live").let{l->if(category==null) l else if(category=="★") l.filter{it.name in fav} else l.filter{it.group==category}}},tick,busy,{work{Store.refreshEpg()}},{if(playing!=it) play(it); full=true},
                             tv=tvLayout,playing=playing?.takeIf{it.type=="live"},onPreview={c->if(playing==c) full=true else play(c)},onStopPreview={stopPlayback()},
-                            preview={mod->if(playing?.type=="live") AndroidView(factory={newPlayerView(it).apply{useController=false}},modifier=mod,update={attachView(it)},onRelease={detachView(it)}) else Box(mod,contentAlignment=Alignment.Center){Text("OK to preview",style=MaterialTheme.typography.labelMedium,color=muted)}})
+                            preview={mod->if(playing?.type=="live") AndroidView(factory={newPlayerView(it).apply{useController=false}},modifier=mod,update={attachView(it)},onRelease={detachView(it)}) else Box(mod,contentAlignment=Alignment.Center){Text("OK to preview",style=MaterialTheme.typography.labelMedium,color=muted)}},
+                            groupCommand={TvCommand(onClick={showGroups=true}){Text("Groups: "+when(category){null->"All";"★"->"Favourites";else->category.orEmpty().ifBlank{"Uncategorised"}},maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.widthIn(max=180.dp))}},favourites=fav,onFavourite={c->fav=if(c.name in fav) fav-c.name else fav+c.name;prefs.edit().putStringSet("names",fav).apply()},onManageGroups={groupType="live";tab="Manage Groups"})
                     }
                     "Manage Groups" -> {
                         Text("Manage groups", style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold, color=Color.White)
