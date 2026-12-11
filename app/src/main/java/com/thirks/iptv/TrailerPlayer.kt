@@ -29,44 +29,36 @@ import androidx.compose.ui.viewinterop.AndroidView
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun TrailerPlayer(youtubeId: String, title: String, onClose: () -> Unit) {
-    val closeFocus = remember { FocusRequester() }
-
-    BackHandler(onBack = onClose)
-
-    LaunchedEffect(Unit) {
-        runCatching { closeFocus.requestFocus() }
-    }
-
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black)
+    // Full-window dialog keeps the underlying movie / series / add-on detail state alive.
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest=onClose,
+        properties=androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth=false,dismissOnClickOutside=false,decorFitsSystemWindows=false
+        )
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TextButton(
-                onClick = onClose,
-                modifier = Modifier.focusRequester(closeFocus),
-                colors = ButtonDefaults.textButtonColors(contentColor = Color.White)
-            ) {
-                Text("✕ Close")
+        val view=androidx.compose.ui.platform.LocalView.current
+        val window=(view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+        androidx.compose.runtime.SideEffect {
+            window?.let { w ->
+                w.setBackgroundDrawableResource(android.R.color.black)
+                w.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT)
+                androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w,false)
+                androidx.core.view.WindowInsetsControllerCompat(w,w.decorView).apply {
+                    systemBarsBehavior=androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                }
             }
-            Text(
-                text = title,
-                color = Color.White,
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(start = 12.dp)
-            )
         }
-
-        AndroidView(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
+        BackHandler(onBack=onClose)
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            if(!youtubeId.matches(Regex("[A-Za-z0-9_-]{11}"))) {
+                Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally) {
+                    Text("Trailer unavailable",color=Color.White)
+                    TextButton(onClick=onClose){Text("Close")}
+                }
+            } else AndroidView(
+            modifier=Modifier.fillMaxSize(),
             factory = { ctx ->
                 WebView(ctx).apply {
                     layoutParams = ViewGroup.LayoutParams(
@@ -105,7 +97,7 @@ fun TrailerPlayer(youtubeId: String, title: String, onClose: () -> Unit) {
                         </head>
                         <body>
                             <iframe
-                                src="https://www.youtube-nocookie.com/embed/$youtubeId?autoplay=1&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&enablejsapi=1&origin=https://thirks.iptv"
+                                src="https://www.youtube-nocookie.com/embed/$youtubeId?autoplay=1&playsinline=1&fs=0&rel=0&modestbranding=1&iv_load_policy=3&enablejsapi=1&origin=https://thirks.iptv"
                                 allow="autoplay; encrypted-media; fullscreen"
                                 allowfullscreen>
                             </iframe>
@@ -128,5 +120,6 @@ fun TrailerPlayer(youtubeId: String, title: String, onClose: () -> Unit) {
                 webView.destroy()
             }
         )
+        }
     }
 }
