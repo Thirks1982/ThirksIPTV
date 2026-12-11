@@ -315,7 +315,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             }
         }
     }
-    trailerKey?.let { (key,title) -> TrailerPlayer(key, title) { trailerKey = null }; return }
+    trailerKey?.let { (key,title) -> TrailerPlayer(key, title) { trailerKey = null } }
     if (full) {
         val compactPlayer=isTelevision(ctx)
         val aspectMode=PlayerOptions.aspect
