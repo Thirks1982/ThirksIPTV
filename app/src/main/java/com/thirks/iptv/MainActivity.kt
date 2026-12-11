@@ -81,7 +81,12 @@ class MainActivity : ComponentActivity() {
     var focus by remember { mutableStateOf(false) }
     Surface(color=if(focus) Color.White else panel, shape=RoundedCornerShape(16.dp), border=BorderStroke(if(focus) 4.dp else 1.dp, if(focus) blue else Color(0x33FFFFFF)), modifier=Modifier.fillMaxWidth().padding(vertical=3.dp).onFocusChanged { focus=it.isFocused }.clickable(onClick=action)) { Text(label, Modifier.padding(14.dp), color=if(focus) Color.Black else Color.White) }
 }
-fun cleanPosterTitle(name: String): String = name.replace(Regex("""(?i)^\s*(?:(?:4K|8K|UHD|FHD|HD|SD|1080P|2160P)(?:-[A-Z0-9]+)?|UK|US|GB)\s*[-:|]\s*"""), "").replace(Regex("""\s*\((?:19|20)\d{2}\)\s*$"""), "").trim().ifBlank { name }
+private val vodPrefix=Regex("""(?i)^\s*(?:(?:4K|8K|UHD|FHD|HD|SD|1080P|720P|2160P)(?:-[A-Z0-9]+)?|EN|ENG|UK|US|GB|FR|FRE|DE|GER|IT|ITA|ES|SPA|PT|POR|NL|AR|HI|MULTI|VIP|VOD)\s*[-:|]\s*""")
+fun cleanPosterTitle(name: String): String {
+    var title=name.trim()
+    repeat(5) { title=title.replace(vodPrefix,"").trim() }
+    return title.replace(Regex("""\s*\((?:19|20)\d{2}\)\s*$"""),"").trim().ifBlank { name }
+}
 @Composable fun MediaCard(c: Channel, poster: Boolean, action: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val tv=isTelevision(LocalContext.current)
@@ -363,7 +368,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             })
             if (seekNote.isNotEmpty()) Text(seekNote, color=Color.White, style=MaterialTheme.typography.headlineSmall, modifier=Modifier.align(Alignment.Center).background(Color(0x99000000), RoundedCornerShape(12.dp)).padding(horizontal=18.dp, vertical=10.dp))
             if (controls) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(14.dp).glass(RoundedCornerShape(26.dp), tint=Color(0x99060A1C)).padding(16.dp)) {
-                Text(playing?.let { if(it.type=="movie") cleanPosterTitle(it.name) else it.name }.orEmpty(), color=Color.White, style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+                Text(playing?.let { if(it.type in listOf("movie","series","episode","addon","stremio")) cleanPosterTitle(it.name) else it.name }.orEmpty(), color=Color.White, style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
                 AvBadgeRow(avBadges)
                 if(showDiagnostics) {
                     Text(streamInfo,color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
