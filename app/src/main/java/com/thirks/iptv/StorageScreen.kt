@@ -33,7 +33,7 @@ private fun formatBytes(n:Long):String=when {
     n>=1024 -> String.format(Locale.UK,"%.1f KB",n/1024.0)
     else -> "$n B"
 }
-@Composable fun StorageScreen(canClearVideo:Boolean,externalBusy:Boolean,startupMs:Long) {
+@Composable fun StorageScreen(canClearVideo:Boolean,externalBusy:Boolean,startupMs:Long,videoEnabled:Boolean) {
     val ctx=LocalContext.current
     val scope=rememberCoroutineScope()
     val prefs=remember{ctx.getSharedPreferences("storage_limits",0)}
@@ -60,6 +60,8 @@ private fun formatBytes(n:Long):String=when {
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
         listOf(100,250,500,1000).forEach{mb->FilterChip(selected=imageMb==mb,onClick={imageMb=mb;prefs.edit().putInt("image_mb",mb).apply();note="Artwork limit saved. Fully restart app to apply."},label={Text("$mb MB")},enabled=!busy)}
     }
+    Text("Video disk cache: "+(if(videoEnabled) "Enabled (movies and episodes only)" else "Disabled (normal RAM buffering still active)"),color=Theme.accent)
+    Text("Opening Storage does not clear cached video. Android may reclaim cache files when storage is low.",color=Color.LightGray)
     Text("Video disk cache limit",color=Theme.accent)
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
         listOf(256,512,1024,2048,4096).forEach{mb->FilterChip(selected=videoMb==mb,onClick={videoMb=mb;prefs.edit().putInt("video_mb",mb).apply();note="Video limit saved. Fully restart app to apply."},label={Text(if(mb>=1024) "${mb/1024} GB" else "$mb MB")},enabled=!busy)}
