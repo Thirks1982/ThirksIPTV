@@ -5,6 +5,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import kotlinx.coroutines.delay
@@ -59,6 +65,7 @@ fun MovieDetailsScreen(
             .ifBlank { extractYoutubeId(info["youtube_trailer"].orEmpty()) }
     }
 
+    val ctx=LocalContext.current
     val scroll = rememberScrollState()
     Column(
         Modifier
@@ -68,19 +75,23 @@ fun MovieDetailsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        TextButton(onClick = back) { Text("Back to library") }
+        TextButton(onClick = back) { Text("‹ Back to library") }
         val backdrop=info["backdrop"].orEmpty()
-        if(backdrop.startsWith("http")) BoxWithConstraints(Modifier.fillMaxWidth()) {
-            AsyncImage(model=backdrop,contentDescription=null,modifier=Modifier.fillMaxWidth().heightIn(max=260.dp).aspectRatio(16f/9f),contentScale=androidx.compose.ui.layout.ContentScale.Crop)
-        }
-        Text(cleanPosterTitle(movie.name), style = MaterialTheme.typography.headlineMedium, fontWeight=FontWeight.Bold)
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp))) {
+            if(backdrop.startsWith("http")) {
+                AsyncImage(model=coil.request.ImageRequest.Builder(ctx).data(backdrop).crossfade(200).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop)
+                Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Theme.base.copy(alpha=0.98f),Theme.base.copy(alpha=0.84f),Theme.base.copy(alpha=0.62f)))))
+            }
+            Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            Text(cleanPosterTitle(movie.name), style = MaterialTheme.typography.headlineMedium, fontWeight=FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             AsyncImage(
                 model = info["movie_image"].orEmpty().ifBlank { movie.logo },
                 contentDescription = null,
                 modifier = Modifier
                     .width(150.dp)
-                    .height(225.dp)
+                    .height(225.dp).clip(RoundedCornerShape(12.dp)),
+                contentScale=ContentScale.Crop
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -106,7 +117,7 @@ fun MovieDetailsScreen(
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     RemoteButton(onClick = play, modifier = Modifier.focusRequester(watchFocus)) { Text("Watch now") }
-                    OutlinedButton(onClick = {
+                    RemoteButton(onClick = {
                         Library.toggleWatch(movie)
                         onList = Library.inWatch(Library.watch(), movie)
                         onChanged()
@@ -114,9 +125,11 @@ fun MovieDetailsScreen(
                         Text(if (onList) "✓ On watchlist" else "＋ Add to watchlist")
                     }
                     if (trailerId.isNotBlank()) {
-                        OutlinedButton(onClick = { onTrailer(trailerId) }) { Text("▶ Trailer") }
+                        RemoteButton(onClick = { onTrailer(trailerId) }) { Text("▶ Trailer") }
                     }
                 }
+            }
+        }
             }
         }
         WhereToWatchCard(movie.name)
