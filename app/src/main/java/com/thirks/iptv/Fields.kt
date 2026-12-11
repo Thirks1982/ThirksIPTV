@@ -1,6 +1,8 @@
 package com.thirks.iptv
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
@@ -37,7 +39,7 @@ fun TvField(value: String, onChange: (String) -> Unit, label: String, modifier: 
 /** Fire TV uses a selectable button and a native text-entry dialog, avoiding D-pad traps in inline editors. */
 @Composable
 fun ProviderField(value: String, onChange: (String) -> Unit, label: String,
-                  modifier: Modifier = Modifier, password: Boolean = false, uri: Boolean = false) {
+                  modifier: Modifier = Modifier, password: Boolean = false, uri: Boolean = false, compact:Boolean=false) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val tv = isTelevision(context)
     if (!tv) {
@@ -78,16 +80,20 @@ fun ProviderField(value: String, onChange: (String) -> Unit, label: String,
             dialog.show()
         },
         modifier = modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
-        border = androidx.compose.foundation.BorderStroke(if (focused) 3.dp else 1.dp,
+        contentPadding=if(compact) PaddingValues(horizontal=10.dp,vertical=3.dp) else androidx.compose.material3.ButtonDefaults.ContentPadding,
+        border = androidx.compose.foundation.BorderStroke(if (focused) 2.dp else 1.dp,
             if (focused) androidx.compose.ui.graphics.Color(0xFF38BDF8) else androidx.compose.ui.graphics.Color(0xFF64748B)),
         colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
             containerColor = if (focused) androidx.compose.ui.graphics.Color(0xFF155D91) else androidx.compose.ui.graphics.Color(0xFF14263C),
             contentColor = androidx.compose.ui.graphics.Color.White)
     ) {
         androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth()) {
+            if(compact) Text(if(value.isBlank()) label else "$label: "+if(password) "••••••••" else value,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.labelLarge)
+            else {
             Text(label, color = androidx.compose.ui.graphics.Color(0xFF38BDF8))
             Text(if (value.isEmpty()) "Press OK to enter" else if (password) "••••••••" else value,
                 maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
         }
     }
 }
