@@ -25,7 +25,7 @@ import java.security.MessageDigest
 private object AppUpdates {
     private const val repo="Thirks1982/ThirksIPTV"
     private const val maxBytes=100L*1024*1024
-    data class Release(val version:String,val code:Long,val url:String,val size:Long,val notes:String,val digest:String)
+    data class Release(val version:String,val code:Long,val url:String,val size:Long,val notes:String,val digest:String,val build:String,val published:String)
     fun installedCode(ctx:Context):Long {
         val p=ctx.packageManager.getPackageInfo(ctx.packageName,0)
         return if(Build.VERSION.SDK_INT>=28) p.longVersionCode else p.versionCode.toLong()
@@ -54,7 +54,7 @@ private object AppUpdates {
                 if(asset.get("browser_download_url")?.asString!=url) return@mapNotNull null
                 val size=asset.get("size")?.asLong ?: return@mapNotNull null
                 if(size !in 1..maxBytes) return@mapNotNull null
-                Release(title.groupValues[1],code,url,size,item.get("body")?.takeIf{!it.isJsonNull}?.asString.orEmpty().take(1200),asset.get("digest")?.takeIf{!it.isJsonNull}?.asString.orEmpty())
+                Release(title.groupValues[1],code,url,size,item.get("body")?.takeIf{!it.isJsonNull}?.asString.orEmpty().take(1200),asset.get("digest")?.takeIf{!it.isJsonNull}?.asString.orEmpty(),tag.removePrefix("build-"),item.get("published_at")?.takeIf{!it.isJsonNull}?.asString.orEmpty())
             }.maxByOrNull{it.code}
         } finally {c.disconnect()}
     }
@@ -132,7 +132,8 @@ private object AppUpdates {
     var progress by remember{mutableStateOf<Float?>(null)}
     var message by remember{mutableStateOf("Check for a newer signed release. Your existing library and settings are retained when updating.")}
     var job by remember{mutableStateOf<Job?>(null)}
-    Text("Installed version: v$current",color=Theme.accent,style=MaterialTheme.typography.titleMedium)
+    val installedBuild=if(currentCode>=100000) ((currentCode-100000)/1000).toString()+"-"+((currentCode-100000)%1000) else "legacy code $currentCode"
+    Text("Installed version: v$current · Build $installedBuild",color=Theme.accent,style=MaterialTheme.typography.titleMedium)
     RemoteButton(onClick={
         if(!busy){
             busy=true;message="Checking GitHub releases…";release=null;file=null;progress=null
@@ -141,7 +142,7 @@ private object AppUpdates {
                     val next=AppUpdates.check()
                     if(next==null)message="No versioned releases available yet."
                     else if(next.code<=currentCode)message="You're on the latest available version."
-                    else {release=next;message="A new version is available."}
+                    else {release=next;message="A newer build is available."}
                 } catch(e:CancellationException){throw e}
                 catch(e:Exception){message=e.message ?: "Could not check for updates."}
                 finally{busy=false}
@@ -152,6 +153,7 @@ private object AppUpdates {
     if(busy && progress==null) LinearProgressIndicator(Modifier.fillMaxWidth())
     release?.let { next ->
         Text("Available: v${next.version} · ${"%.1f".format(java.util.Locale.UK,next.size/1000000.0)} MB",style=MaterialTheme.typography.titleMedium)
+        Text("Build "+next.build+" · Released "+next.published.replace("T"," ").removeSuffix("Z")+" UTC",color=Color.LightGray,style=MaterialTheme.typography.bodySmall)
         if(next.notes.isNotBlank())Text(next.notes,color=Color.LightGray,style=MaterialTheme.typography.bodySmall)
         if(!busy && file==null) RemoteButton(onClick={
             busy=true;progress=0f;message="Downloading signed update…"
