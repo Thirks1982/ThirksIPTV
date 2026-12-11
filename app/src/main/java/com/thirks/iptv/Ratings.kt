@@ -74,7 +74,9 @@ object Ratings {
     private fun imageUrl(path:String):String = if(path.startsWith("/")) "https://image.tmdb.org/t/p/w780$path" else ""
     private fun normalized(title:String):String = java.text.Normalizer.normalize(title,java.text.Normalizer.Form.NFKD).lowercase(java.util.Locale.ROOT).replace(Regex("[^a-z0-9]"),"")
     fun matchTrending(items:List<Channel>, hits:List<TrendingTitle>):List<Pair<Channel,TrendingTitle>> {
-        val index=items.groupBy { normalized(clean(it.name).first) }
+        if(hits.isEmpty() || items.isEmpty()) return emptyList()
+        val wanted=hits.map { normalized(it.title) }.toHashSet()
+        val index=items.asSequence().map { it to normalized(clean(it.name).first) }.filter { it.second in wanted }.groupBy({it.second},{it.first})
         return hits.mapNotNull { hit ->
             val candidates=index[normalized(hit.title)].orEmpty()
             val exact=candidates.filter { clean(it.name).second==hit.year && hit.year.isNotBlank() }
