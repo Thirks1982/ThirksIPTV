@@ -66,7 +66,7 @@ class MainActivity : ComponentActivity() {
     var stopPlayback: (() -> Unit)? = null
     private var startupMs by mutableStateOf(0L)
     override fun onStop() { stopPlayback?.invoke(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
-    override fun onCreate(b: Bundle?) { super.onCreate(b); val started=android.os.SystemClock.elapsedRealtime(); CrashDiagnostics.install(this); coil.Coil.setImageLoader(coil.ImageLoader.Builder(applicationContext).memoryCache { coil.memory.MemoryCache.Builder(applicationContext).maxSizeBytes((Runtime.getRuntime().maxMemory()/10).coerceIn(16L*1024*1024,32L*1024*1024).toInt()).build() }.diskCache { coil.disk.DiskCache.Builder().directory(java.io.File(cacheDir,"image_cache")).maxSizeBytes(getSharedPreferences("storage_limits",0).getInt("image_mb",250).coerceIn(100,1000).toLong()*1024*1024).build() }.build()); Addons.init(this); Ratings.init(this); Theme.init(this); setContent { MaterialTheme(typography=if(isTelevision(this)) Theme.tvTypography() else Typography(),colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Theme.accent, onSecondary=navy, secondaryContainer=Theme.accent.copy(alpha=0.35f), onSecondaryContainer=Color.White, background=Theme.base, onBackground=Color.White, surface=Theme.panel, onSurface=Color.White, surfaceVariant=Theme.panel.copy(alpha=1f), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=Theme.base, contentColor=Color.White) { var ready by remember { mutableStateOf(false) }; LaunchedEffect(Unit) { withContext(Dispatchers.IO) { Store.init(applicationContext) }; startupMs=android.os.SystemClock.elapsedRealtime()-started; ready=true }; if(ready) App(startupMs) else Column(Modifier.fillMaxSize().padding(24.dp),verticalArrangement=Arrangement.Center) { Text("ThirksIPTV",style=MaterialTheme.typography.headlineMedium); LinearProgressIndicator(Modifier.fillMaxWidth().padding(top=16.dp)); Text("Loading your library…",color=muted) } } } } }
+    override fun onCreate(b: Bundle?) { super.onCreate(b); val started=android.os.SystemClock.elapsedRealtime(); CrashDiagnostics.install(this); coil.Coil.setImageLoader(coil.ImageLoader.Builder(applicationContext).memoryCache { coil.memory.MemoryCache.Builder(applicationContext).maxSizeBytes((Runtime.getRuntime().maxMemory()/10).coerceIn(16L*1024*1024,32L*1024*1024).toInt()).build() }.diskCache { coil.disk.DiskCache.Builder().directory(java.io.File(cacheDir,"image_cache")).maxSizeBytes(getSharedPreferences("storage_limits",0).getInt("image_mb",250).coerceIn(100,1000).toLong()*1024*1024).build() }.build()); Addons.init(this); Ratings.init(this); Theme.init(this); setContent { MaterialTheme(typography=if(isTelevision(this)) Theme.tvTypography() else Typography(),colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Theme.accent, onSecondary=navy, secondaryContainer=Theme.accent.copy(alpha=0.35f), onSecondaryContainer=Color.White, background=Theme.base, onBackground=Color.White, surface=Theme.panel, onSurface=Color.White, surfaceVariant=Theme.panel.copy(alpha=1f), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=Theme.base, contentColor=Color.White) { var ready by remember { mutableStateOf(false) }; LaunchedEffect(Unit) { withContext(Dispatchers.IO) { Store.init(applicationContext) }; startupMs=android.os.SystemClock.elapsedRealtime()-started; ready=true }; if(ready) App(startupMs) else LibraryLoadingScreen("Loading your library…") } } } }
 }
 @Composable private fun AvBadgeRow(badges:List<String>,compact:Boolean=false) {
     if(badges.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical=if(compact) 0.dp else 4.dp),horizontalArrangement=Arrangement.spacedBy(if(compact) 4.dp else 6.dp)) {
@@ -514,7 +514,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         val sections=listOf("Appearance","Provider","Playback","Storage","Services","Diagnostics","Library")
                         val sectionScroll=key(section) { rememberScrollState() }
                         Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                            Text("Settings",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.SemiBold)
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                                Text("Settings",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+                                Text("v"+remember(ctx){installedVersion(ctx)},color=Theme.accent,style=MaterialTheme.typography.titleMedium,modifier=Modifier.glass(RoundedCornerShape(10.dp)).padding(horizontal=10.dp,vertical=5.dp))
+                            }
                             Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                             if(wide) Column(Modifier.width(170.dp).fillMaxHeight().glass(RoundedCornerShape(20.dp)).verticalScroll(rememberScrollState()).padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                                 sections.forEach { name -> PaneItem(section==name,{section=name}) { Text(name,color=Color.White,fontWeight=if(section==name) FontWeight.SemiBold else FontWeight.Normal) } }
@@ -619,8 +622,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                                 Column(Modifier.weight(1f)) { Text("Hide channel placeholders"); Text("Hide live channel headings beginning or ending with ##. Does not delete channels.",color=muted,style=MaterialTheme.typography.bodySmall) }
                                 Switch(checked=remember(tick){Store.hideChannelPlaceholders()},onCheckedChange={Store.setHideChannelPlaceholders(it);tick++})
                             }
-                            Tile("Manage groups") { groupQuery="";groupReturn="Settings";tab="Manage Groups" }; Tile("EPG management") { select("Live TV"); guideMode=true }; Text("ThirksIPTV ${ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName}",color=muted); Text("Live TV profile: ${Store.state.active}"); (listOf("All channels")+Store.state.profiles.map{it.name}).distinct().forEach { p -> Tile(p) {Store.state.active=p;Store.save();tick++} }; Text(status) }
-                            Text("ThirksIPTV ${ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName}",color=muted)
+                            Tile("Manage groups") { groupQuery="";groupReturn="Settings";tab="Manage Groups" }; Tile("EPG management") { select("Live TV"); guideMode=true }; Text("Live TV profile: ${Store.state.active}"); (listOf("All channels")+Store.state.profiles.map{it.name}).distinct().forEach { p -> Tile(p) {Store.state.active=p;Store.save();tick++} }; Text(status) }
                             }
                             }
                             }
@@ -733,17 +735,26 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         if(tab=="Sports Centre") SportsSwitch()
                         if(tab=="Live TV" && episodes==null) OutlinedButton(onClick={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"}) { Text("⚙  Manage groups") }; if(episodes!=null) Tile("Back to TV shows") {episodes=null}
                         if(episodes!=null) openItem?.let { s ->
-                            Text(cleanPosterTitle(s.name), style=MaterialTheme.typography.headlineMedium, fontWeight=FontWeight.Bold)
                             var seriesRating by remember(s) { mutableStateOf<Rating?>(null) }
                             var seriesInfo by remember(s) { mutableStateOf<Map<String,String>>(emptyMap()) }
+                            var fallbackArt by remember(s) { mutableStateOf("") }
                             LaunchedEffect(s) { if(Ratings.enabled) seriesRating = withContext(Dispatchers.IO) { runCatching { Ratings.lookup(s.name,true) }.getOrNull() } }
-                            LaunchedEffect(s) { seriesInfo = withContext(Dispatchers.IO) { runCatching { Store.client()?.seriesInfo(s.seriesId).orEmpty() }.getOrDefault(emptyMap()) } }
-                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) { RemoteButton(onClick={fav=if(s.name in fav) fav-s.name else fav+s.name; prefs.edit().putStringSet("names",fav).apply()}) { Text(if(s.name in fav) "★ Favourited" else "☆ Favourite") }; RemoteButton(onClick={Library.toggleWatch(s);watch=Library.watch()}) { Text(if(Library.inWatch(watch,s)) "✓ On watchlist" else "＋ Watchlist") }
-                                seriesRating?.trailer?.takeIf{it.isNotBlank()}?.let { k -> TextButton(onClick={trailerKey=k to s.name}) { Text("▶ Trailer") } } }
-                            val scores=listOfNotNull(seriesRating?.imdb?.takeIf{it.isNotBlank()}?.let{"IMDb $it"}, seriesRating?.tmdb?.takeIf{it.isNotBlank()&&it!="0.0"}?.let{"TMDB $it"})
-                            if(scores.isNotEmpty()) Text(scores.joinToString("   ·   "),color=Color(0xFFFFD166),fontWeight=FontWeight.Bold)
-                            WhereToWatchCard(s.name, series = true)
-                            Text(seriesInfo["plot"].orEmpty().ifBlank{seriesRating?.overview.orEmpty()}.ifBlank{s.plot}.ifBlank{"Synopsis unavailable."}, color=muted, maxLines=4, overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            LaunchedEffect(s) {
+                                seriesInfo=withContext(Dispatchers.IO){runCatching{Store.client()?.seriesInfo(s.seriesId).orEmpty()}.getOrDefault(emptyMap())}
+                                if(!seriesInfo["backdrop"].orEmpty().startsWith("http")) fallbackArt=withContext(Dispatchers.IO){Ratings.backdrop(s.name,true)}
+                            }
+                            DetailArtworkPanel(cleanPosterTitle(s.name),s.logo.takeIf{it.startsWith("http")} ?: seriesInfo["cover"].orEmpty(),seriesInfo["backdrop"].orEmpty().takeIf{it.startsWith("http")} ?: fallbackArt,if(tvLayout) 96.dp else 80.dp) {
+                                val scores=listOfNotNull(seriesRating?.imdb?.takeIf{it.isNotBlank()}?.let{"IMDb $it"},seriesRating?.tmdb?.takeIf{it.isNotBlank()&&it!="0.0"}?.let{"TMDB $it"})
+                                val meta=(listOf(seriesInfo["releaseDate"].orEmpty(),seriesInfo["genre"].orEmpty())+scores).filter{it.isNotBlank()}.joinToString(" · ")
+                                if(meta.isNotBlank())Text(meta,color=Theme.accent,style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                Text(seriesInfo["plot"].orEmpty().ifBlank{seriesRating?.overview.orEmpty()}.ifBlank{s.plot}.ifBlank{"Synopsis unavailable."},color=Color.White,style=MaterialTheme.typography.bodySmall,maxLines=if(tvLayout) 2 else 3,overflow=TextOverflow.Ellipsis)
+                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                                    TvCommand(onClick={fav=if(s.name in fav)fav-s.name else fav+s.name;prefs.edit().putStringSet("names",fav).apply()}){Text(if(s.name in fav) "★ Favourited" else "☆ Favourite")}
+                                    TvCommand(onClick={Library.toggleWatch(s);watch=Library.watch()}){Text(if(Library.inWatch(watch,s)) "✓ Watchlist" else "＋ Watchlist")}
+                                    seriesRating?.trailer?.takeIf{it.isNotBlank()}?.let{k->TvCommand(onClick={trailerKey=k to s.name}){Text("▶ Trailer")}}
+                                }
+                            }
+                            WhereToWatchCard(s.name,series=true)
                         }
                         val categories=remember(list,tick){ val present=list.map{it.group}.toSet(); Store.allGroups(when(tab){"Movies"->"movie";"Series"->"series";else->"live"}).filter{it in present} }
                         if(episodes==null && tab in listOf("Live TV","Movies","Series","Sports Centre")) {
