@@ -1131,7 +1131,7 @@ fun FixturesScreen(team:String?,selectTeam:(String?)->Unit) {
             items(next) { e -> FixtureCard(e,fmt.format(e.start),now) { selectedMatch=e } }
             item { Text("RECENT RESULTS",color=Theme.accent,fontWeight=FontWeight.Bold) }
             if(past.isEmpty()&&!busy) item { Text("No recent results available.") }
-            items(past) { e -> FixtureCard(e,fmt.format(e.start),now) }
+            items(past) { e -> FixtureCard(e,fmt.format(e.start),now) { selectedMatch=e } }
         }
     }
     selectedMatch?.let { e -> MatchDetailsDialog(e) { selectedMatch=null } }
