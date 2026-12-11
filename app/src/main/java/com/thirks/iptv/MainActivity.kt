@@ -518,12 +518,13 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         val tv = isTelevision(ctx)
                         var section by remember { mutableStateOf("Appearance") }
                         fun fieldMod(i:Int):Modifier=Modifier
-                        val sections=listOf("Appearance","Provider","Playback","Storage","Services","Diagnostics","Library")
+                        val sections=listOf("Appearance","Updates","Provider","Playback","Storage","Services","Diagnostics","Library")
                         val sectionScroll=key(section) { rememberScrollState() }
                         Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                                 Text("Settings",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
                                 Text("v"+remember(ctx){installedVersion(ctx)},color=Theme.accent,style=MaterialTheme.typography.titleMedium,modifier=Modifier.glass(RoundedCornerShape(10.dp)).padding(horizontal=10.dp,vertical=5.dp))
+                                Spacer(Modifier.width(6.dp)); TvCommand(onClick={section="Updates"}){Text("Updates")}
                             }
                             Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                             if(wide) Column(Modifier.width(170.dp).fillMaxHeight().glass(RoundedCornerShape(20.dp)).verticalScroll(rememberScrollState()).padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
@@ -535,6 +536,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             }
                             Column(Modifier.fillMaxWidth().weight(1f).glass(RoundedCornerShape(18.dp)).tvScroll(sectionScroll).verticalScroll(sectionScroll).padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                             if(wide) Text(section,style=MaterialTheme.typography.titleLarge,color=Color.White,fontWeight=FontWeight.SemiBold)
+                            if(section=="Updates") { AppUpdatesScreen() }
                             if(section=="Playback") {
                             Text("Preferred audio language",style=MaterialTheme.typography.titleLarge,color=blue)
                             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
