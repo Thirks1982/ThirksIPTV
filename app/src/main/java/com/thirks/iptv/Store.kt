@@ -136,19 +136,31 @@ object Store {
     }
     fun hidden(type: String): Set<String> = groups.getStringSet(key(type), emptySet()).orEmpty().toSet()
     fun setHidden(type: String, value: Set<String>) { groups.edit().putStringSet(key(type), value).apply() }
-    private data class VisibleEntry(val source:List<Channel>,val hidden:Set<String>,val order:List<String>,val profile:Profile?,val rows:List<Channel>)
+    /** Provider separators usually start or end with repeated hashes. Do not match single # or internal hashes. */
+    fun isChannelPlaceholder(c:Channel):Boolean {
+        if(c.type!="live") return false
+        val name=c.name.trim()
+        return name.startsWith("##") || name.endsWith("##") || name.isBlank()
+    }
+    fun hideChannelPlaceholders():Boolean = groups.getBoolean("hide_channel_placeholders",true)
+    fun setHideChannelPlaceholders(value:Boolean) {
+        groups.edit().putBoolean("hide_channel_placeholders",value).apply()
+        visibleCache.remove("live")
+    }
+    private data class VisibleEntry(val source:List<Channel>,val hidden:Set<String>,val order:List<String>,val profile:Profile?,val hidePlaceholders:Boolean,val rows:List<Channel>)
     private val visibleCache=java.util.concurrent.ConcurrentHashMap<String,VisibleEntry>()
     fun visible(type: String): List<Channel> {
         val source=state.channels
         val hid = hidden(type)
         val order=groupOrder(type)
         val profile=if(type=="live") state.profiles.find { it.name==state.active } else null
-        visibleCache[type]?.let { if(it.source===source && it.hidden==hid && it.order==order && it.profile==profile) return it.rows }
-        val all = source.filter { it.type == type && it.group !in hid }.let { l ->
+        val hidePlaceholders=type=="live" && hideChannelPlaceholders()
+        visibleCache[type]?.let { if(it.source===source && it.hidden==hid && it.order==order && it.profile==profile && it.hidePlaceholders==hidePlaceholders) return it.rows }
+        val all = source.filter { it.type == type && it.group !in hid && (!hidePlaceholders || !isChannelPlaceholder(it)) }.let { l ->
             val saved = order
             if (saved.isEmpty()) l else { val idx = saved.withIndex().associate { it.value to it.index }; l.sortedBy { idx[it.group] ?: Int.MAX_VALUE } } }
         val rows=if (type == "live") Filter.apply(all, profile) else all
-        visibleCache[type]=VisibleEntry(source,hid,order,profile,rows)
+        visibleCache[type]=VisibleEntry(source,hid,order,profile,hidePlaceholders,rows)
         return rows
     }
 }
