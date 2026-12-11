@@ -68,7 +68,7 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
     var catRev by remember { mutableStateOf(0) }
     val searchCats = remember(addons, catRev) { Stremio.sorted(addons.flatMap { Stremio.cats(it) }).filter { !Stremio.isHidden(it) } }
     val cats = remember(searchCats) { searchCats.filter { !it.searchOnly } }
-    var cat by remember(cats) { mutableStateOf(cats.firstOrNull()) }
+    var cat by remember(cats) { mutableStateOf(Stremio.lastCatalogue(cats)) }
     var query by remember { mutableStateOf("") }; var active by remember { mutableStateOf("") }
     var metas by remember { mutableStateOf<List<StMeta>>(emptyList()) }
     var status by remember { mutableStateOf("") }; var loading by remember { mutableStateOf(false) }
@@ -80,16 +80,24 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
     var pickedType by remember { mutableStateOf("") }
     var detailRequest by remember { mutableStateOf(0) }
     var pageRequest by remember { mutableStateOf(0) }
+    var offset by remember { mutableStateOf(0) }
+    var ended by remember { mutableStateOf(false) }
+    var refresh by remember { mutableStateOf(0) }
     var found by remember { mutableStateOf<Pair<List<StSource>, Int>?>(null) }
 
-    LaunchedEffect(cat, active, searchCats, showWatch) {
+    LaunchedEffect(cat, active, searchCats, showWatch,refresh) {
         pageRequest++
-        metas = emptyList(); loading = false; status = ""
+        metas = emptyList(); loading = false; status = ""; offset=0;ended=false
         val c = cat; if (showWatch || (c == null && active.isBlank())) return@LaunchedEffect
+        if(active.isBlank() && c!=null) {
+            Stremio.savedBrowse(c)?.let { saved -> metas=saved.titles;offset=saved.offset;ended=saved.ended;status=if(ended) "End of catalogue." else "";return@LaunchedEffect }
+        }
         loading = true; status = ""
         val r = withContext(Dispatchers.IO) { runCatching { if (active.isNotBlank()) Stremio.search(searchCats, active) else Stremio.catalog(c!!) } }
         r.onFailure { if (it is CancellationException) throw it }
-        metas = r.getOrDefault(emptyList())
+        val raw=r.getOrDefault(emptyList())
+        metas=raw.distinctBy { it.type to it.id };offset=raw.size;ended=raw.isEmpty() || (c!=null && !c.pagination)
+        if(r.isSuccess && active.isBlank() && c!=null) Stremio.saveBrowse(c,Stremio.Browse(metas,offset,ended))
         status = if (r.isFailure) "Could not load: ${r.exceptionOrNull()?.let { Stremio.reason(it) }}" else if (metas.isEmpty()) "Nothing found." else ""
         loading = false
     }
@@ -164,7 +172,7 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                             TextButton(onClick = { Stremio.remove(url); rev++ }) { Text("Remove") }
                         }
                     }
-                    TextButton(onClick = { rev++ }) { Text("Refresh add-ons") }
+                    TextButton(onClick = { Stremio.clearCatalogues();rev++;refresh++ }) { Text("Refresh add-ons") }
                 }
             }
             picked != null -> Column(Modifier.fillMaxSize()) {
@@ -265,26 +273,34 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                 if (cats.isEmpty() && !loadingAddons) Text("No catalogues available. Open Add-ons and install Cinemeta (${Stremio.CINEMETA}) or another catalogue add-on.", color = muted)
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(selected = showWatch, onClick = { showWatch = true; active = ""; query = "" }, label = { Text("＋ Watchlist") })
-                    cats.forEach { c -> FilterChip(selected = !showWatch && c == cat && active.isBlank(), onClick = { showWatch = false; cat = c; active = ""; query = "" }, label = { Text("${c.name} · ${typeLabel(c.type)}") }) }
+                    cats.forEach { c -> FilterChip(selected = !showWatch && c == cat && active.isBlank(), onClick = { showWatch = false; cat = c; Stremio.selectCatalogue(c); active = ""; query = "" }, label = { Text("${c.name} · ${typeLabel(c.type)}") }) }
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(Modifier.weight(1f)) { ProviderField(query, { query = it }, "Search movies and series") }
                     Button(onClick = { showWatch = false; active = query.trim() }) { Text("Search") }
                     if (active.isNotBlank()) TextButton(onClick = { active = ""; query = "" }) { Text("Clear") }
                 }
+                if(!showWatch) TextButton(enabled=!loading,onClick={Stremio.clearCatalogues();refresh++}) { Text("Refresh catalogue") }
                 if (showWatch) { if (watchMetas.isEmpty()) Text("Nothing on your Stremio watchlist yet. Open a title and tap Add to watchlist.", color = muted) } else if (loading) Text("Loading...", color = muted) else if (status.isNotBlank()) Text(status, color = muted)
                 LazyVerticalGrid(columns = GridCells.Adaptive(Theme.posterWidth.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp)) {
                     items(if (showWatch) watchMetas else metas) { m -> SCard(m) { open(m) } }
                 }
-                if (!showWatch && active.isBlank() && metas.size >= 20 && cat != null && !loading) TextButton(onClick = {
+                if (!showWatch && active.isBlank() && metas.isNotEmpty() && cat != null && !loading && !ended) TextButton(onClick = {
                     val c = cat ?: return@TextButton
                     val request = ++pageRequest
-                    val offset = metas.size
+                    val nextOffset = offset
                     loading = true
                     scope.launch {
-                        val result = withContext(Dispatchers.IO) { runCatching { Stremio.catalog(c, null, offset) } }
+                        val result = withContext(Dispatchers.IO) { runCatching { Stremio.catalog(c, null, nextOffset) } }
                         if (request == pageRequest && cat == c && active.isBlank() && !showWatch) {
-                            result.onSuccess { more -> metas = (metas + more).distinctBy { it.type to it.id }; if (more.isEmpty()) status = "No more titles." }
+                            result.onSuccess { more ->
+                                val before=metas.size
+                                metas=(metas+more).distinctBy { it.type to it.id }
+                                offset=nextOffset+more.size
+                                ended=more.isEmpty() || metas.size==before
+                                status=if(ended) "End of catalogue — no more unique titles returned." else ""
+                                Stremio.saveBrowse(c,Stremio.Browse(metas,offset,ended))
+                            }
                             result.onFailure { status = "Could not load more: ${Stremio.reason(it)}" }
                             loading = false
                         }
