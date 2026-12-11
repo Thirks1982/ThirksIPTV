@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -250,11 +251,11 @@ private val blue: Color get() = Theme.accent
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(list) { c -> Box(Modifier.width(width.dp)) { MediaCard(c, poster) { action(c) } } } }
 }
 
-@Composable private fun ContinueRow(list: List<WatchProgress>, action: (Channel) -> Unit) {
+@Composable private fun ContinueRow(list: List<WatchProgress>, wide:Boolean, action: (Channel) -> Unit) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(list) { w ->
             var focused by remember { mutableStateOf(false) }
-            Column(Modifier.width(218.dp).padding(3.dp).onFocusChanged { focused=it.isFocused }.glass(RoundedCornerShape(12.dp),focused).clickable { action(w.item) }.padding(5.dp)) {
+            Column(Modifier.width(if(wide) 300.dp else 218.dp).padding(3.dp).onFocusChanged { focused=it.isFocused }.glass(RoundedCornerShape(12.dp),focused).clickable { action(w.item) }.padding(5.dp)) {
                 var art by remember(w.item) { mutableStateOf("") }
                 LaunchedEffect(w.item) { if(w.item.type=="movie") art=withContext(Dispatchers.IO) { runCatching { Store.client()?.movieInfo(w.item.streamId)?.get("backdrop").orEmpty().ifBlank { Ratings.backdrop(w.item.name) } }.getOrDefault("") } }
                 Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).background(Theme.base,RoundedCornerShape(8.dp)), contentAlignment=Alignment.Center) {
@@ -298,7 +299,7 @@ private object HomeCache {
     }
 }
 @Composable fun HomeScreen(count: Int, expiry: String?, recent: List<Channel>, cont: List<WatchProgress>, watch: List<Channel>, live: List<Channel>, movies: List<Channel>, series: List<Channel>,
-                           onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit) {
+                           onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit, wide:Boolean=false) {
     val snapshot by produceState<HomeContent>(HomeCache.find(movies,series) ?: HomeContent(),movies,series) {
         val cached=HomeCache.find(movies,series)
         if(cached!=null) { value=cached;return@produceState }
@@ -319,8 +320,8 @@ private object HomeCache {
     var heroIndex by remember(featuredList) { mutableStateOf(0) }
     var heroFocused by remember { mutableStateOf(false) }
     val scroll=rememberLazyListState()
-    LaunchedEffect(featuredList,heroFocused,scroll.firstVisibleItemIndex,scroll.isScrollInProgress) {
-        if(!heroFocused && scroll.firstVisibleItemIndex==0 && !scroll.isScrollInProgress && featuredList.size>1) {
+    LaunchedEffect(featuredList,heroFocused,scroll.firstVisibleItemIndex,scroll.isScrollInProgress,wide) {
+        if(!wide && !heroFocused && scroll.firstVisibleItemIndex==0 && !scroll.isScrollInProgress && featuredList.size>1) {
             while(true) { kotlinx.coroutines.delay(30000); heroIndex=(heroIndex+1)%featuredList.size }
         }
     }
@@ -360,10 +361,10 @@ private object HomeCache {
     DisposableEffect(Unit) { onDispose { Theme.updateArtworkAccent(null) } }
     LazyColumn(Modifier.fillMaxSize(), state=scroll, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
-            Box(Modifier.fillMaxWidth().heightIn(min=220.dp).onFocusChanged { heroFocused=it.hasFocus }.then(Modifier.focusGroup()).glass(RoundedCornerShape(20.dp))) {
+            Box(Modifier.fillMaxWidth().heightIn(min=if(wide) 270.dp else 220.dp).onFocusChanged { heroFocused=it.hasFocus }.then(Modifier.focusGroup()).glass(RoundedCornerShape(20.dp))) {
                 if(featured!=null) AsyncImage(model=backdrop.ifBlank { featured.logo },contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=if(backdrop.isNotBlank()) ContentScale.Crop else ContentScale.Fit,alignment=Alignment.CenterEnd)
                 Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Theme.base,Theme.base.copy(alpha=0.85f),Theme.base.copy(alpha=0.08f)))))
-                Column(Modifier.fillMaxWidth(0.72f).padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth(if(wide) 0.58f else 0.72f).padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Text(if(featured!=null) selected?.second.orEmpty() else "YOUR ENTERTAINMENT CENTRE",color=blue,style=MaterialTheme.typography.labelSmall)
                     Text(featured?.let { cleanPosterTitle(it.name) } ?: "Live. Sport. Cinema.",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold,color=Color.White)
                     Text(if(featured!=null) listOf(featured.rating.takeIf{it.isNotBlank()}?.let{"★ $it"}.orEmpty(),featured.group).filter{it.isNotBlank()}.joinToString(" · ") else "$count items in your library",color=muted,maxLines=1)
@@ -371,13 +372,30 @@ private object HomeCache {
                         RemoteButton(onClick={onPlay(featured)}) { Text("▶ Watch now") }
                         RemoteButton(onClick={onOpen(featured)}) { Text("Details") }
                     } else RemoteButton(onClick={go("Live TV")}) { Text("Watch live") }
-                    if(featuredList.size>1) Row(verticalAlignment=Alignment.CenterVertically) { RemoteButton(onClick={heroIndex=(heroIndex+featuredList.size-1)%featuredList.size}) { Text("‹") }; Text("  ${heroIndex+1} / ${featuredList.size}  ",color=muted); RemoteButton(onClick={heroIndex=(heroIndex+1)%featuredList.size}) { Text("›") } }
+                    if(!wide && featuredList.size>1) Row(verticalAlignment=Alignment.CenterVertically) { RemoteButton(onClick={heroIndex=(heroIndex+featuredList.size-1)%featuredList.size}) { Text("‹") }; Text("  ${heroIndex+1} / ${featuredList.size}  ",color=muted); RemoteButton(onClick={heroIndex=(heroIndex+1)%featuredList.size}) { Text("›") } }
+                }
+            }
+        }
+        if(wide && featuredList.isNotEmpty()) item {
+            LazyRow(horizontalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(4.dp)) {
+                items(featuredList.size) { i ->
+                    val tile=featuredList[i];var focused by remember { mutableStateOf(false) }
+                    Box(Modifier.width(220.dp).aspectRatio(16f/9f).onFocusChanged { focused=it.isFocused;if(focused) heroIndex=i }.glass(RoundedCornerShape(16.dp),focused,if(heroIndex==i) Theme.accent.copy(alpha=0.22f) else Color.Transparent).clickable { heroIndex=i;onOpen(tile.first) }) {
+                        AsyncImage(model=tile.third.ifBlank { tile.first.logo },contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop)
+                        Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent,Color(0xDD000000)))))
+                        Text(cleanPosterTitle(tile.first.name),Modifier.align(Alignment.BottomStart).padding(12.dp),color=Color.White,maxLines=2,fontWeight=FontWeight.SemiBold)
+                    }
                 }
             }
         }
         if (count == 0) item { Tile("Connect your IPTV source") { go("Settings") } }
-        if (cont.isNotEmpty()) item { Section("Continue watching") { ContinueRow(cont, onPlay) } }
-        if (recent.isNotEmpty()) item { Section("Recently watched") { CardRow(recent, true, 150, onPlay) } }
+        if (cont.isNotEmpty()) item { Section("Continue watching") { ContinueRow(cont, wide, onPlay) } }
+        val recentMovies=recent.filter{it.type=="movie" || (it.type=="addon" && it.streamId.startsWith("movie:"))}
+        val recentSeries=recent.filter{it.type!="live" && it !in recentMovies}
+        val recentLive=recent.filter{it.type=="live"}
+        if(recentMovies.isNotEmpty()) item { Section("Recently watched movies") { CardRow(recentMovies,true,if(wide) 160 else 130,onPlay) } }
+        if(recentSeries.isNotEmpty()) item { Section("Recently watched series & add-ons") { CardRow(recentSeries,true,if(wide) 160 else 130,onPlay) } }
+        if(recentLive.isNotEmpty()) item { Section("Recently watched channels") { CardRow(recentLive,false,if(wide) 200 else 150,onPlay) } }
         if (watch.isNotEmpty()) item { Section("Watchlist") { CardRow(watch, true, 130, onOpen) } }
         if (live.isNotEmpty()) item { Section("Live channels") { CardRow(live.take(40), false, 150, onPlay) } }
         if (trendingMovies.isNotEmpty()) item { Section("Trending movies") { CardRow(trendingMovies.map { it.first },true,130,onOpen) } }
