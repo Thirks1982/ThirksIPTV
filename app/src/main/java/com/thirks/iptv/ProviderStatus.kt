@@ -47,12 +47,18 @@ object ProviderStatus {
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("provider_history", Context.MODE_PRIVATE)
     fun history(ctx: Context) = prefs(ctx).getString("log", "").orEmpty()
     @Synchronized fun clear(ctx: Context) { prefs(ctx).edit().remove("log").apply() }
+    fun vpn(ctx: Context): String = try {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+        if (caps == null) "Unknown" else if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) "On" else "Not detected"
+    } catch (_: Exception) { "Unknown" }
     fun record(ctx: Context, account: Xtream, outcome: String): String {
+        val vpnState = vpn(ctx)
         val status = check(account)
         val ip = try { request("https://api.ipify.org") { c ->
             if (c.responseCode == 200) c.inputStream.bufferedReader().use { it.readLine().orEmpty().take(64) }.takeIf { it.matches(Regex("[0-9a-fA-F:.]+")) } ?: "Unknown" else "Unknown"
         } } catch (e: Exception) { "Unknown" }
-        val entry = "${java.text.DateFormat.getDateTimeInstance().format(java.util.Date())} | $outcome | Public IP: $ip\n$status"
+        val entry = "${java.text.DateFormat.getDateTimeInstance().format(java.util.Date())} | $outcome | VPN: $vpnState | Public IP: $ip\n$status"
         synchronized(this) {
             val old = history(ctx).split("\n\n").filter { it.isNotBlank() }
             prefs(ctx).edit().putString("log", (listOf(entry) + old).take(50).joinToString("\n\n")).apply()
