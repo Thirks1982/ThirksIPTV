@@ -61,8 +61,9 @@ private val muted = Color(0xFF9FB4CA)
 private val blue: Color get() = Theme.accent
 class MainActivity : ComponentActivity() {
     var stopPlayback: (() -> Unit)? = null
+    private var startupMs by mutableStateOf(0L)
     override fun onStop() { stopPlayback?.invoke(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
-    override fun onCreate(b: Bundle?) { super.onCreate(b); CrashDiagnostics.install(this); coil.Coil.setImageLoader(coil.ImageLoader.Builder(applicationContext).memoryCache { coil.memory.MemoryCache.Builder(applicationContext).maxSizeBytes((Runtime.getRuntime().maxMemory()/10).coerceIn(16L*1024*1024,32L*1024*1024).toInt()).build() }.diskCache { coil.disk.DiskCache.Builder().directory(java.io.File(cacheDir,"image_cache")).maxSizeBytes(250L*1024*1024).build() }.build()); Store.init(this); Addons.init(this); Ratings.init(this); Theme.init(this); setContent { MaterialTheme(colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Theme.accent, onSecondary=navy, secondaryContainer=Theme.accent.copy(alpha=0.35f), onSecondaryContainer=Color.White, background=Theme.base, onBackground=Color.White, surface=Theme.panel, onSurface=Color.White, surfaceVariant=Theme.panel.copy(alpha=1f), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=Theme.base, contentColor=Color.White) { App() } } } }
+    override fun onCreate(b: Bundle?) { super.onCreate(b); val started=android.os.SystemClock.elapsedRealtime(); CrashDiagnostics.install(this); coil.Coil.setImageLoader(coil.ImageLoader.Builder(applicationContext).memoryCache { coil.memory.MemoryCache.Builder(applicationContext).maxSizeBytes((Runtime.getRuntime().maxMemory()/10).coerceIn(16L*1024*1024,32L*1024*1024).toInt()).build() }.diskCache { coil.disk.DiskCache.Builder().directory(java.io.File(cacheDir,"image_cache")).maxSizeBytes(250L*1024*1024).build() }.build()); Addons.init(this); Ratings.init(this); Theme.init(this); setContent { MaterialTheme(colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Theme.accent, onSecondary=navy, secondaryContainer=Theme.accent.copy(alpha=0.35f), onSecondaryContainer=Color.White, background=Theme.base, onBackground=Color.White, surface=Theme.panel, onSurface=Color.White, surfaceVariant=Theme.panel.copy(alpha=1f), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=Theme.base, contentColor=Color.White) { var ready by remember { mutableStateOf(false) }; LaunchedEffect(Unit) { withContext(Dispatchers.IO) { Store.init(applicationContext) }; startupMs=android.os.SystemClock.elapsedRealtime()-started; ready=true }; if(ready) App(startupMs) else Column(Modifier.fillMaxSize().padding(24.dp),verticalArrangement=Arrangement.Center) { Text("ThirksIPTV",style=MaterialTheme.typography.headlineMedium); LinearProgressIndicator(Modifier.fillMaxWidth().padding(top=16.dp)); Text("Loading your library…",color=muted) } } } } }
 }
 @Composable private fun AvBadgeRow(badges:List<String>) {
     if(badges.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -124,7 +125,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
     }
 }
-@Composable fun App() {
+@Composable fun App(startupMs:Long=0L) {
     val ctx=LocalContext.current; val scope=rememberCoroutineScope()
     var groupType by remember { mutableStateOf("live") }; var groupQuery by remember { mutableStateOf("") }
     var streamInfo by remember { mutableStateOf("") }
@@ -466,7 +467,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Experimental video disk cache (1 GB)"); Switch(checked=cacheEnabled,onCheckedChange={cacheEnabled=it; cachePrefs.edit().putBoolean("enabled",it).apply()}) }
                             Text("Applies to next movie or episode playback. Live TV bypasses cache.")
                             Text("Heap used: ${(Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory())/1048576} MB · Free storage: ${ctx.filesDir.usableSpace/1048576} MB")
-                            Text("EPG: ${Epg.storageBytes()/1024} KB · Catalogue: ${Store.storageBytes(ctx)/1024} KB")
+                            Text("EPG: ${Epg.storageBytes()/1024} KB · Catalogue: ${Store.storageBytes(ctx)/1024} KB"); Text("Startup library ready: $startupMs ms")
                             }
                             if(section=="Provider") {
                             Text("IPTV provider", style=MaterialTheme.typography.titleLarge, color=blue)
