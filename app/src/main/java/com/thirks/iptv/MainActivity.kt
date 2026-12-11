@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
 }
 @Composable fun RemoteButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    Button(onClick=onClick, modifier=modifier.onFocusChanged { focused=it.hasFocus }, colors=ButtonDefaults.buttonColors(containerColor=if(focused) Color.White else Theme.panel.copy(alpha=1f), contentColor=if(focused) navy else Color.White), border=BorderStroke(if(focused) 5.dp else 1.dp, if(focused) Color.White else Color(0xFF526579)), content={ CompositionLocalProvider(LocalContentColor provides if(focused) Color.Black else Color.White) { content(this@Button) } })
+    Button(onClick=onClick, modifier=modifier.onFocusChanged { focused=it.hasFocus }, colors=ButtonDefaults.buttonColors(containerColor=if(focused) Color.White else Theme.panel.copy(alpha=0.74f), contentColor=if(focused) navy else Color.White), border=BorderStroke(if(focused) 2.dp else 1.dp, if(focused) Color.White else Color(0x405E829D)), content={ CompositionLocalProvider(LocalContentColor provides if(focused) Color.Black else Color.White) { content(this@Button) } })
 }
 @Composable fun Tile(label: String, action: () -> Unit) {
     var focus by remember { mutableStateOf(false) }
@@ -104,7 +104,6 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     "Sports Centre" -> Icons.Filled.SportsSoccer
     "Movies" -> Icons.Filled.Movie
     "Series" -> Icons.Filled.VideoLibrary
-    "Favourites" -> Icons.Filled.Favorite
     "Recordings" -> Icons.Filled.FiberManualRecord
     "Add-ons" -> Icons.Filled.Extension
     else -> Icons.Filled.Settings
@@ -114,7 +113,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     else Icon(navIcon(tab),contentDescription=tab,tint=tint)
 }
 @Composable private fun NavRail(tabs: List<String>, tab: String, select: (String)->Unit, close:()->Unit) {
-    Column(Modifier.width(220.dp).fillMaxHeight().background(Theme.panel.copy(alpha=0.98f), RoundedCornerShape(16.dp)).verticalScroll(rememberScrollState()).padding(10.dp)) {
+    Column(Modifier.width(220.dp).fillMaxHeight().glass(RoundedCornerShape(22.dp),tint=Theme.panel.copy(alpha=0.89f)).verticalScroll(rememberScrollState()).padding(10.dp)) {
         RemoteButton(onClick=close) { Text("‹ Close menu") }
         tabs.forEach { t ->
             var focused by remember { mutableStateOf(false) }
