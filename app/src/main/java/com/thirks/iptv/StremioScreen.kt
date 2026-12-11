@@ -251,15 +251,15 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                         Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                         Text(m.name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Box(Modifier.width(120.dp).aspectRatio(0.68f).clip(RoundedCornerShape(12.dp)).background(navy)) {
+                        Box(Modifier.width(if(isTelevision(ctx)) 120.dp else 96.dp).aspectRatio(0.68f).clip(RoundedCornerShape(12.dp)).background(navy)) {
                             if (m.poster.startsWith("http")) AsyncImage(model = m.poster, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(listOf(m.year, m.genres, if (m.rating.isNotBlank()) "★ ${m.rating}" else "").filter { it.isNotBlank() }.joinToString("  |  "), color = muted)
                             if (m.type != "series") RemoteButton(onClick = { openStreams(m.type, m.id, m.name) }) { Text("▶ Find streams") }
                             var onList by remember(m.id) { mutableStateOf(Library.inWatch(Library.watch(), stremioChannel(m))) }
-                            OutlinedButton(onClick = { Library.toggleWatch(stremioChannel(m)); onList = Library.inWatch(Library.watch(), stremioChannel(m)); onWatchChanged() }) { Text(if (onList) "✓ On watchlist" else "＋ Add to watchlist") }
-                            if (m.trailer.isNotBlank()) OutlinedButton(onClick = { trailerKey = m.trailer to m.name }) { Text("▶ Trailer") }
+                            RemoteButton(onClick = { Library.toggleWatch(stremioChannel(m)); onList = Library.inWatch(Library.watch(), stremioChannel(m)); onWatchChanged() }) { Text(if (onList) "✓ On watchlist" else "＋ Add to watchlist") }
+                            if (m.trailer.isNotBlank()) RemoteButton(onClick = { trailerKey = m.trailer to m.name }) { Text("▶ Trailer") }
                             Text(m.description.ifBlank { "No description available." }, color = Color.White)
                         }
                     }
