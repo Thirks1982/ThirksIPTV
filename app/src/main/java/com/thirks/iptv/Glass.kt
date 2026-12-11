@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -16,13 +17,14 @@ import androidx.compose.ui.unit.dp
  * The frosted effect is simulated with translucency and highlights. Real per-panel background blur is too heavy for Fire TV.
  */
 fun Modifier.glass(shape: Shape = RoundedCornerShape(20.dp), focused: Boolean = false, tint: Color = Color.Transparent): Modifier = this
-    .background(Brush.verticalGradient(listOf(Color(0x33FFFFFF), Color(0x12FFFFFF))), shape)
+    .clip(shape)
+    .background(Brush.verticalGradient(listOf(Color(0x26FFFFFF), Color(0x0CFFFFFF))), shape)
     .background(tint, shape)
     .background(if (focused) Theme.accent.copy(alpha=0.25f) else Color.Transparent, shape)
     .border(
-        if (focused) 5.dp else 1.dp,
+        if (focused) 3.dp else 1.dp,
         if (focused) Brush.linearGradient(listOf(Color.White, Color.White))
-        else Brush.linearGradient(listOf(Color(0x77FFFFFF), Color(0x0EFFFFFF))),
+        else Brush.linearGradient(listOf(Color(0x55FFFFFF), Color(0x16FFFFFF))),
         shape)
 
 /** App backdrop: deep indigo-to-teal gradient with three soft colour glows for the glass to sit on. */
