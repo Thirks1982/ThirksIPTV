@@ -49,6 +49,55 @@ object Ratings {
         return t.replace(Regex("\\s+"), " ").trim() to year
     }
 
+    data class TrendingTitle(val title:String,val year:String,val backdrop:String,val id:Int)
+    private fun parseTrending(json: String): List<TrendingTitle> = runCatching { gson.fromJson(json, Array<TrendingTitle>::class.java).toList() }.getOrDefault(emptyList())
+    @Synchronized fun trending(series:Boolean): List<TrendingTitle> {
+        val key=tmdbKey
+        if(key.isBlank()) return emptyList()
+        val kind=if(series) "tv" else "movie"
+        val cache="trending_week_$kind"
+        val old=parseTrending(p.getString(cache,"[]").orEmpty())
+        if(System.currentTimeMillis()-p.getLong(cache+"_time",0L)<12L*60*60*1000) return old
+        return runCatching {
+            val fresh=(1..2).flatMap { page ->
+                get("https://api.themoviedb.org/3/trending/$kind/week?api_key=${enc(key)}&language=en-GB&page=$page")
+                    .getAsJsonArray("results").mapNotNull { item ->
+                        val o=item.asJsonObject
+                        val title=o.s(if(series) "name" else "title")
+                        if(title.isBlank() || o.s("adult")=="true") null else TrendingTitle(title,o.s(if(series) "first_air_date" else "release_date").take(4),imageUrl(o.s("backdrop_path")),o.get("id").asInt)
+                    }
+            }.distinctBy { it.id }
+            p.edit().putString(cache,gson.toJson(fresh)).putLong(cache+"_time",System.currentTimeMillis()).apply()
+            fresh
+        }.getOrDefault(old)
+    }
+    private fun imageUrl(path:String):String = if(path.startsWith("/")) "https://image.tmdb.org/t/p/w780$path" else ""
+    private fun normalized(title:String):String = java.text.Normalizer.normalize(title,java.text.Normalizer.Form.NFKD).lowercase(java.util.Locale.ROOT).replace(Regex("[^a-z0-9]"),"")
+    fun matchTrending(items:List<Channel>, hits:List<TrendingTitle>):List<Pair<Channel,TrendingTitle>> {
+        val index=items.groupBy { normalized(clean(it.name).first) }
+        return hits.mapNotNull { hit ->
+            val candidates=index[normalized(hit.title)].orEmpty()
+            val exact=candidates.filter { clean(it.name).second==hit.year && hit.year.isNotBlank() }
+            val unknown=candidates.filter { clean(it.name).second==null }
+            val chosen=(exact.ifEmpty { if(candidates.mapNotNull { clean(it.name).second }.distinct().isEmpty()) unknown else emptyList() }).maxByOrNull { if(it.name.contains("4K",true)||it.name.contains("UHD",true)) 2 else if(it.logo.isNotBlank()) 1 else 0 }
+            chosen?.let { it to hit }
+        }.distinctBy { it.second.id }
+    }
+    fun backdrop(name:String,series:Boolean=false):String {
+        val key=tmdbKey
+        if(key.isBlank()) return ""
+        val (title,year)=clean(name)
+        val kind=if(series) "tv" else "movie"
+        val cache="backdrop:$kind:${normalized(title)}:$year"
+        p.getString(cache,null)?.let { return it }
+        return runCatching {
+            val yearPart=year?.let { if(series) "&first_air_date_year=$it" else "&year=$it" }.orEmpty()
+            val hit=get("https://api.themoviedb.org/3/search/$kind?api_key=${enc(key)}&query=${enc(title)}&include_adult=false$yearPart").getAsJsonArray("results").map { it.asJsonObject }.firstOrNull { normalized(it.s(if(series) "name" else "title"))==normalized(title) && (year==null || it.s(if(series) "first_air_date" else "release_date").startsWith(year)) }
+            val url=hit?.let { imageUrl(it.s("backdrop_path")) }.orEmpty()
+            if(url.isNotBlank()) p.edit().putString(cache,url).apply()
+            url
+        }.getOrDefault("")
+    }
     fun lookup(name: String, series: Boolean): Rating? {
         if (!enabled || !::p.isInitialized) return null
         val (title, year) = clean(name); if (title.isBlank()) return null
