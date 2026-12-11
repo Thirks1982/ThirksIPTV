@@ -86,7 +86,7 @@ object Store {
         val rows=state.channels
         val old=persistedChannels
         val changed=catalogue!=null && old!==rows
-        if(changed) writeCatalogue(rows)
+        if(changed) { writeCatalogue(rows); visibleCache.clear() }
         try {
             val bytes = gson.toJson(if(catalogue!=null) state.copy(channels=emptyList()) else state).toByteArray(Charsets.UTF_8)
             val out = atomic.startWrite()
@@ -136,11 +136,19 @@ object Store {
     }
     fun hidden(type: String): Set<String> = groups.getStringSet(key(type), emptySet()).orEmpty().toSet()
     fun setHidden(type: String, value: Set<String>) { groups.edit().putStringSet(key(type), value).apply() }
-    fun visible(type: String): List<Channel> {
+    private data class VisibleEntry(val source:List<Channel>,val hidden:Set<String>,val order:List<String>,val profile:Profile?,val rows:List<Channel>)
+    private val visibleCache=HashMap<String,VisibleEntry>()
+    @Synchronized fun visible(type: String): List<Channel> {
+        val source=state.channels
         val hid = hidden(type)
-        val all = state.channels.filter { it.type == type && it.group !in hid }.let { l ->
-            val saved = groupOrder(type)
+        val order=groupOrder(type)
+        val profile=if(type=="live") state.profiles.find { it.name==state.active } else null
+        visibleCache[type]?.let { if(it.source===source && it.hidden==hid && it.order==order && it.profile==profile) return it.rows }
+        val all = source.filter { it.type == type && it.group !in hid }.let { l ->
+            val saved = order
             if (saved.isEmpty()) l else { val idx = saved.withIndex().associate { it.value to it.index }; l.sortedBy { idx[it.group] ?: Int.MAX_VALUE } } }
-        return if (type == "live") Filter.apply(all, state.profiles.find { it.name == state.active }) else all
+        val rows=if (type == "live") Filter.apply(all, profile) else all
+        visibleCache[type]=VisibleEntry(source,hid,order,profile,rows)
+        return rows
     }
 }
