@@ -436,10 +436,17 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 browseArt=browseCache[key] ?: withContext(Dispatchers.IO) { runCatching{Ratings.backdrop(c.name,c.type=="series").ifBlank{if(c.type=="movie") Store.client()?.movieInfo(c.streamId)?.get("backdrop").orEmpty() else ""}}.getOrDefault("").ifBlank{c.logo} }.also{browseCache[key]=it}
             }
         }
+        val detailChannel=movieDetails ?: openItem.takeIf{tab=="Series" && episodes!=null}
+        var detailArt by remember(detailChannel){mutableStateOf("")}
+        var addonArt by remember(tab,movieDetails){mutableStateOf("")}
+        var addonDetail by remember(tab,movieDetails){mutableStateOf(false)}
+        val isDetail=detailChannel!=null || (tab=="Add-ons" && addonDetail)
+        val screenArt=when { detailChannel!=null -> detailArt.ifBlank{detailChannel.logo};tab=="Add-ons" -> addonArt;artworkBrowse -> browseArt;else -> "" }
         Box(Modifier.fillMaxSize()) {
-        if(artworkBrowse && browseArt.startsWith("http")) {
-            AsyncImage(model=coil.request.ImageRequest.Builder(ctx).data(browseArt).crossfade(300).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Theme.base.copy(alpha=0.72f),Theme.base.copy(alpha=0.83f),Theme.base.copy(alpha=0.95f)))))
+        if(tvLayout && screenArt.startsWith("http")) {
+            AsyncImage(model=coil.request.ImageRequest.Builder(ctx).data(screenArt).crossfade(300).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
+            val shades=if(isDetail) listOf(0.44f,0.64f,0.86f) else listOf(0.72f,0.83f,0.95f)
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(shades.map{Theme.base.copy(alpha=it)})))
         }
         Column(Modifier.fillMaxSize()) {
             if(wide && !full) {
@@ -499,7 +506,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 when(if(movieDetails!=null) "MovieDetails" else if(tab=="Live TV" && (guideMode || tvLayout)) "LiveGuide" else if(tab=="Sports Centre" && sportsMode=="events") "SportsEvents" else if(tab=="Sports Centre" && sportsMode=="fixtures") "SportsFixtures" else if(tab=="Sports Centre" && sportsMode=="tables") "SportsTables" else if(tab=="Live TV") "LivePanes" else tab) {
                     "MovieDetails" -> {
                         val movie = movieDetails!!
-                        MovieDetailsScreen(movie, { movieDetails=null }, { movieDetails=null; play(movie); full=true }, { watch = Library.watch() }, { k -> trailerKey = k to movie.name })
+                        MovieDetailsScreen(movie, { movieDetails=null }, { movieDetails=null; play(movie); full=true }, { watch = Library.watch() }, { k -> trailerKey = k to movie.name }, onArtworkChanged={detailArt=it})
                     }
                     "Settings" -> {
                         var url by remember { mutableStateOf(Store.state.playlistUrl) }
@@ -722,7 +729,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         { play(it) },
                         { c -> if(c.type=="stremio") { stremioOpen=c; select("Add-ons") } else if(c.type=="movie") movieDetails=c else if(c.type=="series") { tab="Series"; scope.launch { openItem=c; episodes=withContext(Dispatchers.IO){ runCatching { Store.client()?.episodes(c.seriesId).orEmpty() }.getOrDefault(emptyList()) } } } else play(c) },
                         { select(it) },wide=wide)
-                    "Add-ons" -> StremioScreen({ watch = Library.watch() }, stremioOpen, { stremioOpen = null }, onPlaybackOrigin={addonOrigin=it}) { play(it); full = true }
+                    "Add-ons" -> StremioScreen({ watch = Library.watch() }, stremioOpen, { stremioOpen = null }, onPlaybackOrigin={addonOrigin=it},onArtworkChanged={art,isDetails->addonArt=art;addonDetail=isDetails}) { play(it); full = true }
                     "Recordings" -> Text("Recording support is planned for a future build.")
                     else -> { if(tab=="Home") { Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(26.dp), tint=Color(0x2238BDF8)).padding(16.dp)) { Column { Text("YOUR ENTERTAINMENT CENTRE",color=blue,style=MaterialTheme.typography.labelSmall); Text("Live. Sport. Cinema.",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold); Text("${Store.state.channels.size} items in your library"+(acct?.get("Expires")?.let{" · Expires $it"}?:""),color=muted); Row { TextButton(onClick={select("Live TV")}){Text("Watch live")}; TextButton(onClick={select("Sports Centre")}){Text("Sports Centre")} } } }; if(Store.state.channels.isEmpty()) Tile("Connect your IPTV source") {tab="Settings"}
                         val recent=remember(tick,playing){Library.recent()}
@@ -743,7 +750,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                                 seriesInfo=withContext(Dispatchers.IO){runCatching{Store.client()?.seriesInfo(s.seriesId).orEmpty()}.getOrDefault(emptyMap())}
                                 if(!seriesInfo["backdrop"].orEmpty().startsWith("http")) fallbackArt=withContext(Dispatchers.IO){Ratings.backdrop(s.name,true)}
                             }
-                            DetailArtworkPanel(cleanPosterTitle(s.name),s.logo.takeIf{it.startsWith("http")} ?: seriesInfo["cover"].orEmpty(),seriesInfo["backdrop"].orEmpty().takeIf{it.startsWith("http")} ?: fallbackArt,if(tvLayout) 96.dp else 80.dp) {
+                            val poster=s.logo.takeIf{it.startsWith("http")} ?: seriesInfo["cover"].orEmpty()
+                            val backdrop=seriesInfo["backdrop"].orEmpty().takeIf{it.startsWith("http")} ?: fallbackArt
+                            SideEffect{detailArt=backdrop.takeIf{it.startsWith("http")} ?: poster}
+                            DetailArtworkPanel(cleanPosterTitle(s.name),poster,backdrop,if(tvLayout) 96.dp else 80.dp) {
                                 val scores=listOfNotNull(seriesRating?.imdb?.takeIf{it.isNotBlank()}?.let{"IMDb $it"},seriesRating?.tmdb?.takeIf{it.isNotBlank()&&it!="0.0"}?.let{"TMDB $it"})
                                 val meta=(listOf(seriesInfo["releaseDate"].orEmpty(),seriesInfo["genre"].orEmpty())+scores).filter{it.isNotBlank()}.joinToString(" · ")
                                 if(meta.isNotBlank())Text(meta,color=Theme.accent,style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
