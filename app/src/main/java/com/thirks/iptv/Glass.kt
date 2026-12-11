@@ -1,5 +1,10 @@
 package com.thirks.iptv
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,14 +23,20 @@ import androidx.compose.ui.unit.dp
  */
 fun Modifier.glass(shape: Shape = RoundedCornerShape(20.dp), focused: Boolean = false, tint: Color = Color.Transparent): Modifier = this
     .clip(shape)
-    .background(Brush.verticalGradient(listOf(Color(0x20FFFFFF), Color(0x0AFFFFFF))), shape)
+    .background(Brush.verticalGradient(listOf(Color(0x23FFFFFF), Color(0x0DFFFFFF), Color(0x06FFFFFF))), shape)
     .background(tint, shape)
     .background(if (focused) Theme.accent.copy(alpha=0.18f) else Color.Transparent, shape)
     .border(
         if (focused) 2.dp else 1.dp,
         if (focused) Brush.linearGradient(listOf(Color.White, Theme.accent.copy(alpha=0.9f)))
-        else Brush.linearGradient(listOf(Color(0x45FFFFFF), Color(0x12FFFFFF))),
+        else Brush.linearGradient(listOf(Color(0x58FFFFFF), Color(0x12FFFFFF))),
         shape)
+
+/** Small layer-only animation: no remeasure, no bitmap blur, and no animated shadows. */
+@Composable fun Modifier.focusLift(focused:Boolean, amount:Float=1.025f):Modifier {
+    val scale by animateFloatAsState(if(focused) amount else 1f,animationSpec=tween(140),label="focusLift")
+    return this.graphicsLayer { scaleX=scale;scaleY=scale }
+}
 
 /** App backdrop: deep indigo-to-teal gradient with three soft colour glows for the glass to sit on. */
 fun Modifier.glassBackdrop(): Modifier = this
