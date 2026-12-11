@@ -94,10 +94,10 @@ fun cleanPosterTitle(name: String): String {
     repeat(5) { title=title.replace(vodPrefix,"").trim() }
     return title.replace(Regex("""\s*\((?:19|20)\d{2}\)\s*$"""),"").trim().ifBlank { name }
 }
-@Composable fun MediaCard(c: Channel, poster: Boolean, action: () -> Unit) {
+@Composable fun MediaCard(c: Channel, poster: Boolean, onFocused: ((Channel)->Unit)?=null, action: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val tv=isTelevision(LocalContext.current)
-    Column(Modifier.fillMaxWidth().padding(if(tv) 5.dp else 3.dp).onFocusChanged { focused=it.isFocused }.focusLift(tv && focused)
+    Column(Modifier.fillMaxWidth().padding(if(tv) 5.dp else 3.dp).onFocusChanged { focused=it.isFocused;if(focused) onFocused?.invoke(c) }.focusLift(tv && focused)
         .then(if(poster && !focused) Modifier else Modifier.glass(RoundedCornerShape(12.dp), focused, Color.Transparent)).clickable(onClick=action).padding(if(poster) 4.dp else 10.dp)) {
         if(poster) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f/3f).clip(RoundedCornerShape(10.dp)).background(navy), contentAlignment=Alignment.Center) {
@@ -114,6 +114,7 @@ fun cleanPosterTitle(name: String): String {
         if(detail.isNotBlank()) Text(detail, color=muted, maxLines=1, overflow=TextOverflow.Ellipsis, style=MaterialTheme.typography.labelSmall)
     }
 }
+private fun navLabel(tab:String)=if(tab=="Series") "TV shows" else tab
 private fun navIcon(tab: String): ImageVector = when(tab) {
     "Home" -> Icons.Filled.Home
     "Live TV" -> Icons.Filled.LiveTv
@@ -126,21 +127,23 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
 }
 @Composable private fun NavGlyph(tab: String, tint: Color) {
     if(tab=="Sports Centre") Icon(androidx.compose.ui.res.painterResource(R.drawable.sports_glass_ball),contentDescription="Sports",tint=Color.Unspecified,modifier=Modifier.size(26.dp))
-    else Icon(navIcon(tab),contentDescription=tab,tint=tint)
+    else Icon(navIcon(tab),contentDescription=navLabel(tab),tint=tint)
 }
 @Composable private fun NavRail(tabs: List<String>, tab: String, select: (String)->Unit, close:()->Unit) {
     var entered by remember { mutableStateOf(false) }
+    var interaction by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) { entered=true }
+    LaunchedEffect(interaction,Theme.autoHideMenu) { if(Theme.autoHideMenu) { delay(8000);close() } }
     val slide by animateFloatAsState(if(entered) 1f else 0f,animationSpec=tween(220),label="navigationSlide")
-    Column(Modifier.width(242.dp).fillMaxHeight().graphicsLayer { translationX=-(1f-slide)*size.width*0.35f;alpha=slide }.glass(RoundedCornerShape(26.dp),tint=Theme.panel.copy(alpha=0.92f)).verticalScroll(rememberScrollState()).padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment=Alignment.CenterVertically) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark),contentDescription=null,modifier=Modifier.size(32.dp));Spacer(Modifier.width(8.dp));Text("ThirksIPTV",color=Color.White,fontWeight=FontWeight.SemiBold,style=MaterialTheme.typography.titleMedium) }
-        RemoteButton(onClick=close,modifier=Modifier.fillMaxWidth()) { Text("‹ Close menu") }
+    Column(Modifier.width(192.dp).fillMaxHeight().onPreviewKeyEvent { e->if(e.type==KeyEventType.KeyDown) interaction++;false }.graphicsLayer { translationX=-(1f-slide)*size.width*0.35f;alpha=slide }.glass(RoundedCornerShape(20.dp),tint=Theme.panel.copy(alpha=0.98f)).verticalScroll(rememberScrollState()).padding(9.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark),contentDescription=null,modifier=Modifier.size(24.dp));Spacer(Modifier.width(6.dp));Text("ThirksIPTV",color=Color.White,fontWeight=FontWeight.SemiBold,style=MaterialTheme.typography.titleSmall) }
+        TvCommand(onClick=close,modifier=Modifier.fillMaxWidth()) { Text("‹ Close menu") }
         Spacer(Modifier.height(4.dp))
         tabs.forEach { t ->
-            var focused by remember { mutableStateOf(false) }
-            Row(Modifier.fillMaxWidth().padding(vertical=2.dp).onFocusChanged { focused=it.isFocused }.focusLift(focused,1.015f).then(if(focused || tab==t) Modifier.glass(RoundedCornerShape(14.dp),focused,if(tab==t) Theme.accent.copy(alpha=0.18f) else Color.Transparent) else Modifier.clip(RoundedCornerShape(14.dp))).clickable { select(t); close() }.padding(horizontal=12.dp,vertical=11.dp), verticalAlignment=Alignment.CenterVertically) {
+            var focused by remember(t) { mutableStateOf(false) }
+            Row(Modifier.fillMaxWidth().padding(vertical=2.dp).onFocusChanged { focused=it.isFocused }.focusLift(focused,1.015f).then(if(focused || tab==t) Modifier.glass(RoundedCornerShape(14.dp),focused,if(tab==t) Theme.accent.copy(alpha=0.18f) else Color.Transparent) else Modifier.clip(RoundedCornerShape(14.dp))).clickable { select(t); close() }.padding(horizontal=8.dp,vertical=7.dp), verticalAlignment=Alignment.CenterVertically) {
                 NavGlyph(t,if(tab==t || focused) blue else muted)
-                Spacer(Modifier.width(10.dp)); Text(t, color=if(tab==t || focused) Color.White else muted, maxLines=1)
+                Spacer(Modifier.width(8.dp)); Text(navLabel(t), color=if(tab==t || focused) Color.White else muted, maxLines=1,overflow=TextOverflow.Ellipsis)
             }
         }
     }
@@ -293,7 +296,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var openItem by remember { mutableStateOf<Channel?>(null) }
     var acct by remember { mutableStateOf<Map<String, String>?>(null) }
     LaunchedEffect(Store.state.xtream, busy) { val x = Store.state.xtream; if (x != null && x.host.isNotBlank() && !busy) acct = withContext(Dispatchers.IO) { runCatching { Account.fetch(x) }.getOrNull() } ?: acct }
-    val tabs=listOf("Home","Live TV","Sports Centre","Movies","Series","Recordings","Add-ons","Settings")
+    val tabs=Theme.visibleMenu
     val prefs=remember { ctx.getSharedPreferences("favourites",0) }; var fav by remember { mutableStateOf(prefs.getStringSet("names",emptySet()).orEmpty().toSet()) }
     val activity = ctx as? android.app.Activity
     DisposableEffect(full, activity) {
@@ -408,18 +411,46 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
         return
     }
-    BoxWithConstraints(Modifier.fillMaxSize().glassBackdrop().padding(12.dp).onPreviewKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && playing != null) { full = !full; true } else if (full && playing?.type == "live" && e.type == KeyEventType.KeyDown && e.key in listOf(Key.DirectionUp, Key.DirectionDown, Key.ChannelUp, Key.ChannelDown)) { step(if (e.key == Key.DirectionUp || e.key == Key.ChannelDown) -1 else 1); true } else false }) {
+    BoxWithConstraints(Modifier.fillMaxSize().glassBackdrop().padding(12.dp).onPreviewKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && playing != null) { full = !full; true } else if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && isTelevision(ctx)) { more=!more;true } else if (full && playing?.type == "live" && e.type == KeyEventType.KeyDown && e.key in listOf(Key.DirectionUp, Key.DirectionDown, Key.ChannelUp, Key.ChannelDown)) { step(if (e.key == Key.DirectionUp || e.key == Key.ChannelDown) -1 else 1); true } else false }) {
         val tvLayout=isTelevision(ctx)
         val wide=tvLayout || maxWidth>=720.dp
         @Composable fun LiveSwitch() { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { FilterChip(selected=!guideMode,onClick={guideMode=false},label={Text("Channels")}); FilterChip(selected=guideMode,onClick={guideMode=true},label={Text("Guide")}) } }
         @Composable fun SportsSwitch() { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { FilterChip(selected=sportsMode=="events",onClick={sportsMode="events"},label={Text("Events")}); FilterChip(selected=sportsMode=="fixtures",onClick={fixtureTeam=null;sportsMode="fixtures"},label={Text("Fixtures")}); FilterChip(selected=sportsMode=="tables",onClick={sportsMode="tables"},label={Text("Tables")}); FilterChip(selected=sportsMode=="channels",onClick={sportsMode="channels"},label={Text("Channels")}) } }
         fun select(t:String) { movieDetails=null; tab=t; episodes=null; query=""; category=null; more=false }
+        val artworkBrowse=tvLayout && tab in listOf("Movies","Series") && movieDetails==null && episodes==null
+        var browseSelection by remember(tab,category,query,episodes) { mutableStateOf<Channel?>(null) }
+        var browseArt by remember(tab) { mutableStateOf("") }
+        val browseCache=remember(tab){object:LinkedHashMap<String,String>(32,0.75f,true){override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,String>?)=size>32}}
+        LaunchedEffect(artworkBrowse,browseSelection) {
+            val c=browseSelection
+            if(artworkBrowse && c!=null) {
+                delay(450)
+                val key=c.type+":"+c.streamId+":"+c.seriesId+":"+c.name
+                browseArt=browseCache[key] ?: withContext(Dispatchers.IO) { runCatching{Ratings.backdrop(c.name,c.type=="series").ifBlank{if(c.type=="movie") Store.client()?.movieInfo(c.streamId)?.get("backdrop").orEmpty() else ""}}.getOrDefault("").ifBlank{c.logo} }.also{browseCache[key]=it}
+            }
+        }
         Box(Modifier.fillMaxSize()) {
+        if(artworkBrowse && browseArt.startsWith("http")) {
+            AsyncImage(model=coil.request.ImageRequest.Builder(ctx).data(browseArt).crossfade(300).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Theme.base.copy(alpha=0.72f),Theme.base.copy(alpha=0.83f),Theme.base.copy(alpha=0.95f)))))
+        }
         Column(Modifier.fillMaxSize()) {
             if(wide && !full) {
                 var clock by remember { mutableStateOf(SimpleDateFormat("HH:mm",Locale.UK).format(java.util.Date())) }
                 LaunchedEffect(Unit) { while(true) { clock=SimpleDateFormat("HH:mm",Locale.UK).format(java.util.Date()); delay(15000) } }
-                Row(Modifier.fillMaxWidth().padding(bottom=if(tvLayout) 3.dp else 8.dp),verticalAlignment=Alignment.CenterVertically) { TvCommand(onClick={more=true}) { Icon(Icons.Filled.Menu,contentDescription="Open navigation"); Spacer(Modifier.width(8.dp)); Text(tab) }; Spacer(Modifier.weight(1f)); androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark),contentDescription="ThirksIPTV",modifier=Modifier.size(24.dp)); Spacer(Modifier.width(10.dp)); Text(clock,color=Color.White,fontWeight=FontWeight.Medium,style=MaterialTheme.typography.titleMedium) }
+                var headerFocused by remember { mutableStateOf(false) }
+                var headerIdle by remember(tab){mutableStateOf(false)}
+                LaunchedEffect(tab,headerFocused,more,Theme.fadeHeader) {
+                    headerIdle=false
+                    if(tvLayout && Theme.fadeHeader && !headerFocused && !more){delay(5000);headerIdle=true}
+                }
+                val headerAlpha by animateFloatAsState(if(headerIdle) 0.16f else 1f,animationSpec=tween(450),label="headerFade")
+                Row(Modifier.fillMaxWidth().padding(bottom=if(tvLayout) 3.dp else 8.dp),verticalAlignment=Alignment.CenterVertically) {
+                    TvCommand(onClick={more=true},modifier=Modifier.onFocusChanged{headerFocused=it.hasFocus}.graphicsLayer{alpha=headerAlpha}) { Icon(Icons.Filled.Menu,contentDescription="Open navigation",modifier=Modifier.size(19.dp)); Spacer(Modifier.width(8.dp)); Text(navLabel(tab)) }
+                    Spacer(Modifier.weight(1f))
+                    androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark),contentDescription="ThirksIPTV",modifier=Modifier.size(24.dp).graphicsLayer{alpha=headerAlpha})
+                    Spacer(Modifier.width(10.dp)); Text(clock,color=Color.White,fontWeight=FontWeight.Medium,fontSize=if(tvLayout) Theme.clockSp else MaterialTheme.typography.titleMedium.fontSize)
+                }
             }
             if(!full && !wide) { Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark), contentDescription="ThirksIPTV", modifier=Modifier.size(34.dp)); Spacer(Modifier.width(8.dp)); Text("ThirksIPTV", style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold, color=blue); Spacer(Modifier.weight(1f)); FilledTonalButton(onClick={select("Settings")}) { Text("Settings") } } }
             @Composable fun PlayerPane(mod: Modifier) {
@@ -541,6 +572,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Compact","Standard","Large").forEach { size -> FilterChip(selected=Theme.tvDensity==size,onClick={Theme.changeTvDensity(size)},label={Text(size)}) } }
                             Text("Adjusts TV text and channel/guide spacing. Phone layout is unchanged.",color=muted,style=MaterialTheme.typography.bodySmall)
                             Text("Poster size",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Small","Medium","Large").forEach { size -> FilterChip(selected=Theme.posterSize==size,onClick={Theme.changePosterSize(size)},label={Text(size)}) } }
+                            Text("TV clock size",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Small","Medium","Large").forEach { size -> FilterChip(selected=Theme.clockSize==size,onClick={Theme.changeClockSize(size)},label={Text(size)}) } }
+                            Row(verticalAlignment=Alignment.CenterVertically){Text("Auto-hide TV menu",Modifier.weight(1f));Switch(checked=Theme.autoHideMenu,onCheckedChange=Theme::changeAutoHideMenu)}
+                            Row(verticalAlignment=Alignment.CenterVertically){Text("Fade inactive TV header",Modifier.weight(1f));Switch(checked=Theme.fadeHeader,onCheckedChange=Theme::changeFadeHeader)}
+                            Row(verticalAlignment=Alignment.CenterVertically){Text("Hide Recordings",Modifier.weight(1f));Switch(checked=Theme.hideRecordings,onCheckedChange=Theme::changeHideRecordings)}
+                            Text("Menu order",style=MaterialTheme.typography.titleLarge,color=blue)
+                            Text("Move items up or down. The order is saved on this device.",style=MaterialTheme.typography.bodySmall,color=muted)
+                            Theme.menuOrder.forEachIndexed { index,id -> key(id) { Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(10.dp)).padding(horizontal=8.dp,vertical=3.dp),verticalAlignment=Alignment.CenterVertically){Text(navLabel(id)+(if(id=="Recordings" && Theme.hideRecordings) " (hidden)" else ""),Modifier.weight(1f));TvCommand(onClick={Theme.moveMenu(id,-1)},enabled=index>0){Text("↑ Up")};Spacer(Modifier.width(5.dp));TvCommand(onClick={Theme.moveMenu(id,1)},enabled=index<Theme.menuOrder.lastIndex){Text("↓ Down")} } } }
+                            TextButton(onClick={Theme.resetMenu()}){Text("Reset menu order")}
                             }
                             if(section=="Services") {
                             Text("Ratings (optional)",color=blue); Text("Free keys from themoviedb.org (TMDB scores) and omdbapi.com (IMDb scores). Stored on this device only.",color=muted)
@@ -614,7 +653,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     }
                     "Manage Groups" -> {
                         Text("Manage groups", style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold, color=Color.White)
-                        Row(Modifier.horizontalScroll(rememberScrollState())) { listOf("live" to "Live TV", "movie" to "Movies", "series" to "Series").forEach { (t,n) -> FilterChip(selected=groupType==t,onClick={groupType=t;groupQuery=""},label={Text(n)}) } }
+                        Row(Modifier.horizontalScroll(rememberScrollState())) { listOf("live" to "Live TV", "movie" to "Movies", "series" to "TV shows").forEach { (t,n) -> FilterChip(selected=groupType==t,onClick={groupType=t;groupQuery=""},label={Text(n)}) } }
                         ProviderField(groupQuery,{groupQuery=it},"Search groups")
                         val all=remember(groupType,tick){Store.allGroups(groupType)}; val hidden=remember(groupType,tick){Store.hidden(groupType)}
                         Row { TextButton(onClick={Store.setHidden(groupType,emptySet());if(groupType=="live"){Store.state.active="All channels";Store.save()};tick++}){Text("Show all")}; TextButton(onClick={Store.setHidden(groupType,all.toSet());tick++}){Text("Hide all")}; Button(onClick={tab="Settings"}){Text("Done")}; TextButton(onClick={Store.setGroupOrder(groupType,emptyList());tick++}){Text("Reset order")} }
@@ -645,12 +684,12 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         val recent=remember(tick,playing){Library.recent()}
                         if(tab=="Home" && recent.isNotEmpty()) { Text("Recently watched",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold); androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(recent) { c -> Box(Modifier.width(150.dp)) { MediaCard(c,c.type!="live") { if(c.type=="movie") movieDetails=c else play(c) } } } } }
                         if(tab=="Home" && watch.isNotEmpty()) { Text("Watchlist",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold); androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(watch) { c -> Box(Modifier.width(120.dp)) { MediaCard(c,true) { select(if(c.type=="series") "Series" else "Movies"); category="＋" } } } } } }
-                        Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { if(tab!="Home") Text(tab, style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold); Spacer(Modifier.weight(1f)); IconButton(onClick={searchOpen=!searchOpen; if(!searchOpen) query=""}) { Icon(if(searchOpen) Icons.Filled.Close else Icons.Filled.Search, contentDescription=if(searchOpen) "Close search" else "Search", tint=blue) } }; if(tab=="Sports Centre") Text("LIVE SPORTS  /  Channel discovery",color=blue)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { if(tab!="Home" && !(tvLayout && tab in listOf("Movies","Series"))) Text(navLabel(tab), style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold); Spacer(Modifier.weight(1f)); IconButton(onClick={searchOpen=!searchOpen; if(!searchOpen) query=""}) { Icon(if(searchOpen) Icons.Filled.Close else Icons.Filled.Search, contentDescription=if(searchOpen) "Close search" else "Search", tint=blue) }; if(tab in listOf("Movies","Series") && episodes==null) IconButton(onClick={groupType=if(tab=="Movies") "movie" else "series";tab="Manage Groups"}) { Icon(Icons.Filled.Settings,contentDescription="Manage groups",tint=blue) } }; if(tab=="Sports Centre") Text("LIVE SPORTS  /  Channel discovery",color=blue)
                         if(searchOpen) ProviderField(query,{query=it},"Search channels and titles")
                         val list=remember(tab,tick,episodes,query,fav) { (episodes ?: when(tab) { "Movies"->Store.visible("movie"); "Series"->Store.visible("series"); "Sports Centre"->Store.visible("live").filter { Regex("sport|football|soccer|cricket|rugby|tennis|f1|racing|espn",RegexOption.IGNORE_CASE).containsMatchIn(it.group+" "+it.name) }; "Favourites"->Store.state.channels.filter{it.name in fav}; "Catch-up"->Store.visible("live").filter{it.archiveDays>0}; else->Store.visible("live") }).filter{it.name.contains(query,true)} }
                         if(tab=="Live TV") LiveSwitch()
                         if(tab=="Sports Centre") SportsSwitch()
-                        if(tab in listOf("Live TV","Movies","Series") && episodes==null) OutlinedButton(onClick={groupType=when(tab){"Movies"->"movie";"Series"->"series";else->"live"};tab="Manage Groups"}) { Text("⚙  Manage groups") }; if(episodes!=null) Tile("Back to series") {episodes=null}
+                        if(tab=="Live TV" && episodes==null) OutlinedButton(onClick={groupType="live";tab="Manage Groups"}) { Text("⚙  Manage groups") }; if(episodes!=null) Tile("Back to TV shows") {episodes=null}
                         if(episodes!=null) openItem?.let { s ->
                             Text(cleanPosterTitle(s.name), style=MaterialTheme.typography.headlineMedium, fontWeight=FontWeight.Bold)
                             var seriesRating by remember(s) { mutableStateOf<Rating?>(null) }
@@ -678,7 +717,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         fun open(c:Channel) { if(c.type=="movie") movieDetails=c else if(c.type=="series") scope.launch { openItem=c; try { episodes=withContext(Dispatchers.IO){Store.client()?.episodes(c.seriesId).orEmpty()} } catch(e:Exception){status="Could not load episodes"} } else play(c) }
                         Text("${shown.size} results",color=muted,style=MaterialTheme.typography.labelSmall)
                         if(tab in listOf("Movies","Series") && episodes==null || tab=="Sports Centre" || tab=="Home") {
-                            LazyVerticalGrid(columns=GridCells.Adaptive(if(tab in listOf("Movies","Series")) Theme.posterWidth.dp else 155.dp),modifier=Modifier.weight(1f),contentPadding=PaddingValues(vertical=6.dp)) { items(shown){c->MediaCard(c,tab in listOf("Movies","Series")){open(c)}} }
+                            LaunchedEffect(artworkBrowse,shown.firstOrNull()){if(artworkBrowse && browseSelection==null)browseSelection=shown.firstOrNull()}
+                            LazyVerticalGrid(columns=GridCells.Adaptive(if(tab in listOf("Movies","Series")) Theme.posterWidth.dp else 155.dp),modifier=Modifier.weight(1f),contentPadding=PaddingValues(vertical=6.dp)) { items(shown){c->MediaCard(c,tab in listOf("Movies","Series"),onFocused={if(artworkBrowse)browseSelection=it}){open(c)}} }
                         } else LazyColumn(Modifier.weight(1f)) { items(shown) { c ->
                             if(c.type=="episode") {
                                 var focused by remember(c) { mutableStateOf(false) }
@@ -703,7 +743,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                                 Spacer(Modifier.width(10.dp)); Text("ThirksIPTV",style=MaterialTheme.typography.titleLarge,color=blue)
                             }
                             Spacer(Modifier.height(16.dp))
-                            tabs.forEach { t -> NavigationDrawerItem(label={Text(t)},selected=tab==t,onClick={select(t);more=false},icon={NavGlyph(t,MaterialTheme.colorScheme.onSurface)}) }
+                            tabs.forEach { t -> NavigationDrawerItem(label={Text(navLabel(t))},selected=tab==t,onClick={select(t);more=false},icon={NavGlyph(t,MaterialTheme.colorScheme.onSurface)}) }
                             TextButton(onClick={more=false}) { Text("Close menu") }
                         }
                     }
