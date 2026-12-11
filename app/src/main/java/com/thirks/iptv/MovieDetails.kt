@@ -77,60 +77,20 @@ fun MovieDetailsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         TextButton(onClick = back) { Text("‹ Back to library") }
-        val backdrop=info["backdrop"].orEmpty()
-        Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp))) {
-            if(backdrop.startsWith("http")) {
-                AsyncImage(model=coil.request.ImageRequest.Builder(ctx).data(backdrop).crossfade(200).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop)
-                Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Theme.base.copy(alpha=0.98f),Theme.base.copy(alpha=0.84f),Theme.base.copy(alpha=0.62f)))))
-            }
-            Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            Text(cleanPosterTitle(movie.name), style = MaterialTheme.typography.headlineMedium, fontWeight=FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            AsyncImage(
-                model = info["movie_image"].orEmpty().ifBlank { movie.logo },
-                contentDescription = null,
-                modifier = Modifier
-                    .width(if(tv) 150.dp else 100.dp)
-                    .height(if(tv) 225.dp else 150.dp).clip(RoundedCornerShape(12.dp)),
-                contentScale=ContentScale.Crop
-            )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    listOf(
-                        info["releasedate"].orEmpty(),
-                        info["duration"].orEmpty(),
-                        info["genre"].orEmpty(),
-                        info["rating"].orEmpty().ifBlank { movie.rating }
-                    ).filter { it.isNotBlank() }.joinToString(" | ")
-                )
-                val scores = listOfNotNull(
-                    rating?.imdb?.takeIf { it.isNotBlank() }?.let { "IMDb $it" + rating?.imdbVotes?.takeIf { v -> v.isNotBlank() }?.let { v -> " ($v)" }.orEmpty() },
-                    rating?.tmdb?.takeIf { it.isNotBlank() && it != "0.0" }?.let { "TMDB $it" }
-                )
-                if (scores.isNotEmpty()) {
-                    Text(scores.joinToString("   ·   "), color = Color(0xFFFFD166), fontWeight = FontWeight.Bold)
-                } else if (!Ratings.enabled) {
-                    Text(
-                        "Add a free TMDB or OMDb key in Settings to show IMDb and TMDB scores.",
-                        color = Color(0xFF9FB4CA),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    RemoteButton(onClick = play, modifier = Modifier.focusRequester(watchFocus)) { Text("Watch now") }
-                    RemoteButton(onClick = {
-                        Library.toggleWatch(movie)
-                        onList = Library.inWatch(Library.watch(), movie)
-                        onChanged()
-                    }) {
-                        Text(if (onList) "✓ On watchlist" else "＋ Add to watchlist")
-                    }
-                    if (trailerId.isNotBlank()) {
-                        RemoteButton(onClick = { onTrailer(trailerId) }) { Text("▶ Trailer") }
-                    }
-                }
-            }
+        var fallbackArt by remember(movie){mutableStateOf("")}
+        LaunchedEffect(movie,info["backdrop"]) {
+            if(!info["backdrop"].orEmpty().startsWith("http")) fallbackArt=withContext(Dispatchers.IO){Ratings.backdrop(movie.name)}
         }
+        DetailArtworkPanel(cleanPosterTitle(movie.name),movie.logo.takeIf{it.startsWith("http")} ?: info["movie_image"].orEmpty(),info["backdrop"].orEmpty().takeIf{it.startsWith("http")} ?: fallbackArt,if(tv) 146.dp else 104.dp) {
+            Text(listOf(info["releasedate"].orEmpty(),info["duration"].orEmpty(),info["genre"].orEmpty(),info["rating"].orEmpty().ifBlank{movie.rating}).filter{it.isNotBlank()}.joinToString(" · "),color=Color.LightGray,style=MaterialTheme.typography.bodySmall)
+            val scores=listOfNotNull(rating?.imdb?.takeIf{it.isNotBlank()}?.let{"IMDb $it"+rating?.imdbVotes?.takeIf{v->v.isNotBlank()}?.let{v->" ($v)"}.orEmpty()},rating?.tmdb?.takeIf{it.isNotBlank() && it!="0.0"}?.let{"TMDB $it"})
+            if(scores.isNotEmpty()) Text(scores.joinToString(" · "),color=Color(0xFFFFD166),fontWeight=FontWeight.Bold)
+            else if(!Ratings.enabled) Text("Add a TMDB or OMDb key in Settings for ratings.",color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
+            Text(info["plot"].orEmpty().ifBlank{info["description"].orEmpty()}.ifBlank{movie.plot}.ifBlank{rating?.overview.orEmpty()},color=Color.White,maxLines=if(tv) 3 else 2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.bodyMedium)
+            Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                RemoteButton(onClick=play,modifier=Modifier.focusRequester(watchFocus)){Text("Watch now")}
+                RemoteButton(onClick={Library.toggleWatch(movie);onList=Library.inWatch(Library.watch(),movie);onChanged()}){Text(if(onList) "✓ On watchlist" else "＋ Add to watchlist")}
+                if(trailerId.isNotBlank()) RemoteButton(onClick={onTrailer(trailerId)}){Text("▶ Trailer")}
             }
         }
         WhereToWatchCard(movie.name)
