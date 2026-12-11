@@ -82,8 +82,8 @@ fun cleanPosterTitle(name: String): String = name.replace(Regex("""(?i)^\s*(?:(?
                 Text(c.name.take(2).uppercase(), color=muted, style=MaterialTheme.typography.headlineMedium)
                 if(c.logo.startsWith("https://") || c.logo.startsWith("http://")) AsyncImage(model=c.logo, contentDescription=null, modifier=Modifier.fillMaxSize(), contentScale=ContentScale.Fit)
             }
-        } else if(c.logo.startsWith("https://") || c.logo.startsWith("http://")) {
-            AsyncImage(model=c.logo, contentDescription=null, modifier=Modifier.fillMaxWidth().height(48.dp), contentScale=ContentScale.Fit)
+        } else {
+            ChannelLogo(c,Modifier.fillMaxWidth().height(48.dp))
         }
         Text(if(poster) cleanPosterTitle(c.name) else c.name, color=Color.White, fontWeight=FontWeight.SemiBold, maxLines=2, overflow=TextOverflow.Ellipsis, modifier=Modifier.padding(top=6.dp))
         val year = Regex("""\(((?:19|20)\d{2})\)\s*$""").find(c.name)?.groupValues?.get(1).orEmpty()
@@ -155,10 +155,12 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var playbackError by remember { mutableStateOf("") }
     var lastPlaybackDiagnostic by remember { mutableStateOf("Not tested this session") }
     var connectionReport by remember { mutableStateOf("") }
+    var wantsPlay by remember { mutableStateOf(player.playWhenReady) }
     var playbackState by remember { mutableStateOf(player.playbackState) }
     var timedOut by remember { mutableStateOf(false) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int) { wantsPlay=playWhenReady }
             override fun onPlaybackStateChanged(state: Int) { playbackState = state; if (state == Player.STATE_READY) lastPlaybackDiagnostic = "Player ready" }
             override fun onPlayerError(error: PlaybackException) {
                 val http = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
@@ -378,7 +380,40 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 Row(Modifier.fillMaxWidth().padding(bottom=4.dp),verticalAlignment=Alignment.CenterVertically) { RemoteButton(onClick={more=true}) { Icon(Icons.Filled.Menu,contentDescription="Open navigation"); Spacer(Modifier.width(8.dp)); Text(tab) }; Spacer(Modifier.weight(1f)); Text(clock,color=Color.White,fontWeight=FontWeight.SemiBold) }
             }
             if(!full && !wide) { Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark), contentDescription="ThirksIPTV", modifier=Modifier.size(34.dp)); Spacer(Modifier.width(8.dp)); Text("ThirksIPTV", style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold, color=blue); Spacer(Modifier.weight(1f)); FilledTonalButton(onClick={select("Settings")}) { Text("Settings") } } }
-            @Composable fun PlayerPane(mod: Modifier) { Column(mod) { AndroidView(factory={ newPlayerView(it).apply { useController=true } }, modifier=Modifier.weight(1f).fillMaxWidth(), update={attachView(it)}, onRelease={detachView(it)}); playing?.let { c -> Text(c.name,color=blue); PlaybackStatus(); if(streamInfo.isNotBlank()) Text(streamInfo, color=Color.LightGray, style=MaterialTheme.typography.labelSmall); TextButton(onClick={ val report=StreamStats.report(ctx,player,streamInfo); (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("AV diagnostics",report)) }) { Text("Copy AV diagnostics") }; Row { if(c.type=="live") { TextButton(onClick={step(-1)}) { Text("◀ Ch") }; TextButton(onClick={step(1)}) { Text("Ch ▶") } }; TextButton(onClick={full=!full}) { Text(if(full) "Exit full screen" else "Full screen") }; TextButton(onClick={stopPlayback()}) { Text("✕ Close") }; TextButton(onClick={fav=if(c.name in fav) fav-c.name else fav+c.name; prefs.edit().putStringSet("names",fav).apply()}) { Text(if(c.name in fav) "Unfavourite" else "Favourite") }; if(c.type=="movie"||c.type=="episode") { val w=if(c.type=="episode") openItem else c; if(w!=null) TextButton(onClick={Library.toggleWatch(w);watch=Library.watch()}) { Text(if(Library.inWatch(watch,w)) "✓ Watchlist" else "＋ Watchlist") } } }; if(c.type=="live") { Text("Now: ${Epg.now(c)?.title ?: "No guide data"}   |   Next: ${Epg.next(c)?.title ?: "-"}",color=Color.LightGray); Epg.now(c)?.let { n -> LinearProgressIndicator(progress={((System.currentTimeMillis()-n.start).toFloat()/(n.stop-n.start)).coerceIn(0f,1f)}, modifier=Modifier.fillMaxWidth()) } } } } }
+            @Composable fun PlayerPane(mod: Modifier) {
+                Column(mod,verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                    AndroidView(factory={ newPlayerView(it).apply { useController=true } },modifier=Modifier.weight(1f).fillMaxWidth(),update={attachView(it)},onRelease={detachView(it)})
+                    playing?.let { c ->
+                        var diagnostics by remember(c) { mutableStateOf(false) }
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            if(c.type=="live") { ChannelLogo(c,Modifier.size(42.dp)); Spacer(Modifier.width(8.dp)) }
+                            Text(c.name,color=Color.White,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
+                        }
+                        PlaybackStatus()
+                        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                            if(c.type=="live") RemoteButton(onClick={step(-1)}) { Text("‹ Ch") }
+                            RemoteButton(onClick={if(player.playWhenReady) player.pause() else player.play()}) { Text(if(wantsPlay) "Pause" else "Play") }
+                            if(c.type=="live") RemoteButton(onClick={step(1)}) { Text("Ch ›") }
+                            RemoteButton(onClick={full=!full}) { Text(if(full) "Minimise" else "Full screen") }
+                            RemoteButton(onClick={stopPlayback()}) { Text("Close") }
+                        }
+                        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                            TextButton(onClick={fav=if(c.name in fav) fav-c.name else fav+c.name; prefs.edit().putStringSet("names",fav).apply()}) { Text(if(c.name in fav) "★ Favourite" else "☆ Favourite") }
+                            if(c.type=="movie"||c.type=="episode") { val w=if(c.type=="episode") openItem else c; if(w!=null) TextButton(onClick={Library.toggleWatch(w);watch=Library.watch()}) { Text(if(Library.inWatch(watch,w)) "✓ Watchlist" else "＋ Watchlist") } }
+                            TextButton(onClick={diagnostics=!diagnostics}) { Text(if(diagnostics) "Hide diagnostics" else "Diagnostics") }
+                        }
+                        if(diagnostics) {
+                            if(streamInfo.isNotBlank()) Text(streamInfo,color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
+                            TextButton(onClick={val report=StreamStats.report(ctx,player,streamInfo); (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("AV diagnostics",report))}) { Text("Copy AV diagnostics") }
+                        }
+                        if(c.type=="live") {
+                            Text("Now: ${Epg.now(c)?.title ?: "No guide data"}",color=Color.White,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            Epg.now(c)?.let { n -> LinearProgressIndicator(progress={((System.currentTimeMillis()-n.start).toFloat()/(n.stop-n.start).coerceAtLeast(1L)).coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth()) }
+                            Text("Next: ${Epg.next(c)?.title ?: "—"}",color=muted,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
             @Composable fun Content(mod: Modifier) { Column(mod) {
                 when(if(movieDetails!=null) "MovieDetails" else if(tab=="Live TV" && guideMode) "LiveGuide" else if(tab=="Sports Centre" && sportsMode=="events") "SportsEvents" else if(tab=="Sports Centre" && sportsMode=="tables") "SportsTables" else if(tab=="Live TV") "LivePanes" else tab) {
                     "MovieDetails" -> {
@@ -483,9 +518,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         val cats=remember(tick){Store.visible("live").map{it.group}.distinct().sorted()}
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                             FilterChip(selected=category==null,onClick={category=null},label={Text("All")})
+                            FilterChip(selected=category=="★",onClick={category="★"},label={Text("Favourites")})
                             cats.forEach { g -> FilterChip(selected=category==g,onClick={category=g},label={Text(g.ifBlank{"Uncategorised"})}) }
                         }
-                        GuideScreen(Store.visible("live").let{l->if(category==null) l else if(category=="★") l.filter{it.name in fav} else l.filter{it.group==category}},tick,busy,{work{Store.refreshEpg()}},{play(it)})
+                        GuideScreen(Store.visible("live").let{l->if(category==null) l else if(category=="★") l.filter{it.name in fav} else l.filter{it.group==category}},tick,busy,{work{Store.refreshEpg()}},{if(playing!=it) play(it); full=true})
                     }
                     "Manage Groups" -> {
                         Text("Manage groups", style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold, color=Color.White)
@@ -506,6 +542,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         { c, g -> Store.client()?.let { x -> play(c.copy(url=x.catchupUrl(c.streamId,g.start,(g.stop-g.start)/60000))); full=true } },
                         { c -> fav = if(c.name in fav) fav-c.name else fav+c.name; prefs.edit().putStringSet("names",fav).apply() },
                         { c -> if(playing != c) play(c) },
+                        { stopPlayback() }, wantsPlay, { if(player.playWhenReady) player.pause() else player.play() },
                         { mod -> if(playing!=null) AndroidView(factory={ newPlayerView(it).apply { useController=false } }, modifier=mod, update={attachView(it)}, onRelease={detachView(it)}) else Box(mod, contentAlignment=Alignment.Center) { Text("Select a channel to watch",color=muted) } }) {
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) { LiveSwitch(); OutlinedButton(onClick={groupType="live";tab="Manage Groups"}) { Text("⚙  Manage groups") } } }
                     "Catch-up" -> CatchUpScreen(remember(tick){Store.visible("live")}) { play(it) }
