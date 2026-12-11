@@ -8,7 +8,7 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <application android:largeHeap="true" android:banner="@drawable/banner" android:roundIcon="@mipmap/tv_launcher_round" android:icon="@mipmap/tv_launcher" android:allowBackup="false" android:label="ThirksIPTV" android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
-        <activity android:name=".MainActivity" android:exported="true" android:banner="@drawable/banner" android:icon="@mipmap/tv_launcher" android:logo="@mipmap/tv_launcher">
+        <activity android:name=".MainActivity" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize" android:exported="true" android:banner="@drawable/banner" android:icon="@mipmap/tv_launcher" android:logo="@mipmap/tv_launcher">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
