@@ -40,7 +40,8 @@ fun MovieDetailsScreen(
     back: () -> Unit,
     play: () -> Unit,
     onChanged: () -> Unit = {},
-    onTrailer: (String) -> Unit = {}
+    onTrailer: (String) -> Unit = {},
+    onArtworkChanged: (String) -> Unit = {}
 ) {
     var onList by remember(movie) { mutableStateOf(Library.inWatch(Library.watch(), movie)) }
     val watchFocus = remember { FocusRequester() }
@@ -67,21 +68,20 @@ fun MovieDetailsScreen(
 
     val ctx=LocalContext.current
     val tv=isTelevision(ctx)
+    var fallbackArt by remember(movie){mutableStateOf("")}
+    LaunchedEffect(movie,info["backdrop"]) {
+        if(!info["backdrop"].orEmpty().startsWith("http")) fallbackArt=withContext(Dispatchers.IO){Ratings.backdrop(movie.name)}
+    }
+    val poster=movie.logo.takeIf{it.startsWith("http")} ?: info["movie_image"].orEmpty()
+    val backdrop=info["backdrop"].orEmpty().takeIf{it.startsWith("http")} ?: fallbackArt
+    SideEffect { onArtworkChanged(backdrop.takeIf{it.startsWith("http")} ?: poster) }
     val scroll = rememberScrollState()
     Column(
-        Modifier
-            .fillMaxSize()
-            .tvScroll(scroll)
-            .verticalScroll(scroll)
-            .padding(16.dp),
+        Modifier.fillMaxSize().tvScroll(scroll).verticalScroll(scroll).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         TextButton(onClick = back) { Text("‹ Back to library") }
-        var fallbackArt by remember(movie){mutableStateOf("")}
-        LaunchedEffect(movie,info["backdrop"]) {
-            if(!info["backdrop"].orEmpty().startsWith("http")) fallbackArt=withContext(Dispatchers.IO){Ratings.backdrop(movie.name)}
-        }
-        DetailArtworkPanel(cleanPosterTitle(movie.name),movie.logo.takeIf{it.startsWith("http")} ?: info["movie_image"].orEmpty(),info["backdrop"].orEmpty().takeIf{it.startsWith("http")} ?: fallbackArt,if(tv) 146.dp else 104.dp) {
+        DetailArtworkPanel(cleanPosterTitle(movie.name),poster,backdrop,if(tv) 146.dp else 104.dp) {
             Text(listOf(info["releasedate"].orEmpty(),info["duration"].orEmpty(),info["genre"].orEmpty(),info["rating"].orEmpty().ifBlank{movie.rating}).filter{it.isNotBlank()}.joinToString(" · "),color=Color.LightGray,style=MaterialTheme.typography.bodySmall)
             val scores=listOfNotNull(rating?.imdb?.takeIf{it.isNotBlank()}?.let{"IMDb $it"+rating?.imdbVotes?.takeIf{v->v.isNotBlank()}?.let{v->" ($v)"}.orEmpty()},rating?.tmdb?.takeIf{it.isNotBlank() && it!="0.0"}?.let{"TMDB $it"})
             if(scores.isNotEmpty()) Text(scores.joinToString(" · "),color=Color(0xFFFFD166),fontWeight=FontWeight.Bold)
