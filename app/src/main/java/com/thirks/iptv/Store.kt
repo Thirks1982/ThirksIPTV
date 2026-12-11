@@ -13,7 +13,6 @@ object Store {
     private lateinit var groups: android.content.SharedPreferences
     private var catalogue: android.database.sqlite.SQLiteDatabase? = null
     private var persistedChannels: List<Channel>? = null
-    private val typeCache=HashMap<String,List<Channel>>()
     @Volatile var state = State()
     @Volatile var status = "Idle"
     fun init(ctx: Context) {
@@ -49,7 +48,11 @@ object Store {
             catalogue?.let{runCatching{it.close()}}
             catalogue=null
             persistedChannels=null
-            status="Catalogue database unavailable; using saved settings"
+            if(state.channels.isEmpty()) {
+                val backup=File(ctx.filesDir,"state.legacy.json")
+                if(backup.exists()) runCatching { val legacy=gson.fromJson(backup.readText(),State::class.java);state=state.copy(channels=legacy.channels) }
+            }
+            status="Catalogue database unavailable; using saved settings and legacy backup if available"
         }
         Epg.init(ctx); Library.init(ctx)
     }
@@ -69,7 +72,6 @@ object Store {
             d.execSQL("INSERT OR REPLACE INTO meta VALUES('ready',1)")
             d.setTransactionSuccessful()
         } finally {d.endTransaction()}
-        synchronized(typeCache){typeCache.clear()}
     }
     private fun readCatalogue():List<Channel> {
         val d=catalogue ?: return emptyList()
@@ -81,13 +83,18 @@ object Store {
     @Synchronized fun save() {
         state.xtream?.let { check(account.edit().putString("xtream", gson.toJson(it)).commit()) }
         val rows=state.channels
-        if(catalogue!=null && persistedChannels!==rows) {
-            writeCatalogue(rows)
-            persistedChannels=rows
+        val old=persistedChannels
+        val changed=catalogue!=null && old!==rows
+        if(changed) writeCatalogue(rows)
+        try {
+            val bytes = gson.toJson(if(catalogue!=null) state.copy(channels=emptyList()) else state).toByteArray(Charsets.UTF_8)
+            val out = atomic.startWrite()
+            try { out.write(bytes); atomic.finishWrite(out) } catch (e: Exception) { atomic.failWrite(out); throw e }
+            if(catalogue!=null) persistedChannels=rows
+        } catch(e:Exception) {
+            if(changed && old!=null) runCatching{writeCatalogue(old)}
+            throw e
         }
-        val bytes = gson.toJson(if(catalogue!=null) state.copy(channels=emptyList()) else state).toByteArray(Charsets.UTF_8)
-        val out = atomic.startWrite()
-        try { out.write(bytes); atomic.finishWrite(out) } catch (e: Exception) { atomic.failWrite(out); throw e }
     }
     fun client() = state.xtream?.takeIf { it.host.isNotBlank() }?.let { XtreamClient(it) }
 
