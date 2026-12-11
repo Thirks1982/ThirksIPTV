@@ -85,6 +85,39 @@ object Ratings {
             chosen?.let { it to hit }
         }.distinctBy { it.second.id }
     }
+    data class CinematicArt(val backdrop:String="",val logo:String="",val overview:String="")
+    private data class ArtEntry(val art:CinematicArt,val time:Long)
+    private val cinematicCache=object:LinkedHashMap<String,ArtEntry>(32,0.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,ArtEntry>?)=size>64
+    }
+    /** Called on IO, only for the selected featured title. Cache successful and missing artwork. */
+    fun cinematic(name:String,series:Boolean=false,knownId:Int?=null):CinematicArt {
+        val key=tmdbKey
+        if(key.isBlank()) return CinematicArt()
+        val (title,year)=clean(name)
+        if(title.isBlank() && knownId==null) return CinematicArt()
+        val kind=if(series) "tv" else "movie"
+        val cacheKey="cinematic_v1:$kind:"+ (knownId?.toString() ?: (normalized(title)+":"+year.orEmpty()))
+        synchronized(cinematicCache) {
+            cinematicCache[cacheKey]?.takeIf { System.currentTimeMillis()-it.time<1800000L }?.let{return it.art}
+        }
+        val art=runCatching {
+            val id=knownId ?: run {
+                val yearPart=year?.let { if(series) "&first_air_date_year=$it" else "&year=$it" }.orEmpty()
+                val hit=get("https://api.themoviedb.org/3/search/$kind?api_key=${enc(key)}&query=${enc(title)}&include_adult=false$yearPart").getAsJsonArray("results").map { it.asJsonObject }.firstOrNull { normalized(it.s(if(series) "name" else "title"))==normalized(title) && (year==null || it.s(if(series) "first_air_date" else "release_date").startsWith(year)) }
+                hit?.get("id")?.asInt
+            }
+            if(id==null) CinematicArt() else {
+                val detail=get("https://api.themoviedb.org/3/$kind/$id?api_key=${enc(key)}&language=en-GB&append_to_response=images&include_image_language=en,null")
+                val logos=detail.get("images")?.takeIf{it.isJsonObject}?.asJsonObject?.get("logos")?.takeIf{it.isJsonArray}?.asJsonArray?.mapNotNull{it.takeIf{v->v.isJsonObject}?.asJsonObject}.orEmpty()
+                val logo=logos.filter{it.s("file_path").endsWith(".png",true) && it.s("file_path").startsWith("/")}.sortedWith(compareByDescending<JsonObject>{it.s("iso_639_1")=="en"}.thenByDescending{it.s("vote_count").toIntOrNull()?:0}).firstOrNull()?.s("file_path").orEmpty()
+                val bg=detail.s("backdrop_path").takeIf{it.startsWith("/")}.orEmpty()
+                CinematicArt(if(bg.isBlank()) "" else "https://image.tmdb.org/t/p/w1280$bg",if(logo.isBlank()) "" else "https://image.tmdb.org/t/p/w500$logo",detail.s("overview"))
+            }
+        }.getOrDefault(CinematicArt())
+        synchronized(cinematicCache){cinematicCache[cacheKey]=ArtEntry(art,System.currentTimeMillis())}
+        return art
+    }
     fun backdrop(name:String,series:Boolean=false):String {
         val key=tmdbKey
         if(key.isBlank()) return ""
