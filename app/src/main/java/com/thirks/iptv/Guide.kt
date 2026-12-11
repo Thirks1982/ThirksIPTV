@@ -53,7 +53,7 @@ import kotlinx.coroutines.delay
             val unit=timeline/6
             val scroll=rememberScrollState()
             Column(Modifier.fillMaxSize()){
-                Row(Modifier.fillMaxWidth().background(Theme.panel)){
+                Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(12.dp),tint=Theme.panel.copy(alpha=0.55f))){
                     Text("CHANNEL",Modifier.width(nameWidth).padding(6.dp),color=Theme.accent,style=MaterialTheme.typography.labelSmall)
                     Row(Modifier.horizontalScroll(scroll)){repeat(6){Text(fmt.format(start+it*1800000L),Modifier.width(unit).padding(6.dp),color=Theme.accent)}}
                 }
@@ -62,12 +62,12 @@ import kotlinx.coroutines.delay
                         Row(verticalAlignment=Alignment.CenterVertically){
                             var channelFocus by remember(c){mutableStateOf(false)}
                             Row(Modifier.width(nameWidth).height(72.dp).onFocusChanged{channelFocus=it.isFocused}.glass(RoundedCornerShape(8.dp),channelFocus).clickable{play(c)}.padding(5.dp),verticalAlignment=Alignment.CenterVertically){
-                                ChannelLogo(c,Modifier.size(36.dp))
+                                ChannelLogo(c,Modifier.size(40.dp))
                                 Spacer(Modifier.width(5.dp))
                                 Text(c.name,maxLines=3,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,modifier=Modifier.weight(1f))
                             }
                             Row(Modifier.horizontalScroll(scroll)){
-                                Box(Modifier.width(timeline).height(72.dp).background(Theme.base)){
+                                Box(Modifier.width(timeline).height(72.dp).background(Theme.base.copy(alpha=0.50f))){
                                     val programmes=remember(c,revision,start,Epg.updated){Epg.forChannel(c).filter{it.stop>start && it.start<end}}
                                     if(programmes.isEmpty())Text("No programme data",Modifier.padding(8.dp),style=MaterialTheme.typography.labelSmall,color=Color.LightGray)
                                     programmes.forEach{p->
@@ -76,7 +76,7 @@ import kotlinx.coroutines.delay
                                         var focused by remember(c,p){mutableStateOf(false)}
                                         Column(Modifier.offset(x=x).width(w).fillMaxHeight().padding(1.dp).onFocusChanged{focused=it.isFocused}.glass(RoundedCornerShape(6.dp),focused,if(now in p.start until p.stop) Theme.accent.copy(alpha=0.22f) else Color.Transparent).clickable{selected=c to p}.padding(5.dp)){
                                             Text(p.title,maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,fontWeight=if(focused) FontWeight.Bold else FontWeight.Normal)
-                                            Text(fmt.format(p.start),style=MaterialTheme.typography.labelSmall,color=Theme.accent)
+                                            Text("${fmt.format(p.start)} – ${fmt.format(p.stop)}",maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,color=Theme.accent)
                                         }
                                     }
                                     if(now in start until end)Box(Modifier.offset(x=unit*((now-start)/1800000f)).width(2.dp).fillMaxHeight().background(Theme.accent))
@@ -88,5 +88,5 @@ import kotlinx.coroutines.delay
             }
         }
     }
-    selected?.let{(c,p)->AlertDialog(onDismissRequest={selected=null},title={Text(p.title)},text={Text("${c.name}\n${date.format(p.start)} – ${fmt.format(p.stop)}\n\n${p.desc.ifBlank{"No description available"}}")},confirmButton={TextButton(onClick={selected=null;play(c)}){Text("Watch channel")}},dismissButton={TextButton(onClick={selected=null}){Text("Close")}})}
+    selected?.let{(c,p)->AlertDialog(onDismissRequest={selected=null},containerColor=Theme.panel.copy(alpha=1f),title={Text(p.title)},text={Text("${c.name}\n${date.format(p.start)} – ${fmt.format(p.stop)}\n\n${p.desc.ifBlank{"No description available"}}")},confirmButton={TextButton(onClick={selected=null;play(c)}){Text("Watch channel")}},dismissButton={TextButton(onClick={selected=null}){Text("Close")}})}
 }
