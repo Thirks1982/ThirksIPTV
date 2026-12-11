@@ -16,8 +16,8 @@ fun Modifier.tvScroll(state: ScrollState): Modifier {
     val scope = rememberCoroutineScope()
     return this.onKeyEvent { e ->
         if (e.type != KeyEventType.KeyDown) false else when (e.key) {
-            Key.DirectionDown -> { if (!fm.moveFocus(FocusDirection.Down)) scope.launch { state.animateScrollTo((state.value + 340).coerceIn(0, state.maxValue)) }; true }
-            Key.DirectionUp -> { if (!fm.moveFocus(FocusDirection.Up)) scope.launch { state.animateScrollTo((state.value - 340).coerceIn(0, state.maxValue)) }; true }
+            Key.DirectionDown -> { if (!fm.moveFocus(FocusDirection.Down)) scope.launch { state.animateScrollTo((state.value + 120).coerceIn(0, state.maxValue)) }; true }
+            Key.DirectionUp -> { if (!fm.moveFocus(FocusDirection.Up)) scope.launch { state.animateScrollTo((state.value - 120).coerceIn(0, state.maxValue)) }; true }
             else -> false
         }
     }
