@@ -270,22 +270,52 @@ private val blue: Color get() = Theme.accent
 }
 
 /** Home is one vertical list of rows, so the remote can scroll down to every section. */
+private data class HomeContent(
+    val movies:List<Pair<Channel,Ratings.TrendingTitle>> = emptyList(),
+    val series:List<Pair<Channel,Ratings.TrendingTitle>> = emptyList(),
+    val added:List<Channel> = emptyList(),
+    val featured:List<Triple<Channel,String,String>> = emptyList()
+)
+private object HomeCache {
+    private var movieSource:List<Channel>?=null
+    private var seriesSource:List<Channel>?=null
+    private var cached:HomeContent?=null
+    private var updated=0L
+    val artwork=object:LinkedHashMap<String,String>(32,0.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,String>?)=size>32
+    }
+    fun find(movies:List<Channel>,series:List<Channel>):HomeContent? =
+        cached?.takeIf { System.currentTimeMillis()-updated<30*60000L && movieSource==movies && seriesSource==series }
+    fun store(movies:List<Channel>,series:List<Channel>,content:HomeContent) {
+        movieSource=movies;seriesSource=series;cached=content;updated=System.currentTimeMillis()
+    }
+    fun build(movies:List<Channel>,trending:List<Pair<Channel,Ratings.TrendingTitle>>,series:List<Pair<Channel,Ratings.TrendingTitle>>,prepared:List<Channel>?=null):HomeContent {
+        val added=prepared ?: movies.asSequence().filter { it.addedAt>0 }.sortedByDescending { it.addedAt }.distinctBy { Ratings.clean(it.name) }.take(30).toList()
+        val fresh=added.take(4).map { Triple(it,"RECENTLY ADDED","") }
+        val trend=trending.take(4).map { Triple(it.first,"TRENDING THIS WEEK",it.second.backdrop) }
+        val featured=(trend+fresh).distinctBy { Ratings.clean(it.first.name) }.ifEmpty { movies.asSequence().filter { it.logo.startsWith("http") }.take(4).map { Triple(it,"FEATURED MOVIE","") }.toList() }
+        return HomeContent(trending,series,added,featured)
+    }
+}
 @Composable fun HomeScreen(count: Int, expiry: String?, recent: List<Channel>, cont: List<WatchProgress>, watch: List<Channel>, live: List<Channel>, movies: List<Channel>, series: List<Channel>,
                            onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit) {
-    var movieHits by remember { mutableStateOf<List<Ratings.TrendingTitle>>(emptyList()) }
-    var seriesHits by remember { mutableStateOf<List<Ratings.TrendingTitle>>(emptyList()) }
-    LaunchedEffect(Unit) {
-        movieHits=withContext(Dispatchers.IO) { Ratings.trending(false) }
-        seriesHits=withContext(Dispatchers.IO) { Ratings.trending(true) }
+    val snapshot by produceState<HomeContent>(HomeCache.find(movies,series) ?: HomeContent(),movies,series) {
+        val cached=HomeCache.find(movies,series)
+        if(cached!=null) { value=cached;return@produceState }
+        // Render the local featured row before attempting network metadata.
+        val local=withContext(Dispatchers.Default) { HomeCache.build(movies,emptyList(),emptyList()) }
+        value=local
+        val hits=withContext(Dispatchers.IO) { Ratings.trending(false) to Ratings.trending(true) }
+        val result=withContext(Dispatchers.Default) {
+            HomeCache.build(movies,Ratings.matchTrending(movies,hits.first),Ratings.matchTrending(series,hits.second),local.added)
+        }
+        HomeCache.store(movies,series,result)
+        value=result
     }
-    val trendingMovies=remember(movies,movieHits) { Ratings.matchTrending(movies,movieHits) }
-    val trendingSeries=remember(series,seriesHits) { Ratings.matchTrending(series,seriesHits) }
-    val added=remember(movies) { movies.filter { it.addedAt>0 }.sortedByDescending { it.addedAt }.distinctBy { Ratings.clean(it.name) }.take(30) }
-    val featuredList=remember(trendingMovies,added,movies) {
-        val fresh=added.take(4).map { Triple(it,"RECENTLY ADDED","") }
-        val trend=trendingMovies.take(4).map { Triple(it.first,"TRENDING THIS WEEK",it.second.backdrop) }
-        (trend+fresh).distinctBy { Ratings.clean(it.first.name) }.ifEmpty { movies.filter { it.logo.startsWith("http") }.take(4).map { Triple(it,"FEATURED MOVIE","") } }
-    }
+    val trendingMovies=snapshot.movies
+    val trendingSeries=snapshot.series
+    val added=snapshot.added
+    val featuredList=snapshot.featured
     var heroIndex by remember(featuredList) { mutableStateOf(0) }
     var heroFocused by remember { mutableStateOf(false) }
     val scroll=rememberLazyListState()
@@ -296,9 +326,13 @@ private val blue: Color get() = Theme.accent
     }
     val selected=featuredList.getOrNull(heroIndex)
     val featured=selected?.first
-    var backdrop by remember(featured) { mutableStateOf(selected?.third.orEmpty()) }
+    var backdrop by remember(featured) { mutableStateOf(selected?.third.orEmpty().ifBlank { featured?.let { HomeCache.artwork[it.url] }.orEmpty() }) }
     LaunchedEffect(featured) {
-        if(featured!=null && backdrop.isBlank()) backdrop=withContext(Dispatchers.IO) { runCatching { Store.client()?.movieInfo(featured.streamId)?.get("backdrop").orEmpty().ifBlank { Ratings.backdrop(featured.name) } }.getOrDefault("") }
+        if(featured!=null && backdrop.isBlank()) {
+            kotlinx.coroutines.delay(250)
+            backdrop=withContext(Dispatchers.IO) { runCatching { Store.client()?.movieInfo(featured.streamId)?.get("backdrop").orEmpty().ifBlank { Ratings.backdrop(featured.name) } }.getOrDefault("") }
+            if(backdrop.isNotBlank()) HomeCache.artwork[featured.url]=backdrop
+        }
     }
     val context=androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(featured,backdrop,Theme.mode) {
