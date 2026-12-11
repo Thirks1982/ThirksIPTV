@@ -21,7 +21,8 @@ import kotlinx.coroutines.delay
 
 @Composable fun GuideScreen(channels:List<Channel>,revision:Int,busy:Boolean,refresh:()->Unit,play:(Channel)->Unit,
     tv:Boolean=false,playing:Channel?=null,onPreview:(Channel)->Unit=play,onStopPreview:()->Unit={},
-    preview:@Composable (Modifier)->Unit={ mod -> Box(mod,contentAlignment=Alignment.Center){Text("Press OK to watch")} }
+    preview:@Composable (Modifier)->Unit={ mod -> Box(mod,contentAlignment=Alignment.Center){Text("Press OK to watch")} },
+    groupCommand:@Composable ()->Unit={},favourites:Set<String> = emptySet(),onFavourite:(Channel)->Unit={},onManageGroups:()->Unit={}
 ){
     var query by remember{mutableStateOf("")}
     var offset by remember{mutableStateOf(0)}
@@ -38,7 +39,8 @@ import kotlinx.coroutines.delay
     var searchOpen by remember{mutableStateOf(false)}
     val fallback=remember(visible,now,revision,Epg.updated,tv){if(tv) visible.firstOrNull()?.let{it to Epg.now(it,now)} else null}
     val active=if(tv) highlighted ?: fallback else null
-    Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(5.dp)){
+    var optionsOpen by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(if(tv) 3.dp else 5.dp)){
         if(tv) {
             Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(12.dp)).padding(8.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
@@ -48,7 +50,7 @@ import kotlinx.coroutines.delay
                     if(p!=null && now in p.start until p.stop) LinearProgressIndicator(progress={((now-p.start).toFloat()/(p.stop-p.start).coerceAtLeast(1L)).coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth(0.8f).height(2.dp),color=Theme.accent)
                     Text(p?.desc?.takeIf{it.isNotBlank()} ?: if(c!=null) "No programme description" else "Select a channel",style=MaterialTheme.typography.bodySmall,color=Color.LightGray,maxLines=2,overflow=TextOverflow.Ellipsis)
                 }
-                Column(Modifier.width(142.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                Column(Modifier.fillMaxWidth(0.27f).widthIn(max=260.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).clip(RoundedCornerShape(8.dp)).background(Color(0xCC000000))) { preview(Modifier.matchParentSize()) }
                     Text(playing?.name ?: "OK to preview",color=Color.LightGray,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
@@ -60,14 +62,13 @@ import kotlinx.coroutines.delay
         }
         Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
             if(tv) {
-                TvCommand(onClick={offset=(offset-24).coerceAtLeast(-72)}){Text("‹ Day")}
+                groupCommand()
                 TvCommand(onClick={offset=(offset-3).coerceAtLeast(-72)}){Text("‹ 3h")}
                 TvCommand(onClick={offset=0}){Text("Now")}
                 TvCommand(onClick={offset=(offset+3).coerceAtMost(48)}){Text("3h ›")}
-                TvCommand(onClick={offset=(offset+24).coerceAtMost(48)}){Text("Day ›")}
-                TvCommand(onClick=refresh,enabled=!busy){Text(if(busy)"Refreshing…" else "Refresh EPG")}
-                TvCommand(onClick={searchOpen=!searchOpen;if(!searchOpen)query=""}) { Text(if(searchOpen) "Close search" else "Find channel") }
-                if(playing!=null) TvCommand(onClick=onStopPreview){Text("Stop preview")}
+                TvCommand(onClick={searchOpen=!searchOpen;if(!searchOpen)query=""}) { Text(if(searchOpen) "Close search" else "Search") }
+                TvCommand(onClick={optionsOpen=true}) { Text("Options") }
+                if(playing!=null) TvCommand(onClick=onStopPreview){Text("Stop")}
             } else {
             RemoteButton(onClick={offset=(offset-24).coerceAtLeast(-72)}){Text("‹ Day")}
             RemoteButton(onClick={offset=(offset-3).coerceAtLeast(-72)}){Text("‹ 3h")}
@@ -100,7 +101,7 @@ import kotlinx.coroutines.delay
                             Row(Modifier.width(nameWidth).height(rowHeight).onFocusChanged{channelFocus=it.isFocused;if(tv && it.isFocused) highlighted=c to Epg.now(c,now)}.glass(RoundedCornerShape(6.dp),channelFocus).clickable{if(tv) onPreview(c) else play(c)}.padding(if(tv) 3.dp else 5.dp),verticalAlignment=Alignment.CenterVertically){
                                 ChannelLogo(c,Modifier.size(if(tv) (rowHeight-8.dp).coerceIn(20.dp,Theme.tvLogoSize.dp) else 40.dp))
                                 Spacer(Modifier.width(5.dp))
-                                Text(c.name,maxLines=if(tv) 2 else 3,overflow=TextOverflow.Ellipsis,style=if(tv) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelSmall,modifier=Modifier.weight(1f))
+                                Text((if(tv && c.name in favourites) "★ " else "")+c.name,maxLines=if(tv) 2 else 3,overflow=TextOverflow.Ellipsis,style=if(tv) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelSmall,modifier=Modifier.weight(1f))
                             }
                             Row(Modifier.horizontalScroll(scroll)){
                                 Box(Modifier.width(timeline).height(rowHeight).background(Theme.base.copy(alpha=0.50f))){
@@ -124,5 +125,12 @@ import kotlinx.coroutines.delay
             }
         }
     }
+    if(optionsOpen) AlertDialog(onDismissRequest={optionsOpen=false},containerColor=Theme.panel.copy(alpha=1f),title={Text("Live TV options")},text={Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        active?.first?.let { c -> Tile(if(c.name in favourites) "Remove from favourites" else "Add to favourites") { onFavourite(c);optionsOpen=false } }
+        Tile("Previous day") {offset=(offset-24).coerceAtLeast(-72);optionsOpen=false}
+        Tile("Next day") {offset=(offset+24).coerceAtMost(48);optionsOpen=false}
+        Tile(if(busy) "EPG refreshing…" else "Refresh EPG") {if(!busy)refresh();optionsOpen=false}
+        Tile("Manage groups") {optionsOpen=false;onManageGroups()}
+    }},confirmButton={TextButton(onClick={optionsOpen=false}){Text("Close")}})
     selected?.let{(c,p)->AlertDialog(onDismissRequest={selected=null},containerColor=Theme.panel.copy(alpha=1f),title={Text(p.title)},text={Text("${c.name}\n${date.format(p.start)} – ${fmt.format(p.stop)}\n\n${p.desc.ifBlank{"No description available"}}")},confirmButton={TextButton(onClick={selected=null;play(c)}){Text("Watch channel")}},dismissButton={TextButton(onClick={selected=null}){Text("Close")}})}
 }
