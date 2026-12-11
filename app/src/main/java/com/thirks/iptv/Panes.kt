@@ -36,7 +36,7 @@ private val blue: Color get() = Theme.accent
 
 @Composable fun ChannelLogo(c:Channel, modifier:Modifier=Modifier) {
     var loaded by remember(c.logo) { mutableStateOf(false) }
-    Box(modifier.background(Theme.panel,RoundedCornerShape(8.dp)),contentAlignment=Alignment.Center) {
+    Box(modifier.clip(RoundedCornerShape(10.dp)).background(Theme.panel.copy(alpha=0.62f)),contentAlignment=Alignment.Center) {
         if(!loaded) Text(c.name.trim().split(" ").filter{it.isNotBlank()}.take(2).joinToString(""){it.take(1)}.uppercase(Locale.ROOT),color=Theme.accent,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelMedium)
         if(c.logo.startsWith("http")) AsyncImage(model=c.logo,contentDescription=null,modifier=Modifier.fillMaxSize().padding(3.dp),contentScale=ContentScale.Fit,onSuccess={loaded=true},onError={loaded=false})
     }
@@ -46,7 +46,7 @@ private val blue: Color get() = Theme.accent
 @Composable fun PaneItem(selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Row(modifier.fillMaxWidth().padding(vertical = 2.dp).onFocusChanged { focused = it.isFocused }
-        .glass(RoundedCornerShape(14.dp), focused, if (selected) Theme.accent.copy(alpha=0.25f) else Color.Transparent)
+        .then(if(focused || selected) Modifier.glass(RoundedCornerShape(14.dp),focused,if(selected) Theme.accent.copy(alpha=0.14f) else Color.Transparent) else Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0x08FFFFFF)))
         .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, content = content)
 }
