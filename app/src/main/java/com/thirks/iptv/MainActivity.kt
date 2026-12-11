@@ -162,6 +162,9 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     val cachePrefs=remember { ctx.getSharedPreferences("video_cache",0) }
     var cacheEnabled by remember { mutableStateOf(cachePrefs.getBoolean("enabled",false)) }
     val http = remember { DefaultHttpDataSource.Factory().setConnectTimeoutMs(8000).setReadTimeoutMs(20000).setAllowCrossProtocolRedirects(true) }
+    var streamAgent by remember { mutableStateOf(cachePrefs.getString("stream_agent","") ?: "") }
+    var liveFormat by remember { mutableStateOf(cachePrefs.getString("live_format","auto") ?: "auto") }
+    var requestDiagnostic by remember { mutableStateOf("") }
     var textureMode by remember { mutableStateOf(cachePrefs.getBoolean("texture",true)) }
     var audioLanguage by remember { mutableStateOf(cachePrefs.getString("audio_language","en") ?: "en") }
     var silentTest by remember { mutableStateOf(cachePrefs.getBoolean("silent_test",false)) }
@@ -206,12 +209,12 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int) { wantsPlay=playWhenReady }
-            override fun onPlaybackStateChanged(state: Int) { playbackState = state; if (state == Player.STATE_READY) { lastPlaybackDiagnostic = "Player ready"; if (!loggedReady && playing?.type in listOf("live","movie","series")) { loggedReady=true; checkProvider("Playback ready",false) } } }
+            override fun onPlaybackStateChanged(state: Int) { playbackState = state; if (state == Player.STATE_READY) { lastPlaybackDiagnostic = "Player ready"; if (!loggedReady && playing?.type in listOf("live","movie","episode")) { loggedReady=true; checkProvider("Playback ready | " + requestDiagnostic,false) } } }
             override fun onPlayerError(error: PlaybackException) {
                 val http = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
                 lastPlaybackDiagnostic = error.errorCodeName + (http?.let { " (HTTP ${it.responseCode})" } ?: "")
                 if (playing?.type in listOf("live","movie","series")) checkProvider("Playback failed" + (http?.let { " HTTP ${it.responseCode}" } ?: ""),true)
-                playbackError = error.errorCodeName + (http?.let { " (HTTP ${it.responseCode})" } ?: "") + if (http?.responseCode == 403) " — Server refused playback. Check account access and active connections." else ""
+                playbackError = error.errorCodeName + (http?.let { " (HTTP ${it.responseCode})" } ?: "") + if (http?.responseCode == 403) " — Server refused playback. Check account access and active connections." else if(http?.responseCode == 511) " — Network authentication required. Check VPN and provider access." else ""
             }
         }
         player.addListener(listener)
@@ -224,12 +227,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     fun retryPlayback(position: Long? = null) {
         val c = playing ?: return
         playbackError = ""; timedOut = false; loggedReady=false; providerReport=""; providerCheckId++
-        val url = try { StreamUrl.resolve(c, Store.state.xtream) } catch (_: Exception) {
+        val url = try { StreamUrl.resolve(c, Store.state.xtream, liveFormat) } catch (_: Exception) {
             playbackError = "Invalid stream address. Refresh the catalogue and retry."; return
         }
         try {
         player.stop(); player.clearMediaItems()
         val start = if (c.type == "live") 0L else position ?: Library.resumeFrom(c); resumedFrom = start
+        http.setUserAgent(streamAgent.trim().ifBlank { null })
+        requestDiagnostic = "Format: " + (if(url.substringBefore('?').endsWith(".m3u8",true)) "HLS" else if(url.substringBefore('?').endsWith(".ts",true)) "MPEG-TS" else "Auto/other") + " | User-Agent: " + if(streamAgent.isBlank()) "Default" else "Custom"
         val item=MediaItem.fromUri(url)
         val sourceFactory=DefaultMediaSourceFactory(ctx).setDataSourceFactory(if(cacheEnabled && c.type!="live") PlayerMemory.cachedFactory(ctx,http) else http)
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(audioLanguage.ifBlank { null }).setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,silentTest).build(); player.setMediaSource(sourceFactory.createMediaSource(item), start); player.prepare(); player.playWhenReady = true
@@ -395,7 +400,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 )
             })
             if (seekNote.isNotEmpty()) Text(seekNote, color=Color.White, style=MaterialTheme.typography.headlineSmall, modifier=Modifier.align(Alignment.Center).background(Color(0x99000000), RoundedCornerShape(12.dp)).padding(horizontal=18.dp, vertical=10.dp))
-            if (controls) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal=18.dp,vertical=if(compactPlayer) 8.dp else 12.dp).glass(RoundedCornerShape(if(compactPlayer) 14.dp else 26.dp), tint=if(compactPlayer) Theme.base.copy(alpha=0.88f) else Color(0xD908111D)).padding(horizontal=if(compactPlayer) 10.dp else 18.dp,vertical=if(compactPlayer) 5.dp else 12.dp),verticalArrangement=Arrangement.spacedBy(if(compactPlayer) 2.dp else 4.dp)) {
+            if (controls || playbackError.isNotEmpty() || timedOut) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal=18.dp,vertical=if(compactPlayer) 8.dp else 12.dp).glass(RoundedCornerShape(if(compactPlayer) 14.dp else 26.dp), tint=if(compactPlayer) Theme.base.copy(alpha=0.88f) else Color(0xD908111D)).padding(horizontal=if(compactPlayer) 10.dp else 18.dp,vertical=if(compactPlayer) 5.dp else 12.dp),verticalArrangement=Arrangement.spacedBy(if(compactPlayer) 2.dp else 4.dp)) {
                 val mediaTitle=playing?.let { if(it.type in listOf("movie","series","episode","addon","stremio")) cleanPosterTitle(it.name) else it.name }.orEmpty()
                 if(compactPlayer) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     Text(mediaTitle,color=Color.White,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
@@ -559,6 +564,20 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             }
                             Text("Prefers the selected language when a matching audio track is available. You can still choose a different track during playback.",color=muted)
                             Text("Playback compatibility", style=MaterialTheme.typography.titleLarge, color=blue)
+                            Text("HTTP User-Agent (blank = Media3 default)",color=muted)
+                            ProviderField(streamAgent,{streamAgent=it;cachePrefs.edit().putString("stream_agent",it).apply()},"Custom User-Agent",Modifier)
+                            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                listOf("" to "Default","VLC/3.0.21" to "VLC","ThirksIPTV/0.2" to "ThirksIPTV").forEach { (agent,label) ->
+                                    FilterChip(selected=streamAgent==agent,onClick={streamAgent=agent;cachePrefs.edit().putString("stream_agent",agent).apply()},label={Text(label)})
+                                }
+                            }
+                            Text("Live stream format (Xtream only)",color=muted)
+                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                listOf("auto" to "Original","ts" to "MPEG-TS","m3u8" to "HLS").forEach { (format,label) ->
+                                    FilterChip(selected=liveFormat==format,onClick={liveFormat=format;cachePrefs.edit().putString("live_format",format).apply()},label={Text(label)})
+                                }
+                            }
+                            Text("Changes apply on next playback or Retry. Keep Original and Default for normal playback.",color=muted)
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Alternate video surface (TextureView)"); Switch(checked=textureMode,onCheckedChange={textureMode=it; cachePrefs.edit().putBoolean("texture",it).apply()}) }
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Standard Media3 buffering"); Switch(checked=standardBuffer,onCheckedChange={standardBuffer=it; cachePrefs.edit().putBoolean("standard_buffer",it).apply()}) }
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Video-only diagnostic (no audio)"); Switch(checked=silentTest,onCheckedChange={silentTest=it; cachePrefs.edit().putBoolean("silent_test",it).apply()}) }
