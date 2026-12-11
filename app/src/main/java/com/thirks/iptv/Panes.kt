@@ -268,7 +268,7 @@ private val blue: Color get() = Theme.accent
     }
     val context=androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(featured,backdrop,Theme.mode) {
-        Theme.setArtworkAccent(null)
+        Theme.updateArtworkAccent(null)
         if(Theme.mode=="adaptive" && featured!=null) {
             val url=backdrop.ifBlank { featured.logo }
             if(url.startsWith("http")) {
@@ -285,11 +285,11 @@ private val blue: Color get() = Theme.accent
                     }
                     result
                 }.getOrNull() }
-                Theme.setArtworkAccent(accent)
+                Theme.updateArtworkAccent(accent)
             }
         }
     }
-    DisposableEffect(Unit) { onDispose { Theme.setArtworkAccent(null) } }
+    DisposableEffect(Unit) { onDispose { Theme.updateArtworkAccent(null) } }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Box(Modifier.fillMaxWidth().heightIn(min=220.dp).glass(RoundedCornerShape(20.dp))) {
