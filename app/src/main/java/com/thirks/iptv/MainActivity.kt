@@ -66,7 +66,7 @@ class MainActivity : ComponentActivity() {
 }
 @Composable fun RemoteButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    Button(onClick=onClick, modifier=modifier.onFocusChanged { focused=it.hasFocus }, colors=ButtonDefaults.buttonColors(containerColor=if(focused) Color.White else Color(0xFF263648), contentColor=if(focused) navy else Color.White), border=BorderStroke(if(focused) 5.dp else 1.dp, if(focused) blue else Color(0xFF526579)), content={ CompositionLocalProvider(LocalContentColor provides if(focused) Color.Black else Color.White) { content(this@Button) } })
+    Button(onClick=onClick, modifier=modifier.onFocusChanged { focused=it.hasFocus }, colors=ButtonDefaults.buttonColors(containerColor=if(focused) Color.White else Theme.panel.copy(alpha=1f), contentColor=if(focused) navy else Color.White), border=BorderStroke(if(focused) 5.dp else 1.dp, if(focused) Color.White else Color(0xFF526579)), content={ CompositionLocalProvider(LocalContentColor provides if(focused) Color.Black else Color.White) { content(this@Button) } })
 }
 @Composable fun Tile(label: String, action: () -> Unit) {
     var focus by remember { mutableStateOf(false) }
@@ -553,7 +553,16 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         Text("${shown.size} results",color=muted,style=MaterialTheme.typography.labelSmall)
                         if(tab in listOf("Movies","Series") && episodes==null || tab=="Sports Centre" || tab=="Home") {
                             LazyVerticalGrid(columns=GridCells.Adaptive(if(tab in listOf("Movies","Series")) Theme.posterWidth.dp else 155.dp),modifier=Modifier.weight(1f),contentPadding=PaddingValues(vertical=6.dp)) { items(shown){c->MediaCard(c,tab in listOf("Movies","Series")){open(c)}} }
-                        } else LazyColumn(Modifier.weight(1f)) { items(shown) { c -> Tile(c.name + if(tab=="Live TV") "  |  ${Epg.now(c)?.title ?: "No guide data"}" else "") { open(c) } } }
+                        } else LazyColumn(Modifier.weight(1f)) { items(shown) { c ->
+                            if(c.type=="episode") {
+                                var focused by remember(c) { mutableStateOf(false) }
+                                Row(Modifier.fillMaxWidth().padding(vertical=3.dp).onFocusChanged { focused=it.isFocused }.glass(RoundedCornerShape(12.dp),focused).clickable { open(c) }.padding(10.dp),verticalAlignment=Alignment.CenterVertically) {
+                                    coil.compose.AsyncImage(model=c.logo.ifBlank { openItem?.logo.orEmpty() },contentDescription=null,modifier=Modifier.width(130.dp).aspectRatio(16f/9f),contentScale=androidx.compose.ui.layout.ContentScale.Fit)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) { Text(c.name,fontWeight=FontWeight.Bold,color=Color.White); if(c.plot.isNotBlank()) Text(c.plot,color=muted,maxLines=2,overflow=TextOverflow.Ellipsis) }
+                                }
+                            } else Tile(c.name + if(tab=="Live TV") "  |  ${Epg.now(c)?.title ?: "No guide data"}" else "") { open(c) }
+                        } }
                         if(shown.isEmpty()) Text(if(category=="new") "No provider addition dates available. Sync your provider in Settings." else "No matching content. Check group visibility or sync your provider in Settings.",color=muted)
                         if(tab=="Catch-up") playing?.let { c -> if(c.archiveDays>0) { val past=Epg.forChannel(c).filter{it.stop<System.currentTimeMillis()}.takeLast(20); LazyColumn(Modifier.heightIn(max=160.dp)) {items(past){g->Tile(SimpleDateFormat("EEE HH:mm",Locale.UK).format(g.start)+"  "+g.title){Store.client()?.let{play(c.copy(url=it.catchupUrl(c.streamId,g.start,(g.stop-g.start)/60000)))}}}} } }; Text(status) }
                 }
