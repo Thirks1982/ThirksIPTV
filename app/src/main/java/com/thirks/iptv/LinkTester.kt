@@ -81,7 +81,7 @@ class Attempt(val text: String, val sent: Boolean) {
     fun line(): String = if (seen.isEmpty()) text else "$text  → saw: $seen"
 }
 
-private val testerAccent = Color(0xFF38BDF8)
+private val testerAccent: Color get() = Theme.accent
 private val testerMuted = Color(0xFF9FB4CA)
 
 @Composable
