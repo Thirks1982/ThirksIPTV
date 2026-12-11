@@ -182,8 +182,10 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                     val t = source.name + " " + source.detail
                     return when { Regex("2160p|4k|uhd", RegexOption.IGNORE_CASE).containsMatchIn(t) -> 2160; t.contains("1080", true) -> 1080; t.contains("720", true) -> 720; else -> 0 }
                 }
+                val atmosPattern = Regex("""\b(atmos|joc)\b""", RegexOption.IGNORE_CASE)
+                fun hasAtmos(source: StSource): Boolean = atmosPattern.containsMatchIn(source.name + " " + source.detail)
                 val filtered = f?.first.orEmpty().distinctBy { Triple(it.url, it.name, it.detail) }.filter {
-                    when (filter) { "4K" -> resolution(it) == 2160; "1080p" -> resolution(it) == 1080; "Playable" -> it.playable; else -> true }
+                    when (filter) { "4K" -> resolution(it) == 2160; "1080p" -> resolution(it) == 1080; "Playable" -> it.playable; "Atmos" -> hasAtmos(it); else -> true }
                 }
                 val shown = when(sort) {
                     "Smallest" -> filtered.sortedBy { sizeMb(it) ?: Double.MAX_VALUE }
@@ -193,7 +195,7 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                 }
                 if (f != null && f.first.isNotEmpty()) {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("All", "4K", "1080p", "Playable").forEach { option -> FilterChip(selected = filter == option, onClick = { filter = option }, label = { Text(option) }) }
+                        listOf("All", "4K", "1080p", "Atmos", "Playable").forEach { option -> FilterChip(selected = filter == option, onClick = { filter = option }, label = { Text(option) }) }
                     }
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("Default", "Smallest", "Largest", "Quality").forEach { option -> FilterChip(selected = sort == option, onClick = { sort = option }, label = { Text(option) }) }
@@ -203,6 +205,7 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                 if (f == null) Text("Searching your stream add-ons...", color = muted)
                 else if (f.second == 0) Text("No stream add-on is installed for this title. Install one (for example Torrentio with your Real-Debrid key) under Add-ons.", color = muted)
                 else if (f.first.isEmpty()) Text("No streams found." + Stremio.lastErrors.joinToString("") { "\n$it" }, color = muted)
+                if (f != null && f.first.isNotEmpty() && shown.isEmpty()) Text(if (filter == "Atmos") "No streams labelled Atmos or JOC by your add-ons." else "No streams match this filter.", color = muted)
                 LazyColumn(Modifier.weight(1f)) {
                     val show = detail
                     val episode = show?.videos?.firstOrNull { it.id == pickedId }
@@ -214,7 +217,7 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                             Text(s.name, color = if (s.playable) Color.White else muted, fontWeight = FontWeight.SemiBold)
                             val sizeLabel = Regex("""(?i)\b\d+(?:[.,]\d+)?\s*(?:GiB|MiB|GB|MB|TB)\b""").find(s.name + " " + s.detail)?.value
                             val raw = s.name + " " + s.detail
-                            val badges = listOf("4K" to "2160p|\\b4k\\b", "1080p" to "1080p", "Dolby Vision" to "Dolby[ ._-]?Vision|\\bDV\\b", "HDR10+" to "HDR10\\+", "HDR" to "\\bHDR10?\\b", "Atmos" to "Atmos", "HEVC" to "HEVC|[xh]265", "5.1" to "\\b5[.]1\\b").filter { Regex(it.second, RegexOption.IGNORE_CASE).containsMatchIn(raw) }.map { it.first }
+                            val badges = listOf("4K" to "2160p|\\b4k\\b", "1080p" to "1080p", "Dolby Vision" to "Dolby[ ._-]?Vision|\\bDV\\b", "HDR10+" to "HDR10\\+", "HDR" to "\\bHDR10?\\b", "Atmos" to atmosPattern.pattern, "HEVC" to "HEVC|[xh]265", "5.1" to "\\b5[.]1\\b").filter { Regex(it.second, RegexOption.IGNORE_CASE).containsMatchIn(raw) }.map { it.first }
                             Text((listOf(sizeLabel ?: "Size not supplied") + badges).joinToString("  ·  "), color = blue, style = MaterialTheme.typography.labelMedium)
                             if (s.detail.isNotBlank()) Text(s.detail, color = muted, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                             if (!s.playable) Text(s.note, color = Color(0xFFFFB3B3), style = MaterialTheme.typography.labelSmall)
