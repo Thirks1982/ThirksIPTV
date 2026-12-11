@@ -6,7 +6,11 @@ android {
         applicationId = "com.thirks.iptv"
         minSdk = 23   // Fire OS 5+
         targetSdk = 34
-        versionCode = 89; versionName = "0.21.19"
+        // Each CI run and rerun has a distinct, increasing Android version code.
+        val run = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+        val attempt = System.getenv("GITHUB_RUN_ATTEMPT")?.toIntOrNull() ?: 1
+        versionCode = if (run != null) 100000 + run * 1000 + attempt else 90
+        versionName = "0.21.20"
     }
     buildFeatures { compose = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
