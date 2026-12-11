@@ -273,7 +273,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var openItem by remember { mutableStateOf<Channel?>(null) }
     var acct by remember { mutableStateOf<Map<String, String>?>(null) }
     LaunchedEffect(Store.state.xtream, busy) { val x = Store.state.xtream; if (x != null && x.host.isNotBlank() && !busy) acct = withContext(Dispatchers.IO) { runCatching { Account.fetch(x) }.getOrNull() } ?: acct }
-    val tabs=listOf("Home","Live TV","Sports Centre","Movies","Series","Favourites","Recordings","Add-ons","Settings")
+    val tabs=listOf("Home","Live TV","Sports Centre","Movies","Series","Recordings","Add-ons","Settings")
     val prefs=remember { ctx.getSharedPreferences("favourites",0) }; var fav by remember { mutableStateOf(prefs.getStringSet("names",emptySet()).orEmpty().toSet()) }
     val activity = ctx as? android.app.Activity
     DisposableEffect(full, activity) {
@@ -578,7 +578,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     "Home" -> HomeScreen(Store.state.channels.size, acct?.get("Expires"), remember(tick,playing){Library.recent()}, remember(tick,playing){Library.progress()}, watch, remember(tick){Store.visible("live")}, remember(tick){Store.visible("movie")}, remember(tick){Store.visible("series")},
                         { play(it) },
                         { c -> if(c.type=="stremio") { stremioOpen=c; select("Add-ons") } else if(c.type=="movie") movieDetails=c else if(c.type=="series") { tab="Series"; scope.launch { openItem=c; episodes=withContext(Dispatchers.IO){ runCatching { Store.client()?.episodes(c.seriesId).orEmpty() }.getOrDefault(emptyList()) } } } else play(c) },
-                        { select(it) })
+                        { select(it) },wide=wide)
                     "Add-ons" -> StremioScreen({ watch = Library.watch() }, stremioOpen, { stremioOpen = null }, onPlaybackOrigin={addonOrigin=it}) { play(it); full = true }
                     "Recordings" -> Text("Recording support is planned for a future build.")
                     else -> { if(tab=="Home") { Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(26.dp), tint=Color(0x2238BDF8)).padding(16.dp)) { Column { Text("YOUR ENTERTAINMENT CENTRE",color=blue,style=MaterialTheme.typography.labelSmall); Text("Live. Sport. Cinema.",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold); Text("${Store.state.channels.size} items in your library"+(acct?.get("Expires")?.let{" · Expires $it"}?:""),color=muted); Row { TextButton(onClick={select("Live TV")}){Text("Watch live")}; TextButton(onClick={select("Sports Centre")}){Text("Sports Centre")} } } }; if(Store.state.channels.isEmpty()) Tile("Connect your IPTV source") {tab="Settings"}
