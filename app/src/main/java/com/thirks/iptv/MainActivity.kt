@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
 }
 @Composable private fun AvBadgeRow(badges:List<String>) {
     if(badges.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-        badges.forEach { badge -> Text(badge,color=Color.White,style=MaterialTheme.typography.labelMedium,modifier=Modifier.background(Color(0x662A3747),RoundedCornerShape(6.dp)).padding(horizontal=9.dp,vertical=4.dp)) }
+        badges.forEach { badge -> Text(badge,color=Color.White,style=MaterialTheme.typography.labelMedium,modifier=Modifier.glass(RoundedCornerShape(8.dp),tint=Color(0x66121B27)).padding(horizontal=9.dp,vertical=4.dp)) }
     }
 }
 @Composable fun RemoteButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
@@ -367,7 +367,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 )
             })
             if (seekNote.isNotEmpty()) Text(seekNote, color=Color.White, style=MaterialTheme.typography.headlineSmall, modifier=Modifier.align(Alignment.Center).background(Color(0x99000000), RoundedCornerShape(12.dp)).padding(horizontal=18.dp, vertical=10.dp))
-            if (controls) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(14.dp).glass(RoundedCornerShape(26.dp), tint=Color(0x99060A1C)).padding(16.dp)) {
+            if (controls) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal=18.dp,vertical=12.dp).glass(RoundedCornerShape(26.dp), tint=Color(0xD908111D)).padding(horizontal=18.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                 Text(playing?.let { if(it.type in listOf("movie","series","episode","addon","stremio")) cleanPosterTitle(it.name) else it.name }.orEmpty(), color=Color.White, style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
                 AvBadgeRow(avBadges)
                 if(showDiagnostics) {
@@ -382,7 +382,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 SeekBar(player, seekableNow, playing?.type=="live", seekFocus, { barFocused = it }, { interaction++ }, Modifier.fillMaxWidth())
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     if(playing?.type=="live") { RemoteButton(onClick={step(-1);interaction++}){Text("Previous")}; RemoteButton(onClick={step(1);interaction++}){Text("Next")} }
-                    RemoteButton(onClick={if(player.playWhenReady) player.pause() else player.play();interaction++}, modifier=Modifier.focusRequester(exitFocus)){Text(if(wantsPlay) "Pause" else "Play")}
+                    RemoteButton(onClick={if(player.playWhenReady) player.pause() else player.play();interaction++}, modifier=Modifier.focusRequester(exitFocus)){Icon(if(wantsPlay) Icons.Filled.Pause else Icons.Filled.PlayArrow,contentDescription=null,modifier=Modifier.size(20.dp));Spacer(Modifier.width(5.dp));Text(if(wantsPlay) "Pause" else "Play")}
                     if (seekableNow) { RemoteButton(onClick={seekNote=PlayerControls.seekBy(player,-PlayerControls.SKIP_MS);interaction++}){Text("−10s")}; RemoteButton(onClick={seekNote=PlayerControls.seekBy(player,PlayerControls.SKIP_MS);interaction++}){Text("+10s")} }
                     RemoteButton(onClick={showTracks=true;interaction++}){Text("Audio / CC")}
                     RemoteButton(onClick={showOptions=!showOptions;interaction++}){Text(if(showOptions) "Less" else "Options")}
@@ -465,11 +465,20 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         val tv = isTelevision(ctx)
                         var section by remember { mutableStateOf("Appearance") }
                         fun fieldMod(i:Int):Modifier=Modifier
-                        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                            Text("Settings",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
-                            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                                listOf("Appearance","Provider","Playback","Storage","Services","Diagnostics","Library").forEach { name -> FilterChip(selected=section==name,onClick={section=name},label={Text(name)}) }
+                        val sections=listOf("Appearance","Provider","Playback","Storage","Services","Diagnostics","Library")
+                        val sectionScroll=key(section) { rememberScrollState() }
+                        Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                            Text("Settings",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.SemiBold)
+                            Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                            if(wide) Column(Modifier.width(170.dp).fillMaxHeight().glass(RoundedCornerShape(20.dp)).verticalScroll(rememberScrollState()).padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                                sections.forEach { name -> PaneItem(section==name,{section=name}) { Text(name,color=Color.White,fontWeight=if(section==name) FontWeight.SemiBold else FontWeight.Normal) } }
                             }
+                            Column(Modifier.weight(1f).fillMaxHeight(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                            if(!wide) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                sections.forEach { name -> FilterChip(selected=section==name,onClick={section=name},label={Text(name)}) }
+                            }
+                            Column(Modifier.fillMaxWidth().weight(1f).glass(RoundedCornerShape(18.dp)).tvScroll(sectionScroll).verticalScroll(sectionScroll).padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                            if(wide) Text(section,style=MaterialTheme.typography.titleLarge,color=Color.White,fontWeight=FontWeight.SemiBold)
                             if(section=="Playback") {
                             Text("Preferred audio language",style=MaterialTheme.typography.titleLarge,color=blue)
                             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -555,6 +564,9 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             }
                             Tile("Manage groups") { tab="Manage Groups" }; Tile("EPG management") { select("Live TV"); guideMode=true }; Text("ThirksIPTV ${ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName}",color=muted); Text("Live TV profile: ${Store.state.active}"); (listOf("All channels")+Store.state.profiles.map{it.name}).distinct().forEach { p -> Tile(p) {Store.state.active=p;Store.save();tick++} }; Text(status) }
                             Text("ThirksIPTV ${ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName}",color=muted)
+                            }
+                            }
+                            }
                             } }
                     "SportsEvents" -> SportsScreen(remember(tick){Store.visible("live")},{play(it)},{SportsSwitch()})
                     "SportsTables" -> Column { SportsSwitch(); TablesScreen { team -> fixtureTeam=team; sportsMode="fixtures" } }
@@ -614,7 +626,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             var seriesInfo by remember(s) { mutableStateOf<Map<String,String>>(emptyMap()) }
                             LaunchedEffect(s) { if(Ratings.enabled) seriesRating = withContext(Dispatchers.IO) { runCatching { Ratings.lookup(s.name,true) }.getOrNull() } }
                             LaunchedEffect(s) { seriesInfo = withContext(Dispatchers.IO) { runCatching { Store.client()?.seriesInfo(s.seriesId).orEmpty() }.getOrDefault(emptyMap()) } }
-                            Row { TextButton(onClick={fav=if(s.name in fav) fav-s.name else fav+s.name; prefs.edit().putStringSet("names",fav).apply()}) { Text(if(s.name in fav) "★ Favourited" else "☆ Favourite") }; TextButton(onClick={Library.toggleWatch(s);watch=Library.watch()}) { Text(if(Library.inWatch(watch,s)) "✓ On watchlist" else "＋ Watchlist") }
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) { RemoteButton(onClick={fav=if(s.name in fav) fav-s.name else fav+s.name; prefs.edit().putStringSet("names",fav).apply()}) { Text(if(s.name in fav) "★ Favourited" else "☆ Favourite") }; RemoteButton(onClick={Library.toggleWatch(s);watch=Library.watch()}) { Text(if(Library.inWatch(watch,s)) "✓ On watchlist" else "＋ Watchlist") }
                                 seriesRating?.trailer?.takeIf{it.isNotBlank()}?.let { k -> TextButton(onClick={trailerKey=k to s.name}) { Text("▶ Trailer") } } }
                             val scores=listOfNotNull(seriesRating?.imdb?.takeIf{it.isNotBlank()}?.let{"IMDb $it"}, seriesRating?.tmdb?.takeIf{it.isNotBlank()&&it!="0.0"}?.let{"TMDB $it"})
                             if(scores.isNotEmpty()) Text(scores.joinToString("   ·   "),color=Color(0xFFFFD166),fontWeight=FontWeight.Bold)
