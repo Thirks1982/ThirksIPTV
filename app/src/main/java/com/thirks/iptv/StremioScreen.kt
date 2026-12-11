@@ -61,7 +61,7 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
     remember(ctx) { Stremio.initHiding(ctx) }   // synchronous, so hidden and reordered catalogues apply from the first frame
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }
-    trailerKey?.let { (k, t) -> TrailerPlayer(k, t) { trailerKey = null }; return }
+    trailerKey?.let { (k, t) -> TrailerPlayer(k, t) { trailerKey = null } }
     var tab by remember { mutableStateOf("Discover") }
     var rows by remember { mutableStateOf<List<Pair<String, StAddon?>>>(emptyList()) }
     var rev by remember { mutableStateOf(0) }; var loadingAddons by remember { mutableStateOf(true) }
