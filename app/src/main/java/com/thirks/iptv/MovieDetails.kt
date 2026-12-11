@@ -66,6 +66,7 @@ fun MovieDetailsScreen(
     }
 
     val ctx=LocalContext.current
+    val tv=isTelevision(ctx)
     val scroll = rememberScrollState()
     Column(
         Modifier
@@ -89,8 +90,8 @@ fun MovieDetailsScreen(
                 model = info["movie_image"].orEmpty().ifBlank { movie.logo },
                 contentDescription = null,
                 modifier = Modifier
-                    .width(150.dp)
-                    .height(225.dp).clip(RoundedCornerShape(12.dp)),
+                    .width(if(tv) 150.dp else 100.dp)
+                    .height(if(tv) 225.dp else 150.dp).clip(RoundedCornerShape(12.dp)),
                 contentScale=ContentScale.Crop
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
