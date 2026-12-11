@@ -72,6 +72,34 @@ object StreamStats {
         parts += "buffer ${player.totalBufferedDuration / 1000}s"
         return parts.filter { it.isNotBlank() }.joinToString("  |  ")
     }
+    /** Selected decoder input, not proof of HDMI output or receiver passthrough. */
+    fun badges(player: ExoPlayer): List<String> {
+        val v=player.videoFormat
+        val a=player.audioFormat
+        val out=mutableListOf<String>()
+        if(v!=null && v.width>0 && v.height>0) {
+            val longEdge=maxOf(v.width,v.height)
+            val shortEdge=minOf(v.width,v.height)
+            out += when {
+                longEdge>=7680 && shortEdge>=4320 -> "8K"
+                longEdge>=3840 && shortEdge>=1600 -> "4K"
+                longEdge>=1920 && shortEdge>=800 -> "1080p"
+                longEdge>=1280 && shortEdge>=540 -> "720p"
+                else -> "${v.width}×${v.height}"
+            }
+            when {
+                v.sampleMimeType=="video/dolby-vision" -> out+="Dolby Vision source"
+                v.colorInfo?.colorTransfer==C.COLOR_TRANSFER_ST2084 -> out+="HDR · PQ source"
+                v.colorInfo?.colorTransfer==C.COLOR_TRANSFER_HLG -> out+="HLG source"
+            }
+        }
+        if(a!=null) {
+            if(a.sampleMimeType=="audio/eac3-joc") out+="Atmos source"
+            else name(a.sampleMimeType)?.let { codec -> out+=codec }
+            when(a.channelCount) { 2 -> out+="2.0"; 6 -> out+="5.1"; 8 -> out+="7.1" }
+        }
+        return out
+    }
     private fun decoderKind(name: String): String {
         if (name.isBlank()) return "Unknown"
         if (Build.VERSION.SDK_INT < 29) return "Not reported on this OS"
@@ -85,6 +113,8 @@ object StreamStats {
         appendLine("ThirksIPTV AV diagnostics")
         appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}; Android API ${Build.VERSION.SDK_INT}")
         appendLine("Selected stream: $snapshot")
+        appendLine("Selected format indicators: "+badges(player).joinToString(" | "))
+        appendLine("HDR and Atmos indicators refer to source metadata, not active display or receiver output.")
         appendLine("Video decoder: ${videoDecoder.ifBlank { "Unknown" }} (${decoderKind(videoDecoder)})")
         appendLine("Audio decoder: ${audioDecoder.ifBlank { "Unknown" }} (${decoderKind(audioDecoder)})")
         appendLine("Video codec string: ${player.videoFormat?.codecs ?: "Unknown"}")
