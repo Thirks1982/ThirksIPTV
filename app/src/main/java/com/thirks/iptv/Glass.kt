@@ -18,13 +18,13 @@ import androidx.compose.ui.unit.dp
  */
 fun Modifier.glass(shape: Shape = RoundedCornerShape(20.dp), focused: Boolean = false, tint: Color = Color.Transparent): Modifier = this
     .clip(shape)
-    .background(Brush.verticalGradient(listOf(Color(0x26FFFFFF), Color(0x0CFFFFFF))), shape)
+    .background(Brush.verticalGradient(listOf(Color(0x20FFFFFF), Color(0x0AFFFFFF))), shape)
     .background(tint, shape)
-    .background(if (focused) Theme.accent.copy(alpha=0.25f) else Color.Transparent, shape)
+    .background(if (focused) Theme.accent.copy(alpha=0.18f) else Color.Transparent, shape)
     .border(
-        if (focused) 3.dp else 1.dp,
-        if (focused) Brush.linearGradient(listOf(Color.White, Color.White))
-        else Brush.linearGradient(listOf(Color(0x55FFFFFF), Color(0x16FFFFFF))),
+        if (focused) 2.dp else 1.dp,
+        if (focused) Brush.linearGradient(listOf(Color.White, Theme.accent.copy(alpha=0.9f)))
+        else Brush.linearGradient(listOf(Color(0x45FFFFFF), Color(0x12FFFFFF))),
         shape)
 
 /** App backdrop: deep indigo-to-teal gradient with three soft colour glows for the glass to sit on. */
