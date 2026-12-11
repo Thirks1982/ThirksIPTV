@@ -466,7 +466,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Experimental video disk cache (1 GB)"); Switch(checked=cacheEnabled,onCheckedChange={cacheEnabled=it; cachePrefs.edit().putBoolean("enabled",it).apply()}) }
                             Text("Applies to next movie or episode playback. Live TV bypasses cache.")
                             Text("Heap used: ${(Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory())/1048576} MB · Free storage: ${ctx.filesDir.usableSpace/1048576} MB")
-                            Text("EPG: ${java.io.File(ctx.filesDir,"epg.json").length()/1024} KB · Catalogue: ${java.io.File(ctx.filesDir,"state.json").length()/1024} KB")
+                            Text("EPG: ${Epg.storageBytes()/1024} KB · Catalogue: ${java.io.File(ctx.filesDir,"state.json").length()/1024} KB")
                             }
                             if(section=="Provider") {
                             Text("IPTV provider", style=MaterialTheme.typography.titleLarge, color=blue)
