@@ -14,7 +14,7 @@ object StreamUrl {
         require(uri.scheme in setOf("http", "https") && uri.host != null && uri.rawQuery == null && uri.rawFragment == null && uri.userInfo == null)
         return "$base/$kind/${segment(account.user)}/${segment(account.pass)}/$id.$extension"
     }
-    fun resolve(channel: Channel, account: Xtream?): String {
+    fun resolve(channel: Channel, account: Xtream?, liveFormat: String = "auto"): String {
         if (account == null || channel.streamId.isBlank()) return channel.url
         val kind = when (channel.type) { "live" -> "live"; "movie" -> "movie"; "episode" -> "series"; else -> return channel.url }
         val base = account.host.trim().trimEnd('/')
@@ -24,6 +24,6 @@ object StreamUrl {
         val tail = channel.url.substringAfterLast('/')
         val extension = tail.substringAfterLast('.', "")
         require(tail.substringBeforeLast('.') == channel.streamId) { "Stream ID mismatch" }
-        return build(account, kind, channel.streamId, extension)
+        return build(account, kind, channel.streamId, if (kind == "live" && liveFormat in setOf("ts", "m3u8")) liveFormat else extension)
     }
 }
