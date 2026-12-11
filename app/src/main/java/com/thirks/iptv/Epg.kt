@@ -119,6 +119,14 @@ object Epg {
         };return 0
     }
     private val short=java.util.concurrent.ConcurrentHashMap<String,Pair<Long,List<Prog>>>()
+    private fun rememberShort(id:String,rows:List<Prog>) {
+        val now=System.currentTimeMillis()
+        if(short.size>=256) {
+            short.entries.removeAll { now-it.value.first>=600000L }
+            if(short.size>=256) short.entries.sortedBy { it.value.first }.take(short.size-255).forEach { short.remove(it.key,it.value) }
+        }
+        short[id]=now to rows
+    }
     private fun JsonObject.str(k:String)=get(k)?.takeIf{it.isJsonPrimitive}?.asString
     /** On-demand fallback for one channel via Xtream get_short_epg (cached 10 min). True if programmes were found. */
     fun fetchShort(c:Channel):Boolean {
@@ -128,14 +136,14 @@ object Epg {
         return try {
             val u="${x.host.trim().trimEnd('/')}/player_api.php?username=${URLEncoder.encode(x.user,"UTF-8")}&password=${URLEncoder.encode(x.pass,"UTF-8")}&action=get_short_epg&stream_id=${c.streamId}&limit=12"
             val conn=URL(u).openConnection() as HttpURLConnection; conn.connectTimeout=10000; conn.readTimeout=15000
-            val arr=conn.inputStream.bufferedReader().use{JsonParser.parseString(it.readText())}.asJsonObject.getAsJsonArray("epg_listings")
+            val arr=try { conn.inputStream.bufferedReader().use{JsonParser.parseString(it.readText())}.asJsonObject.getAsJsonArray("epg_listings") } finally { conn.disconnect() }
             fun dec(s:String?)=runCatching{String(Base64.decode(s.orEmpty(),Base64.DEFAULT),Charsets.UTF_8)}.getOrDefault(s.orEmpty())
             val list=arr?.mapNotNull{ val o=it.asJsonObject
                 val st=o.str("start_timestamp")?.toLongOrNull() ?: return@mapNotNull null
                 val en=o.str("stop_timestamp")?.toLongOrNull() ?: return@mapNotNull null
                 Prog(st*1000,en*1000,dec(o.str("title")).trim(),dec(o.str("description")).trim().take(500)) }.orEmpty()
-            short[c.streamId]=System.currentTimeMillis() to list; list.isNotEmpty()
-        } catch(e:Exception){ short[c.streamId]=System.currentTimeMillis() to emptyList(); false }  // error text omitted: it can contain credentials
+            rememberShort(c.streamId,list); list.isNotEmpty()
+        } catch(e:Exception){ rememberShort(c.streamId,emptyList()); false }  // error text omitted: it can contain credentials
     }
     @Synchronized fun load(c:XtreamClient,channels:List<Channel>) {
         val wanted=channels.map{norm(it.tvgId)}.filter{it.isNotBlank()}.toSet()
