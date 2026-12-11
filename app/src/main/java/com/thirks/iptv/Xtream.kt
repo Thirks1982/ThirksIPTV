@@ -67,7 +67,7 @@ class XtreamClient(private val x: Xtream) {
                 val ext = o.s("container_extension").ifEmpty { "mkv" }
                 val n = o.s("episode_num").padStart(2, '0')
                 Channel("S${season.padStart(2, '0')}E$n  ${o.s("title")}", StreamUrl.build(x, "series", o.s("id"), ext),
-                    type = "episode", streamId = o.s("id")) } }
+                    logo = o.get("info")?.takeIf { it.isJsonObject }?.asJsonObject?.s("movie_image").orEmpty(), plot = o.get("info")?.takeIf { it.isJsonObject }?.asJsonObject?.s("plot").orEmpty(), rating = o.get("info")?.takeIf { it.isJsonObject }?.asJsonObject?.s("rating").orEmpty(), type = "episode", streamId = o.s("id"), seriesId = seriesId) } }
     }
     /** Catch-up (timeshift). Provider-local time; adjust if your provider is in another timezone. */
     fun catchupUrl(streamId: String, startMs: Long, minutes: Long): String {
