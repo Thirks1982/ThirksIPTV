@@ -80,8 +80,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          BADGING="$("$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging release/ThirksIPTV.apk | head -n 1)"
+          VERSION="$(printf '%s' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+          CODE="$(printf '%s' "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")"
+          test -n "$VERSION" && test -n "$CODE"
+          NOTES="$(git log -1 --format=%s)"
           gh release create "$TAG" release/ThirksIPTV.apk \
             --target "$GITHUB_SHA" \
-            --title "ThirksIPTV Build ${GITHUB_RUN_NUMBER}" \
-            --notes "Signed ThirksIPTV development build." \
+            --title "ThirksIPTV v$VERSION (code $CODE)" \
+            --notes "$NOTES" \
             --latest
