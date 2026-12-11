@@ -405,13 +405,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         var tmdb by remember { mutableStateOf(Ratings.tmdbKey) }; var omdb by remember { mutableStateOf(Ratings.omdbKey) }; var wm by remember { mutableStateOf(Ratings.watchmodeKey) }
                         var netText by remember { mutableStateOf("") }; var netBusy by remember { mutableStateOf(false) }
                         val tv = isTelevision(ctx)
-                        val fields = remember { List(7) { FocusRequester() } }
-                        fun fieldMod(i: Int): Modifier = if (!tv) Modifier else Modifier.focusRequester(fields[i]).focusProperties {
-                            if (i > 0) up = fields[i-1]
-                            if (i < fields.lastIndex) down = fields[i+1]
-                        }
-                        LaunchedEffect(tv) { if (tv) runCatching { fields[0].requestFocus() } }
+                        var section by remember { mutableStateOf("Appearance") }
+                        fun fieldMod(i:Int):Modifier=Modifier
                         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                            Text("Settings",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+                            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                listOf("Appearance","Provider","Playback","Services","Diagnostics","Library").forEach { name -> FilterChip(selected=section==name,onClick={section=name},label={Text(name)}) }
+                            }
+                            if(section=="Playback") {
                             Text("Playback compatibility", style=MaterialTheme.typography.titleLarge, color=blue)
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Alternate video surface (TextureView)"); Switch(checked=textureMode,onCheckedChange={textureMode=it; cachePrefs.edit().putBoolean("texture",it).apply()}) }
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Standard Media3 buffering"); Switch(checked=standardBuffer,onCheckedChange={standardBuffer=it; cachePrefs.edit().putBoolean("standard_buffer",it).apply()}) }
@@ -423,6 +424,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             Text("Applies to next movie or episode playback. Live TV bypasses cache.")
                             Text("Heap used: ${(Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory())/1048576} MB · Free storage: ${ctx.filesDir.usableSpace/1048576} MB")
                             Text("EPG: ${java.io.File(ctx.filesDir,"epg.json").length()/1024} KB · Catalogue: ${java.io.File(ctx.filesDir,"state.json").length()/1024} KB")
+                            }
+                            if(section=="Provider") {
                             Text("IPTV provider", style=MaterialTheme.typography.titleLarge, color=blue)
                             if (tv) Text("Use Up/Down to select a field. Press OK to edit, then Save.", color=muted)
                             ProviderField(host,{host=it},"Xtream server URL",fieldMod(0),uri=true)
@@ -450,24 +453,41 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             Button(modifier=fieldMod(6),enabled=!busy,onClick={work { Store.importPlaylist(url.trim()); Store.status="Playlist imported" }}) {Text("Import playlist")}
                             Text(status,color=muted)
                             acct?.let { a -> Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).padding(12.dp)) { Text("Account",fontWeight=FontWeight.Bold,color=blue); a.entries.forEach { e -> Text("${e.key}: ${e.value}") } } }
+                            }
+                            if(section=="Appearance") {
                             Text("Appearance",color=blue); Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) { listOf("aurora" to "Aurora Glass", "cinema" to "Cinema Glass", "adaptive" to "Adaptive Glass", "grey" to "Grey Glass").forEach { (id,label) -> FilterChip(selected=Theme.mode==id,onClick={Theme.set(id)},label={Text(label)}) } }
                             Text("Poster size",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Small","Medium","Large").forEach { size -> FilterChip(selected=Theme.posterSize==size,onClick={Theme.changePosterSize(size)},label={Text(size)}) } }
+                            }
+                            if(section=="Services") {
                             Text("Ratings (optional)",color=blue); Text("Free keys from themoviedb.org (TMDB scores) and omdbapi.com (IMDb scores). Stored on this device only.",color=muted)
                             ProviderField(tmdb,{tmdb=it},"TMDB API key (v3)",password=true); ProviderField(omdb,{omdb=it},"OMDb API key (IMDb scores)",password=true); ProviderField(wm,{wm=it},"Watchmode API key (direct links for Where to watch)",password=true)
                             Button(onClick={Ratings.tmdbKey=tmdb.trim(); Ratings.omdbKey=omdb.trim(); Ratings.watchmodeKey=wm.trim(); status="Rating keys saved"}) { Text("Save rating keys") }
                             WhereToWatchSection(tmdb, wm)
-                            LinkTesterSection()
+                            }
+                            if(section=="Diagnostics") {
+                            Text("Diagnostics & testing",style=MaterialTheme.typography.titleLarge,color=blue)
+                            var diagnostic by remember { mutableStateOf("Crash log") }
+                            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Crash log","Link tester","Network").forEach { name -> FilterChip(selected=diagnostic==name,onClick={diagnostic=name},label={Text(name)}) } }
+                            if(diagnostic=="Link tester") LinkTesterSection()
+                            if(diagnostic=="Crash log") {
                             Text("Local crash diagnostics",color=blue)
                             val crashReport = remember { CrashDiagnostics.read() }
                             Text(crashReport.ifBlank { "No recorded crashes or guarded playback failures." }, color=muted)
                             if (crashReport.isNotBlank()) TextButton(onClick={ val clipboard=ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager; clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Crash diagnostics",crashReport)) }) { Text("Copy safe crash report") }
+                            }
+                            if(diagnostic=="Network") {
                             Text("Network tools",color=blue); Text("Check your connection before blaming a stream.",color=muted)
                             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                 Button(enabled=!netBusy,onClick={ netBusy=true; netText="Checking your IP address..."; scope.launch { netText=withContext(Dispatchers.IO){ NetTools.ipInfo() }; netBusy=false } }) { Text("IP address check") }
                                 Button(enabled=!netBusy,onClick={ netBusy=true; netText="Testing speed (about 10 seconds)..."; scope.launch { netText=withContext(Dispatchers.IO){ NetTools.speedTest() }; netBusy=false } }) { Text("Speed test") }
                             }
                             if(netText.isNotBlank()) Text(netText)
-                            Tile("Manage groups") { tab="Manage Groups" }; Tile("EPG management") { select("Live TV"); guideMode=true }; Text("ThirksIPTV ${ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName}",color=muted); Text("Live TV profile: ${Store.state.active}"); (listOf("All channels")+Store.state.profiles.map{it.name}).distinct().forEach { p -> Tile(p) {Store.state.active=p;Store.save();tick++} }; Text(status) } }
+                            }
+                            }
+                            if(section=="Library") {
+                            Tile("Manage groups") { tab="Manage Groups" }; Tile("EPG management") { select("Live TV"); guideMode=true }; Text("ThirksIPTV ${ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName}",color=muted); Text("Live TV profile: ${Store.state.active}"); (listOf("All channels")+Store.state.profiles.map{it.name}).distinct().forEach { p -> Tile(p) {Store.state.active=p;Store.save();tick++} }; Text(status) }
+                            Text("ThirksIPTV ${ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName}",color=muted)
+                            } }
                     "SportsEvents" -> SportsScreen(Store.visible("live"),{play(it)},{SportsSwitch()})
                     "SportsTables" -> Column { SportsSwitch(); TablesScreen() }
                     "LiveGuide" -> {
