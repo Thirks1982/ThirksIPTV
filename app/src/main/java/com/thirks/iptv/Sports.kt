@@ -254,7 +254,7 @@ object Sports {
             }
         }
         // Cache for 15 minutes (instead of 3 hours) so live scores stay fresh
-        if (!force && events.isNotEmpty() && System.currentTimeMillis() - updated < 15 * 60000L) return
+        if (!force && events.isNotEmpty()) { status="${events.size} cached events"; return }
 
         val out = LinkedHashMap<String, SportEvent>()
         val failed = mutableListOf<String>()
@@ -283,7 +283,7 @@ object Sports {
         val startStr = espnDateRange.format(cal.time)
         cal.add(Calendar.DAY_OF_YEAR, 35)
         val endStr = espnDateRange.format(cal.time)
-        val dateParam = "$startStr-$endStr"
+        val windows=listOf(-14 to -7,-7 to 0,0 to 7,7 to 14,14 to 21).map { (a,b) -> val base=System.currentTimeMillis(); espnDateRange.format(java.util.Date(base+a*86400000L))+"-"+espnDateRange.format(java.util.Date(base+b*86400000L)) }
 
         // 1. Primary Football Source: ESPN public scoreboard across PL, Championship, League One, Cups & UEFA
         espnLeagues.forEach { (slug, leagueName) ->
@@ -345,6 +345,8 @@ object Sports {
             val description=guideText[e.id] ?: e.title
             val old=(events+fixtureHistory).filter { it.kind=="football" && fixtureMatch(it,description) }.minByOrNull { kotlin.math.abs(it.start-e.start) }
             if(old!=null && finished(old,now) && e.start-old.start>90*60000L) return true
+            // Football fixture-like broadcasts with no matching real kick-off are not verified live events.
+            if(Regex("(?i)champions league|premier league|league one|championship|matchday|week [0-9]+").containsMatchIn(description) && Regex("""(?i)\s(v|vs\.?|versus)\s""").containsMatchIn(e.title) && old==null) return true
             // A football listing without a corresponding kickoff is not a verified live fixture.
             if(Regex("""(?i)\\b(premier league|champions league|championship|league one|fa cup|europa league)\\b""").containsMatchIn(e.title) && (old==null || kotlin.math.abs(old.start-e.start)>90*60000L)) return true
         }
@@ -369,27 +371,59 @@ object Sports {
         return rows.distinctBy { it.id }
     }
     @Volatile private var fixtureHistory:List<SportEvent> = emptyList()
+    private val fixtureMemory=java.util.concurrent.ConcurrentHashMap<String,List<SportEvent>>()
+    private fun fixtureKey(team:String)=team.trim().lowercase(Locale.ROOT)
+    private fun fixtureFile(ctx:Context,team:String)=File(ctx.filesDir,"fixtures_v2_"+fixtureKey(team).hashCode()+".json")
+    fun cachedFixtures(ctx:Context,team:String):List<SportEvent> {
+        return fixtureMemory[fixtureKey(team)] ?: runCatching {
+            gson.fromJson(fixtureFile(ctx,team).readText(),Array<SportEvent>::class.java).filterNotNull().map { it.copy(phase=it.phase.orEmpty()) }
+        }.getOrDefault(emptyList()).also { if(it.isNotEmpty()) fixtureMemory[fixtureKey(team)]=it }
+    }
+    fun fixtureCacheExists(ctx:Context,team:String)=fixtureFile(ctx,team).exists()
+    private val espnTeamIds=mapOf("Manchester United" to "360","Oxford United" to "311")
+    private fun resolveTeamId(team:String):String? {
+        espnTeamIds.entries.firstOrNull { it.key.equals(team,true) }?.let { return it.value }
+        for(slug in (espnLeagues.keys+listOf("esp.1","ger.1","sco.1","ita.1","fra.1")).distinct()) {
+            val hit=runCatching {
+                fetchJson("https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/teams?limit=100").list("sports").flatMap { it.list("leagues") }.flatMap { it.list("teams") }.mapNotNull { it.obj("team") }.firstOrNull { teamMatches(it.s("displayName"),team) }
+            }.getOrNull()
+            if(hit!=null && hit.s("id").isNotBlank()) return hit.s("id")
+        }
+        return null
+    }
+    /** Team schedule plus separate historical and future scoreboard windows as fallback. */
     @Synchronized fun teamFixtures(ctx:Context,team:String,force:Boolean):List<SportEvent> {
-        val cache=File(ctx.cacheDir,"fixtures_v2_"+team.lowercase(Locale.ROOT).hashCode()+".json")
-        val old=runCatching { gson.fromJson(cache.readText(),Array<SportEvent>::class.java).filterNotNull().map { it.copy(phase=it.phase.orEmpty()) } }.getOrDefault(emptyList())
-        if(!force && old.isNotEmpty() && System.currentTimeMillis()-cache.lastModified()<30*60000L) {
-            fixtureHistory=(old+fixtureHistory).distinctBy{it.id}; return old
-        }
-        val leagues=espnLeagues+mapOf("esp.1" to "La Liga","ger.1" to "Bundesliga","sco.1" to "Scottish Premiership")
+        val cache=fixtureFile(ctx,team)
+        val old=cachedFixtures(ctx,team)
+        if(!force && cache.exists()) return old
+        val now=System.currentTimeMillis()
         val rows=ArrayList<SportEvent>()
-        // Resolve club ID from ESPN's team directory, then request its competition-independent schedule.
-        for((slug,name) in leagues) {
-            val club=runCatching { fetchJson("https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/teams?limit=100").list("sports").flatMap { it.list("leagues") }.flatMap { it.list("teams") }.mapNotNull { it.obj("team") }.firstOrNull { teamMatches(it.s("displayName"),team) } }.getOrNull() ?: continue
-            val id=club.s("id")
-            if(id.isBlank()) continue
+        var successful=false
+        val id=resolveTeamId(team)
+        if(id!=null) {
             runCatching {
-                fetchJson("https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/teams/$id/schedule").list("events").mapNotNull { parseEspnEvent(it,name) }.filter { forTeam(it,team) }.let { rows.addAll(it) }
+                val root=fetchJson("https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/$id/schedule")
+                val found=root.list("events").mapNotNull { parseEspnEvent(it,it.obj("league")?.s("name").orEmpty()) }.filter { forTeam(it,team) }
+                if(found.isNotEmpty()) { rows.addAll(found); successful=true }
             }
-            if(rows.any { finished(it,System.currentTimeMillis()) } && rows.any { it.start>System.currentTimeMillis() }) break
         }
-        val result=(rows+events.filter { forTeam(it,team) }+old).distinctBy { it.id }.filter { it.start>System.currentTimeMillis()-15*86400000L && it.start<System.currentTimeMillis()+43*86400000L }.sortedBy { it.start }
-        fixtureHistory=(result+fixtureHistory).distinctBy { it.id }
-        if(rows.isNotEmpty()) runCatching { cache.writeText(gson.toJson(result)) }
+        if(rows.none { it.start<now } || rows.count { it.start>=now }<3) {
+            val leagues=espnLeagues+mapOf("esp.1" to "La Liga","ger.1" to "Bundesliga","sco.1" to "Scottish Premiership")
+            for((slug,name) in leagues) for(window in listOf(-14 to 0,0 to 14,14 to 28,28 to 42)) {
+                runCatching {
+                    val from=espnDateRange.format(java.util.Date(now+window.first*86400000L))
+                    val to=espnDateRange.format(java.util.Date(now+window.second*86400000L))
+                    val found=fetchJson("https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/scoreboard?dates=$from-$to&limit=100").list("events").mapNotNull { parseEspnEvent(it,name) }.filter { forTeam(it,team) }
+                    if(found.isNotEmpty()) { rows.addAll(found);successful=true }
+                }
+            }
+        }
+        if(rows.none { it.start<now }) tsdbTeamIds.entries.firstOrNull { it.key.equals(team,true) }?.value?.let { tid ->
+            runCatching { tsdbApi("eventslast.php?id=$tid").list("results").mapNotNull { parseTsdb(it,"football") }.filter { forTeam(it,team) }.let { rows.addAll(it); if(it.isNotEmpty()) successful=true } }
+        }
+        val result=(rows+events.filter { forTeam(it,team) }+old).distinctBy { it.id }.filter { it.start in (now-14*86400000L)..(now+42*86400000L) }.sortedBy { it.start }
+        fixtureMemory[fixtureKey(team)]=result
+        if(successful) runCatching { cache.writeText(gson.toJson(result)) }
         return result
     }
     fun channelsOf(e: SportEvent): List<Channel>? = guideChannels[e.id]
@@ -1018,6 +1052,8 @@ fun FixturesScreen(team:String?,selectTeam:(String?)->Unit) {
     LaunchedEffect(team,revision,teams) {
         val targets=team?.let { listOf(it) } ?: teams
         if(targets.isEmpty()) return@LaunchedEffect
+        rows=withContext(Dispatchers.IO) { targets.flatMap { Sports.cachedFixtures(ctx,it) }.distinctBy { it.id }.sortedBy { it.start } }
+        if(revision==0 && targets.all { Sports.fixtureCacheExists(ctx,it) }) return@LaunchedEffect
         busy=true
         try {
             rows=withContext(Dispatchers.IO) { targets.flatMap { Sports.teamFixtures(ctx,it,revision>0) }.distinctBy { it.id }.sortedBy { it.start } }
