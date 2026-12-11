@@ -405,29 +405,26 @@ object Sports {
         }.sortedBy { it.start }
     }
 
-    /** Merges guide events with API fixtures, keeping API score/status metadata when matched. */
+    private fun matchText(raw:String):String = java.text.Normalizer.normalize(raw,java.text.Normalizer.Form.NFKD).lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+")," ").trim()
+    private fun hasTeam(text:String,team:String):Boolean {
+        val hay=" "+matchText(text)+" "
+        return variants(team).any { v -> val needle=matchText(v); needle.length>=3 && hay.contains(" "+needle+" ") }
+    }
+    private fun fixtureMatch(e:SportEvent,text:String):Boolean = e.home.isNotBlank() && e.away.isNotBlank() && hasTeam(text,e.home) && hasTeam(text,e.away)
+    private val replay=Regex("""(?i)\b(highlights|replay|classic|archive|review|recap|repeat)\b""")
+
+    /** Only associate scores with a guide listing if both sides and the time agree. */
     fun merge(api: List<SportEvent>, guide: List<SportEvent>): List<SportEvent> {
-        val matchedApiIds = HashSet<String>()
-        val enrichedGuide = guide.map { ge ->
-            val gt = ge.title.lowercase(Locale.ROOT)
-            val matchingApi = api.firstOrNull { a ->
-                val hv = variants(a.home)
-                val av = variants(a.away)
-                Math.abs(ge.start - a.start) < 2 * 3600000L && (hv.any { gt.contains(it) } || av.any { gt.contains(it) })
+        val matched=HashSet<String>()
+        val enriched=guide.map { ge ->
+            val text=guideText[ge.id] ?: ge.title
+            val hit=api.filter { a -> kotlin.math.abs(ge.start-a.start)<=90*60000L && fixtureMatch(a,text) && !replay.containsMatchIn(ge.title) }.minByOrNull { kotlin.math.abs(ge.start-it.start) }
+            if(hit==null) ge else {
+                matched.add(hit.id)
+                ge.copy(home=hit.home,away=hit.away,league=hit.league.ifBlank{ge.league},score=hit.score,liveStatus=hit.liveStatus,kind=hit.kind)
             }
-            if (matchingApi != null) {
-                matchedApiIds.add(matchingApi.id)
-                ge.copy(
-                    home = matchingApi.home,
-                    away = matchingApi.away,
-                    league = matchingApi.league.ifBlank { ge.league },
-                    score = matchingApi.score,
-                    liveStatus = matchingApi.liveStatus
-                )
-            } else ge
         }
-        val keepApi = api.filterNot { it.id in matchedApiIds }
-        return (enrichedGuide + keepApi).sortedBy { it.start }
+        return (enriched+api.filterNot{it.id in matched}).sortedBy{it.start}
     }
 
     fun display(e: SportEvent): String {
@@ -463,30 +460,22 @@ object Sports {
         "guide" to Regex("(?i)sport|espn|sky|tnt|dazn|premier|football")
     )
 
-    /** Best matches first: channel name has both teams, then a guide programme in the event window, then likely sports channels. */
+    /** Guide matches require both teams; general sports channels are explicitly unverified. */
     fun channelsFor(e: SportEvent, live: List<Channel>): List<Pair<Channel, String>> {
-        val hv = variants(e.home)
-        val av = variants(e.away)
-        val kw = keywords[e.kind] ?: keywords.getValue("football")
-        val words = e.title.lowercase(Locale.ROOT).split(Regex("[^a-z0-9]+")).filter { it.length > 3 && it !in setOf("versus", "fight", "night", "card") }
-        fun hit(t: String) = if (e.kind == "football") hv.any { t.contains(it) } || av.any { t.contains(it) } else words.count { t.contains(it) } >= 2
-        val from = e.start - 45 * 60000L
-        val to = e.start + 4 * 3600000L
-        val res = ArrayList<Triple<Channel, Int, String>>()
-        for (c in live) {
-            val n = c.name.lowercase(Locale.ROOT)
-            if (hv.isNotEmpty() && av.isNotEmpty() && hv.any { n.contains(it) } && av.any { n.contains(it) }) {
-                res += Triple(c, 100, "Channel name match")
-                continue
-            }
-            val p = Epg.forChannel(c).firstOrNull { it.stop > from && it.start < to && hit(it.title.lowercase(Locale.ROOT)) }
-            if (p != null) {
-                res += Triple(c, 90, "Guide: ${p.title.take(45)}")
-                continue
-            }
-            if (kw.containsMatchIn(c.name) || kw.containsMatchIn(c.group)) res += Triple(c, 10, "Sports channel")
+        val kw=keywords[e.kind] ?: keywords.getValue("football")
+        val from=e.start-90*60000L
+        val to=e.start+90*60000L
+        val result=ArrayList<Triple<Channel,Int,String>>()
+        val known=channelsOf(e).orEmpty().toSet()
+        for(c in live) {
+            val sport=kw.containsMatchIn(c.name)||kw.containsMatchIn(c.group)||sportChan.containsMatchIn(c.name+" "+c.group)
+            if(c in known) { result+=Triple(c,120,"Listed in provider guide"); continue }
+            val p=Epg.forChannel(c).filter { it.start in from..to && !replay.containsMatchIn(it.title) && fixtureMatch(e,it.title+" "+it.desc) }.minByOrNull { kotlin.math.abs(it.start-e.start) }
+            if(p!=null) { result+=Triple(c,110,"Guide match: "+p.title.take(60)); continue }
+            if(fixtureMatch(e,c.name)) { result+=Triple(c,90,"Both teams in channel name • unverified"); continue }
+            if(sport && !notSport.containsMatchIn(c.name+" "+c.group)) result+=Triple(c,10,"Possible sports channel • unverified")
         }
-        return res.sortedWith(compareByDescending<Triple<Channel, Int, String>> { it.second }.thenBy { it.first.name }).take(40).map { it.first to it.third }
+        return result.sortedWith(compareByDescending<Triple<Channel,Int,String>>{it.second}.thenBy{it.first.name}).distinctBy{it.first.streamId.ifBlank{it.first.name}}.take(40).map{it.first to it.third}
     }
 
     // ---- League tables (Premier League, Championship, League One) ----
@@ -602,7 +591,7 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { Sports.refreshTables(ctx, false) } } }
 
     val fmt = remember { SimpleDateFormat("EEE d MMM · HH:mm", Locale.UK) }
-    val blue = Color(0xFF38BDF8)
+    val blue = Theme.accent
     val muted = Color(0xFF8FA3B5)
     val guideEvents by produceState<List<SportEvent>>(emptyList(), live.size, rev) {
         value = withContext(Dispatchers.Default) { Sports.guide(live) }
@@ -772,7 +761,7 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
     picked?.let { e ->
         val matches by produceState<List<Pair<Channel, String>>?>(null, e) {
             value = withContext(Dispatchers.Default) {
-                Sports.channelsOf(e)?.map { it to "On air in your guide" } ?: Sports.channelsFor(e, live)
+                Sports.channelsFor(e, live)
             }
         }
         AlertDialog(
@@ -786,9 +775,9 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
                     else -> LazyColumn(Modifier.heightIn(max = 360.dp)) {
                         items(m) { (c, why) ->
                             TextButton(onClick = { play(c); picked = null }) {
-                                Column {
-                                    Text(c.name)
-                                    Text(why, color = muted, style = MaterialTheme.typography.labelSmall)
+                                Row(verticalAlignment=Alignment.CenterVertically) {
+                                    ChannelLogo(c,Modifier.size(38.dp)); Spacer(Modifier.width(8.dp))
+                                    Column { Text(c.name); Text(why,color=muted,style=MaterialTheme.typography.labelSmall) }
                                 }
                             }
                         }
@@ -823,7 +812,7 @@ fun TablesScreen() {
         rev++
     }
 
-    val blue = Color(0xFF38BDF8)
+    val blue = Theme.accent
     val muted = Color(0xFF8FA3B5)
     val fmt = remember { SimpleDateFormat("EEE d MMM · HH:mm", Locale.UK) }
 
