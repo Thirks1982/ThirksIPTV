@@ -1,0 +1,70 @@
+package com.thirks.iptv
+
+import android.content.Context
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+
+fun installedVersion(ctx: Context):String = runCatching {
+    ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName.orEmpty()
+}.getOrDefault("").ifBlank{"Unknown"}
+
+@Composable fun LibraryLoadingScreen(stage:String) {
+    val ctx=LocalContext.current
+    val version=remember(ctx){installedVersion(ctx)}
+    val transition=rememberInfiniteTransition(label="loading")
+    val pulse by transition.animateFloat(initialValue=0.94f,targetValue=1.04f,animationSpec=infiniteRepeatable(tween(1000,easing=FastOutSlowInEasing),RepeatMode.Reverse),label="logoPulse")
+    Box(Modifier.fillMaxSize().glassBackdrop().padding(24.dp)) {
+        Column(Modifier.align(Alignment.Center).widthIn(max=380.dp).fillMaxWidth().glass(RoundedCornerShape(28.dp),tint=Theme.base.copy(alpha=0.24f)).padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            Image(painterResource(R.drawable.logo_mark),contentDescription=null,modifier=Modifier.size(76.dp).graphicsLayer{scaleX=pulse;scaleY=pulse})
+            Text("ThirksIPTV",style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold,color=Color.White)
+            Text("Your entertainment. Your way.",style=MaterialTheme.typography.bodyMedium,color=Theme.accent)
+            LinearProgressIndicator(modifier=Modifier.fillMaxWidth(0.7f).height(3.dp),color=Theme.accent,trackColor=Color(0x33FFFFFF))
+            Text(stage,style=MaterialTheme.typography.bodySmall,color=Color.LightGray)
+            Text("v"+version,style=MaterialTheme.typography.labelMedium,color=Color.LightGray)
+        }
+    }
+}
+
+/** Keep foreground posters readable and preserve the same background treatment across details. */
+@Composable fun DetailArtworkPanel(title:String,poster:String,backdrop:String,posterWidth:Dp,content:@Composable ColumnScope.()->Unit) {
+    val ctx=LocalContext.current
+    val art=backdrop.takeIf{it.startsWith("http")} ?: poster.takeIf{it.startsWith("http")}.orEmpty()
+    Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp))) {
+        if(art.isNotBlank()) {
+            AsyncImage(model=ImageRequest.Builder(ctx).data(art).crossfade(220).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
+            Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Theme.base.copy(alpha=0.66f),Theme.base.copy(alpha=0.78f),Theme.base.copy(alpha=0.57f)))))
+        }
+        Row(Modifier.fillMaxWidth().padding(10.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
+            Box(Modifier.width(posterWidth).aspectRatio(2f/3f).clip(RoundedCornerShape(10.dp)).background(Theme.panel),contentAlignment=Alignment.Center) {
+                var loaded by remember(poster,backdrop){mutableStateOf(false)}
+                if(!loaded) Text(title.take(2).uppercase(),color=Theme.accent,style=MaterialTheme.typography.titleLarge)
+                val image=poster.takeIf{it.startsWith("http")} ?: backdrop.takeIf{it.startsWith("http")}.orEmpty()
+                if(image.isNotBlank()) AsyncImage(model=ImageRequest.Builder(ctx).data(image).crossfade(180).build(),contentDescription=title+" artwork",modifier=Modifier.fillMaxSize(),contentScale=if(poster.startsWith("http")) ContentScale.Fit else ContentScale.Crop,onSuccess={loaded=true},onError={loaded=false})
+            }
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                Text(title,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.SemiBold,color=Color.White,maxLines=2,overflow=TextOverflow.Ellipsis)
+                content()
+            }
+        }
+    }
+}
