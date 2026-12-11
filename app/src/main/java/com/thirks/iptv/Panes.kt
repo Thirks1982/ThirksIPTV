@@ -377,6 +377,7 @@ private object HomeCache {
     DisposableEffect(Unit) { onDispose { Theme.updateArtworkAccent(null) } }
     LazyColumn(Modifier.fillMaxSize(), state=scroll, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
+            Column(Modifier.fillMaxWidth().then(if(wide) Modifier.glass(RoundedCornerShape(22.dp)).padding(6.dp) else Modifier),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Box(Modifier.fillMaxWidth().heightIn(min=if(wide) 270.dp else 220.dp).onFocusChanged { heroFocused=it.hasFocus }.then(Modifier.focusGroup()).glass(RoundedCornerShape(20.dp))) {
                 if(featured!=null) AsyncImage(model=coil.request.ImageRequest.Builder(context).data(backdrop.ifBlank { featured.logo }).crossfade(220).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=if(backdrop.isNotBlank()) ContentScale.Crop else ContentScale.Fit,alignment=Alignment.CenterEnd)
                 Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Theme.base,Theme.base.copy(alpha=0.85f),Theme.base.copy(alpha=0.08f)))))
@@ -392,8 +393,7 @@ private object HomeCache {
                     if(!wide && featuredList.size>1) Row(verticalAlignment=Alignment.CenterVertically) { RemoteButton(onClick={heroIndex=(heroIndex+featuredList.size-1)%featuredList.size}) { Text("‹") }; Text("  ${heroIndex+1} / ${featuredList.size}  ",color=muted); RemoteButton(onClick={heroIndex=(heroIndex+1)%featuredList.size}) { Text("›") } }
                 }
             }
-        }
-        if(wide && featuredList.isNotEmpty()) item {
+        if(wide && featuredList.isNotEmpty()) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
             val tileWidth=((maxWidth-44.dp)/4).coerceIn(145.dp,245.dp)
             LazyRow(horizontalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(4.dp)) {
@@ -406,6 +406,8 @@ private object HomeCache {
                     }
                 }
             }
+            }
+        }
             }
         }
         if (count == 0) item { Tile("Connect your IPTV source") { go("Settings") } }
