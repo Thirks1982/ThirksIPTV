@@ -987,3 +987,53 @@ fun TablesScreen(onTeam:(String)->Unit = {}) {
         }
     }
 }
+
+@Composable
+fun FixturesScreen(team:String?,selectTeam:(String?)->Unit) {
+    val ctx=LocalContext.current
+    val scope=rememberCoroutineScope()
+    var teams by remember { mutableStateOf<List<String>>(emptyList()) }
+    var rows by remember(team) { mutableStateOf<List<SportEvent>>(emptyList()) }
+    var busy by remember(team) { mutableStateOf(false) }
+    var revision by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { Sports.loadTeams(ctx) }; teams=Sports.myTeams }
+    LaunchedEffect(team,revision,teams) {
+        val targets=team?.let { listOf(it) } ?: teams
+        if(targets.isEmpty()) return@LaunchedEffect
+        busy=true
+        try {
+            rows=withContext(Dispatchers.IO) { targets.flatMap { Sports.teamFixtures(ctx,it,revision>0) }.distinctBy { it.id }.sortedBy { it.start } }
+        } finally { busy=false }
+    }
+    val fmt=remember { SimpleDateFormat("EEE d MMM · HH:mm",Locale.UK) }
+    val now=System.currentTimeMillis()
+    Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            FilterChip(selected=team==null,onClick={selectTeam(null)},label={Text("My teams")})
+            (teams+listOfNotNull(team)).distinct().forEach { t -> FilterChip(selected=team==t,onClick={selectTeam(t)},label={Text(t)}) }
+            TextButton(onClick={revision++},enabled=!busy) { Text(if(busy) "Updating…" else "Refresh") }
+        }
+        Text(team ?: "My teams",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+        Text("Recent results and upcoming fixtures · local kick-off times",color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
+        val past=rows.filter { Sports.finished(it,now) }.sortedByDescending { it.start }
+        val next=rows.filterNot { Sports.finished(it,now) }
+        LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            item { Text("UPCOMING",color=Theme.accent,fontWeight=FontWeight.Bold) }
+            if(next.isEmpty()) item { Text(if(busy) "Loading fixtures…" else "No upcoming fixtures available from the source.") }
+            items(next) { e -> FixtureCard(e,fmt.format(e.start),now) }
+            item { Text("RECENT RESULTS",color=Theme.accent,fontWeight=FontWeight.Bold) }
+            if(past.isEmpty()&&!busy) item { Text("No recent results available.") }
+            items(past) { e -> FixtureCard(e,fmt.format(e.start),now) }
+        }
+    }
+}
+@Composable private fun FixtureCard(e:SportEvent,date:String,now:Long) {
+    Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(12.dp)).padding(12.dp)) {
+        Text(e.league+" · "+date,color=Theme.accent,style=MaterialTheme.typography.labelMedium)
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Text(e.home+" v "+e.away,modifier=Modifier.weight(1f),fontWeight=FontWeight.Bold)
+            Text(e.score.ifBlank { if(Sports.liveNow(e,now)) "LIVE" else if(Sports.finished(e,now)) "Past" else "Upcoming" },color=Color.White,fontWeight=FontWeight.Bold)
+        }
+        if(e.liveStatus.isNotBlank()) Text(e.liveStatus,color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
+    }
+}
