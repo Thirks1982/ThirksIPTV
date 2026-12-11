@@ -354,12 +354,14 @@ private object HomeCache {
     val featuredList=snapshot.featured
     var heroIndex by remember(featuredList) { mutableStateOf(0) }
     var heroFocused by remember { mutableStateOf(false) }
+    val featuredScroll=rememberLazyListState()
     val scroll=rememberLazyListState()
     LaunchedEffect(featuredList,heroFocused,scroll.firstVisibleItemIndex,scroll.isScrollInProgress,wide) {
-        if(!wide && !heroFocused && scroll.firstVisibleItemIndex==0 && !scroll.isScrollInProgress && featuredList.size>1) {
-            while(true) { kotlinx.coroutines.delay(30000); heroIndex=(heroIndex+1)%featuredList.size }
+        if(!heroFocused && scroll.firstVisibleItemIndex==0 && !scroll.isScrollInProgress && featuredList.size>1) {
+            while(true) { kotlinx.coroutines.delay(5000); heroIndex=(heroIndex+1)%featuredList.size }
         }
     }
+    LaunchedEffect(heroIndex,wide,heroFocused) { if(wide && !heroFocused && featuredList.isNotEmpty() && featuredScroll.layoutInfo.visibleItemsInfo.none{it.index==heroIndex}) featuredScroll.animateScrollToItem(heroIndex) }
     val selected=featuredList.getOrNull(heroIndex)
     val featured=selected?.first
     val knownId=remember(featured,trendingMovies) { trendingMovies.firstOrNull{it.first==featured}?.second?.id }
@@ -409,16 +411,16 @@ private object HomeCache {
     }
     LazyColumn(Modifier.fillMaxSize(), state=scroll, verticalArrangement = Arrangement.spacedBy(if(wide) 20.dp else 14.dp)) {
         item {
-            Column(Modifier.fillMaxWidth().then(if(wide) Modifier.clip(RoundedCornerShape(22.dp)).padding(4.dp) else Modifier),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.fillMaxWidth().heightIn(min=if(wide) 270.dp else 220.dp).onFocusChanged { heroFocused=it.hasFocus }.then(Modifier.focusGroup()).then(if(wide) Modifier.clip(RoundedCornerShape(20.dp)) else Modifier.glass(RoundedCornerShape(20.dp)))) {
+            Column(Modifier.fillMaxWidth().onFocusChanged { heroFocused=it.hasFocus }.focusGroup().then(if(wide) Modifier.clip(RoundedCornerShape(22.dp)).padding(4.dp) else Modifier),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.fillMaxWidth().heightIn(min=if(wide) 220.dp else 220.dp).then(if(wide) Modifier.clip(RoundedCornerShape(20.dp)) else Modifier.glass(RoundedCornerShape(20.dp)))) {
                 if(featured!=null) AsyncImage(model=coil.request.ImageRequest.Builder(context).data(heroArt.ifBlank { featured.logo }).crossfade(260).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=if(heroArt.isNotBlank()) ContentScale.Crop else ContentScale.Fit,alignment=Alignment.CenterEnd)
                 Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Theme.base,Theme.base.copy(alpha=0.85f),Theme.base.copy(alpha=0.08f)))))
-                Column(Modifier.fillMaxWidth(if(wide) 0.58f else 0.72f).padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth(if(wide) 0.58f else 0.72f).padding(if(wide) 12.dp else 20.dp),verticalArrangement=Arrangement.spacedBy(if(wide) 5.dp else 8.dp)) {
                     Text(if(featured!=null) selected?.second.orEmpty() else "YOUR ENTERTAINMENT CENTRE",color=blue,style=MaterialTheme.typography.labelSmall)
                     val title=featured?.let { cleanPosterTitle(it.name) } ?: "Live. Sport. Cinema."
                     var logoLoaded by remember(cinematic.logo) { mutableStateOf(false) }
                     if(wide && cinematic.logo.isNotBlank()) {
-                        Box(Modifier.fillMaxWidth(0.84f).height(68.dp),contentAlignment=Alignment.CenterStart) {
+                        Box(Modifier.fillMaxWidth(0.84f).height(52.dp),contentAlignment=Alignment.CenterStart) {
                             if(!logoLoaded) Text(title,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold,color=Color.White,maxLines=2,overflow=TextOverflow.Ellipsis)
                             AsyncImage(model=coil.request.ImageRequest.Builder(context).data(cinematic.logo).crossfade(180).build(),contentDescription=title,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Fit,alignment=Alignment.CenterStart,onSuccess={logoLoaded=true},onError={logoLoaded=false})
                         }
@@ -438,7 +440,7 @@ private object HomeCache {
         if(wide && featuredList.isNotEmpty()) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
             val tileWidth=((maxWidth-44.dp)/4).coerceIn(145.dp,245.dp)
-            LazyRow(horizontalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(4.dp)) {
+            LazyRow(state=featuredScroll,horizontalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(4.dp)) {
                 items(featuredList.size) { i ->
                     val tile=featuredList[i];var focused by remember { mutableStateOf(false) }
                     Box(Modifier.width(tileWidth).aspectRatio(16f/9f).padding(3.dp).onFocusChanged { focused=it.isFocused;if(focused) heroIndex=i }.focusLift(focused).glass(RoundedCornerShape(16.dp),focused,if(heroIndex==i) Theme.accent.copy(alpha=0.22f) else Color.Transparent).clickable { heroIndex=i;onOpen(tile.first) }) {
@@ -458,14 +460,14 @@ private object HomeCache {
         val recentSeries=recent.filter{it.type!="live" && it !in recentMovies}
         val recentLive=recent.filter{it.type=="live"}
         if(recentMovies.isNotEmpty()) item { Section("Recently watched movies") { CardRow(recentMovies,true,if(wide) 160 else 130,onPlay) } }
-        if(recentSeries.isNotEmpty()) item { Section("Recently watched series & add-ons") { CardRow(recentSeries,true,if(wide) 160 else 130,onPlay) } }
+        if(recentSeries.isNotEmpty()) item { Section("Recently watched TV shows & add-ons") { CardRow(recentSeries,true,if(wide) 160 else 130,onPlay) } }
         if(recentLive.isNotEmpty()) item { Section("Recently watched channels") { CardRow(recentLive,false,if(wide) 200 else 150,onPlay) } }
         if (watch.isNotEmpty()) item { Section("Watchlist") { CardRow(watch, true, 130, onOpen) } }
         if (trendingMovies.isNotEmpty()) item { Section("Trending movies") { CardRow(trendingMovies.map { it.first },true,130,onOpen) } }
-        if (trendingSeries.isNotEmpty()) item { Section("Trending series") { CardRow(trendingSeries.map { it.first },true,130,onOpen) } }
+        if (trendingSeries.isNotEmpty()) item { Section("Trending TV shows") { CardRow(trendingSeries.map { it.first },true,130,onOpen) } }
         if (added.isNotEmpty()) item { Section("Recently added") { CardRow(added.take(20),true,130,onOpen) } }
         if (movies.isNotEmpty()) item { Section("Movies") { CardRow(movies.take(30), true, 120, onOpen) } }
-        if (series.isNotEmpty()) item { Section("Series") { CardRow(series.take(30), true, 120, onOpen) } }
+        if (series.isNotEmpty()) item { Section("TV shows") { CardRow(series.take(30), true, 120, onOpen) } }
     }
 }
 }
