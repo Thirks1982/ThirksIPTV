@@ -469,7 +469,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             Text("Heap used: ${(Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory())/1048576} MB · Free storage: ${ctx.filesDir.usableSpace/1048576} MB")
                             Text("EPG: ${Epg.storageBytes()/1024} KB · Catalogue: ${Store.storageBytes(ctx)/1024} KB"); Text("Startup library ready: $startupMs ms")
                             }
-                            if(section=="Storage") { StorageScreen(canClearVideo=playing==null && !busy,externalBusy=busy,startupMs=startupMs) }
+                            if(section=="Storage") { StorageScreen(canClearVideo=playing==null && !busy,externalBusy=busy,startupMs=startupMs,videoEnabled=cacheEnabled) }
                             if(section=="Provider") {
                             Text("IPTV provider", style=MaterialTheme.typography.titleLarge, color=blue)
                             if (tv) Text("Use Up/Down to select a field. Press OK to edit, then Save.", color=muted)
@@ -533,7 +533,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             Tile("Manage groups") { tab="Manage Groups" }; Tile("EPG management") { select("Live TV"); guideMode=true }; Text("ThirksIPTV ${ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName}",color=muted); Text("Live TV profile: ${Store.state.active}"); (listOf("All channels")+Store.state.profiles.map{it.name}).distinct().forEach { p -> Tile(p) {Store.state.active=p;Store.save();tick++} }; Text(status) }
                             Text("ThirksIPTV ${ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName}",color=muted)
                             } }
-                    "SportsEvents" -> SportsScreen(Store.visible("live"),{play(it)},{SportsSwitch()})
+                    "SportsEvents" -> SportsScreen(remember(tick){Store.visible("live")},{play(it)},{SportsSwitch()})
                     "SportsTables" -> Column { SportsSwitch(); TablesScreen { team -> fixtureTeam=team; sportsMode="fixtures" } }
                     "SportsFixtures" -> Column { SportsSwitch(); FixturesScreen(fixtureTeam,{fixtureTeam=it}) }
                     "LiveGuide" -> {
@@ -544,7 +544,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             FilterChip(selected=category=="★",onClick={category="★"},label={Text("Favourites")})
                             cats.forEach { g -> FilterChip(selected=category==g,onClick={category=g},label={Text(g.ifBlank{"Uncategorised"})}) }
                         }
-                        GuideScreen(Store.visible("live").let{l->if(category==null) l else if(category=="★") l.filter{it.name in fav} else l.filter{it.group==category}},tick,busy,{work{Store.refreshEpg()}},{if(playing!=it) play(it); full=true})
+                        GuideScreen(remember(tick,category,fav){Store.visible("live").let{l->if(category==null) l else if(category=="★") l.filter{it.name in fav} else l.filter{it.group==category}}},tick,busy,{work{Store.refreshEpg()}},{if(playing!=it) play(it); full=true})
                     }
                     "Manage Groups" -> {
                         Text("Manage groups", style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold, color=Color.White)
