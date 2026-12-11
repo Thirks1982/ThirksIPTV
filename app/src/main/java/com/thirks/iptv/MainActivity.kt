@@ -150,7 +150,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
 }
 @Composable fun App(startupMs:Long=0L) {
     val ctx=LocalContext.current; val scope=rememberCoroutineScope()
-    var groupType by remember { mutableStateOf("live") }; var groupQuery by remember { mutableStateOf("") }
+    var groupType by remember { mutableStateOf("live") }; var groupQuery by remember { mutableStateOf("") }; var groupReturn by remember { mutableStateOf("Settings") }
     var streamInfo by remember { mutableStateOf("") }
     var avBadges by remember { mutableStateOf<List<String>>(emptyList()) }
     var category by remember { mutableStateOf<String?>(null) }; var more by remember { mutableStateOf(false) }
@@ -288,7 +288,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var stremioOpen by remember { mutableStateOf<Channel?>(null) }   // a Stremio title opened from the Home watchlist
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }  // youtube id, title
     LaunchedEffect(playing) { val c = playing; if (c != null && c.type != "live") { while (true) { delay(5000); if (player.isPlaying) savePosNow() } } }
-    BackHandler(trailerKey!=null || full || movieDetails!=null || episodes!=null || tab!="Home") { if(trailerKey!=null) trailerKey=null else if(full) { full=false; resetLiveNav() } else if(movieDetails!=null) movieDetails=null else if(episodes!=null) episodes=null else tab="Home" }
+    BackHandler(trailerKey!=null || full || movieDetails!=null || episodes!=null || tab!="Home") { if(trailerKey!=null) trailerKey=null else if(full) { full=false; resetLiveNav() } else if(movieDetails!=null) movieDetails=null else if(episodes!=null) episodes=null else if(tab=="Manage Groups") tab=groupReturn else tab="Home" }
     var guideMode by remember { mutableStateOf(isTelevision(ctx)) }
     var fixtureTeam by remember { mutableStateOf<String?>(null) }
     var sportsMode by remember { mutableStateOf("events") }  // events | tables | channels
@@ -612,7 +612,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                                 Column(Modifier.weight(1f)) { Text("Hide channel placeholders"); Text("Hide live channel headings beginning or ending with ##. Does not delete channels.",color=muted,style=MaterialTheme.typography.bodySmall) }
                                 Switch(checked=remember(tick){Store.hideChannelPlaceholders()},onCheckedChange={Store.setHideChannelPlaceholders(it);tick++})
                             }
-                            Tile("Manage groups") { tab="Manage Groups" }; Tile("EPG management") { select("Live TV"); guideMode=true }; Text("ThirksIPTV ${ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName}",color=muted); Text("Live TV profile: ${Store.state.active}"); (listOf("All channels")+Store.state.profiles.map{it.name}).distinct().forEach { p -> Tile(p) {Store.state.active=p;Store.save();tick++} }; Text(status) }
+                            Tile("Manage groups") { groupQuery="";groupReturn="Settings";tab="Manage Groups" }; Tile("EPG management") { select("Live TV"); guideMode=true }; Text("ThirksIPTV ${ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName}",color=muted); Text("Live TV profile: ${Store.state.active}"); (listOf("All channels")+Store.state.profiles.map{it.name}).distinct().forEach { p -> Tile(p) {Store.state.active=p;Store.save();tick++} }; Text(status) }
                             Text("ThirksIPTV ${ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName}",color=muted)
                             }
                             }
@@ -622,14 +622,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     "SportsTables" -> Column { SportsSwitch(); TablesScreen { team -> fixtureTeam=team; sportsMode="fixtures" } }
                     "SportsFixtures" -> Column { SportsSwitch(); FixturesScreen(fixtureTeam,{fixtureTeam=it}) }
                     "LiveGuide" -> {
-                        val cats=remember(tick){Store.visible("live").map{it.group}.distinct().sorted()}
+                        val cats=remember(tick){val present=Store.visible("live").map{it.group}.toSet();Store.allGroups("live").filter{it in present}}
                         var showGroups by remember { mutableStateOf(false) }
                         if(tvLayout) {
                             if(showGroups) androidx.compose.ui.window.Dialog(onDismissRequest={showGroups=false},properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
                                 Box(Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.88f),contentAlignment=Alignment.CenterStart) {
                                     Column(Modifier.width(280.dp).fillMaxHeight().glass(RoundedCornerShape(20.dp),tint=Theme.panel.copy(alpha=1f)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                                         Text("Channel groups",style=MaterialTheme.typography.titleLarge)
-                                        RemoteButton(onClick={showGroups=false}) { Text("Close") }
+                                        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { TvCommand(onClick={showGroups=false}) { Text("Close") }; TvCommand(onClick={showGroups=false;groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"}) { Text("Manage groups") } }
                                         LazyColumn(Modifier.weight(1f)) {
                                             item { PaneItem(category==null,{category=null;showGroups=false}) { Text("All channels") } }
                                             item { PaneItem(category=="★",{category="★";showGroups=false}) { Text("★ Favourites") } }
@@ -649,22 +649,57 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         GuideScreen(remember(tick,category,fav){Store.visible("live").let{l->if(category==null) l else if(category=="★") l.filter{it.name in fav} else l.filter{it.group==category}}},tick,busy,{work{Store.refreshEpg()}},{if(playing!=it) play(it); full=true},
                             tv=tvLayout,playing=playing?.takeIf{it.type=="live"},onPreview={c->if(playing==c) full=true else play(c)},onStopPreview={stopPlayback()},
                             preview={mod->if(playing?.type=="live") AndroidView(factory={newPlayerView(it).apply{useController=false}},modifier=mod,update={attachView(it)},onRelease={detachView(it)}) else Box(mod,contentAlignment=Alignment.Center){Text("OK to preview",style=MaterialTheme.typography.labelMedium,color=muted)}},
-                            groupCommand={TvCommand(onClick={showGroups=true}){Text("Groups: "+when(category){null->"All";"★"->"Favourites";else->category.orEmpty().ifBlank{"Uncategorised"}},maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.widthIn(max=180.dp))}},favourites=fav,onFavourite={c->fav=if(c.name in fav) fav-c.name else fav+c.name;prefs.edit().putStringSet("names",fav).apply()},onManageGroups={groupType="live";tab="Manage Groups"})
+                            groupCommand={TvCommand(onClick={showGroups=true}){Text("Groups: "+when(category){null->"All";"★"->"Favourites";else->category.orEmpty().ifBlank{"Uncategorised"}},maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.widthIn(max=180.dp))}},favourites=fav,onFavourite={c->fav=if(c.name in fav) fav-c.name else fav+c.name;prefs.edit().putStringSet("names",fav).apply()},onManageGroups={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"})
                     }
                     "Manage Groups" -> {
                         Text("Manage groups", style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold, color=Color.White)
                         Row(Modifier.horizontalScroll(rememberScrollState())) { listOf("live" to "Live TV", "movie" to "Movies", "series" to "TV shows").forEach { (t,n) -> FilterChip(selected=groupType==t,onClick={groupType=t;groupQuery=""},label={Text(n)}) } }
                         ProviderField(groupQuery,{groupQuery=it},"Search groups")
                         val all=remember(groupType,tick){Store.allGroups(groupType)}; val hidden=remember(groupType,tick){Store.hidden(groupType)}
-                        Row { TextButton(onClick={Store.setHidden(groupType,emptySet());if(groupType=="live"){Store.state.active="All channels";Store.save()};tick++}){Text("Show all")}; TextButton(onClick={Store.setHidden(groupType,all.toSet());tick++}){Text("Hide all")}; Button(onClick={tab="Settings"}){Text("Done")}; TextButton(onClick={Store.setGroupOrder(groupType,emptyList());tick++}){Text("Reset order")} }
+                        Row { TextButton(onClick={Store.setHidden(groupType,emptySet());if(groupType=="live"){Store.state.active="All channels";Store.save()};tick++}){Text("Show all")}; TextButton(onClick={Store.setHidden(groupType,all.toSet());tick++}){Text("Hide all")}; Button(onClick={tab=groupReturn}){Text("Done")}; TextButton(onClick={Store.setGroupOrder(groupType,emptyList());tick++}){Text("Reset order")} }
                         Text("${all.count { it !in hidden }} of ${all.size} groups enabled", color=muted)
                         if(groupQuery.isNotBlank()) { val m=all.filter{it.contains(groupQuery,true)}; Row { Button(onClick={Store.setHidden(groupType,hidden-m.toSet());tick++}){Text("Show all in these ${m.size}")}; TextButton(onClick={Store.setHidden(groupType,hidden+m);tick++}){Text("Hide all in these")} } }
-                        var moving by remember{mutableStateOf<String?>(null)}; var posText by remember{mutableStateOf("")}
-                        moving?.let{ g -> AlertDialog(onDismissRequest={moving=null}, title={Text("Move "+g.ifBlank{"Uncategorised"})},
-                            text={ Column { Text("Now at position ${all.indexOf(g)+1} of ${all.size}",color=muted); OutlinedTextField(posText,{posText=it.filter{ch->ch.isDigit()}},label={Text("New position")},singleLine=true) } },
-                            confirmButton={ Button(onClick={ val n=posText.toIntOrNull(); if(n!=null){ val l=all.toMutableList(); l.remove(g); l.add((n-1).coerceIn(0,l.size),g); Store.setGroupOrder(groupType,l); tick++ }; moving=null }){Text("OK")} },
-                            dismissButton={ Row { TextButton(onClick={ val l=all.toMutableList(); l.remove(g); l.add(0,g); Store.setGroupOrder(groupType,l); tick++; moving=null }){Text("Move to top")}; TextButton(onClick={moving=null}){Text("Cancel")} } }) }
-                        LazyColumn(Modifier.weight(1f)) { items(all.withIndex().filter{it.value.contains(groupQuery,true)}.toList()) { iv -> val g=iv.value; Row(Modifier.fillMaxWidth().clickable { Store.setHidden(groupType,if(g in hidden) hidden-g else hidden+g);tick++ }.padding(8.dp),verticalAlignment=Alignment.CenterVertically) { Text("${iv.index+1}. "+g.ifBlank{"Uncategorised"},Modifier.weight(1f)); TextButton(onClick={moving=g;posText=""}){Text("Move")}; Switch(checked=g !in hidden,onCheckedChange={Store.setHidden(groupType,if(it) hidden-g else hidden+g);tick++}) } } }
+                        var moving by remember(groupType){mutableStateOf<String?>(null)}; var posText by remember{mutableStateOf("")}
+                        fun moveGroup(g:String,index:Int) {
+                            val list=Store.allGroups(groupType).toMutableList()
+                            if(!list.remove(g))return
+                            list.add(index.coerceIn(0,list.size),g)
+                            Store.setGroupOrder(groupType,list)
+                            tick++
+                        }
+                        moving?.let{ g ->
+                            val current=all.indexOf(g)
+                            AlertDialog(onDismissRequest={moving=null},containerColor=Theme.panel.copy(alpha=1f), title={Text("Move "+g.ifBlank{"Uncategorised"})},
+                                text={ Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                                    Text("Position ${current+1} of ${all.size}",color=muted)
+                                    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                        TvCommand(onClick={moveGroup(g,current-1);posText=current.toString()},enabled=current>0){Text("↑ Up")}
+                                        TvCommand(onClick={moveGroup(g,current+1);posText=(current+2).toString()},enabled=current in 0 until all.lastIndex){Text("↓ Down")}
+                                    }
+                                    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                        TvCommand(onClick={moveGroup(g,0);posText="1"},enabled=current>0){Text("Move to top")}
+                                        TvCommand(onClick={moveGroup(g,all.lastIndex);posText=all.size.toString()},enabled=current in 0 until all.lastIndex){Text("Move to bottom")}
+                                    }
+                                    ProviderField(posText,{posText=it.filter{ch->ch.isDigit()}},"New position",compact=tvLayout)
+                                    Text("Arrow and top/bottom moves save immediately.",color=muted,style=MaterialTheme.typography.labelSmall)
+                                }},
+                                confirmButton={ Button(enabled=posText.toIntOrNull()?.let{it in 1..all.size}==true,onClick={posText.toIntOrNull()?.let{moveGroup(g,it-1)};moving=null}){Text("Apply position")} },
+                                dismissButton={ TextButton(onClick={moving=null}){Text("Done")} })
+                        }
+                        LazyColumn(Modifier.weight(1f)) {
+                            items(all.withIndex().filter{it.value.contains(groupQuery,true)}.toList(),key={it.value}) { iv ->
+                                val g=iv.value
+                                Row(Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=if(tvLayout) 2.dp else 6.dp),verticalAlignment=Alignment.CenterVertically) {
+                                    Text("${iv.index+1}. "+g.ifBlank{"Uncategorised"},Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis)
+                                    TvCommand(onClick={moveGroup(g,iv.index-1)},enabled=iv.index>0){Text("↑")}
+                                    Spacer(Modifier.width(3.dp))
+                                    TvCommand(onClick={moveGroup(g,iv.index+1)},enabled=iv.index<all.lastIndex){Text("↓")}
+                                    Spacer(Modifier.width(3.dp))
+                                    TvCommand(onClick={moving=g;posText=(iv.index+1).toString()}){Text("Move")}
+                                    Switch(checked=g !in hidden,onCheckedChange={Store.setHidden(groupType,if(it) hidden-g else hidden+g);tick++})
+                                }
+                            }
+                        }
                     }
                     "LivePanes" -> LiveBrowser(remember(tick){Store.visible("live")}, fav, wide, liveGrp, {liveGrp=it}, liveChan, {liveChan=it}, { if (playing != it) play(it); full=true },
                         { c, g -> Store.client()?.let { x -> play(c.copy(url=x.catchupUrl(c.streamId,g.start,(g.stop-g.start)/60000))); full=true } },
@@ -672,7 +707,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         { c -> if(playing != c) play(c) },
                         { stopPlayback() }, wantsPlay, { if(player.playWhenReady) player.pause() else player.play() },
                         { mod -> if(playing!=null) AndroidView(factory={ newPlayerView(it).apply { useController=false } }, modifier=mod, update={attachView(it)}, onRelease={detachView(it)}) else Box(mod, contentAlignment=Alignment.Center) { Text("Select a channel to watch",color=muted) } }) {
-                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) { LiveSwitch(); OutlinedButton(onClick={groupType="live";tab="Manage Groups"}) { Text("⚙  Manage groups") } } }
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) { LiveSwitch(); OutlinedButton(onClick={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"}) { Text("⚙  Manage groups") } } }
                     "Catch-up" -> CatchUpScreen(remember(tick){Store.visible("live")}) { play(it) }
                     "Home" -> HomeScreen(Store.state.channels.size, acct?.get("Expires"), remember(tick,playing){Library.recent().filter{!Store.hideChannelPlaceholders() || !Store.isChannelPlaceholder(it)}}, remember(tick,playing){Library.progress()}, watch, remember(tick){Store.visible("live")}, remember(tick){Store.visible("movie")}, remember(tick){Store.visible("series")},
                         { play(it) },
@@ -684,12 +719,12 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         val recent=remember(tick,playing){Library.recent()}
                         if(tab=="Home" && recent.isNotEmpty()) { Text("Recently watched",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold); androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(recent) { c -> Box(Modifier.width(150.dp)) { MediaCard(c,c.type!="live") { if(c.type=="movie") movieDetails=c else play(c) } } } } }
                         if(tab=="Home" && watch.isNotEmpty()) { Text("Watchlist",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold); androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(watch) { c -> Box(Modifier.width(120.dp)) { MediaCard(c,true) { select(if(c.type=="series") "Series" else "Movies"); category="＋" } } } } } }
-                        Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { if(tab!="Home" && !(tvLayout && tab in listOf("Movies","Series"))) Text(navLabel(tab), style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold); Spacer(Modifier.weight(1f)); IconButton(onClick={searchOpen=!searchOpen; if(!searchOpen) query=""}) { Icon(if(searchOpen) Icons.Filled.Close else Icons.Filled.Search, contentDescription=if(searchOpen) "Close search" else "Search", tint=blue) }; if(tab in listOf("Movies","Series") && episodes==null) IconButton(onClick={groupType=if(tab=="Movies") "movie" else "series";tab="Manage Groups"}) { Icon(Icons.Filled.Settings,contentDescription="Manage groups",tint=blue) } }; if(tab=="Sports Centre") Text("LIVE SPORTS  /  Channel discovery",color=blue)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { if(tab!="Home" && !(tvLayout && tab in listOf("Movies","Series"))) Text(navLabel(tab), style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold); Spacer(Modifier.weight(1f)); IconButton(onClick={searchOpen=!searchOpen; if(!searchOpen) query=""}) { Icon(if(searchOpen) Icons.Filled.Close else Icons.Filled.Search, contentDescription=if(searchOpen) "Close search" else "Search", tint=blue) }; if(tab in listOf("Movies","Series") && episodes==null) IconButton(onClick={groupType=if(tab=="Movies") "movie" else "series";groupQuery="";groupReturn=tab;tab="Manage Groups"}) { Icon(Icons.Filled.Settings,contentDescription="Manage groups",tint=blue) } }; if(tab=="Sports Centre") Text("LIVE SPORTS  /  Channel discovery",color=blue)
                         if(searchOpen) ProviderField(query,{query=it},"Search channels and titles")
                         val list=remember(tab,tick,episodes,query,fav) { (episodes ?: when(tab) { "Movies"->Store.visible("movie"); "Series"->Store.visible("series"); "Sports Centre"->Store.visible("live").filter { Regex("sport|football|soccer|cricket|rugby|tennis|f1|racing|espn",RegexOption.IGNORE_CASE).containsMatchIn(it.group+" "+it.name) }; "Favourites"->Store.state.channels.filter{it.name in fav}; "Catch-up"->Store.visible("live").filter{it.archiveDays>0}; else->Store.visible("live") }).filter{it.name.contains(query,true)} }
                         if(tab=="Live TV") LiveSwitch()
                         if(tab=="Sports Centre") SportsSwitch()
-                        if(tab=="Live TV" && episodes==null) OutlinedButton(onClick={groupType="live";tab="Manage Groups"}) { Text("⚙  Manage groups") }; if(episodes!=null) Tile("Back to TV shows") {episodes=null}
+                        if(tab=="Live TV" && episodes==null) OutlinedButton(onClick={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"}) { Text("⚙  Manage groups") }; if(episodes!=null) Tile("Back to TV shows") {episodes=null}
                         if(episodes!=null) openItem?.let { s ->
                             Text(cleanPosterTitle(s.name), style=MaterialTheme.typography.headlineMedium, fontWeight=FontWeight.Bold)
                             var seriesRating by remember(s) { mutableStateOf<Rating?>(null) }
