@@ -417,7 +417,9 @@ private object HomeCache {
                             AsyncImage(model=coil.request.ImageRequest.Builder(context).data(cinematic.logo).crossfade(180).build(),contentDescription=title,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Fit,alignment=Alignment.CenterStart,onSuccess={logoLoaded=true},onError={logoLoaded=false})
                         }
                     } else Text(title,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold,color=Color.White,maxLines=2,overflow=TextOverflow.Ellipsis)
-                    Text(if(featured!=null) listOf(featured.rating.takeIf{it.isNotBlank()}?.let{"★ $it"}.orEmpty(),featured.group).filter{it.isNotBlank()}.joinToString(" · ") else "$count items in your library",color=muted,maxLines=1)
+                    val featureRating=featured?.rating?.takeIf { it.toDoubleOrNull()?.let { v -> v>0 } == true }.orEmpty()
+                    if(featured==null) Text("$count items in your library",color=muted,maxLines=1)
+                    else if(featureRating.isNotBlank()) Text("★ $featureRating",color=muted,maxLines=1)
                     val synopsis=cinematic.overview.ifBlank { featured?.plot.orEmpty() }
                     if(wide && synopsis.isNotBlank()) Text(synopsis,color=Color(0xFFDEE5EF),style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
                     if(featured!=null) Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
