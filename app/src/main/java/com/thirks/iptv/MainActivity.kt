@@ -186,16 +186,31 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var playbackError by remember { mutableStateOf("") }
     var lastPlaybackDiagnostic by remember { mutableStateOf("Not tested this session") }
     var connectionReport by remember { mutableStateOf("") }
+    var providerReport by remember { mutableStateOf("") }
+    var providerHistory by remember { mutableStateOf(ProviderStatus.history(ctx)) }
+    var loggedReady by remember { mutableStateOf(false) }
+    var providerCheckId by remember { mutableStateOf(0) }
+    fun checkProvider(outcome: String, show: Boolean, account: Xtream? = Store.state.xtream) {
+        if (account == null) { if(show) providerReport="No Xtream account configured"; return }
+        val id = ++providerCheckId
+        if(show) providerReport="Checking provider..."
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { ProviderStatus.record(ctx,account,outcome) }
+            providerHistory=ProviderStatus.history(ctx)
+            if(show && id == providerCheckId) providerReport=result
+        }
+    }
     var wantsPlay by remember { mutableStateOf(player.playWhenReady) }
     var playbackState by remember { mutableStateOf(player.playbackState) }
     var timedOut by remember { mutableStateOf(false) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int) { wantsPlay=playWhenReady }
-            override fun onPlaybackStateChanged(state: Int) { playbackState = state; if (state == Player.STATE_READY) lastPlaybackDiagnostic = "Player ready" }
+            override fun onPlaybackStateChanged(state: Int) { playbackState = state; if (state == Player.STATE_READY) { lastPlaybackDiagnostic = "Player ready"; if (!loggedReady && playing?.type in listOf("live","movie","series")) { loggedReady=true; checkProvider("Playback ready",false) } } }
             override fun onPlayerError(error: PlaybackException) {
                 val http = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
                 lastPlaybackDiagnostic = error.errorCodeName + (http?.let { " (HTTP ${it.responseCode})" } ?: "")
+                if (playing?.type in listOf("live","movie","series")) checkProvider("Playback failed" + (http?.let { " HTTP ${it.responseCode}" } ?: ""),true)
                 playbackError = error.errorCodeName + (http?.let { " (HTTP ${it.responseCode})" } ?: "") + if (http?.responseCode == 403) " — Server refused playback. Check account access and active connections." else ""
             }
         }
@@ -208,7 +223,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     }
     fun retryPlayback(position: Long? = null) {
         val c = playing ?: return
-        playbackError = ""; timedOut = false
+        playbackError = ""; timedOut = false; loggedReady=false; providerReport=""; providerCheckId++
         val url = try { StreamUrl.resolve(c, Store.state.xtream) } catch (_: Exception) {
             playbackError = "Invalid stream address. Refresh the catalogue and retry."; return
         }
@@ -579,6 +594,12 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                                 Text(connectionReport, color=muted)
                                 Button(onClick={ val clipboard=ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager; clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Connection diagnostics",connectionReport)) }) { Text("Copy safe diagnostic report") }
                             }
+                            Text("Provider status and IP history",color=blue)
+                            Text("Public IP lookup uses api.ipify.org; history stays on this device.",color=muted)
+                            Button(onClick={checkProvider("Manual provider check",true,Xtream(host.trim(),user.trim(),pass))}) { Text("Check provider status") }
+                            if(providerReport.isNotBlank()) Text(providerReport,color=muted)
+                            Button(onClick={ProviderStatus.clear(ctx); providerHistory=""}) { Text("Clear connection history") }
+                            if(providerHistory.isNotBlank()) Text(providerHistory,color=muted)
                             Text("M3U playlist",color=blue)
                             ProviderField(url,{url=it},"M3U playlist URL",fieldMod(5),uri=true)
                             Button(modifier=fieldMod(6),enabled=!busy,onClick={work { Store.importPlaylist(url.trim()); Store.status="Playlist imported" }}) {Text("Import playlist")}
