@@ -459,7 +459,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Alternate video surface (TextureView)"); Switch(checked=textureMode,onCheckedChange={textureMode=it; cachePrefs.edit().putBoolean("texture",it).apply()}) }
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Standard Media3 buffering"); Switch(checked=standardBuffer,onCheckedChange={standardBuffer=it; cachePrefs.edit().putBoolean("standard_buffer",it).apply()}) }
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Video-only diagnostic (no audio)"); Switch(checked=silentTest,onCheckedChange={silentTest=it; cachePrefs.edit().putBoolean("silent_test",it).apply()}) }
-                            Text("Close playback and restart app after changing surface or buffer mode. Video-only applies to next stream.")
+                            Text("TextureView is recommended for stability. HDR source detection does not confirm HDR display output. SurfaceView may offer different HDR handling on supported devices, but can cause playback instability. Close playback and restart app after changing surface or buffer mode. Video-only applies to next stream.",color=muted)
                             Text("Memory & storage", style=MaterialTheme.typography.titleLarge, color=blue)
                             Text(PlayerMemory.describe())
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Experimental video disk cache (1 GB)"); Switch(checked=cacheEnabled,onCheckedChange={cacheEnabled=it; cachePrefs.edit().putBoolean("enabled",it).apply()}) }
