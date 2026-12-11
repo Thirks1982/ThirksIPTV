@@ -245,7 +245,7 @@ private val blue: Color get() = Theme.accent
 }
 
 @Composable private fun Section(title: String, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White); content() }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Text(title, modifier=Modifier.padding(start=4.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = Color.White); content() }
 }
 @Composable private fun CardRow(list: List<Channel>, poster: Boolean, width: Int, action: (Channel) -> Unit) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(list) { c -> Box(Modifier.width(width.dp)) { MediaCard(c, poster) { action(c) } } } }
@@ -257,7 +257,7 @@ private val blue: Color get() = Theme.accent
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(list) { w ->
             var focused by remember { mutableStateOf(false) }
-            Column(Modifier.width(if(wide) 244.dp else 208.dp).padding(3.dp).onFocusChanged { focused=it.isFocused }.glass(RoundedCornerShape(12.dp),focused).clickable { action(w.item) }.padding(5.dp)) {
+            Column(Modifier.width(if(wide) 244.dp else 208.dp).padding(if(wide) 5.dp else 3.dp).onFocusChanged { focused=it.isFocused }.focusLift(wide && focused).then(if(wide && !focused) Modifier.clip(RoundedCornerShape(14.dp)) else Modifier.glass(RoundedCornerShape(14.dp),focused)).clickable { action(w.item) }.padding(if(wide) 2.dp else 5.dp)) {
                 val parent=parents[w.item.seriesId]
                 val artKey="resume:"+w.item.type+":"+w.item.url
                 var art by remember(artKey) { mutableStateOf(HomeCache.artwork[artKey].orEmpty()) }
@@ -401,10 +401,10 @@ private object HomeCache {
         AsyncImage(model=coil.request.ImageRequest.Builder(context).data(heroArt).crossfade(300).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
         Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Theme.base.copy(alpha=0.64f),Theme.base.copy(alpha=0.88f),Theme.base))))
     }
-    LazyColumn(Modifier.fillMaxSize(), state=scroll, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state=scroll, verticalArrangement = Arrangement.spacedBy(if(wide) 20.dp else 14.dp)) {
         item {
-            Column(Modifier.fillMaxWidth().then(if(wide) Modifier.glass(RoundedCornerShape(22.dp)).padding(6.dp) else Modifier),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.fillMaxWidth().heightIn(min=if(wide) 270.dp else 220.dp).onFocusChanged { heroFocused=it.hasFocus }.then(Modifier.focusGroup()).glass(RoundedCornerShape(20.dp))) {
+            Column(Modifier.fillMaxWidth().then(if(wide) Modifier.clip(RoundedCornerShape(22.dp)).padding(4.dp) else Modifier),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.fillMaxWidth().heightIn(min=if(wide) 270.dp else 220.dp).onFocusChanged { heroFocused=it.hasFocus }.then(Modifier.focusGroup()).then(if(wide) Modifier.clip(RoundedCornerShape(20.dp)) else Modifier.glass(RoundedCornerShape(20.dp)))) {
                 if(featured!=null) AsyncImage(model=coil.request.ImageRequest.Builder(context).data(heroArt.ifBlank { featured.logo }).crossfade(260).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=if(heroArt.isNotBlank()) ContentScale.Crop else ContentScale.Fit,alignment=Alignment.CenterEnd)
                 Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Theme.base,Theme.base.copy(alpha=0.85f),Theme.base.copy(alpha=0.08f)))))
                 Column(Modifier.fillMaxWidth(if(wide) 0.58f else 0.72f).padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -433,7 +433,7 @@ private object HomeCache {
             LazyRow(horizontalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(4.dp)) {
                 items(featuredList.size) { i ->
                     val tile=featuredList[i];var focused by remember { mutableStateOf(false) }
-                    Box(Modifier.width(tileWidth).aspectRatio(16f/9f).onFocusChanged { focused=it.isFocused;if(focused) heroIndex=i }.glass(RoundedCornerShape(16.dp),focused,if(heroIndex==i) Theme.accent.copy(alpha=0.22f) else Color.Transparent).clickable { heroIndex=i;onOpen(tile.first) }) {
+                    Box(Modifier.width(tileWidth).aspectRatio(16f/9f).padding(3.dp).onFocusChanged { focused=it.isFocused;if(focused) heroIndex=i }.focusLift(focused).glass(RoundedCornerShape(16.dp),focused,if(heroIndex==i) Theme.accent.copy(alpha=0.22f) else Color.Transparent).clickable { heroIndex=i;onOpen(tile.first) }) {
                         AsyncImage(model=tile.third.ifBlank { if(heroIndex==i) heroArt.ifBlank { tile.first.logo } else HomeCache.artwork[tile.first.url].orEmpty().ifBlank { tile.first.logo } },contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop)
                         Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent,Color(0xDD000000)))))
                         Text(cleanPosterTitle(tile.first.name),Modifier.align(Alignment.BottomStart).padding(12.dp),color=Color.White,maxLines=2,fontWeight=FontWeight.SemiBold)
