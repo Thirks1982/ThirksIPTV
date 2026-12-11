@@ -49,8 +49,9 @@ fun installedVersion(ctx: Context):String = runCatching {
 @Composable fun DetailArtworkPanel(title:String,poster:String,backdrop:String,posterWidth:Dp,content:@Composable ColumnScope.()->Unit) {
     val ctx=LocalContext.current
     val art=backdrop.takeIf{it.startsWith("http")} ?: poster.takeIf{it.startsWith("http")}.orEmpty()
-    Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp))) {
-        if(art.isNotBlank()) {
+    val tv=isTelevision(ctx)
+    Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp),tint=if(tv) Theme.base.copy(alpha=0.32f) else Theme.panel)) {
+        if(!tv && art.isNotBlank()) {
             AsyncImage(model=ImageRequest.Builder(ctx).data(art).crossfade(220).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
             Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Theme.base.copy(alpha=0.66f),Theme.base.copy(alpha=0.78f),Theme.base.copy(alpha=0.57f)))))
         }
