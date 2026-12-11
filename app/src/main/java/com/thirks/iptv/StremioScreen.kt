@@ -34,8 +34,9 @@ private val blue: Color get() = Theme.accent
 
 @Composable private fun SCard(m: StMeta, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(3.dp).onFocusChanged { focused = it.isFocused }
-        .glass(RoundedCornerShape(12.dp), focused).clickable(onClick = onClick).padding(4.dp)) {
+    val tv=isTelevision(LocalContext.current)
+    Column(Modifier.fillMaxWidth().padding(if(tv) 5.dp else 3.dp).onFocusChanged { focused = it.isFocused }.focusLift(tv && focused)
+        .then(if(focused) Modifier.glass(RoundedCornerShape(14.dp),true) else Modifier.clip(RoundedCornerShape(14.dp))).clickable(onClick = onClick).padding(4.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f/3f).clip(RoundedCornerShape(10.dp)).background(navy), contentAlignment = Alignment.Center) {
             Text(m.name.take(2).uppercase(), color = muted, style = MaterialTheme.typography.headlineMedium)
             if (m.poster.startsWith("http")) AsyncImage(model = m.poster, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
@@ -47,7 +48,7 @@ private val blue: Color get() = Theme.accent
 @Composable private fun SRow(enabled: Boolean = true, onClick: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).onFocusChanged { focused = it.isFocused }
-        .glass(RoundedCornerShape(16.dp), focused, if (focused) Color(0x4438BDF8) else Color.Transparent)
+        .glass(RoundedCornerShape(16.dp), focused, if (focused) Theme.accent.copy(alpha=0.12f) else Color.Transparent)
         .clickable(enabled = enabled, onClick = onClick).padding(12.dp), content = content)
 }
 private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "Series"; else -> t.replaceFirstChar { it.uppercase() } }
@@ -242,18 +243,26 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                 val dScroll = rememberScrollState()
                 Column(Modifier.fillMaxSize().tvScroll(dScroll).verticalScroll(dScroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton(onClick = { detail = null }) { Text("‹ Back") }
-                    Text(m.name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Box(Modifier.width(120.dp).aspectRatio(0.68f).background(navy, RoundedCornerShape(8.dp))) {
+                    Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp))) {
+                        if(m.background.startsWith("http")) {
+                            AsyncImage(model=m.background,contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop)
+                            Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Theme.base.copy(alpha=0.98f),Theme.base.copy(alpha=0.85f),Theme.base.copy(alpha=0.72f)))))
+                        }
+                        Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                        Text(m.name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Box(Modifier.width(120.dp).aspectRatio(0.68f).clip(RoundedCornerShape(12.dp)).background(navy)) {
                             if (m.poster.startsWith("http")) AsyncImage(model = m.poster, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(listOf(m.year, m.genres, if (m.rating.isNotBlank()) "★ ${m.rating}" else "").filter { it.isNotBlank() }.joinToString("  |  "), color = muted)
-                            if (m.type != "series") Button(onClick = { openStreams(m.type, m.id, m.name) }) { Text("▶ Find streams") }
+                            if (m.type != "series") RemoteButton(onClick = { openStreams(m.type, m.id, m.name) }) { Text("▶ Find streams") }
                             var onList by remember(m.id) { mutableStateOf(Library.inWatch(Library.watch(), stremioChannel(m))) }
                             OutlinedButton(onClick = { Library.toggleWatch(stremioChannel(m)); onList = Library.inWatch(Library.watch(), stremioChannel(m)); onWatchChanged() }) { Text(if (onList) "✓ On watchlist" else "＋ Add to watchlist") }
                             if (m.trailer.isNotBlank()) OutlinedButton(onClick = { trailerKey = m.trailer to m.name }) { Text("▶ Trailer") }
                             Text(m.description.ifBlank { "No description available." }, color = Color.White)
+                        }
+                    }
                         }
                     }
                     WhereToWatchCard(m.name, m.type == "series", m.id, m.year)
