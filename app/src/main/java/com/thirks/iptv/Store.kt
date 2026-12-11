@@ -11,6 +11,9 @@ object Store {
     private lateinit var atomic: android.util.AtomicFile
     private lateinit var account: android.content.SharedPreferences
     private lateinit var groups: android.content.SharedPreferences
+    private var catalogue: android.database.sqlite.SQLiteDatabase? = null
+    private var persistedChannels: List<Channel>? = null
+    private val typeCache=HashMap<String,List<Channel>>()
     @Volatile var state = State()
     @Volatile var status = "Idle"
     fun init(ctx: Context) {
@@ -22,19 +25,77 @@ object Store {
         val saved = runCatching { gson.fromJson(account.getString("xtream", null), Xtream::class.java) }.getOrNull()
         if (saved != null) state = state.copy(xtream = saved)
         else state.xtream?.let { account.edit().putString("xtream", gson.toJson(it)).commit() }
+        // Keep settings independent of catalogue storage. Legacy JSON is migrated
+        // only once; the database is authoritative after a successful transaction.
+        runCatching {
+            val d=android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(File(ctx.filesDir,"catalogue.db"),null)
+            d.enableWriteAheadLogging()
+            d.execSQL("CREATE TABLE IF NOT EXISTS catalogue (ordinal INTEGER PRIMARY KEY,type TEXT NOT NULL,group_name TEXT NOT NULL,name TEXT NOT NULL,stream_id TEXT NOT NULL,payload TEXT NOT NULL)")
+            d.execSQL("CREATE INDEX IF NOT EXISTS catalogue_type_group ON catalogue(type,group_name,ordinal)")
+            d.execSQL("CREATE INDEX IF NOT EXISTS catalogue_type_name ON catalogue(type,name COLLATE NOCASE)")
+            d.execSQL("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY,value INTEGER NOT NULL)")
+            catalogue=d
+            val migrated=d.rawQuery("SELECT value FROM meta WHERE key='ready'",null).use{it.moveToFirst() && it.getInt(0)==1}
+            if(!migrated) {
+                writeCatalogue(state.channels)
+                val backup=File(ctx.filesDir,"state.legacy.json")
+                if(file.exists() && !backup.exists()) runCatching{file.copyTo(backup)}
+            } else {
+                state=state.copy(channels=readCatalogue())
+            }
+            persistedChannels=state.channels
+            save()
+        }.onFailure {
+            catalogue?.let{runCatching{it.close()}}
+            catalogue=null
+            persistedChannels=null
+            status="Catalogue database unavailable; using saved settings"
+        }
         Epg.init(ctx); Library.init(ctx)
     }
+    private fun writeCatalogue(rows:List<Channel>) {
+        val d=catalogue ?: return
+        d.beginTransaction()
+        try {
+            d.execSQL("DELETE FROM catalogue")
+            d.compileStatement("INSERT INTO catalogue(ordinal,type,group_name,name,stream_id,payload) VALUES(?,?,?,?,?,?)").use { stmt ->
+                rows.forEachIndexed { i,c ->
+                    stmt.clearBindings()
+                    stmt.bindLong(1,i.toLong());stmt.bindString(2,c.type);stmt.bindString(3,c.group)
+                    stmt.bindString(4,c.name);stmt.bindString(5,c.streamId);stmt.bindString(6,gson.toJson(c))
+                    stmt.executeInsert()
+                }
+            }
+            d.execSQL("INSERT OR REPLACE INTO meta VALUES('ready',1)")
+            d.setTransactionSuccessful()
+        } finally {d.endTransaction()}
+        synchronized(typeCache){typeCache.clear()}
+    }
+    private fun readCatalogue():List<Channel> {
+        val d=catalogue ?: return emptyList()
+        return d.rawQuery("SELECT payload FROM catalogue ORDER BY ordinal",null).use { c ->
+            buildList { while(c.moveToNext()) add(gson.fromJson(c.getString(0),Channel::class.java)) }
+        }
+    }
+    fun storageBytes(ctx:Context):Long=listOf("catalogue.db","catalogue.db-wal","catalogue.db-shm","state.json","state.legacy.json").sumOf{File(ctx.filesDir,it).length()}
     @Synchronized fun save() {
         state.xtream?.let { check(account.edit().putString("xtream", gson.toJson(it)).commit()) }
-        val bytes = gson.toJson(state).toByteArray(Charsets.UTF_8)
+        val rows=state.channels
+        if(catalogue!=null && persistedChannels!==rows) {
+            writeCatalogue(rows)
+            persistedChannels=rows
+        }
+        val bytes = gson.toJson(if(catalogue!=null) state.copy(channels=emptyList()) else state).toByteArray(Charsets.UTF_8)
         val out = atomic.startWrite()
         try { out.write(bytes); atomic.finishWrite(out) } catch (e: Exception) { atomic.failWrite(out); throw e }
     }
     fun client() = state.xtream?.takeIf { it.host.isNotBlank() }?.let { XtreamClient(it) }
 
-    fun importPlaylist(url: String) {
+    @Synchronized fun importPlaylist(url: String) {
         val text = URL(url).openStream().bufferedReader().use { it.readText() }
-        state = state.copy(playlistUrl = url, channels = M3u.parse(text)); save()
+        val previous=state
+        state = state.copy(playlistUrl = url, channels = M3u.parse(text))
+        try { save() } catch(e:Exception) { state=previous;throw e }
     }
     /** Pulls live, movies, series and EPG from the Xtream account (run off the main thread). */
     @Synchronized fun syncXtream() {
@@ -42,8 +103,9 @@ object Store {
         val errors = mutableListOf<String>()
         fun fetch(type: String, load: () -> List<Channel>) {
             status = "Fetching $type…"
+            val previous=state
             try { val items = load(); if (items.isEmpty() && state.channels.any { it.type == type }) error("Empty catalogue"); state = state.copy(channels = state.channels.filter { it.type != type } + items); save() }
-            catch (e: Exception) { errors.add(type) }
+            catch (e: Exception) { state=previous; errors.add(type) }
         }
         fetch("live", c::live); fetch("movie", c::movies); fetch("series", c::series)
         runCatching { Epg.load(c, state.channels.filter { it.type == "live" }) }.onFailure { errors.add("guide") }
