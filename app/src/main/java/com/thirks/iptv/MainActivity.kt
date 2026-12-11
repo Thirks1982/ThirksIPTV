@@ -612,7 +612,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             }
                         }
                         GuideScreen(remember(tick,category,fav){Store.visible("live").let{l->if(category==null) l else if(category=="★") l.filter{it.name in fav} else l.filter{it.group==category}}},tick,busy,{work{Store.refreshEpg()}},{if(playing!=it) play(it); full=true},
-                            tv=tvLayout,playing=playing?.takeIf{it.type=="live"},onPreview={c->if(playing==c) full=true else play(c)},
+                            tv=tvLayout,playing=playing?.takeIf{it.type=="live"},onPreview={c->if(playing==c) full=true else play(c)},onStopPreview={stopPlayback()},
                             preview={mod->if(playing?.type=="live") AndroidView(factory={newPlayerView(it).apply{useController=false}},modifier=mod,update={attachView(it)},onRelease={detachView(it)}) else Box(mod,contentAlignment=Alignment.Center){Text("OK to preview",style=MaterialTheme.typography.labelMedium,color=muted)}})
                     }
                     "Manage Groups" -> {
