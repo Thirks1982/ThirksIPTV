@@ -41,7 +41,8 @@ fun MovieDetailsScreen(
     play: () -> Unit,
     onChanged: () -> Unit = {},
     onTrailer: (String) -> Unit = {},
-    onArtworkChanged: (String) -> Unit = {}
+    onArtworkChanged: (String) -> Unit = {},
+    onStartOver: () -> Unit = play
 ) {
     var onList by remember(movie) { mutableStateOf(Library.inWatch(Library.watch(), movie)) }
     val watchFocus = remember { FocusRequester() }
@@ -88,7 +89,9 @@ fun MovieDetailsScreen(
             else if(!Ratings.enabled) Text("Add a TMDB or OMDb key in Settings for ratings.",color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
             Text(info["plot"].orEmpty().ifBlank{info["description"].orEmpty()}.ifBlank{movie.plot}.ifBlank{rating?.overview.orEmpty()},color=Color.White,maxLines=if(tv) 3 else 2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.bodyMedium)
             Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                RemoteButton(onClick=play,modifier=Modifier.focusRequester(watchFocus)){Text("Watch now")}
+                val resume=Library.resumeFrom(movie)
+                RemoteButton(onClick=play,modifier=Modifier.focusRequester(watchFocus)){Text(if(resume>0) "Resume · "+fmtTime(resume) else "Watch now")}
+                if(resume>0) RemoteButton(onClick=onStartOver){Text("Start from beginning")}
                 RemoteButton(onClick={Library.toggleWatch(movie);onList=Library.inWatch(Library.watch(),movie);onChanged()}){Text(if(onList) "✓ On watchlist" else "＋ Add to watchlist")}
                 if(trailerId.isNotBlank()) RemoteButton(onClick={onTrailer(trailerId)}){Text("▶ Trailer")}
             }
