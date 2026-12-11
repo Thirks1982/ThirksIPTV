@@ -1,6 +1,9 @@
 package com.thirks.iptv
 
 import android.os.Bundle
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
@@ -72,7 +75,7 @@ class MainActivity : ComponentActivity() {
 }
 @Composable fun RemoteButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    Button(onClick=onClick, modifier=modifier.onFocusChanged { focused=it.hasFocus }, colors=ButtonDefaults.buttonColors(containerColor=if(focused) Color.White else Theme.panel.copy(alpha=0.74f), contentColor=if(focused) navy else Color.White), border=BorderStroke(if(focused) 2.dp else 1.dp, if(focused) Color.White else Color(0x405E829D)), content={ CompositionLocalProvider(LocalContentColor provides if(focused) Color.Black else Color.White) { content(this@Button) } })
+    Button(onClick=onClick, modifier=modifier.onFocusChanged { focused=it.hasFocus }, shape=RoundedCornerShape(18.dp), colors=ButtonDefaults.buttonColors(containerColor=if(focused) Color.White else Theme.panel.copy(alpha=0.74f), contentColor=if(focused) navy else Color.White), border=BorderStroke(if(focused) 2.dp else 1.dp, if(focused) Color.White else Color(0x405E829D)), content={ CompositionLocalProvider(LocalContentColor provides if(focused) Color.Black else Color.White) { content(this@Button) } })
 }
 @Composable fun Tile(label: String, action: () -> Unit) {
     var focus by remember { mutableStateOf(false) }
@@ -81,7 +84,8 @@ class MainActivity : ComponentActivity() {
 fun cleanPosterTitle(name: String): String = name.replace(Regex("""(?i)^\s*(?:(?:4K|8K|UHD|FHD|HD|SD|1080P|2160P)(?:-[A-Z0-9]+)?|UK|US|GB)\s*[-:|]\s*"""), "").replace(Regex("""\s*\((?:19|20)\d{2}\)\s*$"""), "").trim().ifBlank { name }
 @Composable fun MediaCard(c: Channel, poster: Boolean, action: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(3.dp).onFocusChanged { focused=it.isFocused }
+    val tv=isTelevision(LocalContext.current)
+    Column(Modifier.fillMaxWidth().padding(if(tv) 5.dp else 3.dp).onFocusChanged { focused=it.isFocused }.focusLift(tv && focused)
         .then(if(poster && !focused) Modifier else Modifier.glass(RoundedCornerShape(12.dp), focused, Color.Transparent)).clickable(onClick=action).padding(if(poster) 4.dp else 10.dp)) {
         if(poster) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f/3f).clip(RoundedCornerShape(10.dp)).background(navy), contentAlignment=Alignment.Center) {
@@ -113,11 +117,16 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     else Icon(navIcon(tab),contentDescription=tab,tint=tint)
 }
 @Composable private fun NavRail(tabs: List<String>, tab: String, select: (String)->Unit, close:()->Unit) {
-    Column(Modifier.width(220.dp).fillMaxHeight().glass(RoundedCornerShape(22.dp),tint=Theme.panel.copy(alpha=0.89f)).verticalScroll(rememberScrollState()).padding(10.dp)) {
-        RemoteButton(onClick=close) { Text("‹ Close menu") }
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered=true }
+    val slide by animateFloatAsState(if(entered) 1f else 0f,animationSpec=tween(220),label="navigationSlide")
+    Column(Modifier.width(242.dp).fillMaxHeight().graphicsLayer { translationX=-(1f-slide)*size.width*0.35f;alpha=slide }.glass(RoundedCornerShape(26.dp),tint=Theme.panel.copy(alpha=0.92f)).verticalScroll(rememberScrollState()).padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark),contentDescription=null,modifier=Modifier.size(32.dp));Spacer(Modifier.width(8.dp));Text("ThirksIPTV",color=Color.White,fontWeight=FontWeight.SemiBold,style=MaterialTheme.typography.titleMedium) }
+        RemoteButton(onClick=close,modifier=Modifier.fillMaxWidth()) { Text("‹ Close menu") }
+        Spacer(Modifier.height(4.dp))
         tabs.forEach { t ->
             var focused by remember { mutableStateOf(false) }
-            Row(Modifier.fillMaxWidth().padding(vertical=3.dp).onFocusChanged { focused=it.isFocused }.glass(RoundedCornerShape(10.dp),focused,if(tab==t) Theme.accent.copy(alpha=0.23f) else Color.Transparent).clickable { select(t); close() }.padding(10.dp), verticalAlignment=Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(vertical=2.dp).onFocusChanged { focused=it.isFocused }.focusLift(focused,1.015f).then(if(focused || tab==t) Modifier.glass(RoundedCornerShape(14.dp),focused,if(tab==t) Theme.accent.copy(alpha=0.18f) else Color.Transparent) else Modifier.clip(RoundedCornerShape(14.dp))).clickable { select(t); close() }.padding(horizontal=12.dp,vertical=11.dp), verticalAlignment=Alignment.CenterVertically) {
                 NavGlyph(t,if(tab==t || focused) blue else muted)
                 Spacer(Modifier.width(10.dp)); Text(t, color=if(tab==t || focused) Color.White else muted, maxLines=1)
             }
@@ -397,7 +406,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             if(wide && !full) {
                 var clock by remember { mutableStateOf(SimpleDateFormat("HH:mm",Locale.UK).format(java.util.Date())) }
                 LaunchedEffect(Unit) { while(true) { clock=SimpleDateFormat("HH:mm",Locale.UK).format(java.util.Date()); delay(15000) } }
-                Row(Modifier.fillMaxWidth().padding(bottom=4.dp),verticalAlignment=Alignment.CenterVertically) { RemoteButton(onClick={more=true}) { Icon(Icons.Filled.Menu,contentDescription="Open navigation"); Spacer(Modifier.width(8.dp)); Text(tab) }; Spacer(Modifier.weight(1f)); Text(clock,color=Color.White,fontWeight=FontWeight.SemiBold) }
+                Row(Modifier.fillMaxWidth().padding(bottom=8.dp),verticalAlignment=Alignment.CenterVertically) { RemoteButton(onClick={more=true}) { Icon(Icons.Filled.Menu,contentDescription="Open navigation"); Spacer(Modifier.width(8.dp)); Text(tab) }; Spacer(Modifier.weight(1f)); androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark),contentDescription="ThirksIPTV",modifier=Modifier.size(24.dp)); Spacer(Modifier.width(10.dp)); Text(clock,color=Color.White,fontWeight=FontWeight.Medium,style=MaterialTheme.typography.titleMedium) }
             }
             if(!full && !wide) { Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark), contentDescription="ThirksIPTV", modifier=Modifier.size(34.dp)); Spacer(Modifier.width(8.dp)); Text("ThirksIPTV", style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold, color=blue); Spacer(Modifier.weight(1f)); FilledTonalButton(onClick={select("Settings")}) { Text("Settings") } } }
             @Composable fun PlayerPane(mod: Modifier) {
