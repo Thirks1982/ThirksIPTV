@@ -137,8 +137,8 @@ object Store {
     fun hidden(type: String): Set<String> = groups.getStringSet(key(type), emptySet()).orEmpty().toSet()
     fun setHidden(type: String, value: Set<String>) { groups.edit().putStringSet(key(type), value).apply() }
     private data class VisibleEntry(val source:List<Channel>,val hidden:Set<String>,val order:List<String>,val profile:Profile?,val rows:List<Channel>)
-    private val visibleCache=HashMap<String,VisibleEntry>()
-    @Synchronized fun visible(type: String): List<Channel> {
+    private val visibleCache=java.util.concurrent.ConcurrentHashMap<String,VisibleEntry>()
+    fun visible(type: String): List<Channel> {
         val source=state.channels
         val hid = hidden(type)
         val order=groupOrder(type)
