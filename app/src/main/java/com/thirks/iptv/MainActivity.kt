@@ -62,7 +62,7 @@ private val blue: Color get() = Theme.accent
 class MainActivity : ComponentActivity() {
     var stopPlayback: (() -> Unit)? = null
     override fun onStop() { stopPlayback?.invoke(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
-    override fun onCreate(b: Bundle?) { super.onCreate(b); CrashDiagnostics.install(this); coil.Coil.setImageLoader(coil.ImageLoader.Builder(applicationContext).memoryCache { coil.memory.MemoryCache.Builder(applicationContext).maxSizeBytes((Runtime.getRuntime().maxMemory()/10).coerceIn(16L*1024*1024,32L*1024*1024).toInt()).build() }.diskCache { coil.disk.DiskCache.Builder().directory(java.io.File(cacheDir,"image_cache")).maxSizeBytes(250L*1024*1024).build() }.build()); Store.init(this); Addons.init(this); Ratings.init(this); Theme.init(this); setContent { MaterialTheme(colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Theme.accent, onSecondary=navy, secondaryContainer=Theme.accent.copy(alpha=0.35f), onSecondaryContainer=Color.White, background=Theme.base, onBackground=Color.White, surface=Theme.panel, onSurface=Color.White, surfaceVariant=Color(0xFF1B2D44), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=Theme.base, contentColor=Color.White) { App() } } } }
+    override fun onCreate(b: Bundle?) { super.onCreate(b); CrashDiagnostics.install(this); coil.Coil.setImageLoader(coil.ImageLoader.Builder(applicationContext).memoryCache { coil.memory.MemoryCache.Builder(applicationContext).maxSizeBytes((Runtime.getRuntime().maxMemory()/10).coerceIn(16L*1024*1024,32L*1024*1024).toInt()).build() }.diskCache { coil.disk.DiskCache.Builder().directory(java.io.File(cacheDir,"image_cache")).maxSizeBytes(250L*1024*1024).build() }.build()); Store.init(this); Addons.init(this); Ratings.init(this); Theme.init(this); setContent { MaterialTheme(colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Theme.accent, onSecondary=navy, secondaryContainer=Theme.accent.copy(alpha=0.35f), onSecondaryContainer=Color.White, background=Theme.base, onBackground=Color.White, surface=Theme.panel, onSurface=Color.White, surfaceVariant=Theme.panel.copy(alpha=1f), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=Theme.base, contentColor=Color.White) { App() } } } }
 }
 @Composable fun RemoteButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     var focused by remember { mutableStateOf(false) }
@@ -107,19 +107,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     if(tab=="Sports Centre") Icon(androidx.compose.ui.res.painterResource(R.drawable.sports_glass_ball),contentDescription="Sports",tint=Color.Unspecified,modifier=Modifier.size(26.dp))
     else Icon(navIcon(tab),contentDescription=tab,tint=tint)
 }
-@Composable private fun NavRail(tabs: List<String>, tab: String, select: (String)->Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    val symbols = mapOf("Home" to "⌂", "Live TV" to "▣", "Sports Centre" to "★", "Movies" to "▶", "Series" to "▤", "Favourites" to "♡", "Recordings" to "●", "Add-ons" to "⊞", "Settings" to "⚙")
-    Column(Modifier.width(if(expanded) 184.dp else 64.dp).fillMaxHeight().onFocusChanged { expanded=it.hasFocus }.background(Theme.panel, RoundedCornerShape(16.dp)).verticalScroll(rememberScrollState()).padding(6.dp)) {
-        Row(Modifier.fillMaxWidth().clickable { expanded = true }.padding(8.dp), verticalAlignment=Alignment.CenterVertically) {
-            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark), contentDescription=if(expanded) "Collapse menu" else "Expand menu", modifier=Modifier.size(32.dp))
-            if(expanded) { Spacer(Modifier.width(6.dp)); Text("ThirksIPTV", color=blue, fontWeight=FontWeight.Bold) }
-        }
+@Composable private fun NavRail(tabs: List<String>, tab: String, select: (String)->Unit, close:()->Unit) {
+    Column(Modifier.width(220.dp).fillMaxHeight().background(Theme.panel.copy(alpha=0.98f), RoundedCornerShape(16.dp)).verticalScroll(rememberScrollState()).padding(10.dp)) {
+        RemoteButton(onClick=close) { Text("‹ Close menu") }
         tabs.forEach { t ->
             var focused by remember { mutableStateOf(false) }
-            Row(Modifier.fillMaxWidth().padding(vertical=3.dp).onFocusChanged { focused=it.isFocused }.glass(RoundedCornerShape(10.dp),focused,if(tab==t) Color(0x4438BDF8) else Color.Transparent).clickable { select(t) }.padding(10.dp), verticalAlignment=Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(vertical=3.dp).onFocusChanged { focused=it.isFocused }.glass(RoundedCornerShape(10.dp),focused,if(tab==t) Theme.accent.copy(alpha=0.23f) else Color.Transparent).clickable { select(t); close() }.padding(10.dp), verticalAlignment=Alignment.CenterVertically) {
                 NavGlyph(t,if(tab==t || focused) blue else muted)
-                if(expanded) { Spacer(Modifier.width(10.dp)); Text(t, color=if(tab==t || focused) Color.White else muted, maxLines=1) }
+                Spacer(Modifier.width(10.dp)); Text(t, color=if(tab==t || focused) Color.White else muted, maxLines=1)
             }
         }
     }
@@ -375,19 +370,12 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         @Composable fun LiveSwitch() { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { FilterChip(selected=!guideMode,onClick={guideMode=false},label={Text("Channels")}); FilterChip(selected=guideMode,onClick={guideMode=true},label={Text("Guide")}) } }
         @Composable fun SportsSwitch() { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { FilterChip(selected=sportsMode=="events",onClick={sportsMode="events"},label={Text("Events")}); FilterChip(selected=sportsMode=="tables",onClick={sportsMode="tables"},label={Text("Tables")}); FilterChip(selected=sportsMode=="channels",onClick={sportsMode="channels"},label={Text("Channels")}) } }
         fun select(t:String) { movieDetails=null; tab=t; episodes=null; query=""; category=null; more=false }
-        Row(Modifier.fillMaxSize(), horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-        if(wide && !full && tab!="Live TV") NavRail(tabs,tab,::select)
-        Column(Modifier.weight(1f).fillMaxHeight()) {
+        Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
             if(wide && !full) {
                 var clock by remember { mutableStateOf(SimpleDateFormat("HH:mm",Locale.UK).format(java.util.Date())) }
                 LaunchedEffect(Unit) { while(true) { clock=SimpleDateFormat("HH:mm",Locale.UK).format(java.util.Date()); delay(15000) } }
-                Row(Modifier.fillMaxWidth().padding(bottom=4.dp),verticalAlignment=Alignment.CenterVertically) { Spacer(Modifier.weight(1f)); Text(clock,color=Color.White,fontWeight=FontWeight.SemiBold) }
-            }
-            if(wide && !full && tab=="Live TV") {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) {
-                    Text("ThirksIPTV", color=blue, fontWeight=FontWeight.Bold)
-                    tabs.forEach { t -> FilterChip(selected=tab==t,onClick={select(t)},label={Text(t)}) }
-                }
+                Row(Modifier.fillMaxWidth().padding(bottom=4.dp),verticalAlignment=Alignment.CenterVertically) { RemoteButton(onClick={more=true}) { Icon(Icons.Filled.Menu,contentDescription="Open navigation"); Spacer(Modifier.width(8.dp)); Text(tab) }; Spacer(Modifier.weight(1f)); Text(clock,color=Color.White,fontWeight=FontWeight.SemiBold) }
             }
             if(!full && !wide) { Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark), contentDescription="ThirksIPTV", modifier=Modifier.size(34.dp)); Spacer(Modifier.width(8.dp)); Text("ThirksIPTV", style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold, color=blue); Spacer(Modifier.weight(1f)); FilledTonalButton(onClick={select("Settings")}) { Text("Settings") } } }
             @Composable fun PlayerPane(mod: Modifier) { Column(mod) { AndroidView(factory={ newPlayerView(it).apply { useController=true } }, modifier=Modifier.weight(1f).fillMaxWidth(), update={attachView(it)}, onRelease={detachView(it)}); playing?.let { c -> Text(c.name,color=blue); PlaybackStatus(); if(streamInfo.isNotBlank()) Text(streamInfo, color=Color.LightGray, style=MaterialTheme.typography.labelSmall); TextButton(onClick={ val report=StreamStats.report(ctx,player,streamInfo); (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("AV diagnostics",report)) }) { Text("Copy AV diagnostics") }; Row { if(c.type=="live") { TextButton(onClick={step(-1)}) { Text("◀ Ch") }; TextButton(onClick={step(1)}) { Text("Ch ▶") } }; TextButton(onClick={full=!full}) { Text(if(full) "Exit full screen" else "Full screen") }; TextButton(onClick={stopPlayback()}) { Text("✕ Close") }; TextButton(onClick={fav=if(c.name in fav) fav-c.name else fav+c.name; prefs.edit().putStringSet("names",fav).apply()}) { Text(if(c.name in fav) "Unfavourite" else "Favourite") }; if(c.type=="movie"||c.type=="episode") { val w=if(c.type=="episode") openItem else c; if(w!=null) TextButton(onClick={Library.toggleWatch(w);watch=Library.watch()}) { Text(if(Library.inWatch(watch,w)) "✓ Watchlist" else "＋ Watchlist") } } }; if(c.type=="live") { Text("Now: ${Epg.now(c)?.title ?: "No guide data"}   |   Next: ${Epg.next(c)?.title ?: "-"}",color=Color.LightGray); Epg.now(c)?.let { n -> LinearProgressIndicator(progress={((System.currentTimeMillis()-n.start).toFloat()/(n.stop-n.start)).coerceIn(0f,1f)}, modifier=Modifier.fillMaxWidth()) } } } } }
@@ -573,7 +561,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             if(full) PlayerPane(Modifier.weight(1f)) else if(wide && tab=="Live TV" && !guideMode) Content(Modifier.weight(1f).fillMaxWidth()) else if(wide && playing!=null && tab!="Settings") Row(Modifier.weight(1f),horizontalArrangement=Arrangement.spacedBy(12.dp)) { Content(Modifier.weight(1f).fillMaxHeight()); PlayerPane(Modifier.weight(1f).fillMaxHeight()) } else { if(playing!=null && tab!="Settings") PlayerPane(Modifier.height(240.dp).fillMaxWidth()); Content(Modifier.weight(1f).fillMaxWidth()) }
             if(!full && !wide) {
                 if(more) androidx.compose.ui.window.Dialog(onDismissRequest={more=false}, properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
-                    Surface(color=Color(0xFF101F32),shape=RoundedCornerShape(16.dp),modifier=Modifier.fillMaxWidth(0.9f).fillMaxHeight(0.85f)) {
+                    Surface(color=Theme.panel.copy(alpha=1f),shape=RoundedCornerShape(16.dp),modifier=Modifier.fillMaxWidth(0.9f).fillMaxHeight(0.85f)) {
                         Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(12.dp)) {
                             Row(verticalAlignment=Alignment.CenterVertically) {
                                 androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark),contentDescription="ThirksIPTV",modifier=Modifier.size(40.dp))
@@ -585,8 +573,15 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         }
                     }
                 }
-                NavigationBar(containerColor=Color(0xFF101F32)) {
+                NavigationBar(containerColor=Theme.panel.copy(alpha=1f)) {
                     listOf("Home","Live TV","Sports Centre","Movies","More").forEach { t -> NavigationBarItem(selected=if(t=="More") more || tab !in listOf("Home","Live TV","Sports Centre","Movies") else tab==t,onClick={if(t=="More") more=!more else {select(t);more=false}},icon={if(t=="More") Icon(Icons.Filled.Menu,contentDescription=t) else NavGlyph(t,MaterialTheme.colorScheme.onSurface)},label={Text(if(t=="Sports Centre") "Sports" else t,maxLines=1)}) }
+                }
+            }
+        }
+        if(wide && !full && more) {
+            androidx.compose.ui.window.Dialog(onDismissRequest={more=false},properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
+                Box(Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.92f),contentAlignment=Alignment.CenterStart) {
+                    NavRail(tabs,tab,::select,{more=false})
                 }
             }
         }
