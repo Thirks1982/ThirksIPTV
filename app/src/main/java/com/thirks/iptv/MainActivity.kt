@@ -260,10 +260,47 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     }
     var autoRetries by remember { mutableStateOf(0) }
     LaunchedEffect(playing?.url) { autoRetries = 0 }
-    // Live streams that sit in "buffering" for 15 seconds are reconnected automatically, up to 3 times.
-    LaunchedEffect(playing, playbackState, autoRetries, playbackError) {
-        if (playing?.type == "live" && playbackState == Player.STATE_BUFFERING && playbackError.isEmpty() && autoRetries < 3) {
-            delay(15000); if (player.playbackState == Player.STATE_BUFFERING && playbackError.isEmpty()) { autoRetries++; retryPlayback() }
+    var autoRecovery by remember { mutableStateOf(cachePrefs.getBoolean("auto_recovery",true)) }
+    var recoveryHistory by remember { mutableStateOf(cachePrefs.getString("recovery_history","").orEmpty()) }
+    var recoveryNotice by remember { mutableStateOf("") }
+    LaunchedEffect(playing, autoRecovery) {
+        recoveryNotice=""
+        if(playing?.type!="live" || !autoRecovery) return@LaunchedEffect
+        var lastState=-1
+        var stateSince=android.os.SystemClock.elapsedRealtime()
+        var lastPosition=player.currentPosition
+        var lastAdvance=stateSince
+        var stableSince=stateSince
+        while(true) {
+            delay(1000)
+            val now=android.os.SystemClock.elapsedRealtime()
+            val state=player.playbackState
+            val position=player.currentPosition
+            if(state!=lastState) { lastState=state;stateSince=now;lastAdvance=now;stableSince=now }
+            if(!player.playWhenReady || playbackError.isNotEmpty()) {
+                stateSince=now;lastAdvance=now;stableSince=now;lastPosition=position
+                continue
+            }
+            if(position!=lastPosition) { lastPosition=position;lastAdvance=now }
+            if(state!=Player.STATE_READY || !player.isPlaying || now-lastAdvance>3000) stableSince=now
+            if(state==Player.STATE_READY && player.isPlaying && now-stableSince>=60000) autoRetries=0
+            val reason=when {
+                state==Player.STATE_ENDED && now-stateSince>=2000 -> "Live stream ended"
+                state==Player.STATE_BUFFERING && now-stateSince>=15000 -> "Buffering timeout"
+                state==Player.STATE_READY && player.isPlaying && now-lastAdvance>=15000 -> "Playback position stalled"
+                else -> ""
+            }
+            if(reason.isNotEmpty() && autoRetries<3) {
+                autoRetries++
+                recoveryNotice="Reconnecting live TV ("+autoRetries+"/3)…"
+                val stamp=java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z",java.util.Locale.UK).format(java.util.Date())
+                val entry=stamp+" | "+reason+" | Attempt "+autoRetries+"/3"
+                recoveryHistory=(listOf(entry)+recoveryHistory.lines().filter{it.isNotBlank()}).take(30).joinToString("\n")
+                cachePrefs.edit().putString("recovery_history",recoveryHistory).apply()
+                retryPlayback()
+                lastState=-1;stateSince=now;lastAdvance=now;stableSince=now;lastPosition=player.currentPosition
+            } else if(state==Player.STATE_READY && player.isPlaying && now-lastAdvance<3000) recoveryNotice=""
+            else if(autoRetries>=3 && reason.isNotEmpty()) recoveryNotice="Automatic recovery limit reached. Select Retry."
         }
     }
     LaunchedEffect(playing, playbackState, autoRetries, playbackError) {
@@ -278,6 +315,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     }
     @Composable fun PlaybackStatus() {
         if (playing != null) {
+            if(recoveryNotice.isNotBlank()) Text(recoveryNotice,color=muted)
             when {
                 playbackError.isNotEmpty() -> Text(playbackError, color=Color(0xFFFF9999))
                 timedOut -> Text("Stream still buffering. Retry or check provider connection.")
@@ -285,7 +323,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 playbackState == Player.STATE_IDLE -> Text("Player idle. Select Retry to reconnect.")
                 playbackState == Player.STATE_ENDED -> Text("Playback ended.")
             }
-            if (playbackError.isNotEmpty() || timedOut || playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) RemoteButton(onClick={retryPlayback(player.currentPosition)}) { Text("Retry") }
+            if (playbackError.isNotEmpty() || timedOut || playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED || recoveryNotice.startsWith("Automatic recovery limit")) RemoteButton(onClick={autoRetries=0;recoveryNotice="";retryPlayback(player.currentPosition)}) { Text("Retry") }
         }
     }
     LaunchedEffect(player, playing) {
@@ -601,6 +639,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             }
                             Text("Changes apply on next playback or Retry. Keep Original and Default for normal playback.",color=muted)
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Alternate video surface (TextureView)"); Switch(checked=textureMode,onCheckedChange={textureMode=it; cachePrefs.edit().putBoolean("texture",it).apply()}) }
+                            Row(verticalAlignment=Alignment.CenterVertically) { Text("Automatic live TV recovery"); Switch(checked=autoRecovery,onCheckedChange={autoRecovery=it;cachePrefs.edit().putBoolean("auto_recovery",it).apply()}) }
+                            Text("Live recovery history",color=blue)
+                            Text(recoveryHistory.ifBlank{"No recovery attempts yet."},color=muted)
+                            SettingsButton(onClick={recoveryHistory="";cachePrefs.edit().remove("recovery_history").apply()}) { Text("Clear recovery history") }
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Standard Media3 buffering"); Switch(checked=standardBuffer,onCheckedChange={standardBuffer=it; cachePrefs.edit().putBoolean("standard_buffer",it).apply()}) }
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Video-only diagnostic (no audio)"); Switch(checked=silentTest,onCheckedChange={silentTest=it; cachePrefs.edit().putBoolean("silent_test",it).apply()}) }
                             Text("TextureView is recommended for stability. HDR source detection does not confirm HDR display output. SurfaceView may offer different HDR handling on supported devices, but can cause playback instability. Close playback and restart app after changing surface or buffer mode. Video-only applies to next stream.",color=muted)
