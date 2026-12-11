@@ -114,7 +114,7 @@ object PlayerControls {
         } catch (e: Exception) { CrashDiagnostics.record("Seek", e); "" }
     }
 
-    fun togglePlay(player: Player) { if (player.isPlaying) player.pause() else player.play() }
+    fun togglePlay(player: Player) { if (player.playWhenReady) player.pause() else player.play() }
 
     /** Remote media keys. Returns true if the key was a transport key and has been handled. */
     fun mediaKey(player: Player, code: Int, seekable: Boolean, repeat: Int, note: (String) -> Unit): Boolean {
@@ -131,8 +131,8 @@ object PlayerControls {
 }
 
 private val barTrack = Color(0x44FFFFFF)
-private val barFill = Color(0xFF38BDF8)
-private val barFocus = Color(0xFF22D3EE)
+private val barFill: Color get() = Theme.accent
+private val barFocus: Color get() = Theme.accent
 
 /** Timeline: elapsed, remaining, focusable for the remote (left/right handled by the player screen), draggable by touch. Shows LIVE for live streams. */
 @Composable
