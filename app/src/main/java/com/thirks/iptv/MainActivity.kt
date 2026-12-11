@@ -64,6 +64,29 @@ private val muted = Color(0xFF9FB4CA)
 private val blue: Color get() = Theme.accent
 class MainActivity : ComponentActivity() {
     var stopPlayback: (() -> Unit)? = null
+    var playbackRemote: ((Int) -> Boolean)? = null
+    private var playbackKeyDown=false
+    private var playbackKeyLong=false
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if(event.keyCode==android.view.KeyEvent.KEYCODE_BACK && playbackRemote!=null) {
+            if(event.action==android.view.KeyEvent.ACTION_DOWN) {
+                if(event.repeatCount==0) {
+                    playbackKeyDown=playbackRemote?.invoke(0)==true
+                    playbackKeyLong=false
+                } else if(playbackKeyDown && !playbackKeyLong) {
+                    playbackKeyLong=true
+                    playbackRemote?.invoke(2)
+                }
+                if(playbackKeyDown) return true
+            } else if(event.action==android.view.KeyEvent.ACTION_UP && playbackKeyDown) {
+                playbackKeyDown=false
+                if(!playbackKeyLong && !event.isCanceled) playbackRemote?.invoke(1)
+                playbackKeyLong=false
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
     private var startupMs by mutableStateOf(0L)
     override fun onStop() { stopPlayback?.invoke(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
     override fun onCreate(b: Bundle?) { super.onCreate(b); val started=android.os.SystemClock.elapsedRealtime(); CrashDiagnostics.install(this); coil.Coil.setImageLoader(coil.ImageLoader.Builder(applicationContext).memoryCache { coil.memory.MemoryCache.Builder(applicationContext).maxSizeBytes((Runtime.getRuntime().maxMemory()/10).coerceIn(16L*1024*1024,32L*1024*1024).toInt()).build() }.diskCache { coil.disk.DiskCache.Builder().directory(java.io.File(cacheDir,"image_cache")).maxSizeBytes(getSharedPreferences("storage_limits",0).getInt("image_mb",250).coerceIn(100,1000).toLong()*1024*1024).build() }.build()); Addons.init(this); Ratings.init(this); Theme.init(this); setContent { MaterialTheme(typography=if(isTelevision(this)) Theme.tvTypography() else Typography(),colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Theme.accent, onSecondary=navy, secondaryContainer=Theme.accent.copy(alpha=0.35f), onSecondaryContainer=Color.White, background=Theme.base, onBackground=Color.White, surface=Theme.panel, onSurface=Color.White, surfaceVariant=Theme.panel.copy(alpha=1f), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=Theme.base, contentColor=Color.White) { var ready by remember { mutableStateOf(false) }; LaunchedEffect(Unit) { withContext(Dispatchers.IO) { Store.init(applicationContext) }; startupMs=android.os.SystemClock.elapsedRealtime()-started; ready=true }; if(ready) App(startupMs) else LibraryLoadingScreen("Loading your library…") } } } }
@@ -349,7 +372,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         if (playing != null) owner?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { owner?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
-    fun play(c: Channel) { if(c.url.isNotBlank()) { if(c.type=="live" && playing?.url==c.url && player.playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; savePosNow(); player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).build(); PlayerOptions.setSpeed(player, 1f); playing=c; retryPlayback(); Library.addRecent(c) } }
+    fun play(c: Channel, startOver:Boolean=false) { if(c.url.isNotBlank()) { if(c.type=="live" && playing?.url==c.url && player.playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; savePosNow(); player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).build(); PlayerOptions.setSpeed(player, 1f); playing=c; retryPlayback(if(startOver) 0L else null); Library.addRecent(c); if(c.type!="live") full=true } }
     fun step(d: Int) { val c = playing ?: return; if (c.type != "live") return; val l = Store.visible("live"); val i = l.indexOfFirst { it.streamId == c.streamId }; if (i >= 0) play(l[(i + d + l.size) % l.size]) }
     LaunchedEffect(playing?.streamId) { val c = playing; if (c != null && c.type == "live" && Epg.now(c) == null) { if (withContext(Dispatchers.IO) { Epg.fetchShort(c) }) tick++ } }
     fun work(block: () -> Unit) { if(!busy) scope.launch { busy=true; status="Working..."; try { withContext(Dispatchers.IO) { block() }; status=Store.status; tick++ } catch(e: Exception) { status="Request failed. Check your source and connection." } finally { tick++; busy=false } } }
@@ -362,8 +385,24 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var movieDetails by remember { mutableStateOf<Channel?>(null) }
     var addonOrigin by remember { mutableStateOf<Channel?>(null) }
     var stremioOpen by remember { mutableStateOf<Channel?>(null) }   // a Stremio title opened from the Home watchlist
+    var playbackMenu by remember { mutableStateOf(false) }
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }  // youtube id, title
     LaunchedEffect(playing) { val c = playing; if (c != null && c.type != "live") { while (true) { delay(5000); if (player.isPlaying) savePosNow() } } }
+    SideEffect {
+        owner?.playbackRemote = { phase ->
+            if(!isTelevision(ctx) || playing==null || trailerKey!=null || playbackMenu) false
+            else { if(phase==1) { full=!full;resetLiveNav() } else if(phase==2) playbackMenu=true; true }
+        }
+    }
+    DisposableEffect(owner) { onDispose { owner?.playbackRemote=null } }
+    if(playbackMenu && playing!=null) {
+        val resumeFocus=remember { FocusRequester() }
+        AlertDialog(onDismissRequest={playbackMenu=false},title={Text("Playback options")},text={Column {
+            RemoteButton(onClick={playbackMenu=false},modifier=Modifier.focusRequester(resumeFocus)){Text("Resume watching")}
+            RemoteButton(onClick={playbackMenu=false;stopPlayback()}){Text("Close player")}
+        }},confirmButton={})
+        LaunchedEffect(Unit){delay(150);runCatching{resumeFocus.requestFocus()}}
+    }
     BackHandler(trailerKey!=null || full || movieDetails!=null || episodes!=null || tab!="Home") { if(trailerKey!=null) trailerKey=null else if(full) { full=false; resetLiveNav() } else if(movieDetails!=null) movieDetails=null else if(episodes!=null) episodes=null else if(tab=="Manage Groups") tab=groupReturn else tab="Home" }
     var guideMode by remember { mutableStateOf(isTelevision(ctx)) }
     var fixtureTeam by remember { mutableStateOf<String?>(null) }
@@ -582,7 +621,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 when(if(movieDetails!=null) "MovieDetails" else if(tab=="Live TV" && (guideMode || tvLayout)) "LiveGuide" else if(tab=="Sports Centre" && sportsMode=="events") "SportsEvents" else if(tab=="Sports Centre" && sportsMode=="fixtures") "SportsFixtures" else if(tab=="Sports Centre" && sportsMode=="tables") "SportsTables" else if(tab=="Live TV") "LivePanes" else tab) {
                     "MovieDetails" -> {
                         val movie = movieDetails!!
-                        MovieDetailsScreen(movie, { movieDetails=null }, { movieDetails=null; play(movie); full=true }, { watch = Library.watch() }, { k -> trailerKey = k to movie.name }, onArtworkChanged={detailArt=it})
+                        MovieDetailsScreen(movie, { movieDetails=null }, { play(movie); full=true }, { watch = Library.watch() }, { k -> trailerKey = k to movie.name }, onArtworkChanged={detailArt=it},onStartOver={play(movie,true);full=true})
                     }
                     "Settings" -> {
                         var url by remember { mutableStateOf(Store.state.playlistUrl) }
@@ -842,7 +881,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     "Catch-up" -> CatchUpScreen(remember(tick){Store.visible("live")}) { play(it) }
                     "Home" -> HomeScreen(Store.state.channels.size, acct?.get("Expires"), remember(tick,playing){Library.recent().filter{!Store.hideChannelPlaceholders() || !Store.isChannelPlaceholder(it)}}, remember(tick,playing){Library.progress()}, watch, remember(tick){Store.visible("live")}, remember(tick){Store.visible("movie")}, remember(tick){Store.visible("series")},
                         { play(it) },
-                        { c -> if(c.type=="stremio") { stremioOpen=c; select("Add-ons") } else if(c.type=="movie") movieDetails=c else if(c.type=="series") { tab="Series"; scope.launch { openItem=c; episodes=withContext(Dispatchers.IO){ runCatching { Store.client()?.episodes(c.seriesId).orEmpty() }.getOrDefault(emptyList()) } } } else play(c) },
+                        { c -> if(c.type=="stremio" || c.type=="addon") { stremioOpen=c; select("Add-ons") } else if(c.type=="movie" || c.type=="episode") movieDetails=c else if(c.type=="series") { tab="Series"; scope.launch { openItem=c; episodes=withContext(Dispatchers.IO){ runCatching { Store.client()?.episodes(c.seriesId).orEmpty() }.getOrDefault(emptyList()) } } } else play(c) },
                         { select(it) },wide=wide)
                     "Add-ons" -> StremioScreen({ watch = Library.watch() }, stremioOpen, { stremioOpen = null }, onPlaybackOrigin={addonOrigin=it},onArtworkChanged={art,isDetails->addonArt=art;addonDetail=isDetails}) { play(it); full = true }
                     "Recordings" -> Text("Recording support is planned for a future build.")
@@ -892,7 +931,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         var seasonFilter by remember(episodes) { mutableStateOf<String?>(null) }
                         if(episodes!=null) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { FilterChip(selected=seasonFilter==null,onClick={seasonFilter=null},label={Text("All seasons")}); list.mapNotNull { Regex("^S(\\d+)E").find(it.name)?.groupValues?.get(1) }.distinct().forEach { n -> FilterChip(selected=seasonFilter==n,onClick={seasonFilter=n},label={Text("Season $n")}) } }
                         val shown=if(episodes!=null) list.filter { seasonFilter==null || it.name.startsWith("S${seasonFilter}E") } else if(category=="★") list.filter{it.name in fav} else if(category=="＋") list.filter{ch->Library.inWatch(watch,ch)} else if(category=="history") Library.recent().mapNotNull { r -> list.firstOrNull { Library.id(it)==Library.id(r) || (it.type=="series" && r.seriesId.isNotBlank() && it.seriesId==r.seriesId) } } else if(category=="new") list.filter { it.addedAt>0 }.sortedByDescending { it.addedAt } else if(category==null || category !in categories) list else list.filter{it.group==category}
-                        fun open(c:Channel) { if(c.type=="movie") movieDetails=c else if(c.type=="series") scope.launch { openItem=c; try { episodes=withContext(Dispatchers.IO){Store.client()?.episodes(c.seriesId).orEmpty()} } catch(e:Exception){status="Could not load episodes"} } else play(c) }
+                        fun open(c:Channel) { if(c.type=="movie" || c.type=="episode") movieDetails=c else if(c.type=="series") scope.launch { openItem=c; try { episodes=withContext(Dispatchers.IO){Store.client()?.episodes(c.seriesId).orEmpty()} } catch(e:Exception){status="Could not load episodes"} } else play(c) }
                         Text("${shown.size} results",color=muted,style=MaterialTheme.typography.labelSmall)
                         if(tab in listOf("Movies","Series") && episodes==null || tab=="Sports Centre" || tab=="Home") {
                             LaunchedEffect(artworkBrowse,shown.firstOrNull()){if(artworkBrowse && browseSelection==null)browseSelection=shown.firstOrNull()}
