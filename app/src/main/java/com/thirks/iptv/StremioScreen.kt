@@ -273,6 +273,8 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
             else -> Column(Modifier.fillMaxSize()) {
                 if (cats.isEmpty() && !loadingAddons) Text("No catalogues available. Open Add-ons and install Cinemeta (${Stremio.CINEMETA}) or another catalogue add-on.", color = muted)
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if(!searchOpen && active.isBlank()) TextButton(onClick={searchOpen=true}) { Text("Search") }
+                    if(!showWatch) TextButton(enabled=!loading,onClick={Stremio.clearCatalogues();refresh++}) { Text("Refresh") }
                     FilterChip(selected = showWatch, onClick = { showWatch = true; active = ""; query = "" }, label = { Text("＋ Watchlist") })
                     cats.forEach { c -> FilterChip(selected = !showWatch && c == cat && active.isBlank(), onClick = { showWatch = false; cat = c; Stremio.selectCatalogue(c); active = ""; query = "" }, label = { Text("${c.name} · ${typeLabel(c.type)}") }) }
                 }
@@ -280,10 +282,6 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                     Box(Modifier.weight(1f)) { ProviderField(query, { query = it }, "Search movies and series") }
                     Button(onClick = { showWatch = false; active = query.trim() }) { Text("Search") }
                     TextButton(onClick = { active = ""; query = "";searchOpen=false }) { Text("Close") }
-                }
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    if(!searchOpen && active.isBlank()) TextButton(onClick={searchOpen=true}) { Text("Search") }
-                    if(!showWatch) TextButton(enabled=!loading,onClick={Stremio.clearCatalogues();refresh++}) { Text("Refresh catalogue") }
                 }
                 if (showWatch) { if (watchMetas.isEmpty()) Text("Nothing on your Stremio watchlist yet. Open a title and tap Add to watchlist.", color = muted) } else if (loading) Text("Loading...", color = muted) else if (status.isNotBlank()) Text(status, color = muted)
                 LazyVerticalGrid(columns = GridCells.Adaptive(Theme.posterWidth.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp)) {
