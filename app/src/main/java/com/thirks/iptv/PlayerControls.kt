@@ -37,10 +37,12 @@ import kotlinx.coroutines.delay
 import android.view.KeyEvent as AKeyEvent
 
 /** v0.16.0 player controls: seeking rules, transport keys, aspect ratio and speed. Live streams are never seekable. */
-enum class AspectMode(val label: String, val resizeMode: Int) {
+enum class AspectMode(val label: String, val resizeMode: Int, val scaleX:Float=1f,val scaleY:Float=1f) {
     Fit("Fit", AspectRatioFrameLayout.RESIZE_MODE_FIT),
     Zoom("Zoom", AspectRatioFrameLayout.RESIZE_MODE_ZOOM),
-    Stretch("Stretch", AspectRatioFrameLayout.RESIZE_MODE_FILL);
+    Stretch("Stretch", AspectRatioFrameLayout.RESIZE_MODE_FILL),
+    CropBars("Crop 4:3 bars", AspectRatioFrameLayout.RESIZE_MODE_FIT, 4f/3f, 4f/3f),
+    WideBars("Stretch 4:3 bars", AspectRatioFrameLayout.RESIZE_MODE_FIT, 4f/3f, 1f);
 
     fun next(): AspectMode { val all = values(); return all[(ordinal + 1) % all.size] }
 }
@@ -69,6 +71,15 @@ object PlayerOptions {
         setSpeed(player, if (i < 0) 1f else speeds[(i + 1) % speeds.size])
     }
     fun speedLabel(): String = if (speed == speed.toInt().toFloat()) "${speed.toInt()}×" else "$speed×"
+    /** Explicit view scaling also works when the black bars are encoded in a widescreen frame. */
+    fun applyAspect(view:androidx.media3.ui.PlayerView, mode:AspectMode=aspect) {
+        if(view.resizeMode!=mode.resizeMode) view.resizeMode=mode.resizeMode
+        val surface=view.videoSurfaceView
+        if(surface!=null) {
+            if(surface.scaleX!=mode.scaleX) surface.scaleX=mode.scaleX
+            if(surface.scaleY!=mode.scaleY) surface.scaleY=mode.scaleY
+        }
+    }
     fun cycleAspect() {
         aspect = aspect.next()
         try { prefs?.edit()?.putString("aspect", aspect.name)?.apply() } catch (e: Exception) { CrashDiagnostics.record("Aspect preference", e) }
