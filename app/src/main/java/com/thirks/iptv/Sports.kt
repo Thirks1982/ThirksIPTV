@@ -789,11 +789,12 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
         fun EventCard(e: SportEvent) {
             val isLive = !Sports.pastListing(e,now) && Sports.liveNow(e,now)
             val mine = Sports.isMine(e)
+            var focused by remember(e.id) { mutableStateOf(false) }
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (mine) Color(0xFF1A324D) else Color(0xFF14263C))
+                    .onFocusChanged { focused=it.isFocused }
+                    .glass(RoundedCornerShape(16.dp),focused,if(mine) Theme.accent.copy(alpha=0.12f) else Color.Transparent)
                     .clickable { picked = e }
                     .padding(12.dp)
             ) {
@@ -808,8 +809,8 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
                         Text(
                             text = e.score,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFFFFD166),
-                            modifier = Modifier.padding(start = 8.dp)
+                            color = Theme.accent,
+                            modifier = Modifier.glass(RoundedCornerShape(8.dp),tint=Theme.panel.copy(alpha=0.65f)).padding(horizontal=10.dp,vertical=4.dp)
                         )
                     }
                 }
@@ -1022,8 +1023,7 @@ fun TablesScreen(onTeam:(String)->Unit = {}) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF0F1E33))
+                    .glass(RoundedCornerShape(12.dp),tint=Theme.panel.copy(alpha=0.55f))
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
