@@ -6,7 +6,7 @@ android {
         applicationId = "com.thirks.iptv"
         minSdk = 23   // Fire OS 5+
         targetSdk = 34
-        versionCode = 70; versionName = "0.21.0"
+        versionCode = 71; versionName = "0.21.1"
     }
     buildFeatures { compose = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
