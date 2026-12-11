@@ -7,8 +7,10 @@ import android.content.SharedPreferences
 object CrashDiagnostics {
     private var prefs: SharedPreferences? = null
     private var installed = false
+    private var environment = ""
     @Synchronized fun install(context: Context) {
         prefs = context.applicationContext.getSharedPreferences("safe_crash_diagnostics", Context.MODE_PRIVATE)
+        environment = "Version: " + runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() + "\nDevice: " + android.os.Build.MODEL + " | Android " + android.os.Build.VERSION.RELEASE
         if (installed) return
         val previous = Thread.getDefaultUncaughtExceptionHandler() ?: return
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
@@ -16,9 +18,11 @@ object CrashDiagnostics {
         }
         installed = true
     }
-    fun record(stage: String, error: Throwable) {
+    @Synchronized fun record(stage: String, error: Throwable) {
         try {
             val report = buildString {
+                appendLine(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", java.util.Locale.UK).format(java.util.Date()))
+                appendLine(environment)
                 appendLine(stage)
                 appendLine(error.javaClass.name)
                 error.stackTrace.take(20).forEach { frame ->
@@ -26,7 +30,8 @@ object CrashDiagnostics {
                 }
                 error.cause?.let { appendLine("Cause: ${it.javaClass.name}"); it.stackTrace.take(10).forEach { frame -> appendLine("${frame.className}.${frame.methodName}:${frame.lineNumber}") } }
             }
-            prefs?.edit()?.putString("last", report)?.commit()
+            val history = (listOf(report) + read().split("\n---\n").filter { it.isNotBlank() }).take(10)
+            prefs?.edit()?.putString("last", history.joinToString("\n---\n"))?.commit()
         } catch (_: Exception) { /* Never replace the original failure. */ }
     }
     fun read(): String = prefs?.getString("last", "").orEmpty()
