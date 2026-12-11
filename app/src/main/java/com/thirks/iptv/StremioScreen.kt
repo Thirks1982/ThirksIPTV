@@ -115,7 +115,15 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
     // Opened from the Home watchlist: jump straight to that title's page once the add-ons have loaded.
     LaunchedEffect(initial, addons) {
         val c = initial
-        if (c != null && addons.isNotEmpty()) { tab = "Discover"; open(StMeta(c.streamId, c.group, c.name, poster = c.logo, description = c.plot, rating = c.rating)); onInitialConsumed() }
+        if (c != null && !loadingAddons) {
+            tab = "Discover"; picked=null
+            val kind=if(c.type=="addon") c.streamId.substringBefore(':') else c.group
+            val id=if(c.type=="addon") c.streamId.substringAfter(':') else c.streamId
+            val parent=if(kind=="series") id.substringBefore(':') else id
+            val name=if(c.type=="addon" && kind=="series") c.name.substringBeforeLast(" S") else c.name
+            open(StMeta(parent,kind,name,poster=c.logo,description=c.plot,rating=c.rating))
+            onInitialConsumed()
+        }
     }
     fun openStreams(type: String, id: String, title: String) {
         pickedId = id; pickedType = type; picked = title; found = null
@@ -283,7 +291,14 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                     LaunchedEffect(m.id,m.type,m.background){if(!isTelevision(ctx) && !m.background.startsWith("http"))fallbackArt=withContext(Dispatchers.IO){Ratings.backdrop(m.name,m.type=="series")}}
                     DetailArtworkPanel(m.name,m.poster,m.background.takeIf{it.startsWith("http")} ?: if(isTelevision(ctx)) detailArt else fallbackArt,if(isTelevision(ctx)) 140.dp else 100.dp) {
                         Text(listOf(m.year,m.genres,if(m.rating.isNotBlank()) "★ ${m.rating}" else "").filter{it.isNotBlank()}.joinToString(" · "),color=Color.LightGray,style=MaterialTheme.typography.bodySmall)
-                        if(m.type!="series") RemoteButton(onClick={openStreams(m.type,m.id,m.name)}){Text("▶ Find streams")}
+                        val previous=(Library.progress().map{it.item}+Library.recent()).firstOrNull { c ->
+                            c.type=="addon" && c.url.isNotBlank() && (c.streamId==m.type+":"+m.id || (m.type=="series" && c.streamId.startsWith("series:"+m.id+":")))
+                        }
+                        if(previous!=null) {
+                            RemoteButton(onClick={onPlaybackOrigin(stremioChannel(m));play(previous)}){Text("Previous link"+Library.resumeFrom(previous).takeIf{it>0}?.let{" · "+fmtTime(it)}.orEmpty())}
+                            if(m.type=="series") RemoteButton(onClick={openStreams("series",previous.streamId.substringAfter(':'),previous.name)}){Text("Streams for previous episode")}
+                        }
+                        if(m.type!="series") RemoteButton(onClick={openStreams(m.type,m.id,m.name)}){Text("Streams")}
                         var onList by remember(m.id){mutableStateOf(Library.inWatch(Library.watch(),stremioChannel(m)))}
                         RemoteButton(onClick={Library.toggleWatch(stremioChannel(m));onList=Library.inWatch(Library.watch(),stremioChannel(m));onWatchChanged()}){Text(if(onList) "✓ On watchlist" else "＋ Add to watchlist")}
                         if(m.trailer.isNotBlank()) RemoteButton(onClick={trailerKey=m.trailer to m.name}){Text("▶ Trailer")}
