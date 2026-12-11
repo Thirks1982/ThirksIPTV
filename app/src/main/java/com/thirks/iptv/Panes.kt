@@ -33,6 +33,14 @@ import java.util.Locale
 private val muted = Color(0xFF9FB4CA)
 private val blue: Color get() = Theme.accent
 
+@Composable fun ChannelLogo(c:Channel, modifier:Modifier=Modifier) {
+    var loaded by remember(c.logo) { mutableStateOf(false) }
+    Box(modifier.background(Theme.panel,RoundedCornerShape(8.dp)),contentAlignment=Alignment.Center) {
+        if(!loaded) Text(c.name.trim().split(" ").filter{it.isNotBlank()}.take(2).joinToString(""){it.take(1)}.uppercase(Locale.ROOT),color=Theme.accent,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelMedium)
+        if(c.logo.startsWith("http")) AsyncImage(model=c.logo,contentDescription=null,modifier=Modifier.fillMaxSize().padding(3.dp),contentScale=ContentScale.Fit,onSuccess={loaded=true},onError={loaded=false})
+    }
+}
+
 /** One selectable row in a list pane. Glass, with a bright focus ring for the remote. */
 @Composable fun PaneItem(selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     var focused by remember { mutableStateOf(false) }
@@ -50,7 +58,7 @@ private val blue: Color get() = Theme.accent
 @Composable fun LiveBrowser(channels: List<Channel>, fav: Set<String>, wide: Boolean,
                             grp: String?, setGrp: (String?) -> Unit, chan: Channel?, setChan: (Channel?) -> Unit,
                             onOpen: (Channel) -> Unit, onCatchUp: (Channel, Prog) -> Unit,
-                            onFav: (Channel) -> Unit, onPreview: (Channel) -> Unit, preview: @Composable (Modifier) -> Unit, top: @Composable () -> Unit) {
+                            onFav: (Channel) -> Unit, onPreview: (Channel) -> Unit, onClosePreview: () -> Unit, previewPlaying: Boolean, onTogglePreview: () -> Unit, preview: @Composable (Modifier) -> Unit, top: @Composable () -> Unit) {
     // grp: null = not chosen yet, "*" = all, "★" = favourites. Hoisted to MainActivity so exiting full-screen playback can reset it to Groups.
     var q by rememberSaveable { mutableStateOf("") }
     var rev by remember { mutableStateOf(0) }
@@ -87,7 +95,7 @@ private val blue: Color get() = Theme.accent
             if (list.isEmpty()) item { Text(if (effective == "★") "No favourite channels yet. Open a channel and tap Favourite." else "No channels here. Check group visibility in Manage groups.", color = muted) }
             items(list) { c ->
                 PaneItem(chan == c, { if (wide && chan == c) onOpen(c) else { setChan(c); if (wide) onPreview(c) } }, if (wide && c == chan) Modifier.focusRequester(selectedFocus) else Modifier) {
-                    if (c.logo.startsWith("http")) AsyncImage(model = c.logo, contentDescription = null, modifier = Modifier.size(40.dp).padding(end = 10.dp), contentScale = ContentScale.Fit)
+                    ChannelLogo(c,Modifier.size(40.dp)); Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
                         Text(c.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val nowP = Epg.now(c)
@@ -111,7 +119,7 @@ private val blue: Color get() = Theme.accent
         LazyColumn(mod, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (c.logo.startsWith("http")) AsyncImage(model = c.logo, contentDescription = null, modifier = Modifier.size(48.dp).padding(end = 10.dp), contentScale = ContentScale.Fit)
+                    ChannelLogo(c,Modifier.size(48.dp)); Spacer(Modifier.width(8.dp))
                     Column { Text(c.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White); Text(c.group.ifBlank { "Uncategorised" }, color = muted, style = MaterialTheme.typography.labelSmall) }
                 }
             }
@@ -168,7 +176,7 @@ private val blue: Color get() = Theme.accent
                             Text(g.title, color = blue, fontWeight = FontWeight.SemiBold)
                             if (g.desc.isNotBlank()) Text(g.desc, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
-                        Row { TextButton(onClick = { onOpen(c) }) { Text("Full screen") }; TextButton(onClick = { onFav(c) }) { Text(if (c.name in fav) "★ Favourite" else "☆ Favourite") } }
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)) { RemoteButton(onClick={onOpen(c)}) { Text("Full screen") }; RemoteButton(onClick=onTogglePreview) { Text(if(previewPlaying) "Pause" else "Play") }; RemoteButton(onClick=onClosePreview) { Text("Close") } }; TextButton(onClick={onFav(c)}) { Text(if(c.name in fav) "★ Favourite" else "☆ Favourite") }
                     }
                 }
             }
@@ -178,7 +186,7 @@ private val blue: Color get() = Theme.accent
                 if (upcoming.isEmpty()) Text("No guide data", color = muted)
                 else LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(upcoming) { g ->
-                        Column(Modifier.width(155.dp).glass(RoundedCornerShape(8.dp), tint = if (g.start <= System.currentTimeMillis()) Color(0x4438BDF8) else Color.Transparent).padding(8.dp)) {
+                        Column(Modifier.width(155.dp).glass(RoundedCornerShape(8.dp), tint = if (g.start <= System.currentTimeMillis()) Theme.accent.copy(alpha=0.25f) else Color.Transparent).padding(8.dp)) {
                             Text("${hm.format(g.start)}–${hm.format(g.stop)}", color = muted, style = MaterialTheme.typography.labelSmall)
                             Text(g.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
