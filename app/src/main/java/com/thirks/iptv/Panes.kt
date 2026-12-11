@@ -455,7 +455,7 @@ private object HomeCache {
             }
         }
         if (count == 0) item { Tile("Connect your IPTV source") { go("Settings") } }
-        if (cont.isNotEmpty()) item { Section("Continue watching") { ContinueRow(cont, series, wide, onPlay) } }
+        if (cont.isNotEmpty()) item { Section("Continue watching") { ContinueRow(cont, series, wide, onOpen) } }
         val recentMovies=recent.filter{it.type=="movie" || (it.type=="addon" && it.streamId.startsWith("movie:"))}
         val recentSeries=recent.filter{it.type!="live" && it !in recentMovies}
         val recentLive=recent.filter{it.type=="live"}
