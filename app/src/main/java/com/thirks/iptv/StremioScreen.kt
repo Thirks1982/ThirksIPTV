@@ -57,7 +57,7 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
 /** A Stremio title stored as a Channel so it can live in the same watchlist as your Xtream movies and series. */
 private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group = m.type, logo = m.poster, type = "stremio", streamId = m.id, plot = m.description, rating = m.rating)
 
-@Composable fun StremioScreen(onWatchChanged: () -> Unit = {}, initial: Channel? = null, onInitialConsumed: () -> Unit = {}, onPlaybackOrigin: (Channel) -> Unit = {}, play: (Channel) -> Unit) {
+@Composable fun StremioScreen(onWatchChanged: () -> Unit = {}, initial: Channel? = null, onInitialConsumed: () -> Unit = {}, onPlaybackOrigin: (Channel) -> Unit = {}, onArtworkChanged: (String,Boolean) -> Unit = {_,_->}, play: (Channel) -> Unit) {
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
     remember(ctx) { Stremio.initHiding(ctx) }   // synchronous, so hidden and reordered catalogues apply from the first frame
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }
@@ -130,6 +130,13 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
     BackHandler(enabled = tab == "Discover" && (picked != null || detail != null)) { if (picked != null) picked = null else detail = null }
 
     val artworkBrowse=isTelevision(ctx) && tab=="Discover" && detail==null && picked==null
+    val artworkDetail=isTelevision(ctx) && tab=="Discover" && detail!=null
+    val detailMeta=detail
+    var detailArt by remember(detailMeta?.id,detailMeta?.type){mutableStateOf("")}
+    LaunchedEffect(artworkDetail,detailMeta?.id,detailMeta?.type,detailMeta?.background,detailMeta?.poster){
+        val m=detailMeta ?: return@LaunchedEffect
+        if(artworkDetail) detailArt=m.background.takeIf{it.startsWith("http")} ?: withContext(Dispatchers.IO){runCatching{Ratings.backdrop(m.name,m.type=="series")}.getOrDefault("")}.ifBlank{m.poster}
+    }
     val displayed=if(showWatch) watchMetas else metas
     var focusedMeta by remember(cat,active,showWatch,refresh) { mutableStateOf<StMeta?>(null) }
     var browseArt by remember { mutableStateOf("") }
@@ -146,10 +153,8 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
             m.background.takeIf{it.startsWith("http")} ?: runCatching{Ratings.backdrop(m.name,m.type=="series")}.getOrDefault("").ifBlank{m.poster}
         }.also{browseCache[key]=it}
     }
-    Box(Modifier.fillMaxSize()) {
-    if(artworkBrowse && browseArt.startsWith("http")) {
-        AsyncImage(model=coil.request.ImageRequest.Builder(ctx).data(browseArt).crossfade(300).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Theme.base.copy(alpha=0.72f),Theme.base.copy(alpha=0.83f),Theme.base.copy(alpha=0.95f)))))
+    SideEffect {
+        onArtworkChanged(if(artworkDetail) detailArt.ifBlank{detailMeta?.background.orEmpty().ifBlank{detailMeta?.poster.orEmpty()}} else if(artworkBrowse) browseArt else "",artworkDetail)
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -267,8 +272,8 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                 Column(Modifier.fillMaxSize().tvScroll(dScroll).verticalScroll(dScroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton(onClick = { detail = null }) { Text("‹ Back") }
                     var fallbackArt by remember(m.id,m.type){mutableStateOf("")}
-                    LaunchedEffect(m.id,m.type,m.background){if(!m.background.startsWith("http"))fallbackArt=withContext(Dispatchers.IO){Ratings.backdrop(m.name,m.type=="series")}}
-                    DetailArtworkPanel(m.name,m.poster,m.background.takeIf{it.startsWith("http")} ?: fallbackArt,if(isTelevision(ctx)) 140.dp else 100.dp) {
+                    LaunchedEffect(m.id,m.type,m.background){if(!isTelevision(ctx) && !m.background.startsWith("http"))fallbackArt=withContext(Dispatchers.IO){Ratings.backdrop(m.name,m.type=="series")}}
+                    DetailArtworkPanel(m.name,m.poster,m.background.takeIf{it.startsWith("http")} ?: if(isTelevision(ctx)) detailArt else fallbackArt,if(isTelevision(ctx)) 140.dp else 100.dp) {
                         Text(listOf(m.year,m.genres,if(m.rating.isNotBlank()) "★ ${m.rating}" else "").filter{it.isNotBlank()}.joinToString(" · "),color=Color.LightGray,style=MaterialTheme.typography.bodySmall)
                         if(m.type!="series") RemoteButton(onClick={openStreams(m.type,m.id,m.name)}){Text("▶ Find streams")}
                         var onList by remember(m.id){mutableStateOf(Library.inWatch(Library.watch(),stremioChannel(m)))}
@@ -330,6 +335,5 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                 }) { Text("Load more") }
             }
         }
-    }
     }
 }
