@@ -278,11 +278,6 @@ object Sports {
         }
 
         // Fetch window: yesterday through +21 days so recent scores, live matches, and multi-week fixtures all appear
-        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
-        cal.add(Calendar.DAY_OF_YEAR, -14)
-        val startStr = espnDateRange.format(cal.time)
-        cal.add(Calendar.DAY_OF_YEAR, 35)
-        val endStr = espnDateRange.format(cal.time)
         val windows=listOf(-14 to -7,-7 to 0,0 to 7,7 to 14,14 to 21).map { (a,b) -> val base=System.currentTimeMillis(); espnDateRange.format(java.util.Date(base+a*86400000L))+"-"+espnDateRange.format(java.util.Date(base+b*86400000L)) }
 
         // 1. Primary Football Source: ESPN public scoreboard across PL, Championship, League One, Cups & UEFA
@@ -380,7 +375,7 @@ object Sports {
         }.getOrDefault(emptyList()).also { if(it.isNotEmpty()) fixtureMemory[fixtureKey(team)]=it }
     }
     fun fixtureCacheExists(ctx:Context,team:String)=fixtureFile(ctx,team).exists()
-    private val espnTeamIds=mapOf("Manchester United" to "360","Oxford United" to "311")
+    private val espnTeamIds=mapOf("Manchester United" to "360")
     private fun resolveTeamId(team:String):String? {
         espnTeamIds.entries.firstOrNull { it.key.equals(team,true) }?.let { return it.value }
         for(slug in (espnLeagues.keys+listOf("esp.1","ger.1","sco.1","ita.1","fra.1")).distinct()) {
@@ -627,7 +622,7 @@ object Sports {
                 }
             }
         }
-        if (!force && leagueIds.keys.all { (tables[it]?.size ?: 0) >= expectedTeams(it) } && System.currentTimeMillis() - tablesUpdated < 6 * 3600000L) return
+        if (!force && tables.isNotEmpty()) { tablesStatus="${tables.size} cached tables"; return }
         val cal = Calendar.getInstance()
         val y = cal.get(Calendar.YEAR)
         val season = if (cal.get(Calendar.MONTH) >= 6) "$y-${y + 1}" else "${y - 1}-$y"
@@ -680,7 +675,6 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
     }
 
     LaunchedEffect(Unit) { load(false) }
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { Sports.refreshTables(ctx, false) } } }
 
     val fmt = remember { SimpleDateFormat("EEE d MMM · HH:mm", Locale.UK) }
     val blue = Theme.accent
@@ -708,11 +702,12 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
             OutlinedButton(onClick = { showTeamPicker = true }) {
                 Text("★ Teams (${Sports.myTeams.size})")
             }
-            TextButton(onClick = { load(true) }, enabled = !busy) {
-                Text(if (busy) "Updating…" else "Refresh")
-            }
         }
         Row(verticalAlignment=Alignment.CenterVertically) { FilterChip(selected=showPast,onClick={showPast=!showPast;preferences.edit().putBoolean("showPast",showPast).apply()},label={Text("Show past fixtures / replays")}); Spacer(Modifier.weight(1f)); TextButton(onClick={load(true)},enabled=!busy){Text(if(busy) "Updating…" else "Refresh")} }
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
+            FilterChip(selected=showPast,onClick={showPast=!showPast;preferences.edit().putBoolean("showPast",showPast).apply()},label={Text("Show past fixtures")})
+            TextButton(onClick={load(true)},enabled=!busy) { Text(if(busy) "Updating…" else "Refresh") }
+        }
         Text(
             if (guideEvents.isEmpty()) "No sports listings in your guide yet. Refresh the EPG under Live TV > Guide."
             else "${guideEvents.size} listings from your guide",
