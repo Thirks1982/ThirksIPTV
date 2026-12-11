@@ -162,6 +162,17 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     val cachePrefs=remember { ctx.getSharedPreferences("video_cache",0) }
     var cacheEnabled by remember { mutableStateOf(cachePrefs.getBoolean("enabled",false)) }
     val http = remember { DefaultHttpDataSource.Factory().setConnectTimeoutMs(8000).setReadTimeoutMs(20000).setAllowCrossProtocolRedirects(true) }
+    var networkClient by remember { mutableStateOf(cachePrefs.getString("network_client","standard") ?: "standard") }
+    val redirectTrace = remember { java.util.concurrent.ConcurrentLinkedQueue<String>() }
+    val okClient = remember {
+        okhttp3.OkHttpClient.Builder().connectTimeout(8,java.util.concurrent.TimeUnit.SECONDS).readTimeout(20,java.util.concurrent.TimeUnit.SECONDS)
+            .addNetworkInterceptor { chain ->
+                val response = chain.proceed(chain.request())
+                redirectTrace.add("HTTP " + response.code + " (" + chain.request().url.scheme + ")")
+                while(redirectTrace.size > 12) redirectTrace.poll()
+                response
+            }.build()
+    }
     var streamAgent by remember { mutableStateOf(cachePrefs.getString("stream_agent","") ?: "") }
     var liveFormat by remember { mutableStateOf(cachePrefs.getString("live_format","auto") ?: "auto") }
     var requestDiagnostic by remember { mutableStateOf("") }
@@ -213,7 +224,11 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             override fun onPlayerError(error: PlaybackException) {
                 val http = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
                 lastPlaybackDiagnostic = error.errorCodeName + (http?.let { " (HTTP ${it.responseCode})" } ?: "")
-                if (playing?.type in listOf("live","movie","series")) checkProvider("Playback failed" + (http?.let { " HTTP ${it.responseCode}" } ?: ""),true)
+                val headers = http?.headerFields?.keys?.filterNotNull()?.map { it.lowercase() }?.filter { it in listOf("location","server","via","content-type","www-authenticate") }?.joinToString(", ").orEmpty()
+                val trace = redirectTrace.joinToString(" > ")
+                val details = requestDiagnostic + " | Headers: " + headers.ifBlank { "none" } + " | Trace: " + trace.ifBlank { "not available" }
+                if (playing?.type in listOf("live","movie","episode")) checkProvider("Playback failed" + (http?.let { " HTTP ${it.responseCode}" } ?: "") + "\n" + details,true)
+                requestDiagnostic = details
                 playbackError = error.errorCodeName + (http?.let { " (HTTP ${it.responseCode})" } ?: "") + if (http?.responseCode == 403) " — Server refused playback. Check account access and active connections." else if(http?.responseCode == 511) " — Network authentication required. Check VPN and provider access." else ""
             }
         }
@@ -233,10 +248,13 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         try {
         player.stop(); player.clearMediaItems()
         val start = if (c.type == "live") 0L else position ?: Library.resumeFrom(c); resumedFrom = start
+        redirectTrace.clear()
         http.setUserAgent(streamAgent.trim().ifBlank { null })
         requestDiagnostic = "Format: " + (if(url.substringBefore('?').endsWith(".m3u8",true)) "HLS" else if(url.substringBefore('?').endsWith(".ts",true)) "MPEG-TS" else "Auto/other") + " | User-Agent: " + if(streamAgent.isBlank()) "Default" else "Custom"
+        requestDiagnostic += " | Client: $networkClient"
+        val upstream: androidx.media3.datasource.DataSource.Factory = if(networkClient=="okhttp") androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(okClient).setUserAgent(streamAgent.trim().ifBlank { null }) else http
         val item=MediaItem.fromUri(url)
-        val sourceFactory=DefaultMediaSourceFactory(ctx).setDataSourceFactory(if(cacheEnabled && c.type!="live") PlayerMemory.cachedFactory(ctx,http) else http)
+        val sourceFactory=DefaultMediaSourceFactory(ctx).setDataSourceFactory(if(cacheEnabled && c.type!="live") PlayerMemory.cachedFactory(ctx,upstream) else upstream)
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(audioLanguage.ifBlank { null }).setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,silentTest).build(); player.setMediaSource(sourceFactory.createMediaSource(item), start); player.prepare(); player.playWhenReady = true
         } catch (e: Exception) { CrashDiagnostics.record("Playback setup", e); playbackError = "Playback setup failed (${e.javaClass.simpleName})." }
     }
@@ -538,7 +556,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         val tv = isTelevision(ctx)
                         var section by remember { mutableStateOf("Appearance") }
                         fun fieldMod(i:Int):Modifier=Modifier
-                        val sections=listOf("Appearance","Updates","Provider","Playback","Storage","Services","Diagnostics","Library")
+                        val sections=listOf("Appearance","Updates","Provider","Playback","Storage","Services","Diagnostics","Library","History")
                         val sectionScroll=key(section) { rememberScrollState() }
                         Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -552,7 +570,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             }
                             Column(Modifier.weight(1f).fillMaxHeight(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                             if(!wide) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                                sections.forEach { name -> FilterChip(selected=section==name,onClick={section=name},label={Text(name)}) }
+                                sections.forEach { name -> SettingsChip(selected=section==name,onClick={section=name},label={Text(name)}) }
                             }
                             Column(Modifier.fillMaxWidth().weight(1f).glass(RoundedCornerShape(18.dp)).tvScroll(sectionScroll).verticalScroll(sectionScroll).padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                             if(wide) Text(section,style=MaterialTheme.typography.titleLarge,color=Color.White,fontWeight=FontWeight.SemiBold)
@@ -560,21 +578,25 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             if(section=="Playback") {
                             Text("Preferred audio language",style=MaterialTheme.typography.titleLarge,color=blue)
                             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                                listOf("en" to "English","" to "Automatic","it" to "Italian","fr" to "French","de" to "German","es" to "Spanish","pt" to "Portuguese","hi" to "Hindi","ar" to "Arabic").forEach { (code,label) -> FilterChip(selected=audioLanguage==code,onClick={audioLanguage=code;cachePrefs.edit().putString("audio_language",code).apply();player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).setPreferredAudioLanguage(code.ifBlank { null }).build()},label={Text(label)}) }
+                                listOf("en" to "English","" to "Automatic","it" to "Italian","fr" to "French","de" to "German","es" to "Spanish","pt" to "Portuguese","hi" to "Hindi","ar" to "Arabic").forEach { (code,label) -> SettingsChip(selected=audioLanguage==code,onClick={audioLanguage=code;cachePrefs.edit().putString("audio_language",code).apply();player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).setPreferredAudioLanguage(code.ifBlank { null }).build()},label={Text(label)}) }
                             }
                             Text("Prefers the selected language when a matching audio track is available. You can still choose a different track during playback.",color=muted)
                             Text("Playback compatibility", style=MaterialTheme.typography.titleLarge, color=blue)
+                            Text("Network client",color=muted)
+                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                listOf("standard" to "Standard","okhttp" to "OkHttp").forEach { (id,label) -> SettingsChip(networkClient==id,{networkClient=id;cachePrefs.edit().putString("network_client",id).apply()}) { Text(label) } }
+                            }
                             Text("HTTP User-Agent (blank = Media3 default)",color=muted)
                             ProviderField(streamAgent,{streamAgent=it;cachePrefs.edit().putString("stream_agent",it).apply()},"Custom User-Agent",Modifier)
                             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                                 listOf("" to "Default","VLC/3.0.21" to "VLC","ThirksIPTV/0.2" to "ThirksIPTV").forEach { (agent,label) ->
-                                    FilterChip(selected=streamAgent==agent,onClick={streamAgent=agent;cachePrefs.edit().putString("stream_agent",agent).apply()},label={Text(label)})
+                                    SettingsChip(selected=streamAgent==agent,onClick={streamAgent=agent;cachePrefs.edit().putString("stream_agent",agent).apply()},label={Text(label)})
                                 }
                             }
                             Text("Live stream format (Xtream only)",color=muted)
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                                 listOf("auto" to "Original","ts" to "MPEG-TS","m3u8" to "HLS").forEach { (format,label) ->
-                                    FilterChip(selected=liveFormat==format,onClick={liveFormat=format;cachePrefs.edit().putString("live_format",format).apply()},label={Text(label)})
+                                    SettingsChip(selected=liveFormat==format,onClick={liveFormat=format;cachePrefs.edit().putString("live_format",format).apply()},label={Text(label)})
                                 }
                             }
                             Text("Changes apply on next playback or Retry. Keep Original and Default for normal playback.",color=muted)
@@ -596,8 +618,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             ProviderField(host,{host=it},"Xtream server URL",fieldMod(0),uri=true)
                             ProviderField(user,{user=it},"Username",fieldMod(1))
                             ProviderField(pass,{pass=it},"Password",fieldMod(2),password=true)
-                            Button(modifier=fieldMod(3),enabled=!busy,onClick={work { val x=Xtream(host.trim(),user.trim(),pass); XtreamClient(x).account(); Store.state.xtream=x; Store.save(); Store.syncXtream() }}) {Text("Connect and sync")}
-                            Button(modifier=fieldMod(4), enabled=!busy, onClick={
+                            SettingsButton(modifier=fieldMod(3),enabled=!busy,onClick={work { val x=Xtream(host.trim(),user.trim(),pass); XtreamClient(x).account(); Store.state.xtream=x; Store.save(); Store.syncXtream() }}) {Text("Connect and sync")}
+                            SettingsButton(modifier=fieldMod(4), enabled=!busy, onClick={
                                 val entered = Xtream(host.trim(),user.trim(),pass)
                                 val saved = Store.state.xtream
                                 val last = lastPlaybackDiagnostic
@@ -611,27 +633,36 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             }) { Text("Test connection (read only)") }
                             if(connectionReport.isNotBlank()) {
                                 Text(connectionReport, color=muted)
-                                Button(onClick={ val clipboard=ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager; clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Connection diagnostics",connectionReport)) }) { Text("Copy safe diagnostic report") }
+                                SettingsButton(onClick={ val clipboard=ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager; clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Connection diagnostics",connectionReport)) }) { Text("Copy safe diagnostic report") }
                             }
                             Text("Provider status and IP history",color=blue)
                             Text("Public IP lookup uses api.ipify.org; history stays on this device.",color=muted)
-                            Button(onClick={checkProvider("Manual provider check",true,Xtream(host.trim(),user.trim(),pass))}) { Text("Check provider status") }
+                            SettingsButton(onClick={checkProvider("Manual provider check",true,Xtream(host.trim(),user.trim(),pass))}) { Text("Check provider status") }
                             if(providerReport.isNotBlank()) Text(providerReport,color=muted)
-                            Button(onClick={ProviderStatus.clear(ctx); providerHistory=""}) { Text("Clear connection history") }
-                            if(providerHistory.isNotBlank()) Text(providerHistory,color=muted)
+                            SettingsButton(onClick={section="History"}) { Text("Connection history") }
                             Text("M3U playlist",color=blue)
                             ProviderField(url,{url=it},"M3U playlist URL",fieldMod(5),uri=true)
-                            Button(modifier=fieldMod(6),enabled=!busy,onClick={work { Store.importPlaylist(url.trim()); Store.status="Playlist imported" }}) {Text("Import playlist")}
+                            SettingsButton(modifier=fieldMod(6),enabled=!busy,onClick={work { Store.importPlaylist(url.trim()); Store.status="Playlist imported" }}) {Text("Import playlist")}
                             Text(status,color=muted)
                             acct?.let { a -> Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).padding(12.dp)) { Text("Account",fontWeight=FontWeight.Bold,color=blue); a.entries.forEach { e -> Text("${e.key}: ${e.value}") } } }
                             }
+                            if(section=="History") {
+                                SettingsButton(onClick={ val clipboard=ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager; clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Connection history",providerHistory)) }) { Text("Copy history (includes IP addresses)") }
+                                SettingsButton(onClick={ProviderStatus.clear(ctx); providerHistory=""}) { Text("Clear connection history") }
+                                if(providerHistory.isBlank()) Text("No connection history yet.")
+                                providerHistory.split("\n\n").filter { it.isNotBlank() }.forEach { entry ->
+                                    var expanded by remember(entry) { mutableStateOf(false) }
+                                    SettingsButton(onClick={expanded=!expanded},modifier=Modifier.fillMaxWidth()) { Text(entry.substringBefore('\n'),maxLines=3) }
+                                    if(expanded) Text(entry,color=muted)
+                                }
+                            }
                             if(section=="Appearance") {
-                            Text("Appearance",color=blue); Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) { listOf("aurora" to "Aurora Glass", "cinema" to "Cinema Glass", "adaptive" to "Adaptive Glass", "grey" to "Grey Glass", "dark" to "Dark Glass").forEach { (id,label) -> FilterChip(selected=Theme.mode==id,onClick={Theme.set(id)},label={Text(label)}) } }
+                            Text("Appearance",color=blue); Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) { listOf("aurora" to "Aurora Glass", "cinema" to "Cinema Glass", "adaptive" to "Adaptive Glass", "grey" to "Grey Glass", "dark" to "Dark Glass").forEach { (id,label) -> SettingsChip(selected=Theme.mode==id,onClick={Theme.set(id)},label={Text(label)}) } }
                             Text("TV interface density",color=blue)
-                            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Compact","Standard","Large").forEach { size -> FilterChip(selected=Theme.tvDensity==size,onClick={Theme.changeTvDensity(size)},label={Text(size)}) } }
+                            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Compact","Standard","Large").forEach { size -> SettingsChip(selected=Theme.tvDensity==size,onClick={Theme.changeTvDensity(size)},label={Text(size)}) } }
                             Text("Adjusts TV text and channel/guide spacing. Phone layout is unchanged.",color=muted,style=MaterialTheme.typography.bodySmall)
-                            Text("Poster size",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Small","Medium","Large").forEach { size -> FilterChip(selected=Theme.posterSize==size,onClick={Theme.changePosterSize(size)},label={Text(size)}) } }
-                            Text("TV clock size",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Small","Medium","Large").forEach { size -> FilterChip(selected=Theme.clockSize==size,onClick={Theme.changeClockSize(size)},label={Text(size)}) } }
+                            Text("Poster size",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Small","Medium","Large").forEach { size -> SettingsChip(selected=Theme.posterSize==size,onClick={Theme.changePosterSize(size)},label={Text(size)}) } }
+                            Text("TV clock size",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Small","Medium","Large").forEach { size -> SettingsChip(selected=Theme.clockSize==size,onClick={Theme.changeClockSize(size)},label={Text(size)}) } }
                             Row(verticalAlignment=Alignment.CenterVertically){Text("Auto-hide TV menu",Modifier.weight(1f));Switch(checked=Theme.autoHideMenu,onCheckedChange=Theme::changeAutoHideMenu)}
                             Row(verticalAlignment=Alignment.CenterVertically){Text("Fade inactive TV header",Modifier.weight(1f));Switch(checked=Theme.fadeHeader,onCheckedChange=Theme::changeFadeHeader)}
                             Row(verticalAlignment=Alignment.CenterVertically){Text("Hide Recordings",Modifier.weight(1f));Switch(checked=Theme.hideRecordings,onCheckedChange=Theme::changeHideRecordings)}
@@ -643,13 +674,13 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             if(section=="Services") {
                             Text("Ratings (optional)",color=blue); Text("Free keys from themoviedb.org (TMDB scores) and omdbapi.com (IMDb scores). Stored on this device only.",color=muted)
                             ProviderField(tmdb,{tmdb=it},"TMDB API key (v3)",password=true); ProviderField(omdb,{omdb=it},"OMDb API key (IMDb scores)",password=true); ProviderField(wm,{wm=it},"Watchmode API key (direct links for Where to watch)",password=true)
-                            Button(onClick={Ratings.tmdbKey=tmdb.trim(); Ratings.omdbKey=omdb.trim(); Ratings.watchmodeKey=wm.trim(); status="Rating keys saved"}) { Text("Save rating keys") }
+                            SettingsButton(onClick={Ratings.tmdbKey=tmdb.trim(); Ratings.omdbKey=omdb.trim(); Ratings.watchmodeKey=wm.trim(); status="Rating keys saved"}) { Text("Save rating keys") }
                             WhereToWatchSection(tmdb, wm)
                             }
                             if(section=="Diagnostics") {
                             Text("Diagnostics & testing",style=MaterialTheme.typography.titleLarge,color=blue)
                             var diagnostic by remember { mutableStateOf("Crash log") }
-                            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Crash log","Link tester","Network").forEach { name -> FilterChip(selected=diagnostic==name,onClick={diagnostic=name},label={Text(name)}) } }
+                            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Crash log","Link tester","Network").forEach { name -> SettingsChip(selected=diagnostic==name,onClick={diagnostic=name},label={Text(name)}) } }
                             if(diagnostic=="Link tester") LinkTesterSection()
                             if(diagnostic=="Crash log") {
                             Text("Local crash diagnostics",color=blue)
@@ -660,8 +691,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             if(diagnostic=="Network") {
                             Text("Network tools",color=blue); Text("Check your connection before blaming a stream.",color=muted)
                             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                Button(enabled=!netBusy,onClick={ netBusy=true; netText="Checking your IP address..."; scope.launch { netText=withContext(Dispatchers.IO){ NetTools.ipInfo() }; netBusy=false } }) { Text("IP address check") }
-                                Button(enabled=!netBusy,onClick={ netBusy=true; netText="Testing speed (about 10 seconds)..."; scope.launch { netText=withContext(Dispatchers.IO){ NetTools.speedTest() }; netBusy=false } }) { Text("Speed test") }
+                                SettingsButton(enabled=!netBusy,onClick={ netBusy=true; netText="Checking your IP address..."; scope.launch { netText=withContext(Dispatchers.IO){ NetTools.ipInfo() }; netBusy=false } }) { Text("IP address check") }
+                                SettingsButton(enabled=!netBusy,onClick={ netBusy=true; netText="Testing speed (about 10 seconds)..."; scope.launch { netText=withContext(Dispatchers.IO){ NetTools.speedTest() }; netBusy=false } }) { Text("Speed test") }
                             }
                             if(netText.isNotBlank()) Text(netText)
                             }
