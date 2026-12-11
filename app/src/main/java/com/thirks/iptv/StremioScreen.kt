@@ -139,19 +139,27 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
     }
     val displayed=if(showWatch) watchMetas else metas
     var focusedMeta by remember(cat,active,showWatch,refresh) { mutableStateOf<StMeta?>(null) }
-    var browseArt by remember { mutableStateOf("") }
+    var resolvedArt by remember { mutableStateOf<Pair<String,String>?>(null) }
     val browseCache=remember { object:LinkedHashMap<String,String>(32,0.75f,true){override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,String>?)=size>32} }
-    LaunchedEffect(artworkBrowse,displayed.firstOrNull()) {
+    fun artKey(m: StMeta)=m.type+":"+m.id+":"+m.background+":"+m.poster
+    LaunchedEffect(artworkBrowse,displayed) {
         if(artworkBrowse && (focusedMeta==null || displayed.none{it.id==focusedMeta?.id && it.type==focusedMeta?.type})) focusedMeta=displayed.firstOrNull()
     }
-    LaunchedEffect(artworkBrowse,focusedMeta,cat,active,showWatch,refresh) {
-        val m=focusedMeta
-        if(!artworkBrowse || m==null) { browseArt="";return@LaunchedEffect }
+    val selectedMeta=focusedMeta?.takeIf { selected -> displayed.any { it.id==selected.id && it.type==selected.type } }
+    val selectedKey=selectedMeta?.let { artKey(it) }
+    val browseArt=if(!artworkBrowse || selectedMeta==null) "" else resolvedArt?.takeIf{it.first==selectedKey}?.second
+        ?: selectedKey?.let { browseCache[it] } ?: selectedMeta.background.takeIf{it.startsWith("http")} ?: selectedMeta.poster
+    LaunchedEffect(artworkBrowse,selectedKey,cat,active,showWatch,refresh) {
+        val m=selectedMeta ?: return@LaunchedEffect
+        if(!artworkBrowse) return@LaunchedEffect
+        val key=artKey(m)
+        val cached=browseCache[key]
+        if(cached!=null) { resolvedArt=key to cached; return@LaunchedEffect }
+        val direct=m.background.takeIf{it.startsWith("http")}
+        if(direct!=null) { browseCache[key]=direct; resolvedArt=key to direct; return@LaunchedEffect }
         kotlinx.coroutines.delay(450)
-        val key=m.type+":"+m.id+":"+m.background+":"+m.poster
-        browseArt=browseCache[key] ?: withContext(Dispatchers.IO) {
-            m.background.takeIf{it.startsWith("http")} ?: runCatching{Ratings.backdrop(m.name,m.type=="series")}.getOrDefault("").ifBlank{m.poster}
-        }.also{browseCache[key]=it}
+        val art=withContext(Dispatchers.IO) { runCatching{Ratings.backdrop(m.name,m.type=="series")}.getOrDefault("").ifBlank{m.poster} }
+        if(focusedMeta?.let{artKey(it)}==key) { browseCache[key]=art; resolvedArt=key to art }
     }
     SideEffect {
         onArtworkChanged(if(artworkDetail) detailArt.ifBlank{detailMeta?.background.orEmpty().ifBlank{detailMeta?.poster.orEmpty()}} else if(artworkBrowse) browseArt else "",artworkDetail)
@@ -310,7 +318,7 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                 }
                 if (showWatch) { if (watchMetas.isEmpty()) Text("Nothing on your Stremio watchlist yet. Open a title and tap Add to watchlist.", color = muted) } else if (loading) Text("Loading...", color = muted) else if (status.isNotBlank()) Text(status, color = muted)
                 LazyVerticalGrid(columns = GridCells.Adaptive(Theme.posterWidth.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp)) {
-                    items(displayed) { m -> SCard(m,onFocused={if(artworkBrowse) focusedMeta=it}) { open(m) } }
+                    items(displayed.distinctBy { it.type to it.id }, key = { it.type + ":" + it.id }) { m -> SCard(m,onFocused={if(artworkBrowse) focusedMeta=it}) { open(m) } }
                 }
                 if (!showWatch && active.isBlank() && metas.isNotEmpty() && cat != null && !loading && !ended) TextButton(onClick = {
                     val c = cat ?: return@TextButton
