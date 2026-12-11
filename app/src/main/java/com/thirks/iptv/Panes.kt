@@ -2,6 +2,7 @@ package com.thirks.iptv
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -246,8 +247,10 @@ private val blue: Color get() = Theme.accent
         items(list) { w ->
             var focused by remember { mutableStateOf(false) }
             Column(Modifier.width(218.dp).padding(3.dp).onFocusChanged { focused=it.isFocused }.glass(RoundedCornerShape(12.dp),focused).clickable { action(w.item) }.padding(5.dp)) {
+                var art by remember(w.item) { mutableStateOf("") }
+                LaunchedEffect(w.item) { if(w.item.type=="movie") art=withContext(Dispatchers.IO) { runCatching { Store.client()?.movieInfo(w.item.streamId)?.get("backdrop").orEmpty().ifBlank { Ratings.backdrop(w.item.name) } }.getOrDefault("") } }
                 Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).background(Theme.base,RoundedCornerShape(8.dp)), contentAlignment=Alignment.Center) {
-                    AsyncImage(model=w.item.logo,contentDescription=null,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
+                    AsyncImage(model=art.ifBlank { w.item.logo },contentDescription=null,modifier=Modifier.fillMaxSize(),contentScale=if(art.isNotBlank()) ContentScale.Crop else ContentScale.Fit)
                 }
                 Text(cleanPosterTitle(w.item.name),color=Color.White,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.SemiBold)
                 LinearProgressIndicator(progress = { (w.pos.toFloat() / w.dur.coerceAtLeast(1L)).coerceIn(0f, 1f) },
@@ -261,10 +264,33 @@ private val blue: Color get() = Theme.accent
 /** Home is one vertical list of rows, so the remote can scroll down to every section. */
 @Composable fun HomeScreen(count: Int, expiry: String?, recent: List<Channel>, cont: List<WatchProgress>, watch: List<Channel>, live: List<Channel>, movies: List<Channel>, series: List<Channel>,
                            onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit) {
-    val featured=remember(movies,cont) { cont.firstOrNull { it.item.type=="movie" }?.item ?: movies.firstOrNull { it.logo.startsWith("http") } ?: movies.firstOrNull() }
-    var backdrop by remember(featured) { mutableStateOf("") }
+    var movieHits by remember { mutableStateOf<List<Ratings.TrendingTitle>>(emptyList()) }
+    var seriesHits by remember { mutableStateOf<List<Ratings.TrendingTitle>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        movieHits=withContext(Dispatchers.IO) { Ratings.trending(false) }
+        seriesHits=withContext(Dispatchers.IO) { Ratings.trending(true) }
+    }
+    val trendingMovies=remember(movies,movieHits) { Ratings.matchTrending(movies,movieHits) }
+    val trendingSeries=remember(series,seriesHits) { Ratings.matchTrending(series,seriesHits) }
+    val added=remember(movies) { movies.filter { it.addedAt>0 }.sortedByDescending { it.addedAt }.distinctBy { Ratings.clean(it.name) }.take(30) }
+    val featuredList=remember(trendingMovies,added,movies) {
+        val fresh=added.take(4).map { Triple(it,"RECENTLY ADDED","") }
+        val trend=trendingMovies.take(4).map { Triple(it.first,"TRENDING THIS WEEK",it.second.backdrop) }
+        (trend+fresh).distinctBy { Ratings.clean(it.first.name) }.ifEmpty { movies.filter { it.logo.startsWith("http") }.take(4).map { Triple(it,"FEATURED MOVIE","") } }
+    }
+    var heroIndex by remember(featuredList) { mutableStateOf(0) }
+    var heroFocused by remember { mutableStateOf(false) }
+    val scroll=rememberLazyListState()
+    LaunchedEffect(featuredList,heroFocused,scroll.firstVisibleItemIndex,scroll.isScrollInProgress) {
+        if(!heroFocused && scroll.firstVisibleItemIndex==0 && !scroll.isScrollInProgress && featuredList.size>1) {
+            while(true) { kotlinx.coroutines.delay(30000); heroIndex=(heroIndex+1)%featuredList.size }
+        }
+    }
+    val selected=featuredList.getOrNull(heroIndex)
+    val featured=selected?.first
+    var backdrop by remember(featured) { mutableStateOf(selected?.third.orEmpty()) }
     LaunchedEffect(featured) {
-        if(featured!=null && featured.streamId.isNotBlank()) backdrop=withContext(Dispatchers.IO) { runCatching { Store.client()?.movieInfo(featured.streamId)?.get("backdrop").orEmpty() }.getOrDefault("") }
+        if(featured!=null && backdrop.isBlank()) backdrop=withContext(Dispatchers.IO) { runCatching { Store.client()?.movieInfo(featured.streamId)?.get("backdrop").orEmpty().ifBlank { Ratings.backdrop(featured.name) } }.getOrDefault("") }
     }
     val context=androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(featured,backdrop,Theme.mode) {
@@ -290,19 +316,20 @@ private val blue: Color get() = Theme.accent
         }
     }
     DisposableEffect(Unit) { onDispose { Theme.updateArtworkAccent(null) } }
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state=scroll, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
-            Box(Modifier.fillMaxWidth().heightIn(min=220.dp).glass(RoundedCornerShape(20.dp))) {
+            Box(Modifier.fillMaxWidth().heightIn(min=220.dp).onFocusChanged { heroFocused=it.hasFocus }.then(Modifier.focusGroup()).glass(RoundedCornerShape(20.dp))) {
                 if(featured!=null) AsyncImage(model=backdrop.ifBlank { featured.logo },contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=if(backdrop.isNotBlank()) ContentScale.Crop else ContentScale.Fit,alignment=Alignment.CenterEnd)
                 Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Theme.base,Theme.base.copy(alpha=0.85f),Theme.base.copy(alpha=0.08f)))))
                 Column(Modifier.fillMaxWidth(0.72f).padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Text(if(featured!=null) "FEATURED MOVIE" else "YOUR ENTERTAINMENT CENTRE",color=blue,style=MaterialTheme.typography.labelSmall)
+                    Text(if(featured!=null) selected?.second.orEmpty() else "YOUR ENTERTAINMENT CENTRE",color=blue,style=MaterialTheme.typography.labelSmall)
                     Text(featured?.let { cleanPosterTitle(it.name) } ?: "Live. Sport. Cinema.",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold,color=Color.White)
                     Text(if(featured!=null) listOf(featured.rating.takeIf{it.isNotBlank()}?.let{"★ $it"}.orEmpty(),featured.group).filter{it.isNotBlank()}.joinToString(" · ") else "$count items in your library",color=muted,maxLines=1)
                     if(featured!=null) Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         RemoteButton(onClick={onPlay(featured)}) { Text("▶ Watch now") }
                         RemoteButton(onClick={onOpen(featured)}) { Text("Details") }
                     } else RemoteButton(onClick={go("Live TV")}) { Text("Watch live") }
+                    if(featuredList.size>1) Row(verticalAlignment=Alignment.CenterVertically) { RemoteButton(onClick={heroIndex=(heroIndex+featuredList.size-1)%featuredList.size}) { Text("‹") }; Text("  ${heroIndex+1} / ${featuredList.size}  ",color=muted); RemoteButton(onClick={heroIndex=(heroIndex+1)%featuredList.size}) { Text("›") } }
                 }
             }
         }
@@ -311,7 +338,9 @@ private val blue: Color get() = Theme.accent
         if (recent.isNotEmpty()) item { Section("Recently watched") { CardRow(recent, true, 150, onPlay) } }
         if (watch.isNotEmpty()) item { Section("Watchlist") { CardRow(watch, true, 130, onOpen) } }
         if (live.isNotEmpty()) item { Section("Live channels") { CardRow(live.take(40), false, 150, onPlay) } }
-        if (movies.any { it.addedAt>0 }) item { Section("Recently added") { CardRow(movies.filter { it.addedAt>0 }.sortedByDescending { it.addedAt }.take(20),true,130,onOpen) } }
+        if (trendingMovies.isNotEmpty()) item { Section("Trending movies") { CardRow(trendingMovies.map { it.first },true,130,onOpen) } }
+        if (trendingSeries.isNotEmpty()) item { Section("Trending series") { CardRow(trendingSeries.map { it.first },true,130,onOpen) } }
+        if (added.isNotEmpty()) item { Section("Recently added") { CardRow(added.take(20),true,130,onOpen) } }
         if (movies.isNotEmpty()) item { Section("Movies") { CardRow(movies.take(30), true, 120, onOpen) } }
         if (series.isNotEmpty()) item { Section("Series") { CardRow(series.take(30), true, 120, onOpen) } }
     }
