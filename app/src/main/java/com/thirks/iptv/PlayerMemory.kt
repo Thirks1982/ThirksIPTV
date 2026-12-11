@@ -13,11 +13,18 @@ object PlayerMemory {
         return try {
             val cache = disk ?: androidx.media3.datasource.cache.SimpleCache(
                 java.io.File(ctx.cacheDir,"video_cache"),
-                androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor(1024L*1024*1024),
+                androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor(ctx.getSharedPreferences("storage_limits",0).getInt("video_mb",1024).coerceIn(256,4096).toLong()*1024*1024),
                 androidx.media3.database.StandaloneDatabaseProvider(ctx.applicationContext)
             ).also { disk=it }
             androidx.media3.datasource.cache.CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(upstream).setFlags(androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         } catch (_: Exception) { upstream }
+    }
+
+    /** Only call when playback has been stopped and no media source is using the cache. */
+    @Synchronized fun clearDisk(ctx:Context) {
+        disk?.release()
+        disk=null
+        androidx.media3.datasource.cache.SimpleCache.delete(java.io.File(ctx.cacheDir,"video_cache"),androidx.media3.database.StandaloneDatabaseProvider(ctx.applicationContext))
     }
 
     /** Buffer cap in bytes: a fifth of the app's heap limit, kept between 24 MB and 80 MB. */
