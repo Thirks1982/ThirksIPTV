@@ -15,7 +15,8 @@ object Store {
     private var persistedChannels: List<Channel>? = null
     @Volatile var state = State()
     @Volatile var status = "Idle"
-    fun init(ctx: Context) {
+    @Synchronized fun init(ctx: Context) {
+        if(::groups.isInitialized && catalogue!=null && persistedChannels!=null) return
         groups = ctx.getSharedPreferences("groups", 0)
         file = File(ctx.filesDir, "state.json")
         atomic = android.util.AtomicFile(file)
