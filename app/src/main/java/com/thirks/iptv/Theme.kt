@@ -15,7 +15,7 @@ object Theme {
     fun changePosterSize(size: String) { posterSize = size; p?.edit()?.putString("posterSize", size)?.apply() }
     fun init(ctx: Context) { p = ctx.getSharedPreferences("theme", 0); mode = when(val saved=p?.getString("mode", "aurora")) { "cinema", "adaptive", "grey" -> saved; else -> "aurora" }; posterSize = p?.getString("posterSize", "Medium") ?: "Medium" }
     private var artworkAccent by mutableStateOf<Color?>(null)
-    fun setArtworkAccent(c: Color?) { artworkAccent = c }
+    fun updateArtworkAccent(c: Color?) { artworkAccent = c }
     val accent: Color get() = when(mode) { "cinema" -> Color(0xFFF2A66C); "grey" -> Color(0xFFCCD5DF); "adaptive" -> artworkAccent ?: Color(0xFF58DFFF); else -> Color(0xFF58DFFF) }
     val base: Color get() = when(mode) { "cinema" -> Color(0xFF1B1014); "grey" -> Color(0xFF17191C); else -> Color(0xFF080F20) }
     val panel: Color get() = when(mode) { "cinema" -> Color(0xE529191D); "grey" -> Color(0xE5212429); else -> Color(0xE5102036) }
