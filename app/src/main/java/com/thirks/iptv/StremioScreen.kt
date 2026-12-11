@@ -266,27 +266,15 @@ private fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group =
                 val dScroll = rememberScrollState()
                 Column(Modifier.fillMaxSize().tvScroll(dScroll).verticalScroll(dScroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton(onClick = { detail = null }) { Text("‹ Back") }
-                    Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp))) {
-                        if(m.background.startsWith("http")) {
-                            AsyncImage(model=m.background,contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop)
-                            Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Theme.base.copy(alpha=0.98f),Theme.base.copy(alpha=0.85f),Theme.base.copy(alpha=0.72f)))))
-                        }
-                        Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                        Text(m.name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
-                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Box(Modifier.width(if(isTelevision(ctx)) 120.dp else 96.dp).aspectRatio(0.68f).clip(RoundedCornerShape(12.dp)).background(navy)) {
-                            if (m.poster.startsWith("http")) AsyncImage(model = m.poster, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                        }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(listOf(m.year, m.genres, if (m.rating.isNotBlank()) "★ ${m.rating}" else "").filter { it.isNotBlank() }.joinToString("  |  "), color = muted)
-                            if (m.type != "series") RemoteButton(onClick = { openStreams(m.type, m.id, m.name) }) { Text("▶ Find streams") }
-                            var onList by remember(m.id) { mutableStateOf(Library.inWatch(Library.watch(), stremioChannel(m))) }
-                            RemoteButton(onClick = { Library.toggleWatch(stremioChannel(m)); onList = Library.inWatch(Library.watch(), stremioChannel(m)); onWatchChanged() }) { Text(if (onList) "✓ On watchlist" else "＋ Add to watchlist") }
-                            if (m.trailer.isNotBlank()) RemoteButton(onClick = { trailerKey = m.trailer to m.name }) { Text("▶ Trailer") }
-                            Text(m.description.ifBlank { "No description available." }, color = Color.White)
-                        }
-                    }
-                        }
+                    var fallbackArt by remember(m.id,m.type){mutableStateOf("")}
+                    LaunchedEffect(m.id,m.type,m.background){if(!m.background.startsWith("http"))fallbackArt=withContext(Dispatchers.IO){Ratings.backdrop(m.name,m.type=="series")}}
+                    DetailArtworkPanel(m.name,m.poster,m.background.takeIf{it.startsWith("http")} ?: fallbackArt,if(isTelevision(ctx)) 140.dp else 100.dp) {
+                        Text(listOf(m.year,m.genres,if(m.rating.isNotBlank()) "★ ${m.rating}" else "").filter{it.isNotBlank()}.joinToString(" · "),color=Color.LightGray,style=MaterialTheme.typography.bodySmall)
+                        if(m.type!="series") RemoteButton(onClick={openStreams(m.type,m.id,m.name)}){Text("▶ Find streams")}
+                        var onList by remember(m.id){mutableStateOf(Library.inWatch(Library.watch(),stremioChannel(m)))}
+                        RemoteButton(onClick={Library.toggleWatch(stremioChannel(m));onList=Library.inWatch(Library.watch(),stremioChannel(m));onWatchChanged()}){Text(if(onList) "✓ On watchlist" else "＋ Add to watchlist")}
+                        if(m.trailer.isNotBlank()) RemoteButton(onClick={trailerKey=m.trailer to m.name}){Text("▶ Trailer")}
+                        Text(m.description.ifBlank{"No description available."},color=Color.White)
                     }
                     WhereToWatchCard(m.name, m.type == "series", m.id, m.year)
                     if (m.type == "series") {
