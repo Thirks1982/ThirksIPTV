@@ -64,6 +64,11 @@ class MainActivity : ComponentActivity() {
     override fun onStop() { stopPlayback?.invoke(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
     override fun onCreate(b: Bundle?) { super.onCreate(b); CrashDiagnostics.install(this); coil.Coil.setImageLoader(coil.ImageLoader.Builder(applicationContext).memoryCache { coil.memory.MemoryCache.Builder(applicationContext).maxSizeBytes((Runtime.getRuntime().maxMemory()/10).coerceIn(16L*1024*1024,32L*1024*1024).toInt()).build() }.diskCache { coil.disk.DiskCache.Builder().directory(java.io.File(cacheDir,"image_cache")).maxSizeBytes(250L*1024*1024).build() }.build()); Store.init(this); Addons.init(this); Ratings.init(this); Theme.init(this); setContent { MaterialTheme(colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Theme.accent, onSecondary=navy, secondaryContainer=Theme.accent.copy(alpha=0.35f), onSecondaryContainer=Color.White, background=Theme.base, onBackground=Color.White, surface=Theme.panel, onSurface=Color.White, surfaceVariant=Theme.panel.copy(alpha=1f), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=Theme.base, contentColor=Color.White) { App() } } } }
 }
+@Composable private fun AvBadgeRow(badges:List<String>) {
+    if(badges.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+        badges.forEach { badge -> Text(badge,color=Color.White,style=MaterialTheme.typography.labelMedium,modifier=Modifier.background(Color(0x662A3747),RoundedCornerShape(6.dp)).padding(horizontal=9.dp,vertical=4.dp)) }
+    }
+}
 @Composable fun RemoteButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Button(onClick=onClick, modifier=modifier.onFocusChanged { focused=it.hasFocus }, colors=ButtonDefaults.buttonColors(containerColor=if(focused) Color.White else Theme.panel.copy(alpha=1f), contentColor=if(focused) navy else Color.White), border=BorderStroke(if(focused) 5.dp else 1.dp, if(focused) Color.White else Color(0xFF526579)), content={ CompositionLocalProvider(LocalContentColor provides if(focused) Color.Black else Color.White) { content(this@Button) } })
@@ -123,6 +128,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     val ctx=LocalContext.current; val scope=rememberCoroutineScope()
     var groupType by remember { mutableStateOf("live") }; var groupQuery by remember { mutableStateOf("") }
     var streamInfo by remember { mutableStateOf("") }
+    var avBadges by remember { mutableStateOf<List<String>>(emptyList()) }
     var category by remember { mutableStateOf<String?>(null) }; var more by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf("Home") }; var tick by remember { mutableStateOf(0) }
     var status by remember { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }
@@ -220,9 +226,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
     }
     LaunchedEffect(player, playing) {
-        streamInfo = ""; StreamStats.reset()
+        streamInfo = ""; avBadges=emptyList(); StreamStats.reset()
         while (playing != null) {
             streamInfo = try { StreamStats.describe(player) } catch (e: Exception) { CrashDiagnostics.record("Stream statistics", e); "Stream statistics unavailable"; }
+            avBadges=if(player.playbackState==Player.STATE_READY) StreamStats.badges(player) else emptyList()
             delay(1000)
         }
     }
@@ -287,6 +294,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         var controls by remember { mutableStateOf(true) }
         var interaction by remember { mutableStateOf(0) }
         var showTracks by remember { mutableStateOf(false) }
+        var showOptions by remember { mutableStateOf(false) }
+        var showDiagnostics by remember { mutableStateOf(false) }
         if (showTracks) TrackPicker(player) { showTracks = false }
         val rootFocus = remember { FocusRequester() }
         val exitFocus = remember { FocusRequester() }
@@ -316,7 +325,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
         LaunchedEffect(controls) { delay(250); runCatching { if (controls) (if (seekMode && seekableNow) seekFocus else exitFocus).requestFocus() else rootFocus.requestFocus() } }
         
-        LaunchedEffect(interaction, controls, playbackError, timedOut, playbackState) { if (controls && playbackError.isEmpty() && !timedOut && playbackState == Player.STATE_READY) { delay(5000); controls=false; runCatching { rootFocus.requestFocus() } } }
+        LaunchedEffect(interaction, controls, playbackError, timedOut, playbackState,wantsPlay,showOptions,showDiagnostics,showTracks) { if (controls && wantsPlay && !showOptions && !showDiagnostics && !showTracks && playbackError.isEmpty() && !timedOut && playbackState == Player.STATE_READY) { delay(6500); controls=false } }
         LaunchedEffect(playbackError, timedOut, playbackState) { if (playbackError.isNotEmpty() || timedOut || playbackState == Player.STATE_IDLE) controls=true }
         Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(rootFocus).onPreviewKeyEvent { e ->
             if (e.type != KeyEventType.KeyDown) false else if (transportKey(e)) true else when(e.key) {
@@ -343,25 +352,34 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             })
             if (seekNote.isNotEmpty()) Text(seekNote, color=Color.White, style=MaterialTheme.typography.headlineSmall, modifier=Modifier.align(Alignment.Center).background(Color(0x99000000), RoundedCornerShape(12.dp)).padding(horizontal=18.dp, vertical=10.dp))
             if (controls) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(14.dp).glass(RoundedCornerShape(26.dp), tint=Color(0x99060A1C)).padding(16.dp)) {
-                Text(playing?.name.orEmpty(), color=blue, style=MaterialTheme.typography.titleLarge)
-                Text(streamInfo, color=Color.White)
-                 TextButton(onClick={ val report=StreamStats.report(ctx,player,streamInfo); (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("AV diagnostics",report)) }) { Text("Copy AV diagnostics") }
+                Text(playing?.let { if(it.type=="movie") cleanPosterTitle(it.name) else it.name }.orEmpty(), color=Color.White, style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+                AvBadgeRow(avBadges)
+                if(showDiagnostics) {
+                    Text(streamInfo,color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
+                    Text("HDR / Atmos source metadata • TV and soundbar output not confirmed",color=muted,style=MaterialTheme.typography.labelSmall)
+                    Text("Video surface: "+if(textureMode) "TextureView" else "SurfaceView",color=muted)
+                    TextButton(onClick={ val report=StreamStats.report(ctx,player,streamInfo); (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("AV diagnostics",report)) }) { Text("Copy AV diagnostics") }
+                }
                 if (resumedFrom > 30_000L && playing?.type != "live") Text("Resumed from ${fmtTime(resumedFrom)}", color=Color(0xFF9FB4CA))
                 PlaybackStatus()
                 playing?.let { c -> if(c.type=="live") Text("Now: ${Epg.now(c)?.title ?: "No guide data"}  |  Next: ${Epg.next(c)?.title ?: "-"}") }
                 SeekBar(player, seekableNow, playing?.type=="live", seekFocus, { barFocused = it }, { interaction++ }, Modifier.fillMaxWidth())
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     if(playing?.type=="live") { RemoteButton(onClick={step(-1);interaction++}){Text("Previous")}; RemoteButton(onClick={step(1);interaction++}){Text("Next")} }
-                    RemoteButton(onClick={if(player.playWhenReady) player.pause() else player.play();interaction++}, modifier=Modifier.focusRequester(exitFocus)){Text("Play / pause")}
+                    RemoteButton(onClick={if(player.playWhenReady) player.pause() else player.play();interaction++}, modifier=Modifier.focusRequester(exitFocus)){Text(if(wantsPlay) "Pause" else "Play")}
                     if (seekableNow) { RemoteButton(onClick={seekNote=PlayerControls.seekBy(player,-PlayerControls.SKIP_MS);interaction++}){Text("−10s")}; RemoteButton(onClick={seekNote=PlayerControls.seekBy(player,PlayerControls.SKIP_MS);interaction++}){Text("+10s")} }
-                    RemoteButton(onClick={showTracks=true;interaction++}){Text("Subtitles & audio")}
+                    RemoteButton(onClick={showTracks=true;interaction++}){Text("Audio / CC")}
+                    RemoteButton(onClick={showOptions=!showOptions;interaction++}){Text(if(showOptions) "Less" else "Options")}
+                    RemoteButton(onClick={full=false; resetLiveNav()}){Text("Minimise")}
+                    RemoteButton(onClick={stopPlayback()}){Text("Close")}
+                }
+                if(showOptions) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     RemoteButton(onClick={PlayerOptions.cycleAspect();interaction++}){Text("Aspect: ${PlayerOptions.aspect.label}")}
+                    RemoteButton(onClick={showDiagnostics=!showDiagnostics;interaction++}){Text(if(showDiagnostics) "Hide AV info" else "AV info")}
                     if (resumedFrom > 30_000L && playing?.type != "live") RemoteButton(onClick={ player.seekTo(0); resumedFrom = 0L; interaction++ }){Text("Start over")}
-                    RemoteButton(onClick={full=false; resetLiveNav()}){Text("Exit full screen")}
                     if(playing?.type=="addon" && addonOrigin!=null) RemoteButton(onClick={stopPlayback(); tab="Add-ons"; stremioOpen=addonOrigin}){Text("Return to details")}
                     if(playing?.type=="movie") RemoteButton(onClick={val c=playing; stopPlayback(); movieDetails=c}){Text("Return to details")}
                     if(playing?.type=="episode" && episodes!=null) RemoteButton(onClick={stopPlayback(); tab="Series"}){Text("Return to details")}
-                    RemoteButton(onClick={stopPlayback()}){Text("✕ Close")}
                 }
             }
         }
@@ -389,6 +407,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             if(c.type=="live") { ChannelLogo(c,Modifier.size(42.dp)); Spacer(Modifier.width(8.dp)) }
                             Text(c.name,color=Color.White,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
                         }
+                        AvBadgeRow(avBadges)
                         PlaybackStatus()
                         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
                             if(c.type=="live") RemoteButton(onClick={step(-1)}) { Text("‹ Ch") }
