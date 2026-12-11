@@ -20,7 +20,7 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 
 @Composable fun GuideScreen(channels:List<Channel>,revision:Int,busy:Boolean,refresh:()->Unit,play:(Channel)->Unit,
-    tv:Boolean=false,playing:Channel?=null,onPreview:(Channel)->Unit=play,
+    tv:Boolean=false,playing:Channel?=null,onPreview:(Channel)->Unit=play,onStopPreview:()->Unit={},
     preview:@Composable (Modifier)->Unit={ mod -> Box(mod,contentAlignment=Alignment.Center){Text("Press OK to watch")} }
 ){
     var query by remember{mutableStateOf("")}
@@ -34,9 +34,10 @@ import kotlinx.coroutines.delay
     val matched=remember(channels,revision,Epg.updated){Epg.matched(channels)}
     val visible=remember(channels,query){channels.filter{it.name.contains(query,true)}}
     var selected by remember{mutableStateOf<Pair<Channel,Prog>?>(null)}
-    var highlighted by remember(channels,start){mutableStateOf<Pair<Channel,Prog?>?>(null)}
+    var highlighted by remember(channels,start,query){mutableStateOf<Pair<Channel,Prog?>?>(null)}
     var searchOpen by remember{mutableStateOf(false)}
-    val active=if(tv) highlighted ?: visible.firstOrNull()?.let{it to Epg.now(it,now)} else null
+    val fallback=remember(visible,now,revision,Epg.updated,tv){if(tv) visible.firstOrNull()?.let{it to Epg.now(it,now)} else null}
+    val active=if(tv) highlighted ?: fallback else null
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(5.dp)){
         if(tv) {
             Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(12.dp)).padding(8.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -58,22 +59,32 @@ import kotlinx.coroutines.delay
             Text(date.format(start),color=Theme.accent)
         }
         Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+            if(tv) {
+                TvCommand(onClick={offset=(offset-24).coerceAtLeast(-72)}){Text("‹ Day")}
+                TvCommand(onClick={offset=(offset-3).coerceAtLeast(-72)}){Text("‹ 3h")}
+                TvCommand(onClick={offset=0}){Text("Now")}
+                TvCommand(onClick={offset=(offset+3).coerceAtMost(48)}){Text("3h ›")}
+                TvCommand(onClick={offset=(offset+24).coerceAtMost(48)}){Text("Day ›")}
+                TvCommand(onClick=refresh,enabled=!busy){Text(if(busy)"Refreshing…" else "Refresh EPG")}
+                TvCommand(onClick={searchOpen=!searchOpen;if(!searchOpen)query=""}) { Text(if(searchOpen) "Close search" else "Find channel") }
+                if(playing!=null) TvCommand(onClick=onStopPreview){Text("Stop preview")}
+            } else {
             RemoteButton(onClick={offset=(offset-24).coerceAtLeast(-72)}){Text("‹ Day")}
             RemoteButton(onClick={offset=(offset-3).coerceAtLeast(-72)}){Text("‹ 3h")}
             RemoteButton(onClick={offset=0}){Text("Now")}
             RemoteButton(onClick={offset=(offset+3).coerceAtMost(48)}){Text("3h ›")}
             RemoteButton(onClick={offset=(offset+24).coerceAtMost(48)}){Text("Day ›")}
             Button(onClick=refresh,enabled=!busy){Text(if(busy)"Refreshing…" else "Refresh EPG")}
-            if(tv) RemoteButton(onClick={searchOpen=!searchOpen;if(!searchOpen)query=""}) { Text(if(searchOpen) "Close search" else "Find channel") }
+            }
         }
-        if(tv) Text("${date.format(start)} · $matched / ${channels.size} matched",style=MaterialTheme.typography.labelSmall,color=Color.LightGray,maxLines=1)
+        if(tv) Text("${date.format(start)} · $matched / ${channels.size} matched · OK preview / full screen",style=MaterialTheme.typography.labelSmall,color=Color.LightGray,maxLines=1)
         else Text("$matched / ${channels.size} channels matched · ${if(Epg.updated>0) "Updated "+date.format(Epg.updated) else Epg.status}",style=MaterialTheme.typography.labelSmall,color=Color.LightGray)
         if(!tv || searchOpen) ProviderField(query,{query=it},"Find channel",compact=tv)
         if(matched==0)Text("No matching guide data. Refresh EPG to check your provider.",color=Theme.accent)
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()){
             val nameWidth=if(tv) (maxWidth*0.23f).coerceIn(130.dp,200.dp) else if(maxWidth>=600.dp) 170.dp else 112.dp
             val targetRows=when(Theme.tvDensity){"Compact"->10;"Large"->7;else->9}
-            val rowHeight=if(tv) ((maxHeight-24.dp)/targetRows).coerceIn((if(Theme.tvDensity=="Large") 42 else if(Theme.tvDensity=="Compact") 29 else 34).dp,(if(Theme.tvDensity=="Large") 56 else 44).dp) else 72.dp
+            val rowHeight=if(tv) ((maxHeight-24.dp-(targetRows*2).dp)/targetRows).coerceIn((if(Theme.tvDensity=="Large") 42 else if(Theme.tvDensity=="Compact") 29 else 34).dp,(if(Theme.tvDensity=="Large") 56 else 44).dp) else 72.dp
             val timeline=(maxWidth-nameWidth).coerceAtLeast(240.dp)
             val unit=timeline/6
             val scroll=rememberScrollState()
