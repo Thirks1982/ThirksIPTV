@@ -251,17 +251,34 @@ private val blue: Color get() = Theme.accent
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(list) { c -> Box(Modifier.width(width.dp)) { MediaCard(c, poster) { action(c) } } } }
 }
 
-@Composable private fun ContinueRow(list: List<WatchProgress>, wide:Boolean, action: (Channel) -> Unit) {
+@Composable private fun ContinueRow(list: List<WatchProgress>, series:List<Channel>, wide:Boolean, action: (Channel) -> Unit) {
+    val ctx=androidx.compose.ui.platform.LocalContext.current
+    val parents=remember(list,series) { val ids=list.mapNotNull{it.item.seriesId.takeIf{v->v.isNotBlank()}}.toSet();series.filter{it.seriesId in ids}.associateBy{it.seriesId} }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(list) { w ->
             var focused by remember { mutableStateOf(false) }
-            Column(Modifier.width(if(wide) 300.dp else 218.dp).padding(3.dp).onFocusChanged { focused=it.isFocused }.glass(RoundedCornerShape(12.dp),focused).clickable { action(w.item) }.padding(5.dp)) {
-                var art by remember(w.item) { mutableStateOf("") }
-                LaunchedEffect(w.item) { if(w.item.type=="movie") art=withContext(Dispatchers.IO) { runCatching { Store.client()?.movieInfo(w.item.streamId)?.get("backdrop").orEmpty().ifBlank { Ratings.backdrop(w.item.name) } }.getOrDefault("") } }
-                Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).background(Theme.base,RoundedCornerShape(8.dp)), contentAlignment=Alignment.Center) {
-                    AsyncImage(model=art.ifBlank { w.item.logo },contentDescription=null,modifier=Modifier.fillMaxSize(),contentScale=if(art.isNotBlank()) ContentScale.Crop else ContentScale.Fit)
+            Column(Modifier.width(if(wide) 244.dp else 208.dp).padding(3.dp).onFocusChanged { focused=it.isFocused }.glass(RoundedCornerShape(12.dp),focused).clickable { action(w.item) }.padding(5.dp)) {
+                val parent=parents[w.item.seriesId]
+                val artKey="resume:"+w.item.type+":"+w.item.url
+                var art by remember(artKey) { mutableStateOf(HomeCache.artwork[artKey].orEmpty()) }
+                LaunchedEffect(artKey,parent) {
+                    if(artKey !in HomeCache.artwork) {
+                        art=withContext(Dispatchers.IO) { runCatching {
+                            when {
+                                w.item.type=="movie" -> Store.client()?.movieInfo(w.item.streamId)?.get("backdrop").orEmpty().ifBlank { Ratings.backdrop(w.item.name) }
+                                parent!=null -> Ratings.backdrop(parent.name,true)
+                                w.item.type=="addon" && w.item.streamId.startsWith("movie:") -> Ratings.backdrop(w.item.name)
+                                w.item.type=="addon" && w.item.streamId.startsWith("series:") -> Ratings.backdrop(w.item.name.substringBefore(" S"),true)
+                                else -> ""
+                            }
+                        }.getOrDefault("") }
+                        HomeCache.artwork[artKey]=art
+                    }
                 }
-                Text(cleanPosterTitle(w.item.name),color=Color.White,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.SemiBold)
+                Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).clip(RoundedCornerShape(10.dp)).background(Theme.base), contentAlignment=Alignment.Center) {
+                    AsyncImage(model=coil.request.ImageRequest.Builder(ctx).data(art.ifBlank { w.item.logo.ifBlank { parent?.logo.orEmpty() } }).crossfade(180).build(),contentDescription=null,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+                }
+                Text(cleanPosterTitle(w.item.name),modifier=Modifier.padding(top=6.dp),color=Color.White,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.SemiBold)
                 LinearProgressIndicator(progress = { (w.pos.toFloat() / w.dur.coerceAtLeast(1L)).coerceIn(0f, 1f) },
                     modifier=Modifier.fillMaxWidth().padding(vertical=5.dp).height(4.dp),color=blue,trackColor=Color(0x33FFFFFF))
                 Text("${fmtTime((w.dur-w.pos).coerceAtLeast(0L))} remaining",color=muted,style=MaterialTheme.typography.labelSmall)
@@ -337,7 +354,6 @@ private object HomeCache {
     }
     val context=androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(featured,backdrop,Theme.mode) {
-        Theme.updateArtworkAccent(null)
         if(Theme.mode=="adaptive" && featured!=null) {
             val url=backdrop.ifBlank { featured.logo }
             if(url.startsWith("http")) {
@@ -362,12 +378,13 @@ private object HomeCache {
     LazyColumn(Modifier.fillMaxSize(), state=scroll, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Box(Modifier.fillMaxWidth().heightIn(min=if(wide) 270.dp else 220.dp).onFocusChanged { heroFocused=it.hasFocus }.then(Modifier.focusGroup()).glass(RoundedCornerShape(20.dp))) {
-                if(featured!=null) AsyncImage(model=backdrop.ifBlank { featured.logo },contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=if(backdrop.isNotBlank()) ContentScale.Crop else ContentScale.Fit,alignment=Alignment.CenterEnd)
+                if(featured!=null) AsyncImage(model=coil.request.ImageRequest.Builder(context).data(backdrop.ifBlank { featured.logo }).crossfade(220).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=if(backdrop.isNotBlank()) ContentScale.Crop else ContentScale.Fit,alignment=Alignment.CenterEnd)
                 Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Theme.base,Theme.base.copy(alpha=0.85f),Theme.base.copy(alpha=0.08f)))))
                 Column(Modifier.fillMaxWidth(if(wide) 0.58f else 0.72f).padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Text(if(featured!=null) selected?.second.orEmpty() else "YOUR ENTERTAINMENT CENTRE",color=blue,style=MaterialTheme.typography.labelSmall)
                     Text(featured?.let { cleanPosterTitle(it.name) } ?: "Live. Sport. Cinema.",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold,color=Color.White)
                     Text(if(featured!=null) listOf(featured.rating.takeIf{it.isNotBlank()}?.let{"★ $it"}.orEmpty(),featured.group).filter{it.isNotBlank()}.joinToString(" · ") else "$count items in your library",color=muted,maxLines=1)
+                    if(wide && !featured?.plot.isNullOrBlank()) Text(featured?.plot.orEmpty(),color=Color(0xFFDEE5EF),style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
                     if(featured!=null) Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         RemoteButton(onClick={onPlay(featured)}) { Text("▶ Watch now") }
                         RemoteButton(onClick={onOpen(featured)}) { Text("Details") }
@@ -377,19 +394,22 @@ private object HomeCache {
             }
         }
         if(wide && featuredList.isNotEmpty()) item {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val tileWidth=((maxWidth-44.dp)/4).coerceIn(145.dp,245.dp)
             LazyRow(horizontalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(4.dp)) {
                 items(featuredList.size) { i ->
                     val tile=featuredList[i];var focused by remember { mutableStateOf(false) }
-                    Box(Modifier.width(220.dp).aspectRatio(16f/9f).onFocusChanged { focused=it.isFocused;if(focused) heroIndex=i }.glass(RoundedCornerShape(16.dp),focused,if(heroIndex==i) Theme.accent.copy(alpha=0.22f) else Color.Transparent).clickable { heroIndex=i;onOpen(tile.first) }) {
-                        AsyncImage(model=tile.third.ifBlank { tile.first.logo },contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop)
+                    Box(Modifier.width(tileWidth).aspectRatio(16f/9f).onFocusChanged { focused=it.isFocused;if(focused) heroIndex=i }.glass(RoundedCornerShape(16.dp),focused,if(heroIndex==i) Theme.accent.copy(alpha=0.22f) else Color.Transparent).clickable { heroIndex=i;onOpen(tile.first) }) {
+                        AsyncImage(model=tile.third.ifBlank { if(heroIndex==i) backdrop.ifBlank { tile.first.logo } else HomeCache.artwork[tile.first.url].orEmpty().ifBlank { tile.first.logo } },contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop)
                         Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent,Color(0xDD000000)))))
                         Text(cleanPosterTitle(tile.first.name),Modifier.align(Alignment.BottomStart).padding(12.dp),color=Color.White,maxLines=2,fontWeight=FontWeight.SemiBold)
                     }
                 }
             }
+            }
         }
         if (count == 0) item { Tile("Connect your IPTV source") { go("Settings") } }
-        if (cont.isNotEmpty()) item { Section("Continue watching") { ContinueRow(cont, wide, onPlay) } }
+        if (cont.isNotEmpty()) item { Section("Continue watching") { ContinueRow(cont, series, wide, onPlay) } }
         val recentMovies=recent.filter{it.type=="movie" || (it.type=="addon" && it.streamId.startsWith("movie:"))}
         val recentSeries=recent.filter{it.type!="live" && it !in recentMovies}
         val recentLive=recent.filter{it.type=="live"}
@@ -397,7 +417,6 @@ private object HomeCache {
         if(recentSeries.isNotEmpty()) item { Section("Recently watched series & add-ons") { CardRow(recentSeries,true,if(wide) 160 else 130,onPlay) } }
         if(recentLive.isNotEmpty()) item { Section("Recently watched channels") { CardRow(recentLive,false,if(wide) 200 else 150,onPlay) } }
         if (watch.isNotEmpty()) item { Section("Watchlist") { CardRow(watch, true, 130, onOpen) } }
-        if (live.isNotEmpty()) item { Section("Live channels") { CardRow(live.take(40), false, 150, onPlay) } }
         if (trendingMovies.isNotEmpty()) item { Section("Trending movies") { CardRow(trendingMovies.map { it.first },true,130,onOpen) } }
         if (trendingSeries.isNotEmpty()) item { Section("Trending series") { CardRow(trendingSeries.map { it.first },true,130,onOpen) } }
         if (added.isNotEmpty()) item { Section("Recently added") { CardRow(added.take(20),true,130,onOpen) } }
