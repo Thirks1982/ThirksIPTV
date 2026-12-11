@@ -549,6 +549,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             }
                             }
                             if(section=="Library") {
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) { Text("Hide channel placeholders"); Text("Hide live channel headings beginning or ending with ##. Does not delete channels.",color=muted,style=MaterialTheme.typography.bodySmall) }
+                                Switch(checked=remember(tick){Store.hideChannelPlaceholders()},onCheckedChange={Store.setHideChannelPlaceholders(it);tick++})
+                            }
                             Tile("Manage groups") { tab="Manage Groups" }; Tile("EPG management") { select("Live TV"); guideMode=true }; Text("ThirksIPTV ${ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName}",color=muted); Text("Live TV profile: ${Store.state.active}"); (listOf("All channels")+Store.state.profiles.map{it.name}).distinct().forEach { p -> Tile(p) {Store.state.active=p;Store.save();tick++} }; Text(status) }
                             Text("ThirksIPTV ${ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName}",color=muted)
                             } }
@@ -588,7 +592,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         { mod -> if(playing!=null) AndroidView(factory={ newPlayerView(it).apply { useController=false } }, modifier=mod, update={attachView(it)}, onRelease={detachView(it)}) else Box(mod, contentAlignment=Alignment.Center) { Text("Select a channel to watch",color=muted) } }) {
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) { LiveSwitch(); OutlinedButton(onClick={groupType="live";tab="Manage Groups"}) { Text("⚙  Manage groups") } } }
                     "Catch-up" -> CatchUpScreen(remember(tick){Store.visible("live")}) { play(it) }
-                    "Home" -> HomeScreen(Store.state.channels.size, acct?.get("Expires"), remember(tick,playing){Library.recent()}, remember(tick,playing){Library.progress()}, watch, remember(tick){Store.visible("live")}, remember(tick){Store.visible("movie")}, remember(tick){Store.visible("series")},
+                    "Home" -> HomeScreen(Store.state.channels.size, acct?.get("Expires"), remember(tick,playing){Library.recent().filter{!Store.hideChannelPlaceholders() || !Store.isChannelPlaceholder(it)}}, remember(tick,playing){Library.progress()}, watch, remember(tick){Store.visible("live")}, remember(tick){Store.visible("movie")}, remember(tick){Store.visible("series")},
                         { play(it) },
                         { c -> if(c.type=="stremio") { stremioOpen=c; select("Add-ons") } else if(c.type=="movie") movieDetails=c else if(c.type=="series") { tab="Series"; scope.launch { openItem=c; episodes=withContext(Dispatchers.IO){ runCatching { Store.client()?.episodes(c.seriesId).orEmpty() }.getOrDefault(emptyList()) } } } else play(c) },
                         { select(it) },wide=wide)
