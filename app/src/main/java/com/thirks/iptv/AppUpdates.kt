@@ -8,6 +8,8 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -121,16 +123,18 @@ private object AppUpdates {
     }
 }
 
-@Composable fun AppUpdatesScreen() {
+@Composable fun AppUpdatesScreen() { UpdateScreen(null) }
+
+@Composable private fun UpdateScreen(initialRelease:AppUpdates.Release?) {
     val ctx=LocalContext.current
     val scope=rememberCoroutineScope()
     val current=remember(ctx){installedVersion(ctx)}
     val currentCode=remember(ctx){AppUpdates.installedCode(ctx)}
-    var release by remember{mutableStateOf<AppUpdates.Release?>(null)}
+    var release by remember{mutableStateOf(initialRelease)}
     var file by remember{mutableStateOf<File?>(null)}
     var busy by remember{mutableStateOf(false)}
     var progress by remember{mutableStateOf<Float?>(null)}
-    var message by remember{mutableStateOf("Check for a newer signed release. Your existing library and settings are retained when updating.")}
+    var message by remember{mutableStateOf(if(initialRelease!=null) "A newer build is available." else "Check for a newer signed release. Your existing library and settings are retained when updating.")}
     var job by remember{mutableStateOf<Job?>(null)}
     val installedBuild=if(currentCode>=100000) ((currentCode-100000)/1000).toString()+"-"+((currentCode-100000)%1000) else "legacy code $currentCode"
     Text("Installed version: v$current · Build $installedBuild",color=Theme.accent,style=MaterialTheme.typography.titleMedium)
@@ -171,4 +175,34 @@ private object AppUpdates {
     progress?.let{p->LinearProgressIndicator(progress={p.coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth());Text("${(p*100).toInt()}%")}
     if(busy)RemoteButton(onClick={job?.cancel();message="Update cancelled."}){Text("Cancel")}
     Text("Updates are installed by Fire OS or Android. You may need to allow ThirksIPTV to install unknown apps once. No browser or ADB is needed.",color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
+}
+
+
+/** One asynchronous check per app composition; never interrupts playback or installs automatically. */
+@Composable fun StartupUpdatePrompt(canShow:Boolean) {
+    val ctx=LocalContext.current
+    var pending by remember { mutableStateOf<AppUpdates.Release?>(null) }
+    var review by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(2000)
+        try {
+            val next=AppUpdates.check()
+            if(next!=null && next.code>AppUpdates.installedCode(ctx)) pending=next
+        } catch(e:CancellationException) { throw e } catch(_:Exception) { /* Manual checks remain available. */ }
+    }
+    val next=pending
+    if(canShow && next!=null) {
+        if(review) AlertDialog(onDismissRequest={review=false;pending=null},title={Text("App update")},text={
+            Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                UpdateScreen(next)
+            }
+        },confirmButton={TextButton(onClick={review=false;pending=null}){Text("Close")}})
+        else AlertDialog(onDismissRequest={pending=null},title={Text("Update available")},text={
+            Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                Text("ThirksIPTV v${next.version} · Build ${next.build}")
+                Text("${"%.1f".format(java.util.Locale.UK,next.size/1000000.0)} MB")
+                Text("Your library and settings are retained.")
+            }
+        },confirmButton={RemoteButton(onClick={review=true}){Text("View update")}},dismissButton={RemoteButton(onClick={pending=null}){Text("Later")}})
+    }
 }
