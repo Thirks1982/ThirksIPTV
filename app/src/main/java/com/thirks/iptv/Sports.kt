@@ -375,6 +375,16 @@ object Sports {
         }
         return rows.distinctBy { it.id }
     }
+    val fixtureCompetitions = linkedMapOf("eng.1" to "Premier League","eng.3" to "League One","eng.2" to "Championship","uefa.champions" to "Champions League","uefa.europa" to "Europa League")
+    private val competitionCache=java.util.concurrent.ConcurrentHashMap<String,Pair<Long,List<SportEvent>>>()
+    @Synchronized fun competitionFixtures(slug:String,force:Boolean):List<SportEvent> {
+        val name=fixtureCompetitions[slug] ?: return emptyList()
+        val old=competitionCache[slug]
+        if(!force && old!=null && System.currentTimeMillis()-old.first<15*60000L) return old.second
+        val rows=scoreboardWindow(slug,name,7,21).sortedBy{it.start}
+        competitionCache[slug]=System.currentTimeMillis() to rows
+        return rows
+    }
     @Volatile private var fixtureHistory:List<SportEvent> = emptyList()
     private val fixtureMemory=java.util.concurrent.ConcurrentHashMap<String,List<SportEvent>>()
     private fun fixtureKey(team:String)=team.trim().lowercase(Locale.ROOT)
@@ -1109,12 +1119,24 @@ fun FixturesScreen(team:String?,selectTeam:(String?)->Unit) {
     val ctx=LocalContext.current
     val scope=rememberCoroutineScope()
     var teams by remember { mutableStateOf<List<String>>(emptyList()) }
-    var rows by remember(team) { mutableStateOf<List<SportEvent>>(emptyList()) }
+    var competition by remember { mutableStateOf<String?>(null) }
+    var rows by remember(team,competition) { mutableStateOf<List<SportEvent>>(emptyList()) }
+    var fixtureError by remember(team,competition) { mutableStateOf("") }
     var selectedMatch by remember { mutableStateOf<SportEvent?>(null) }
-    var busy by remember(team) { mutableStateOf(false) }
+    var busy by remember(team,competition) { mutableStateOf(false) }
     var revision by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { Sports.loadTeams(ctx) }; teams=Sports.myTeams }
-    LaunchedEffect(team,revision,teams) {
+    LaunchedEffect(team,revision,teams,competition) {
+        fixtureError=""
+        val slug=competition
+        if(slug!=null) {
+            busy=true
+            try { rows=withContext(Dispatchers.IO){Sports.competitionFixtures(slug,revision>0)} }
+            catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(e:Exception){fixtureError="Could not load competition fixtures. Select Refresh to retry."}
+            finally {busy=false}
+            return@LaunchedEffect
+        }
         val targets=team?.let { listOf(it) } ?: teams
         if(targets.isEmpty()) return@LaunchedEffect
         rows=withContext(Dispatchers.IO) { targets.flatMap { Sports.cachedFixtures(ctx,it) }.distinctBy { it.id }.sortedBy { it.start } }
@@ -1128,16 +1150,20 @@ fun FixturesScreen(team:String?,selectTeam:(String?)->Unit) {
     val now=System.currentTimeMillis()
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(6.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            FilterChip(selected=team==null,onClick={selectTeam(null)},label={Text("My teams")})
-            (teams+listOfNotNull(team)).distinct().forEach { t -> FilterChip(selected=team==t,onClick={selectTeam(t)},label={Text(t)}) }
+            FilterChip(selected=team==null && competition==null,onClick={competition=null;selectTeam(null)},label={Text("My teams")})
+            (teams+listOfNotNull(team)).distinct().forEach { t -> FilterChip(selected=team==t && competition==null,onClick={competition=null;selectTeam(t)},label={Text(t)}) }
             TextButton(onClick={revision++},enabled=!busy) { Text(if(busy) "Updating…" else "Refresh") }
         }
-        Text(team ?: "My teams",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            Sports.fixtureCompetitions.forEach{(slug,name)->FilterChip(selected=competition==slug,onClick={competition=slug;selectTeam(null)},label={Text(name)})}
+        }
+        Text(Sports.fixtureCompetitions[competition] ?: team ?: "My teams",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+        if(fixtureError.isNotBlank()) Text(fixtureError,color=Color.LightGray)
         Text("Recent results and upcoming fixtures · local kick-off times",color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
         val past=rows.filter { Sports.finished(it,now) }.sortedByDescending { it.start }
         val next=rows.filterNot { Sports.finished(it,now) }.sortedBy{it.start}
-        var morePast by remember(team){mutableStateOf(false)}
-        var moreNext by remember(team){mutableStateOf(false)}
+        var morePast by remember(team,competition){mutableStateOf(false)}
+        var moreNext by remember(team,competition){mutableStateOf(false)}
         LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             item { Text("UPCOMING",color=Theme.accent,fontWeight=FontWeight.Bold) }
             if(next.isEmpty()) item { Text(if(busy) "Loading fixtures…" else "No upcoming fixtures available from the source.") }
