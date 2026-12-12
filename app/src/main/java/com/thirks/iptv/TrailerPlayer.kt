@@ -22,6 +22,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -41,6 +43,9 @@ fun TrailerPlayer(youtubeId: String, title: String, onClose: () -> Unit) {
     ) {
         val view=androidx.compose.ui.platform.LocalView.current
         val window=generateSequence(view.parent){it.parent}.filterIsInstance<androidx.compose.ui.window.DialogWindowProvider>().firstOrNull()?.window
+        var web by remember { mutableStateOf<WebView?>(null) }
+        val focus=remember { FocusRequester() }
+        fun command(action:String) { web?.evaluateJavascript("window.trailerCommand && window.trailerCommand("+org.json.JSONObject.quote(action)+")",null) }
         var customView by remember { mutableStateOf<android.view.View?>(null) }
         var customCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
         fun closeTrailer() { customCallback?.onCustomViewHidden();customCallback=null;customView=null;onClose() }
@@ -57,7 +62,18 @@ fun TrailerPlayer(youtubeId: String, title: String, onClose: () -> Unit) {
             }
         }
         BackHandler { closeTrailer() }
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+        LaunchedEffect(Unit){kotlinx.coroutines.delay(250);runCatching{focus.requestFocus()}}
+        Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(focus).onPreviewKeyEvent { event ->
+            val e=event.nativeKeyEvent
+            if(e.action!=android.view.KeyEvent.ACTION_DOWN) false else when(e.keyCode) {
+                android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {command("toggle");true}
+                android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> {command("play");true}
+                android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> {command("pause");true}
+                android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> {command("forward");true}
+                android.view.KeyEvent.KEYCODE_MEDIA_REWIND,android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {command("back");true}
+                else -> false
+            }
+        }.focusable()) {
             if(!youtubeId.matches(Regex("[A-Za-z0-9_-]{11}"))) {
                 Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally) {
                     Text("Trailer unavailable",color=Color.White)
@@ -67,6 +83,7 @@ fun TrailerPlayer(youtubeId: String, title: String, onClose: () -> Unit) {
             modifier=Modifier.fillMaxSize(),
             factory = { ctx ->
                 WebView(ctx).apply {
+                    web=this
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
@@ -108,11 +125,17 @@ fun TrailerPlayer(youtubeId: String, title: String, onClose: () -> Unit) {
                         </style>
                         </head>
                         <body>
-                            <iframe
+                            <iframe id="trailer"
                                 src="https://www.youtube-nocookie.com/embed/$youtubeId?autoplay=1&playsinline=0&fs=1&rel=0&modestbranding=1&iv_load_policy=3&enablejsapi=1&origin=https://thirks.iptv"
                                 allow="autoplay; encrypted-media; fullscreen"
                                 allowfullscreen>
                             </iframe>
+                            <script src="https://www.youtube.com/iframe_api"></script>
+                            <script>
+                              var player; var ready=false;
+                              function onYouTubeIframeAPIReady(){ player=new YT.Player("trailer",{events:{onReady:function(){ready=true;}}}); }
+                              window.trailerCommand=function(a){if(!ready)return;try{if(a==="play")player.playVideo();else if(a==="pause")player.pauseVideo();else if(a==="toggle"){if(player.getPlayerState()===1)player.pauseVideo();else player.playVideo();}else if(a==="forward"||a==="back")player.seekTo(Math.max(0,player.getCurrentTime()+(a==="forward"?10:-10)),true);}catch(e){}};
+                            </script>
                         </body>
                         </html>
                     """.trimIndent()
@@ -127,13 +150,19 @@ fun TrailerPlayer(youtubeId: String, title: String, onClose: () -> Unit) {
                 }
             },
             onRelease = { webView ->
+                if(web===webView)web=null
                 webView.stopLoading()
                 webView.loadUrl("about:blank")
                 webView.destroy()
             }
         )
             customView?.let { v -> AndroidView(factory={ (v.parent as? ViewGroup)?.removeView(v);v },modifier=Modifier.fillMaxSize()) }
-            TextButton(onClick={closeTrailer()},modifier=Modifier.align(Alignment.TopEnd).padding(8.dp).background(Color(0x99000000))) { Text("Close trailer",color=Color.White) }
+            Row(Modifier.align(Alignment.TopEnd).padding(8.dp).background(Color(0x99000000)),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick={command("back")}){Text("−10s",color=Color.White)}
+                TextButton(onClick={command("toggle")}){Text("Play / Pause",color=Color.White)}
+                TextButton(onClick={command("forward")}){Text("+10s",color=Color.White)}
+                TextButton(onClick={closeTrailer()}){Text("Close trailer",color=Color.White)}
+            }
         }
     }
 }
