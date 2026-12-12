@@ -65,7 +65,10 @@ object WhereToWatch {
         MyService("Paramount+") { it.contains("paramount plus", ignoreCase = true) || it.contains("paramount+", ignoreCase = true) },
         MyService("BBC iPlayer") { it.contains("iplayer", ignoreCase = true) },
         MyService("ITVX") { it.contains("itvx", ignoreCase = true) || it.contains("itv hub", ignoreCase = true) },
-        MyService("Channel 4") { it.contains("channel 4", ignoreCase = true) || it.equals("All 4", ignoreCase = true) }
+        MyService("Channel 4") { it.contains("channel 4", ignoreCase = true) || it.equals("All 4", ignoreCase = true) },
+        MyService("Apple TV+ via Prime") { false },
+        MyService("HBO Max via Prime") { false },
+        MyService("Paramount+ via Prime") { false }
     )
 
     /** Names ending in " Channel" are add-on channels sold through another service (for example "... Amazon Channel"), so they are not counted. */
@@ -74,6 +77,11 @@ object WhereToWatch {
 
     fun serviceLabel(name: String): String? {
         val n = name.trim()
+        if(n.contains("amazon",true) || n.contains("prime video",true) || n.contains("via prime",true)) {
+            if(n.contains("paramount",true)) return "Paramount+ via Prime"
+            if(n.contains("apple tv",true)) return "Apple TV+ via Prime"
+            if(n.contains("hbo",true) || n.startsWith("Max ",true)) return "HBO Max via Prime"
+        }
         if (n.endsWith(" channel", true) || n.contains("via amazon", true) || n.contains("amazon channel", true) || n.contains("prime video channel", true)) return null
         return services.firstOrNull { it.matches(n) }?.label
     }
@@ -375,7 +383,7 @@ fun WhereToWatchSection(tmdbKey: String, savedWmKey: String = "") {
 
 /** The services the person owns. Saved on this device; used by the Settings probe and the movie-page button. */
 object WhereToWatchPrefs {
-    private val defaults = WhereToWatch.services.map { it.label }
+    private val defaults = WhereToWatch.services.map { it.label }.filterNot { it.endsWith(" via Prime") }
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("where_to_watch", Context.MODE_PRIVATE)
     fun auto(ctx: Context) = prefs(ctx).getBoolean("auto", true)
     fun setAuto(ctx: Context, enabled: Boolean) { prefs(ctx).edit().putBoolean("auto", enabled).apply() }
