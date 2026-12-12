@@ -267,7 +267,7 @@ fun WhereToWatchSection(tmdbKey: String, savedWmKey: String = "") {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var region by remember { mutableStateOf(Locale.getDefault().country.ifBlank { "GB" }.uppercase(Locale.ROOT)) }
-    var auto by remember { mutableStateOf(initiallyExpanded || WhereToWatchPrefs.auto(ctx)) }
+    var auto by remember { mutableStateOf(WhereToWatchPrefs.auto(ctx)) }
     val mine = remember { mutableStateListOf<String>().apply { addAll(WhereToWatchPrefs.services(ctx)) } }
     var status by remember { mutableStateOf("") }
     var hits by remember { mutableStateOf<List<WhereToWatch.TitleHit>>(emptyList()) }
@@ -435,7 +435,7 @@ private fun serviceHome(label: String): String? = when (label) {
 fun WhereToWatchCard(movieName: String, series: Boolean = false, imdb: String = "", yearHint: String = "", initiallyExpanded: Boolean = false) {
     val ctx = LocalContext.current
     val identity = listOf(movieName, series.toString(), imdb, yearHint).joinToString("|")
-    var expanded by remember(identity) { mutableStateOf(WhereToWatchPrefs.auto(ctx)) }
+    var expanded by remember(identity) { mutableStateOf(initiallyExpanded || WhereToWatchPrefs.auto(ctx)) }
     var details by remember(identity) { mutableStateOf(false) }
     var selectedProvider by remember(identity) { mutableStateOf<String?>(null) }
     var attempt by remember(identity) { mutableStateOf(0) }
