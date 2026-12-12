@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -23,13 +24,13 @@ import androidx.compose.ui.unit.dp
  */
 fun Modifier.glass(shape: Shape = RoundedCornerShape(20.dp), focused: Boolean = false, tint: Color = Color.Transparent): Modifier = this
     .clip(shape)
-    .background(Brush.verticalGradient(if(Theme.mode=="dark") listOf(Color(0x12FFFFFF), Color(0x08FFFFFF), Color(0x04FFFFFF)) else listOf(Color(0x23FFFFFF), Color(0x0DFFFFFF), Color(0x06FFFFFF))), shape)
     .background(tint, shape)
+    .background(Brush.verticalGradient(if(Theme.mode=="dark") listOf(Color(0x1CFFFFFF), Color(0x0AFFFFFF), Color(0x05FFFFFF)) else listOf(Color(0x23FFFFFF), Color(0x0DFFFFFF), Color(0x06FFFFFF))), shape)
     .background(if (focused) Theme.accent.copy(alpha=if(Theme.mode=="dark") 0.12f else 0.18f) else Color.Transparent, shape)
     .border(
         if (focused) 2.dp else 1.dp,
         if (focused) Brush.linearGradient(listOf(Color.White, Theme.accent.copy(alpha=0.9f)))
-        else Brush.linearGradient(if(Theme.mode=="dark") listOf(Color(0x24FFFFFF), Color(0x0AFFFFFF)) else listOf(Color(0x58FFFFFF), Color(0x12FFFFFF))),
+        else Brush.linearGradient(if(Theme.mode=="dark") listOf(Color(0x45FFFFFF), Color(0x18FFFFFF), Color(0x26FFFFFF)) else listOf(Color(0x58FFFFFF), Color(0x12FFFFFF))),
         shape)
 
 /** Small layer-only animation: no remeasure, no bitmap blur, and no animated shadows. */
@@ -38,8 +39,26 @@ fun Modifier.glass(shape: Shape = RoundedCornerShape(20.dp), focused: Boolean = 
     return this.graphicsLayer { scaleX=scale;scaleY=scale }
 }
 
-/** App backdrop: deep indigo-to-teal gradient with three soft colour glows for the glass to sit on. */
-fun Modifier.glassBackdrop(): Modifier = this
+/** Native, size-aware gradients; no raster texture, blur or enlarged background bitmap. */
+fun Modifier.glassBackdrop(): Modifier = if(Theme.mode!="dark") legacyGlassBackdrop() else this.drawWithCache {
+    val dark=Theme.mode=="dark"
+    val background=if(dark) Brush.linearGradient(
+        colors=listOf(Color(0xFF090B0F),Color(0xFF1B2028),Color(0xFF101319),Color(0xFF080A0E)),
+        start=Offset.Zero,end=Offset(size.width,size.height)
+    ) else Brush.linearGradient(listOf(Theme.base,Theme.panel.copy(alpha=1f),Theme.base),end=Offset(size.width,size.height))
+    val radius=(size.maxDimension*0.85f).coerceAtLeast(1f)
+    val center=Offset(size.width*0.82f,0f)
+    val light=Brush.radialGradient(listOf(if(dark) Color(0x243E495A) else Theme.glow.copy(alpha=0.26f),Color.Transparent),center=center,radius=radius)
+    val edge=Brush.verticalGradient(listOf(Color(0x08FFFFFF),Color.Transparent,Color(0x22000000)),endY=size.height.coerceAtLeast(1f))
+    onDrawBehind {
+        drawRect(background)
+        drawRect(light)
+        if(dark) drawRect(edge)
+    }
+}
+
+lour glows for the glass to sit on. */
+private fun Modifier.legacyGlassBackdrop(): Modifier = this
     .background(Brush.linearGradient(listOf(Theme.base, Theme.panel.copy(alpha=1f), Theme.base)))
     .drawBehind {
         fun glow(c: Color, x: Float, y: Float, r: Float) {
