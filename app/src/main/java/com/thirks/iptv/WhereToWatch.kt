@@ -28,6 +28,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -480,7 +483,7 @@ fun WhereToWatchCard(movieName: String, series: Boolean = false, imdb: String = 
     val a = avail
     val providers = ((a?.subscription.orEmpty() + a?.free.orEmpty()).mapNotNull { WhereToWatch.serviceLabel(it) } + included.mapNotNull { WhereToWatch.serviceLabel(it.name) }).distinct().filter { it in mine }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide where to watch" else "Where to watch") }
+        if(!initiallyExpanded) OutlinedButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide where to watch" else "Where to watch") }
         if (expanded) {
             Text(if (series) "Series availability ($region) — individual episodes may differ" else "Also available on your services ($region)", color = wtwAccent)
             if (loading) Text("Checking where it streams…", color = wtwMuted)
@@ -488,7 +491,8 @@ fun WhereToWatchCard(movieName: String, series: Boolean = false, imdb: String = 
             if (launchMessage.isNotBlank()) Text(launchMessage, color = wtwMuted)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 providers.forEach { label ->
-                    OutlinedButton(onClick={selectedProvider=label}) {
+                    var focused by remember(label){mutableStateOf(false)}
+                    OutlinedButton(onClick={launchMessage="";selectedProvider=label},modifier=Modifier.onFocusChanged{focused=it.isFocused},colors=ButtonDefaults.outlinedButtonColors(containerColor=if(focused) Theme.accent else Color(0xFF142333),contentColor=if(focused) Color.Black else Color.White),border=BorderStroke(if(focused) 3.dp else 1.dp,if(focused) Color.White else Color.LightGray)) {
                         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                             a?.logos?.get(label)?.let { url -> coil.compose.AsyncImage(model=url,contentDescription=null,modifier=Modifier.size(28.dp)) }
                             Text(label)
@@ -498,7 +502,7 @@ fun WhereToWatchCard(movieName: String, series: Boolean = false, imdb: String = 
             }
             selectedProvider?.let { label ->
                 val matching = included.filter { WhereToWatch.serviceLabel(it.name) == label }
-                val urls = (if (tv) matching.map { it.tvUrl } + matching.map { it.webUrl } + matching.map { it.androidUrl } else matching.map { it.webUrl } + matching.map { it.androidUrl }).filterNotNull().distinct()
+                val urls = (if (tv) matching.map { it.tvUrl } + matching.map { it.androidUrl } + matching.map { it.webUrl } else matching.map { it.webUrl } + matching.map { it.androidUrl }).filterNotNull().distinct()
                 AlertDialog(onDismissRequest={selectedProvider=null},title={Text(label)},text={
                     Column(Modifier.heightIn(max=300.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                         if (urls.isNotEmpty()) {
