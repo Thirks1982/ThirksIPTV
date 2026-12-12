@@ -280,8 +280,8 @@ fun WhereToWatchSection(tmdbKey: String, savedWmKey: String = "") {
     var sources by remember { mutableStateOf<List<WhereToWatch.WmSource>>(emptyList()) }
     var wmDone by remember { mutableStateOf(false) }
     val attempts = remember { mutableStateListOf<WtwAttempt>() }
-    fun open(label: String, url: String) {
-        val result = LinkTester.open(ctx, url, "", "", false)
+    fun open(label: String, service: String, url: String) {
+        val result = NativeStreaming.open(ctx, service, url)
         attempts.add(WtwAttempt("${LinkTester.stamp()}  $label: $result", result.startsWith("Sent")))
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -321,7 +321,6 @@ fun WhereToWatchSection(tmdbKey: String, savedWmKey: String = "") {
             val none = a.subscription.isEmpty() && a.free.isEmpty() && a.rent.isEmpty() && a.buy.isEmpty()
             if (none) Text("No availability data for ${a.region}.", color = wtwMuted)
             else Text("Subscription: ${names(a.subscription, mine)}\nFree or with ads: ${names(a.free, mine)}\nRent: ${names(a.rent, mine)}\nBuy: ${names(a.buy, mine)}", color = wtwMuted)
-            a.tmdbLink?.let { link -> Button(onClick = { open("TMDB / JustWatch page", link) }) { Text("Open TMDB / JustWatch page") } }
         }
         if (chosen != null) {
             ProviderField(wmKey, { wmKey = it }, "Watchmode API key (filled from the saved key above)", password = true)
@@ -339,9 +338,9 @@ fun WhereToWatchSection(tmdbKey: String, savedWmKey: String = "") {
         sources.sortedByDescending { WhereToWatch.isMine(it.name, mine) }.take(12).forEach { s ->
             val star = if (WhereToWatch.isMine(s.name, mine)) "★ " else ""
             Text("$star${s.name} · ${s.type} · web ${if (s.webUrl != null) "✓" else "✗"} · app ${if (s.androidUrl != null) "✓" else "✗"} · TV ${if (s.tvUrl != null) "✓" else "✗"}", color = wtwMuted)
-            s.webUrl?.let { u -> Button(onClick = { open("${s.name} web link", u) }) { Text("Open ${s.name} (web link)") } }
-            s.androidUrl?.let { u -> Button(onClick = { open("${s.name} app link", u) }) { Text("Open ${s.name} (app link)") } }
-            s.tvUrl?.let { u -> Button(onClick = { open("${s.name} TV link", u) }) { Text("Open ${s.name} (TV link)") } }
+            s.webUrl?.let { u -> WhereToWatch.serviceLabel(s.name)?.takeIf{NativeStreaming.available(ctx,it)}?.let{label-> Button(onClick = { open("${s.name} web link", label,u) }) { Text("Test ${s.name} (web link in native app)") } } }
+            s.androidUrl?.let { u -> WhereToWatch.serviceLabel(s.name)?.takeIf{NativeStreaming.available(ctx,it)}?.let{label-> Button(onClick = { open("${s.name} app link", label,u) }) { Text("Test ${s.name} (app link in native app)") } } }
+            s.tvUrl?.let { u -> WhereToWatch.serviceLabel(s.name)?.takeIf{NativeStreaming.available(ctx,it)}?.let{label-> Button(onClick = { open("${s.name} TV link", label,u) }) { Text("Test ${s.name} (TV link in native app)") } } }
         }
         attempts.forEach { a ->
             Column(Modifier.fillMaxWidth()) {
@@ -481,7 +480,7 @@ fun WhereToWatchCard(movieName: String, series: Boolean = false, imdb: String = 
     }
     val included = sources.filter { it.type.lowercase(Locale.ROOT) in listOf("sub", "free", "ads") }
     val a = avail
-    val providers = ((a?.subscription.orEmpty() + a?.free.orEmpty()).mapNotNull { WhereToWatch.serviceLabel(it) } + included.mapNotNull { WhereToWatch.serviceLabel(it.name) }).distinct().filter { it in mine }
+    val providers = ((a?.subscription.orEmpty() + a?.free.orEmpty()).mapNotNull { WhereToWatch.serviceLabel(it) } + included.mapNotNull { WhereToWatch.serviceLabel(it.name) }).distinct().filter { it in mine && NativeStreaming.available(ctx,it) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if(!initiallyExpanded) OutlinedButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide where to watch" else "Where to watch") }
         if (expanded) {
@@ -506,19 +505,18 @@ fun WhereToWatchCard(movieName: String, series: Boolean = false, imdb: String = 
                 AlertDialog(onDismissRequest={selectedProvider=null},title={Text(label)},text={
                     Column(Modifier.heightIn(max=300.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                         if (urls.isNotEmpty()) {
-                            Button(onClick={val r=LinkTester.open(ctx,urls.first(),"","",false);launchMessage=if(r=="Sent") "" else r;if(r=="Sent") selectedProvider=null}) {Text("Open on $label")}
-                            urls.drop(1).take(2).forEachIndexed { i,url -> TextButton(onClick={val r=LinkTester.open(ctx,url,"","",false);launchMessage=if(r=="Sent") "" else r;if(r=="Sent")selectedProvider=null}){Text("Try alternative link ${i+1}")} }
+                            Button(onClick={val r=NativeStreaming.open(ctx,label,urls.first());launchMessage=if(r.startsWith("Sent")) "" else r;if(r.startsWith("Sent")) selectedProvider=null}) {Text("Open on $label")}
+                            urls.drop(1).take(2).forEachIndexed { i,url -> TextButton(onClick={val r=NativeStreaming.open(ctx,label,url);launchMessage=if(r.startsWith("Sent")) "" else r;if(r.startsWith("Sent"))selectedProvider=null}){Text("Try alternative link ${i+1}")} }
                         } else Text("Direct title link unavailable.",color=wtwMuted)
-                        serviceHome(label)?.let{home->TextButton(onClick={val r=LinkTester.open(ctx,home,"","",false);launchMessage=if(r=="Sent") "" else r;if(r=="Sent")selectedProvider=null}){Text("Open $label home (not title)")}}
+                        TextButton(onClick={val r=NativeStreaming.home(ctx,label);launchMessage=if(r.startsWith("Sent")) "" else r;if(r.startsWith("Sent"))selectedProvider=null}){Text("Open $label app home (not title)") }
                         if(launchMessage.isNotBlank()) Text(launchMessage,color=wtwMuted)
                     }
                 },confirmButton={TextButton(onClick={selectedProvider=null}){Text("Close")}})
             }
-            if (!loading && providers.isEmpty() && loaded) Text(if (a == null || (a.subscription + a.free + a.rent + a.buy).isEmpty()) "Availability unknown." else "No matching subscription or free services found.", color = wtwMuted)
+            if (!loading && providers.isEmpty() && loaded) Text(if (a == null || (a.subscription + a.free + a.rent + a.buy).isEmpty()) "Availability unknown." else "No matching enabled and installed subscription or free services found.", color = wtwMuted)
             TextButton(onClick = { details = !details }) { Text(if (details) "Hide all streaming options" else "View all streaming options") }
             if (details) {
                 a?.let { Text("Subscription: ${names(it.subscription, mine)}\nFree or with ads: ${names(it.free, mine)}\nRent: ${names(it.rent, mine)}\nBuy: ${names(it.buy, mine)}", color = wtwMuted) }
-                a?.tmdbLink?.let { link -> TextButton(onClick = { val r = LinkTester.open(ctx, link, "", "", false); launchMessage = if (r == "Sent") "" else r }) { Text("Full list (TMDB / JustWatch)") } }
             }
             TextButton(onClick = { loaded = false; attempt++ }, enabled = !loading) { Text("Refresh availability") }
             TextButton(onClick = {
