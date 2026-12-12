@@ -469,6 +469,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             }
         }
     }
+    StartupUpdatePrompt(canShow=tab=="Home" && playing==null && !full && !more && trailerKey==null && movieDetails==null && episodes==null)
     trailerKey?.let { (key,title) -> TrailerPlayer(key, title) { trailerKey = null } }
     if (full) {
         val compactPlayer=isTelevision(ctx)
