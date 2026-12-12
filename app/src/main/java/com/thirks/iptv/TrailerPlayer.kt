@@ -17,6 +17,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -37,7 +40,10 @@ fun TrailerPlayer(youtubeId: String, title: String, onClose: () -> Unit) {
         )
     ) {
         val view=androidx.compose.ui.platform.LocalView.current
-        val window=(view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+        val window=generateSequence(view.parent){it.parent}.filterIsInstance<androidx.compose.ui.window.DialogWindowProvider>().firstOrNull()?.window
+        var customView by remember { mutableStateOf<android.view.View?>(null) }
+        var customCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+        fun closeTrailer() { customCallback?.onCustomViewHidden();customCallback=null;customView=null;onClose() }
         androidx.compose.runtime.SideEffect {
             window?.let { w ->
                 w.setBackgroundDrawableResource(android.R.color.black)
@@ -50,7 +56,7 @@ fun TrailerPlayer(youtubeId: String, title: String, onClose: () -> Unit) {
                 }
             }
         }
-        BackHandler(onBack=onClose)
+        BackHandler { closeTrailer() }
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             if(!youtubeId.matches(Regex("[A-Za-z0-9_-]{11}"))) {
                 Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally) {
@@ -74,7 +80,13 @@ fun TrailerPlayer(youtubeId: String, title: String, onClose: () -> Unit) {
                         mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                         userAgentString = userAgentString.replace("; wv", "")
                     }
-                    webChromeClient = WebChromeClient()
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onShowCustomView(v:android.view.View,callback:CustomViewCallback) {
+                            if(customView!=null){callback.onCustomViewHidden();return}
+                            customView=v;customCallback=callback
+                        }
+                        override fun onHideCustomView() {customCallback?.onCustomViewHidden();customCallback=null;customView=null}
+                    }
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(
                             view: WebView?,
@@ -97,7 +109,7 @@ fun TrailerPlayer(youtubeId: String, title: String, onClose: () -> Unit) {
                         </head>
                         <body>
                             <iframe
-                                src="https://www.youtube-nocookie.com/embed/$youtubeId?autoplay=1&playsinline=1&fs=0&rel=0&modestbranding=1&iv_load_policy=3&enablejsapi=1&origin=https://thirks.iptv"
+                                src="https://www.youtube-nocookie.com/embed/$youtubeId?autoplay=1&playsinline=0&fs=1&rel=0&modestbranding=1&iv_load_policy=3&enablejsapi=1&origin=https://thirks.iptv"
                                 allow="autoplay; encrypted-media; fullscreen"
                                 allowfullscreen>
                             </iframe>
@@ -120,6 +132,8 @@ fun TrailerPlayer(youtubeId: String, title: String, onClose: () -> Unit) {
                 webView.destroy()
             }
         )
+            customView?.let { v -> AndroidView(factory={ (v.parent as? ViewGroup)?.removeView(v);v },modifier=Modifier.fillMaxSize()) }
+            TextButton(onClick={closeTrailer()},modifier=Modifier.align(Alignment.TopEnd).padding(8.dp).background(Color(0x99000000))) { Text("Close trailer",color=Color.White) }
         }
     }
 }
