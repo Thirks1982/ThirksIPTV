@@ -57,7 +57,7 @@ fun Modifier.glassBackdrop(): Modifier = if(Theme.mode!="dark") legacyGlassBackd
     }
 }
 
-lour glows for the glass to sit on. */
+/** Original backdrop for other themes. */
 private fun Modifier.legacyGlassBackdrop(): Modifier = this
     .background(Brush.linearGradient(listOf(Theme.base, Theme.panel.copy(alpha=1f), Theme.base)))
     .drawBehind {
