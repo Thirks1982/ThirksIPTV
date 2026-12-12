@@ -110,9 +110,9 @@ object Sports {
     private val gson = Gson()
     private lateinit var file: File
     private lateinit var teamsFile: File
-    private val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
-    private val espnIsoShort = SimpleDateFormat("yyyy-MM-dd'T'HH:mm'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
-    private val espnDateRange = SimpleDateFormat("yyyyMMdd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+    private val iso get() = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+    private val espnIsoShort get() = SimpleDateFormat("yyyy-MM-dd'T'HH:mm'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+    private val espnDateRange get() = SimpleDateFormat("yyyyMMdd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
 
     @Volatile var events: List<SportEvent> = emptyList(); private set
     @Volatile var updated = 0L; private set
@@ -362,18 +362,27 @@ object Sports {
         val cal=Calendar.getInstance(TimeZone.getTimeZone("UTC"))
         cal.add(Calendar.DAY_OF_YEAR,-past)
         val rows=ArrayList<SportEvent>()
+        var successful=0
         var remaining=past+future+1
         while(remaining>0) {
             val count=minOf(7,remaining)
             val start=espnDateRange.format(cal.time)
             cal.add(Calendar.DAY_OF_YEAR,count-1)
             val end=espnDateRange.format(cal.time)
-            val json=fetchJson("https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/scoreboard?dates=$start-$end&limit=100")
-            rows.addAll(json.list("events").mapNotNull { parseEspnEvent(it,name,slug) })
+            val json=runCatching{fetchJson("https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/scoreboard?dates=$start-$end&limit=100")}.getOrNull()
+            if(json!=null) { successful++; rows.addAll(json.list("events").mapNotNull { parseEspnEvent(it,name,slug) }) }
             cal.add(Calendar.DAY_OF_YEAR,1)
             remaining-=count
         }
-        return rows.distinctBy { it.id }
+        check(successful>0){"No scoreboard windows available"}
+        return dedupeFixtures(rows)
+    }
+    fun dedupeFixtures(rows:List<SportEvent>):List<SportEvent> {
+        val out=mutableListOf<SportEvent>()
+        for(e in rows.sortedWith(compareByDescending<SportEvent>{it.id.startsWith("espn:")}.thenByDescending{it.score.isNotBlank()})) {
+            if(out.none{it.id==e.id || (it.home.equals(e.home,true) && it.away.equals(e.away,true) && kotlin.math.abs(it.start-e.start)<3*3600000L)}) out.add(e)
+        }
+        return out.sortedBy{it.start}
     }
     val fixtureCompetitions = linkedMapOf("eng.1" to "Premier League","eng.3" to "League One","eng.2" to "Championship","uefa.champions" to "Champions League","uefa.europa" to "Europa League")
     private val competitionCache=java.util.concurrent.ConcurrentHashMap<String,Pair<Long,List<SportEvent>>>()
@@ -381,7 +390,10 @@ object Sports {
         val name=fixtureCompetitions[slug] ?: return emptyList()
         val old=competitionCache[slug]
         if(!force && old!=null && System.currentTimeMillis()-old.first<15*60000L) return old.second
-        val rows=scoreboardWindow(slug,name,7,21).sortedBy{it.start}
+        val rows=runCatching{scoreboardWindow(slug,name,7,21)}.getOrElse{err->
+            val fallback=events.filter{it.leagueSlug==slug || summarySlug(it)==slug}
+            if(fallback.isEmpty()) throw err else return dedupeFixtures(fallback)
+        }
         competitionCache[slug]=System.currentTimeMillis() to rows
         return rows
     }
@@ -439,7 +451,7 @@ object Sports {
             runCatching { tsdbApi("eventslast.php?id=$tid").list("results").mapNotNull { parseTsdb(it,"football") }.filter { forTeam(it,team) }.let { rows.addAll(it); if(it.isNotEmpty()) successful=true } }
         }
         val result=(rows+events.filter { forTeam(it,team) }+old).groupBy { it.id }.values.map { versions -> versions.first().let { newest -> versions.firstOrNull { it.score.isNotBlank() }?.let { scored -> newest.copy(score=scored.score,leagueSlug=newest.leagueSlug.ifBlank { scored.leagueSlug }) } ?: newest } }.filter { it.start in (now-60*86400000L)..(now+42*86400000L) }.sortedBy { it.start }
-        val enriched=result.map { e -> if(e.score.isBlank() && finished(e,now)) matchDetails(ctx,e)?.score?.takeIf { it.isNotBlank() }?.let { e.copy(score=it) } ?: e else e }
+        val enriched=dedupeFixtures(result).map { e -> if(e.score.isBlank() && finished(e,now)) matchDetails(ctx,e)?.score?.takeIf { it.isNotBlank() }?.let { e.copy(score=it) } ?: e else e }
         fixtureMemory[fixtureKey(team)]=enriched
         if(successful) runCatching { cache.writeText(gson.toJson(enriched)) }
         return enriched
@@ -472,7 +484,7 @@ object Sports {
             fun summary(kind:String)=fetchJson("https://site.api.espn.com/apis/site/v2/sports/soccer/$kind/summary?event=$id")
             var root=runCatching{summary(slug)}.getOrElse{if(slug!="all") summary("all") else throw it}
             fun hasEvents(o:JsonObject)=o.list("keyEvents").isNotEmpty() || o.list("plays").isNotEmpty() || o.obj("header")?.list("competitions")?.firstOrNull()?.list("details").orEmpty().isNotEmpty()
-            if(slug!="all" && !hasEvents(root)) runCatching{summary("all")}.getOrNull()?.takeIf{hasEvents(it)}?.let{root=it}
+            if(slug!="all" && !hasEvents(root) && root.list("rosters").isEmpty()) runCatching{summary("all")}.getOrNull()?.takeIf{hasEvents(it)}?.let{root=it}
             val comp=root.obj("header")?.list("competitions")?.firstOrNull()
             fun score(c:JsonObject?):String {
                 val raw=c?.s("score").orEmpty().ifBlank { c?.obj("score")?.s("displayValue").orEmpty().ifBlank { c?.obj("score")?.s("value").orEmpty() } }
@@ -481,7 +493,7 @@ object Sports {
             val home=score(comp?.list("competitors")?.firstOrNull { it.s("homeAway")=="home" })
             val away=score(comp?.list("competitors")?.firstOrNull { it.s("homeAway")=="away" })
             val result=if(home.isNotBlank() && away.isNotBlank() && finished(e,System.currentTimeMillis())) "$home - $away" else e.score
-            val incidents=(root.list("keyEvents")+root.list("plays")+comp?.list("details").orEmpty()).mapNotNull { item ->
+            val incidents=(root.list("keyEvents")+root.list("plays")+root.list("commentary")+comp?.list("details").orEmpty()).mapNotNull { item ->
                 val type=item.obj("type")?.s("text").orEmpty().ifBlank { item.obj("type")?.s("name").orEmpty() }.ifBlank { item.s("type") }.ifBlank { when { item.s("redCard")=="true"->"Red card";item.s("yellowCard")=="true"->"Yellow card";item.s("scoringPlay")=="true"->"Goal";else->"" } }
                 val raw=item.s("text").ifBlank { item.s("shortText") }
                 val clock=item.obj("clock")?.s("displayValue").orEmpty()
@@ -489,9 +501,9 @@ object Sports {
                 if(!Regex("(?i)goal|assist|yellow|red card|substitut|penalty").containsMatchIn(type+" "+raw)) null
                 else listOf(clock,type,raw.ifBlank { people.joinToString(" · ") }).filter { it.isNotBlank() }.joinToString("  ")
             }.distinct().take(100)
-            val lineups=root.list("rosters").flatMap { roster ->
+            val lineups=(root.list("rosters").ifEmpty{root.obj("boxscore")?.list("players").orEmpty()}).flatMap { roster ->
                 val title=roster.obj("team")?.s("displayName").orEmpty()
-                val players=roster.list("roster").ifEmpty { roster.list("athletes") }
+                val players=roster.list("roster").ifEmpty { roster.list("athletes") }.ifEmpty { roster.list("players") }
                 val names=players.mapNotNull { player ->
                     val person=player.obj("athlete") ?: player
                     val name=person.s("displayName").ifBlank { person.s("fullName") }
