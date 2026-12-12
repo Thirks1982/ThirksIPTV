@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -20,7 +22,7 @@ import java.util.Locale
 object NativeStreaming {
     val packages=linkedMapOf(
         "Netflix" to listOf("com.netflix.ninja","com.netflix.mediaclient"),
-        "Prime Video" to listOf("com.amazon.amazonvideo.livingroom","com.amazon.avod.thirdpartyclient","com.amazon.avod"),
+        "Prime Video" to listOf("com.amazon.firebat","com.amazon.amazonvideo.livingroom","com.amazon.avod.thirdpartyclient","com.amazon.avod"),
         "NOW" to listOf("com.bskyb.nowtv.beta","com.bskyb.nowtv","com.nowtv"),
         "Disney+" to listOf("com.disney.disneyplus"),
         "Apple TV+" to listOf("com.apple.atve.amazon.appletv","com.apple.atve.androidtv.appletv","com.apple.tv"),
@@ -30,7 +32,7 @@ object NativeStreaming {
         "ITVX" to listOf("air.ITVMobilePlayer","com.itv.itvplayer","com.itv.hub"),
         "Channel 4" to listOf("com.channel4.ondemand","com.channel4.ondemand.tv")
     )
-    fun installed(ctx:Context,label:String):List<String> = packages[label].orEmpty().filter { pkg ->
+    fun installed(ctx:Context,label:String):List<String> = packages[if(label.endsWith(" via Prime")) "Prime Video" else label].orEmpty().filter { pkg ->
         runCatching { ctx.packageManager.getApplicationInfo(pkg,0).enabled }.getOrDefault(false)
     }
     fun available(ctx:Context,label:String)=label in WhereToWatchPrefs.services(ctx) && installed(ctx,label).isNotEmpty()
@@ -59,75 +61,102 @@ object NativeStreaming {
         (if(tv) listOf(source.tvUrl,source.androidUrl,source.webUrl) else listOf(source.androidUrl,source.tvUrl,source.webUrl)).filterNotNull().distinct()
 }
 
+
+private data class StreamTest(val service:String,val movie:String,val movieYear:String,val movieId:Int,val series:String,val seriesYear:String,val seriesId:Int)
+private val streamingTests=listOf(
+    StreamTest("Netflix","The Irishman","2019",398978,"Stranger Things","2016",66732),
+    StreamTest("Prime Video","Road House","2024",359410,"The Boys","2019",76479),
+    StreamTest("NOW","Drop","2025",0,"The Day of the Jackal","2024",0),
+    StreamTest("Disney+","Hocus Pocus 2","2022",642885,"Loki","2021",84958),
+    StreamTest("Apple TV+","The Gorge","2025",950396,"Severance","2022",95396),
+    StreamTest("HBO Max","The Batman","2022",414906,"House of the Dragon","2022",94997),
+    StreamTest("Paramount+","The In Between","2022",818750,"Tulsa King","2022",153312),
+    StreamTest("BBC iPlayer","Gladiator","2000",98,"Doctor Who","2005",57243),
+    StreamTest("ITVX","Pitch Perfect 3","2017",353616,"Mr Bates vs The Post Office","2024",0),
+    StreamTest("Channel 4","Home Alone 2: Lost in New York","1992",772,"The Inbetweeners","2008",7317)
+).let{rows->rows+rows.filter{it.service in listOf("Apple TV+","HBO Max","Paramount+")}.map{it.copy(service=it.service+" via Prime")}}
+
+@Composable private fun TestButton(label:String,enabled:Boolean=true,action:()->Unit) {
+    var focus by remember{mutableStateOf(false)}
+    Button(onClick=action,enabled=enabled,modifier=Modifier.onFocusChanged{focus=it.isFocused},
+        colors=ButtonDefaults.buttonColors(containerColor=if(focus) Color.White else Color(0xFF203449),contentColor=if(focus) Color.Black else Color.White),
+        border=androidx.compose.foundation.BorderStroke(if(focus) 3.dp else 1.dp,if(focus) Color(0xFF60D8FF) else Color.Gray)){Text(label)}
+}
+
 @Composable fun StreamingServiceTester() {
     val ctx=LocalContext.current
     val scope=rememberCoroutineScope()
-    val region=Locale.getDefault().country.ifBlank{"GB"}.uppercase(Locale.ROOT)
-    var query by remember { mutableStateOf("") }
-    var hits by remember { mutableStateOf<List<WhereToWatch.TitleHit>>(emptyList()) }
-    var chosen by remember { mutableStateOf<WhereToWatch.TitleHit?>(null) }
-    var availability by remember { mutableStateOf<WhereToWatch.Availability?>(null) }
-    var sources by remember { mutableStateOf<List<WhereToWatch.WmSource>>(emptyList()) }
-    var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("") }
-    var season by remember { mutableStateOf("1") }
-    var episode by remember { mutableStateOf("1") }
-    var episodeMode by remember { mutableStateOf(false) }
-    val log=remember { mutableStateListOf<WtwAttempt>() }
-    var scan by remember { mutableStateOf(0) }
-    val detected=remember(scan){NativeStreaming.packages.keys.associateWith{NativeStreaming.installed(ctx,it)}}
+    val region="GB"
+    val log=remember{mutableStateListOf<WtwAttempt>()}
+    var scan by remember{mutableStateOf(0)}
+    var busy by remember{mutableStateOf(false)}
+    var status by remember{mutableStateOf("")}
+    var selected by remember{mutableStateOf<StreamTest?>(null)}
+    var links by remember{mutableStateOf<List<String>>(emptyList())}
+    var target by remember{mutableStateOf("")}
+    val detected=remember(scan){streamingTests.associate{it.service to NativeStreaming.installed(ctx,it.service)}}
     fun record(label:String,result:String){log.add(WtwAttempt("${LinkTester.stamp()} $label: $result",result.startsWith("Sent")))}
-    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        Text("Streaming service tester",color=Theme.accent)
-        Text("Native apps only. No browser fallback. Search a real TMDB title, select it, then test its actual Watchmode links. Sent means Android accepted the intent, not that the title opened.")
-        RemoteButton(onClick={scan++}){Text("Rescan installed apps")}
-        ProviderField(query,{query=it},"Movie or series title")
-        Button(enabled=!busy && query.isNotBlank(),onClick={scope.launch{
-            busy=true;chosen=null;availability=null;sources=emptyList();hits=emptyList();episodeMode=false
-            try{val r=WhereToWatch.search(Ratings.tmdbKey,query);hits=r.data.orEmpty();status=r.error ?: if(hits.isEmpty()) "No titles found" else "Select a title"}finally{busy=false}
-        }}){Text("Search TMDB")}
-        hits.forEach{hit->RemoteButton(onClick={if(!busy)scope.launch{
-            busy=true;chosen=hit;availability=null;sources=emptyList();episodeMode=false
-            try{val a=WhereToWatch.availability(Ratings.tmdbKey,hit,region);availability=a.data
-                if(Ratings.watchmodeKey.isNotBlank()){val w=WhereToWatch.watchmodeCached(ctx,Ratings.watchmodeKey,hit,region);sources=w.data.orEmpty();status=listOfNotNull(a.error,w.error).joinToString("; ").ifBlank{"Title selected: "+hit.label}}
-                else status="Watchmode key needed for direct title links"
+    fun prepare(test:StreamTest,kind:String){
+        if(busy)return
+        selected=test;target=kind;links=emptyList();busy=true;status="Resolving fixed test title…"
+        scope.launch{
+            try{
+                val movie=kind=="Movie"
+                val name=if(movie)test.movie else test.series
+                val year=if(movie)test.movieYear else test.seriesYear
+                val id=if(movie)test.movieId else test.seriesId
+                val media=if(movie)"movie" else "tv"
+                val hit=if(id>0) WhereToWatch.TitleHit(id,media,name) else WhereToWatch.findMovie(Ratings.tmdbKey,name,year,media).data
+                if(hit==null){status="TMDB ID unavailable for $name";return@launch}
+                if(Ratings.watchmodeKey.isBlank()){status="Watchmode key required";return@launch}
+                val result=if(kind=="S01E03") WhereToWatch.episodeSources(Ratings.watchmodeKey,hit,region,1,3) else WhereToWatch.watchmodeCached(ctx,Ratings.watchmodeKey,hit,region)
+                val matching=result.data.orEmpty().filter{WhereToWatch.serviceLabel(it.name)==test.service && it.type.lowercase(Locale.ROOT) in listOf("sub","free","ads")}
+                links=matching.flatMap{NativeStreaming.links(it,isTelevision(ctx))}.distinct()
+                status="$name · TMDB ${hit.id} · $kind · "+(result.error ?: if(links.isEmpty())"No matching native link supplied" else "${links.size} candidate links")
+                record(test.service+" "+status,"Lookup completed")
             }finally{busy=false}
-        }}){Text(hit.label)}}
-        if(chosen?.media=="tv"){
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                androidx.compose.material3.OutlinedTextField(season,{season=it.filter{c->c.isDigit()}.take(3)},label={Text("Season")},modifier=Modifier.weight(1f),singleLine=true)
-                androidx.compose.material3.OutlinedTextField(episode,{episode=it.filter{c->c.isDigit()}.take(3)},label={Text("Episode")},modifier=Modifier.weight(1f),singleLine=true)
-            }
-            Button(enabled=!busy && season.toIntOrNull()!=null && episode.toIntOrNull()!=null && Ratings.watchmodeKey.isNotBlank(),onClick={val hit=chosen; if(hit!=null)scope.launch{
-                busy=true;sources=emptyList();episodeMode=true
-                try{val r=WhereToWatch.episodeSources(Ratings.watchmodeKey,hit,region,season.toInt(),episode.toInt());sources=r.data.orEmpty();status=r.error ?: "Episode sources loaded"}finally{busy=false}
-            }}){Text("Load episode links")}
         }
-        if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        Text(status)
-        NativeStreaming.packages.keys.forEach{label->
-            val enabled=label in WhereToWatchPrefs.services(ctx)
+    }
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Text("Streaming service tester · UK",color=Color.White)
+        Text("Fixed titles only. No keyboard or browser. Select Movie, Series or S01E03, then test the returned links.")
+        TestButton("Rescan installed apps",!busy){scan++}
+        streamingTests.forEach{test->
+            val label=test.service
             val apps=detected[label].orEmpty()
-            val confirmed=availability?.let{a->(a.subscription+a.free).any{WhereToWatch.serviceLabel(it)==label}}==true
-            val matches=sources.filter{WhereToWatch.serviceLabel(it.name)==label && it.type.lowercase(Locale.ROOT) in listOf("sub","free","ads")}
-            val urls=matches.flatMap{NativeStreaming.links(it,isTelevision(ctx))}.distinct()
+            val enabled=label in WhereToWatchPrefs.services(ctx)
             Text(label,color=Theme.accent)
-            Text((if(enabled) "Enabled" else "Disabled")+" · "+apps.joinToString().ifBlank{"App not detected"}+if(chosen!=null) " · "+(if(confirmed && !episodeMode) "TMDB available" else if(matches.isNotEmpty()) "Source available" else "No confirmed matching source") else "")
-            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                Button(enabled=enabled && apps.isNotEmpty(),onClick={record(label+" home",NativeStreaming.home(ctx,label))}){Text("Test app launch")}
-                urls.forEachIndexed{i,url->Button(enabled=enabled && apps.isNotEmpty(),onClick={record(label+" link "+(i+1)+" · "+chosen?.label,NativeStreaming.open(ctx,label,url))}){Text("Test "+(if(episodeMode) "episode" else "title")+" link "+(i+1))}}
+            Text(apps.joinToString().ifBlank{"App not detected"}+" · "+if(enabled)"Enabled" else "Disabled in Services")
+            Text(test.movie+" · "+test.series+" S01E03")
+            Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
+                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    TestButton("App launch",enabled && apps.isNotEmpty() && !busy){record(label+" home",NativeStreaming.home(ctx,label))}
+                    TestButton("Movie",!busy){prepare(test,"Movie")}
+                    TestButton("Series",!busy){prepare(test,"Series")}
+                    TestButton("S01E03",!busy){prepare(test,"S01E03")}
+                }
+                if(selected==test){
+                    Text(status,color=Color.White)
+                    links.forEachIndexed{i,url->
+                        TestButton("Test $target link ${i+1}",enabled && apps.isNotEmpty() && !busy){
+                            record("$label $target link ${i+1} (${Uri.parse(url).scheme}://${Uri.parse(url).host.orEmpty()}${Uri.parse(url).path.orEmpty()})",NativeStreaming.open(ctx,label,url))
+                        }
+                    }
+                }
             }
-            if(chosen!=null && urls.isEmpty()) Text("No direct link supplied")
+            HorizontalDivider()
         }
         log.forEach{a->
             Text(a.line())
-            if(a.sent && a.seen.isBlank()) Row(Modifier.horizontalScroll(rememberScrollState())){
-                listOf("Correct title","App home","Wrong title","Nothing happened").forEach{seen->TextButton(onClick={a.seen=seen}){Text(seen)}}
+            if(a.sent && a.seen.isBlank()) Column{
+                listOf("Correct title / episode","Series page only","Wrong episode / title","App home only","Subscription or purchase prompt","Nothing happened").chunked(2).forEach{row->
+                    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){row.forEach{seen->TestButton(seen){a.seen=seen}}}
+                }
             }
         }
-        RemoteButton(onClick={
-            val report="Streaming service tester · "+region+"\n"+detected.entries.joinToString("\n"){it.key+": "+it.value.joinToString().ifBlank{"not detected"}}+"\n"+log.joinToString("\n"){it.line()}
+        TestButton("Copy diagnostics report"){
+            val report="Streaming service tester · GB\n"+detected.entries.joinToString("\n"){it.key+": "+it.value.joinToString().ifBlank{"not detected"}}+"\n"+log.joinToString("\n"){it.line()}
             (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Streaming diagnostics",report))
-        }){Text("Copy diagnostics report")}
+        }
     }
 }
