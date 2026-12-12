@@ -96,7 +96,17 @@ fun MovieDetailsScreen(
                 if(trailerId.isNotBlank()) RemoteButton(onClick={onTrailer(trailerId)}){Text("▶ Trailer")}
             }
         }
-        WhereToWatchCard(movie.name)
+        if(movie.type=="episode") {
+            val parent=Store.visible("series").firstOrNull{it.seriesId.isNotBlank() && it.seriesId==movie.seriesId}
+            val match=Regex("(?i)S(\\d+)E(\\d+)").find(movie.name)
+            val season=match?.groupValues?.get(1)?.toIntOrNull()
+            val ep=match?.groupValues?.get(2)?.toIntOrNull()
+            val inferred=movie.name.replace(Regex("(?i)^S\\d+E\\d+\\s*"),"").substringBefore(" - S").replace(Regex("(?i)^[A-Z]{2}\\s*-\\s*"),"").trim()
+            val show=parent?.name ?: inferred
+            if(season!=null && ep!=null && show.isNotBlank()) EpisodeStreamingOptions(show,"",season,ep)
+            else Text("Episode streaming lookup needs a series title and episode number.")
+            if(parent!=null) WhereToWatchCard(parent.name,series=true)
+        } else WhereToWatchCard(movie.name)
         Text("Synopsis", style = MaterialTheme.typography.titleLarge)
         Text(
             info["plot"].orEmpty()
