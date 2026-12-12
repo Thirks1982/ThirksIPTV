@@ -565,9 +565,12 @@ fun EpisodeStreamingOptions(show: String, imdb: String, season: Int, episode: In
             val mine = WhereToWatchPrefs.services(ctx)
             val tv = (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION || ctx.packageManager.hasSystemFeature("amazon.hardware.fire_tv")
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { sources.filter { it.type in listOf("sub", "free", "ads") && WhereToWatch.isMine(it.name, mine) }.forEach { source ->
-                val url = if (tv) source.tvUrl ?: source.webUrl ?: source.androidUrl else source.webUrl ?: source.androidUrl
-                if (url != null) Button(onClick = { val r = LinkTester.open(ctx, url, "", "", false); if (r != "Sent") message = r }) { Text("Open episode on ${source.name}") }
-                else Text("${source.name}: episode listed, direct link unavailable", color = wtwMuted)
+                val label=WhereToWatch.serviceLabel(source.name)
+                if(label!=null && NativeStreaming.available(ctx,label)) {
+                    val links=NativeStreaming.links(source,tv)
+                    if(links.isNotEmpty()) Button(onClick={message=links.asSequence().map{NativeStreaming.open(ctx,label,it)}.firstOrNull{it.startsWith("Sent")} ?: "No native episode link accepted"}){Text("Open episode on $label")}
+                    else Text("$label: direct episode link unavailable",color=wtwMuted)
+                }
             }
             }
             Text("Episode data: Watchmode. Series availability does not confirm this episode.", color = wtwMuted)
