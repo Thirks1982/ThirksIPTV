@@ -87,6 +87,7 @@ object StreamStats {
                 longEdge>=1280 && shortEdge>=540 -> "720p"
                 else -> "${v.width}×${v.height}"
             }
+            if(v.sampleMimeType=="video/hevc") out+="HEVC"
             when {
                 v.sampleMimeType=="video/dolby-vision" -> out+="Dolby Vision source"
                 v.colorInfo?.colorTransfer==C.COLOR_TRANSFER_ST2084 -> out+="HDR · PQ source"
