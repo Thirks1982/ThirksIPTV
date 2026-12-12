@@ -7,6 +7,33 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-feature android:name="android.software.leanback" android:required="false"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+    <queries>
+        <package android:name="com.netflix.ninja"/>
+        <package android:name="com.netflix.mediaclient"/>
+        <package android:name="com.amazon.amazonvideo.livingroom"/>
+        <package android:name="com.amazon.avod.thirdpartyclient"/>
+        <package android:name="com.amazon.avod"/>
+        <package android:name="com.bskyb.nowtv.beta"/>
+        <package android:name="com.bskyb.nowtv"/>
+        <package android:name="com.nowtv"/>
+        <package android:name="com.disney.disneyplus"/>
+        <package android:name="com.apple.atve.amazon.appletv"/>
+        <package android:name="com.apple.atve.androidtv.appletv"/>
+        <package android:name="com.apple.tv"/>
+        <package android:name="com.wbd.stream"/>
+        <package android:name="com.hbo.hbonow"/>
+        <package android:name="com.cbs.ott"/>
+        <package android:name="com.cbs.app"/>
+        <package android:name="com.cbs.ca"/>
+        <package android:name="bbc.iplayer.android"/>
+        <package android:name="bbc.iplayer"/>
+        <package android:name="uk.co.bbc.iplayer"/>
+        <package android:name="air.ITVMobilePlayer"/>
+        <package android:name="com.itv.itvplayer"/>
+        <package android:name="com.itv.hub"/>
+        <package android:name="com.channel4.ondemand"/>
+        <package android:name="com.channel4.ondemand.tv"/>
+    </queries>
     <application android:largeHeap="true" android:banner="@drawable/banner" android:roundIcon="@drawable/logo_mark" android:icon="@drawable/logo_mark" android:allowBackup="false" android:label="ThirksIPTV" android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true">
