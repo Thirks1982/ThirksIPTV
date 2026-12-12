@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
@@ -264,7 +267,7 @@ fun WhereToWatchSection(tmdbKey: String, savedWmKey: String = "") {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var region by remember { mutableStateOf(Locale.getDefault().country.ifBlank { "GB" }.uppercase(Locale.ROOT)) }
-    var auto by remember { mutableStateOf(WhereToWatchPrefs.auto(ctx)) }
+    var auto by remember { mutableStateOf(initiallyExpanded || WhereToWatchPrefs.auto(ctx)) }
     val mine = remember { mutableStateListOf<String>().apply { addAll(WhereToWatchPrefs.services(ctx)) } }
     var status by remember { mutableStateOf("") }
     var hits by remember { mutableStateOf<List<WhereToWatch.TitleHit>>(emptyList()) }
@@ -429,11 +432,12 @@ private fun serviceHome(label: String): String? = when (label) {
 }
 
 @Composable
-fun WhereToWatchCard(movieName: String, series: Boolean = false, imdb: String = "", yearHint: String = "") {
+fun WhereToWatchCard(movieName: String, series: Boolean = false, imdb: String = "", yearHint: String = "", initiallyExpanded: Boolean = false) {
     val ctx = LocalContext.current
     val identity = listOf(movieName, series.toString(), imdb, yearHint).joinToString("|")
     var expanded by remember(identity) { mutableStateOf(WhereToWatchPrefs.auto(ctx)) }
     var details by remember(identity) { mutableStateOf(false) }
+    var selectedProvider by remember(identity) { mutableStateOf<String?>(null) }
     var attempt by remember(identity) { mutableStateOf(0) }
     var loading by remember(identity) { mutableStateOf(false) }
     var loaded by remember(identity) { mutableStateOf(false) }
@@ -482,25 +486,29 @@ fun WhereToWatchCard(movieName: String, series: Boolean = false, imdb: String = 
             if (loading) Text("Checking where it streams…", color = wtwMuted)
             if (message.isNotBlank()) Text(message, color = wtwMuted)
             if (launchMessage.isNotBlank()) Text(launchMessage, color = wtwMuted)
-            providers.forEach { label ->
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                providers.forEach { label ->
+                    OutlinedButton(onClick={selectedProvider=label}) {
+                        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                            a?.logos?.get(label)?.let { url -> coil.compose.AsyncImage(model=url,contentDescription=null,modifier=Modifier.size(28.dp)) }
+                            Text(label)
+                        }
+                    }
+                }
+            }
+            selectedProvider?.let { label ->
                 val matching = included.filter { WhereToWatch.serviceLabel(it.name) == label }
                 val urls = (if (tv) matching.map { it.tvUrl } + matching.map { it.webUrl } + matching.map { it.androidUrl } else matching.map { it.webUrl } + matching.map { it.androidUrl }).filterNotNull().distinct()
-                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    a?.logos?.get(label)?.let { url -> coil.compose.AsyncImage(model=url,contentDescription=null,modifier=Modifier.size(40.dp)) }
-                    Text(label,color=wtwAccent)
-                }
-                if (urls.isNotEmpty()) {
-                    Button(onClick = {
-                        val result = LinkTester.open(ctx, urls.first(), "", "", false)
-                        launchMessage = if (result == "Sent") "" else result
-                    }) { Text("Open on $label") }
-                    urls.drop(1).take(2).forEachIndexed { i, url ->
-                        TextButton(onClick = { val r = LinkTester.open(ctx, url, "", "", false); launchMessage = if (r == "Sent") "" else r }) { Text("Try alternative link ${i + 1}") }
+                AlertDialog(onDismissRequest={selectedProvider=null},title={Text(label)},text={
+                    Column(Modifier.heightIn(max=300.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                        if (urls.isNotEmpty()) {
+                            Button(onClick={val r=LinkTester.open(ctx,urls.first(),"","",false);launchMessage=if(r=="Sent") "" else r;if(r=="Sent") selectedProvider=null}) {Text("Open on $label")}
+                            urls.drop(1).take(2).forEachIndexed { i,url -> TextButton(onClick={val r=LinkTester.open(ctx,url,"","",false);launchMessage=if(r=="Sent") "" else r;if(r=="Sent")selectedProvider=null}){Text("Try alternative link ${i+1}")} }
+                        } else Text("Direct title link unavailable.",color=wtwMuted)
+                        serviceHome(label)?.let{home->TextButton(onClick={val r=LinkTester.open(ctx,home,"","",false);launchMessage=if(r=="Sent") "" else r;if(r=="Sent")selectedProvider=null}){Text("Open $label home (not title)")}}
+                        if(launchMessage.isNotBlank()) Text(launchMessage,color=wtwMuted)
                     }
-                } else Text("Direct title link unavailable.", color = wtwMuted)
-                serviceHome(label)?.let { home ->
-                    TextButton(onClick = { val r = LinkTester.open(ctx, home, "", "", false); launchMessage = if (r == "Sent") "" else r }) { Text("Open $label home (not title)") }
-                }
+                },confirmButton={TextButton(onClick={selectedProvider=null}){Text("Close")}})
             }
             if (!loading && providers.isEmpty() && loaded) Text(if (a == null || (a.subscription + a.free + a.rent + a.buy).isEmpty()) "Availability unknown." else "No matching subscription or free services found.", color = wtwMuted)
             TextButton(onClick = { details = !details }) { Text(if (details) "Hide all streaming options" else "View all streaming options") }
@@ -554,10 +562,11 @@ fun EpisodeStreamingOptions(show: String, imdb: String, season: Int, episode: In
             if (message.isNotBlank()) Text(message, color = wtwMuted)
             val mine = WhereToWatchPrefs.services(ctx)
             val tv = (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION || ctx.packageManager.hasSystemFeature("amazon.hardware.fire_tv")
-            sources.filter { it.type in listOf("sub", "free", "ads") && WhereToWatch.isMine(it.name, mine) }.forEach { source ->
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { sources.filter { it.type in listOf("sub", "free", "ads") && WhereToWatch.isMine(it.name, mine) }.forEach { source ->
                 val url = if (tv) source.tvUrl ?: source.webUrl ?: source.androidUrl else source.webUrl ?: source.androidUrl
                 if (url != null) Button(onClick = { val r = LinkTester.open(ctx, url, "", "", false); if (r != "Sent") message = r }) { Text("Open episode on ${source.name}") }
                 else Text("${source.name}: episode listed, direct link unavailable", color = wtwMuted)
+            }
             }
             Text("Episode data: Watchmode. Series availability does not confirm this episode.", color = wtwMuted)
         }
