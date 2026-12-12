@@ -200,7 +200,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             }.build()
     }
     var streamAgent by remember { mutableStateOf(cachePrefs.getString("stream_agent","") ?: "") }
-    var liveFormat by remember { mutableStateOf(cachePrefs.getString("live_format","auto") ?: "auto") }
+    var liveFormat by remember { mutableStateOf(if(cachePrefs.getBoolean("hls_default_migrated",false)) cachePrefs.getString("live_format","m3u8") ?: "m3u8" else "m3u8") }
+    LaunchedEffect(Unit) { if(!cachePrefs.getBoolean("hls_default_migrated",false)) cachePrefs.edit().putString("live_format","m3u8").putBoolean("hls_default_migrated",true).apply() }
     var requestDiagnostic by remember { mutableStateOf("") }
     var textureMode by remember { mutableStateOf(cachePrefs.getBoolean("texture",true)) }
     var audioLanguage by remember { mutableStateOf(cachePrefs.getString("audio_language","en") ?: "en") }
@@ -223,9 +224,9 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         if (activeView[0] === view) activeView[0] = null
         view.player = null
     }
-    var engine by remember { mutableStateOf(cachePrefs.getString("live_engine",if(cachePrefs.getBoolean("native_live_engine",false)) "native" else "exo") ?: "exo") }
-    val engineLabel=when(engine) {"native"->"Android Native";"vlc"->"VLC Hardware";"vlc_sw"->"VLC Software";else->"ExoPlayer"}
-    val vlc=remember { VlcLivePlayer(ctx) }
+    var engine by remember { mutableStateOf(if(cachePrefs.getBoolean("vlc_removed_migrated",false)) cachePrefs.getString("live_engine","exo").takeIf{it=="native"} ?: "exo" else "exo") }
+    LaunchedEffect(Unit) { if(!cachePrefs.getBoolean("vlc_removed_migrated",false)) cachePrefs.edit().putString("live_engine","exo").putBoolean("vlc_removed_migrated",true).apply() }
+    val engineLabel=if(engine=="native") "Android Native" else "ExoPlayer"
     val native = remember { NativeLivePlayer(ctx) }
     val nativeActive = engine!="exo" && playing?.type == "live"
     var playbackError by remember { mutableStateOf("") }
@@ -278,13 +279,12 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             playbackError = "Invalid stream address. Refresh the catalogue and retry."; return
         }
         try {
-        native.stop(); vlc.stop(); player.stop(); player.clearMediaItems()
+        native.stop(); player.stop(); player.clearMediaItems()
         if(engine!="exo" && c.type=="live") {
             requestDiagnostic="$engineLabel | $liveFormat"; playbackState=Player.STATE_BUFFERING; wantsPlay=true
             val onState:(Int,Boolean)->Unit={ state,active -> playbackState=state; wantsPlay=active }
             val onError:(String)->Unit={ message -> playbackError=message; lastPlaybackDiagnostic=message }
-            if(engine=="native") native.open(url,streamAgent,silentTest,onState,onError)
-            else vlc.open(url,streamAgent,silentTest,engine=="vlc_sw",onState,onError)
+            native.open(url,streamAgent,silentTest,onState,onError)
             return
         }
         val start = if (c.type == "live") 0L else position ?: Library.resumeFrom(c); resumedFrom = start
@@ -300,19 +300,18 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     }
     fun switchEngine(next:String) {
         if(engine==next) return
-        native.stop(); vlc.stop()
+        native.stop()
         if(playing?.type=="live") { player.stop(); player.clearMediaItems() }
         engine=next
         cachePrefs.edit().putString("live_engine",next).apply()
         if(playing?.type=="live") retryPlayback()
     }
-    fun cycleEngine() { val choices=listOf("exo","native","vlc","vlc_sw"); switchEngine(choices[(choices.indexOf(engine)+1)%choices.size]) }
+    fun cycleEngine() { val choices=listOf("exo","native"); switchEngine(choices[(choices.indexOf(engine)+1)%choices.size]) }
     fun cycleFormat() { val choices=listOf("auto","m3u8","ts"); liveFormat=choices[(choices.indexOf(liveFormat)+1)%choices.size]; cachePrefs.edit().putString("live_format",liveFormat).apply(); if(playing?.type=="live") retryPlayback() }
     val formatLabel=when(liveFormat) {"m3u8"->"HLS";"ts"->"MPEG-TS";else->"Original"}
-    fun togglePlayback() { if(playing?.type=="live" && engine=="native") native.toggle() else if(playing?.type=="live" && engine.startsWith("vlc")) vlc.toggle() else if(player.playWhenReady) player.pause() else player.play() }
+    fun togglePlayback() { if(playing?.type=="live" && engine=="native") native.toggle() else if(player.playWhenReady) player.pause() else player.play() }
     @Composable fun VideoSurface(mod:Modifier,controller:Boolean=false,aspect:Boolean=false) {
         if(nativeActive && engine=="native") AndroidView(factory={ native.makeView(it) },modifier=mod,onRelease={native.detach(it)})
-        else if(nativeActive) AndroidView(factory={vlc.makeView(it)},modifier=mod,onRelease={vlc.detach(it)})
         else AndroidView(factory={newPlayerView(it).apply { useController=controller; if(!controller) { isFocusable=false; descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS } }},modifier=mod,update={attachView(it);if(aspect) PlayerOptions.applyAspect(it)},onRelease={detachView(it)})
     }
     var autoRetries by remember { mutableStateOf(0) }
@@ -386,7 +385,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     LaunchedEffect(player, playing, engine) {
         streamInfo = ""; avBadges=emptyList(); StreamStats.reset()
         while (playing != null) {
-            if(nativeActive) { streamInfo=if(engine=="native") "Android Native (system MediaPlayer)" else vlc.diagnostics(); avBadges=emptyList(); delay(1000); continue }
+            if(nativeActive) { streamInfo="Android Native (system MediaPlayer)"; avBadges=emptyList(); delay(1000); continue }
             streamInfo = try { StreamStats.describe(player) } catch (e: Exception) { CrashDiagnostics.record("Stream statistics", e); "Stream statistics unavailable"; }
             val tracks=player.currentTracks.groups.filter{it.type==androidx.media3.common.C.TRACK_TYPE_VIDEO}
             if(player.playbackState==Player.STATE_READY && playing?.type=="live") streamInfo += if(tracks.isEmpty()) " | No video tracks detected" else " | Video: "+tracks.flatMap{g->(0 until g.length).map{i->val f=g.getTrackFormat(i); "${f.sampleMimeType ?: "unknown"} ${f.codecs.orEmpty()} ${f.width}x${f.height} supported=${g.isTrackSupported(i)} selected=${g.isTrackSelected(i)}"}}.joinToString("; ")
@@ -399,11 +398,11 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var liveChan by remember { mutableStateOf<Channel?>(null) }
     fun resetLiveNav() { /* Keep browsing selection when returning from playback. */ }
     fun savePosNow() { val c = playing; if (c != null && c.type != "live" && player.duration > 0) try { Library.savePos(c, player.currentPosition, player.duration) } catch (e: Exception) { CrashDiagnostics.record("Save playback position", e) } }
-    fun stopPlayback() { savePosNow(); native.stop(); vlc.stop(); player.stop(); player.clearMediaItems(); playing=null; full=false; playbackError=""; timedOut=false; resetLiveNav() }
+    fun stopPlayback() { savePosNow(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; full=false; playbackError=""; timedOut=false; resetLiveNav() }
     DisposableEffect(player, owner) {
         StreamStats.attach(player)
         owner?.stopPlayback = { stopPlayback() }
-        onDispose { owner?.stopPlayback = null; StreamStats.detach(player); native.stop(); vlc.stop(); player.release() }
+        onDispose { owner?.stopPlayback = null; StreamStats.detach(player); native.stop(); player.release() }
     }
     DisposableEffect(playing, owner) {
         if (playing != null) owner?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -704,7 +703,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             Text("Prefers the selected language when a matching audio track is available. You can still choose a different track during playback.",color=muted)
                             Text("Playback compatibility", style=MaterialTheme.typography.titleLarge, color=blue)
                             Text("Live playback engine",color=muted)
-                             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("exo" to "ExoPlayer","native" to "Android Native","vlc" to "VLC Hardware","vlc_sw" to "VLC Software").forEach{(id,label)->SettingsChip(engine==id,{switchEngine(id)}){Text(label)}} }
+                             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("exo" to "ExoPlayer","native" to "Android Native").forEach{(id,label)->SettingsChip(engine==id,{switchEngine(id)}){Text(label)}} }
                              Text("Alternative engines are experimental for live TV. Movies and episodes use ExoPlayer.",color=muted)
                              Text("Network client",color=muted)
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -723,7 +722,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                                     SettingsChip(selected=liveFormat==format,onClick={liveFormat=format;cachePrefs.edit().putString("live_format",format).apply()},label={Text(label)})
                                 }
                             }
-                            Text("Changes apply on next playback or Retry. Keep Original and Default for normal playback.",color=muted)
+                            Text("Changes apply on next playback or Retry. HLS and the Default user-agent are recommended for normal playback.",color=muted)
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Alternate video surface (TextureView)"); Switch(checked=textureMode,onCheckedChange={textureMode=it; cachePrefs.edit().putBoolean("texture",it).apply()}) }
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Automatic live TV recovery"); Switch(checked=autoRecovery,onCheckedChange={autoRecovery=it;cachePrefs.edit().putBoolean("auto_recovery",it).apply()}) }
                             Text("Live recovery history",color=blue)
@@ -1075,55 +1074,4 @@ private class NativeLivePlayer(private val context: android.content.Context) {
         } catch(e:Exception) { stop(); onState(Player.STATE_IDLE,false); onError("Android Native setup failed (${e.javaClass.simpleName})") }
     }
     fun toggle() { desired=!desired; val p=media ?: return; if(ready) { runCatching { if(desired) p.start() else p.pause() }; state?.invoke(Player.STATE_READY,desired) } else state?.invoke(Player.STATE_BUFFERING,desired) }
-}
-
-
-/** Live-only LibVLC engine. Instantiate native libraries only on selection. */
-private class VlcLivePlayer(private val context: android.content.Context) {
-    private var lib: org.videolan.libvlc.LibVLC?=null
-    private var mediaPlayer: org.videolan.libvlc.MediaPlayer?=null
-    private var view:org.videolan.libvlc.util.VLCVideoLayout?=null
-    private var desired=true
-    private var software=false
-    private var state:((Int,Boolean)->Unit)?=null
-    private val main=android.os.Handler(android.os.Looper.getMainLooper())
-    fun makeView(ctx:android.content.Context):org.videolan.libvlc.util.VLCVideoLayout {
-        val v=org.videolan.libvlc.util.VLCVideoLayout(ctx)
-        v.isFocusable=false
-        mediaPlayer?.let{runCatching{it.detachViews()};it.attachViews(v,null,false,false)}
-        view=v;return v
-    }
-    fun detach(v:org.videolan.libvlc.util.VLCVideoLayout) { if(view===v){view=null;runCatching{mediaPlayer?.detachViews()}} }
-    fun stop() {
-        val p=mediaPlayer;mediaPlayer=null;state=null
-        runCatching{p?.setEventListener(null)};runCatching{p?.stop()};runCatching{p?.detachViews()};runCatching{p?.release()}
-        val l=lib;lib=null;runCatching{l?.release()}
-    }
-    fun open(url:String,agent:String,silent:Boolean,sw:Boolean,onState:(Int,Boolean)->Unit,onError:(String)->Unit) {
-        stop();desired=true;software=sw;state=onState
-        try {
-            val l=org.videolan.libvlc.LibVLC(context,arrayListOf<String>());lib=l
-            val p=org.videolan.libvlc.MediaPlayer(l);mediaPlayer=p
-            view?.let{p.attachViews(it,null,false,false)}
-            p.setEventListener { e ->
-                val type=e.type
-                val buffering=if(type==org.videolan.libvlc.MediaPlayer.Event.Buffering) e.buffering else 0f
-                main.post {
-                    if(mediaPlayer===p) when(type) {
-                        org.videolan.libvlc.MediaPlayer.Event.Playing -> onState(Player.STATE_READY,desired)
-                        org.videolan.libvlc.MediaPlayer.Event.Buffering -> onState(if(buffering>=100f) Player.STATE_READY else Player.STATE_BUFFERING,desired)
-                        org.videolan.libvlc.MediaPlayer.Event.Paused -> onState(Player.STATE_READY,false)
-                        org.videolan.libvlc.MediaPlayer.Event.EndReached -> {desired=false;onState(Player.STATE_ENDED,false)}
-                        org.videolan.libvlc.MediaPlayer.Event.EncounteredError -> {desired=false;onState(Player.STATE_IDLE,false);onError("VLC playback failed")}
-                    }
-                }
-            }
-            val m=org.videolan.libvlc.Media(l,android.net.Uri.parse(url))
-            try { m.setHWDecoderEnabled(!sw,!sw); if(agent.isNotBlank()) m.addOption(":http-user-agent="+agent.trim()); p.media=m } finally {m.release()}
-            if(silent) p.volume=0
-            p.play()
-        } catch(e:Throwable) {stop();onState(Player.STATE_IDLE,false);onError("VLC setup failed (${e.javaClass.simpleName})")}
-    }
-    fun toggle(){val p=mediaPlayer?:return;desired=!desired;runCatching{if(desired)p.play() else p.pause()};state?.invoke(Player.STATE_READY,desired)}
-    fun diagnostics():String="VLC "+(if(software)"Software" else "Hardware")+" | "+runCatching{val p=mediaPlayer; "Video tracks: ${p?.videoTracksCount ?: 0} | Audio tracks: ${p?.audioTracksCount ?: 0}"}.getOrDefault("Track info unavailable")
 }
