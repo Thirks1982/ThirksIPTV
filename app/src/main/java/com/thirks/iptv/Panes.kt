@@ -103,7 +103,7 @@ private val blue: Color get() = Theme.accent
                 PaneItem(chan == c, { if (wide && chan == c) onOpen(c) else { setChan(c); if (wide) onPreview(c) } }, if (wide && c == chan) Modifier.focusRequester(selectedFocus) else Modifier) {
                     ChannelLogo(c,Modifier.size(if(tv) Theme.tvLogoSize.dp else 40.dp)); Spacer(Modifier.width(if(tv) 6.dp else 8.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(c.name, color = Color.White, fontWeight = if(tv) FontWeight.Medium else FontWeight.SemiBold, style=MaterialTheme.typography.bodyLarge,maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(c.name, color = Color.White, fontWeight = if(tv) FontWeight.Medium else FontWeight.SemiBold, style=MaterialTheme.typography.bodyLarge,maxLines = 2, overflow = TextOverflow.Ellipsis)
                         val nowP = Epg.now(c)
                         if (nowP == null) Text("No guide data", color = muted, style = MaterialTheme.typography.labelSmall)
                         else {
@@ -178,12 +178,12 @@ private val blue: Color get() = Theme.accent
                     if(tv) Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).clip(RoundedCornerShape(10.dp)).background(Color(0xAA000000))) { preview(Modifier.matchParentSize()) }
                     else preview(Modifier.weight(1f).fillMaxWidth())
                     chan?.let { c ->
-                        Text(c.name, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(c.name, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Epg.now(c)?.let { g ->
                             Text(g.title, color = blue, fontWeight = FontWeight.SemiBold)
                             if (g.desc.isNotBlank()) Text(g.desc, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
-                        Row(Modifier.fillMaxWidth().then(if(tv) Modifier.horizontalScroll(rememberScrollState()) else Modifier),horizontalArrangement=Arrangement.spacedBy(4.dp)) { RemoteButton(onClick={onOpen(c)}) { Text("Full screen") }; RemoteButton(onClick=onTogglePreview) { Text(if(previewPlaying) "Pause" else "Play") }; RemoteButton(onClick=onClosePreview) { Text("Close") } }; TextButton(onClick={onFav(c)}) { Text(if(c.name in fav) "★ Favourite" else "☆ Favourite") }
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)) { RemoteButton(onClick={onOpen(c)}) { Text("Full screen") }; RemoteButton(onClick=onTogglePreview) { Text(if(previewPlaying) "Pause" else "Play") }; RemoteButton(onClick=onClosePreview) { Text("Close") } }; TextButton(onClick={onFav(c)}) { Text(if(c.name in fav) "★ Favourite" else "☆ Favourite") }
                     }
                 }
             }
@@ -459,8 +459,8 @@ private object HomeCache {
         val recentMovies=recent.filter{it.type=="movie" || (it.type=="addon" && it.streamId.startsWith("movie:"))}
         val recentSeries=recent.filter{it.type!="live" && it !in recentMovies}
         val recentLive=recent.filter{it.type=="live"}
-        if(recentMovies.isNotEmpty()) item { Section("Recently watched movies") { CardRow(recentMovies,true,if(wide) 160 else 130,onPlay) } }
-        if(recentSeries.isNotEmpty()) item { Section("Recently watched TV shows & add-ons") { CardRow(recentSeries,true,if(wide) 160 else 130,onPlay) } }
+        if(recentMovies.isNotEmpty()) item { Section("Recently watched movies") { CardRow(recentMovies,true,if(wide) 160 else 130,onOpen) } }
+        if(recentSeries.isNotEmpty()) item { Section("Recently watched TV shows & add-ons") { CardRow(recentSeries,true,if(wide) 160 else 130,onOpen) } }
         if(recentLive.isNotEmpty()) item { Section("Recently watched channels") { CardRow(recentLive,false,if(wide) 200 else 150,onPlay) } }
         if (watch.isNotEmpty()) item { Section("Watchlist") { CardRow(watch, true, 130, onOpen) } }
         if (trendingMovies.isNotEmpty()) item { Section("Trending movies") { CardRow(trendingMovies.map { it.first },true,130,onOpen) } }
