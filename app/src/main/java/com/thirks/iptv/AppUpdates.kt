@@ -24,7 +24,7 @@ import java.security.MessageDigest
 /** Only accepts signed APK releases from the project's own public GitHub repository. */
 private object AppUpdates {
     private const val repo="Thirks1982/ThirksIPTV"
-    private const val maxBytes=100L*1024*1024
+    private const val maxBytes=300L*1024*1024
     data class Release(val version:String,val code:Long,val url:String,val size:Long,val notes:String,val digest:String,val build:String,val published:String)
     fun installedCode(ctx:Context):Long {
         val p=ctx.packageManager.getPackageInfo(ctx.packageName,0)
