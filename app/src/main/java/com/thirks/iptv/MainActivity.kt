@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
     private var playbackKeyDown=false
     private var playbackKeyLong=false
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        if(event.keyCode==android.view.KeyEvent.KEYCODE_BACK && playbackRemote!=null) {
+        if(event.keyCode in listOf(android.view.KeyEvent.KEYCODE_BACK,android.view.KeyEvent.KEYCODE_MENU) && playbackRemote!=null) {
             if(event.action==android.view.KeyEvent.ACTION_DOWN) {
                 if(event.repeatCount==0) {
                     playbackKeyDown=playbackRemote?.invoke(0)==true
@@ -80,7 +80,10 @@ class MainActivity : ComponentActivity() {
                 if(playbackKeyDown) return true
             } else if(event.action==android.view.KeyEvent.ACTION_UP && playbackKeyDown) {
                 playbackKeyDown=false
-                if(!playbackKeyLong && !event.isCanceled) playbackRemote?.invoke(1)
+                if(!playbackKeyLong && !event.isCanceled) {
+                    if(event.eventTime-event.downTime>=android.view.ViewConfiguration.getLongPressTimeout()) playbackRemote?.invoke(2)
+                    else playbackRemote?.invoke(1)
+                }
                 playbackKeyLong=false
                 return true
             }
