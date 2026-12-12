@@ -811,8 +811,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             if(section=="Diagnostics") {
                             Text("Diagnostics & testing",style=MaterialTheme.typography.titleLarge,color=blue)
                             var diagnostic by remember { mutableStateOf("Crash log") }
-                            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Crash log","Link tester","Network").forEach { name -> SettingsChip(selected=diagnostic==name,onClick={diagnostic=name},label={Text(name)}) } }
-                            if(diagnostic=="Link tester") LinkTesterSection()
+                            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Crash log","Streaming services","Network").forEach { name -> SettingsChip(selected=diagnostic==name,onClick={diagnostic=name},label={Text(name)}) } }
+                            if(diagnostic=="Streaming services") StreamingServiceTester()
                             if(diagnostic=="Crash log") {
                             Text("Local crash diagnostics",color=blue)
                             val crashReport = remember { CrashDiagnostics.read() }
