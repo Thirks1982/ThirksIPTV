@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.onFocusChanged
@@ -83,7 +84,7 @@ import kotlinx.coroutines.delay
         if(!tv || searchOpen) ProviderField(query,{query=it},"Find channel",compact=tv)
         if(matched==0)Text("No matching guide data. Refresh EPG to check your provider.",color=Theme.accent)
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()){
-            val nameWidth=if(tv) (maxWidth*0.23f).coerceIn(130.dp,200.dp) else if(maxWidth>=600.dp) 170.dp else 112.dp
+            val nameWidth=if(tv) (maxWidth*0.23f).coerceIn(150.dp,240.dp) else if(maxWidth>=600.dp) 170.dp else 112.dp
             val targetRows=when(Theme.tvDensity){"Compact"->10;"Large"->7;else->9}
             val rowHeight=if(tv) ((maxHeight-24.dp-(targetRows*2).dp)/targetRows).coerceIn((if(Theme.tvDensity=="Large") 42 else if(Theme.tvDensity=="Compact") 29 else 34).dp,(if(Theme.tvDensity=="Large") 56 else 44).dp) else 72.dp
             val timeline=(maxWidth-nameWidth).coerceAtLeast(240.dp)
@@ -111,9 +112,9 @@ import kotlinx.coroutines.delay
                                         val x=unit*((maxOf(p.start,start)-start)/1800000f)
                                         val w=unit*((minOf(p.stop,end)-maxOf(p.start,start))/1800000f)
                                         var focused by remember(c,p){mutableStateOf(false)}
-                                        Column(Modifier.offset(x=x).width(w).fillMaxHeight().padding(1.dp).onFocusChanged{focused=it.isFocused;if(tv && it.isFocused) highlighted=c to p}.glass(RoundedCornerShape(5.dp),focused,if(now in p.start until p.stop) Theme.accent.copy(alpha=0.16f) else Color.Transparent).clickable{if(tv && now in p.start until p.stop) onPreview(c) else selected=c to p}.padding(if(tv) 3.dp else 5.dp)){
-                                            Text(p.title,maxLines=2,overflow=TextOverflow.Ellipsis,style=if(tv) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelSmall,fontWeight=if(focused) FontWeight.Medium else FontWeight.Normal)
-                                            if(!tv || Theme.tvDensity=="Large") Text("${fmt.format(p.start)} – ${fmt.format(p.stop)}",maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,color=Theme.accent)
+                                        Column(Modifier.offset(x=x).width(w).fillMaxHeight().clipToBounds().padding(1.dp).onFocusChanged{focused=it.isFocused;if(tv && it.isFocused) highlighted=c to p}.glass(RoundedCornerShape(5.dp),focused,if(now in p.start until p.stop) Theme.accent.copy(alpha=0.16f) else Color.Transparent).clickable{if(tv && now in p.start until p.stop) onPreview(c) else selected=c to p}.padding(if(tv) 3.dp else 5.dp)){
+                                            if(w>=36.dp) Text(p.title,maxLines=if(tv) 1 else 2,overflow=TextOverflow.Ellipsis,style=if(tv) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelSmall,fontWeight=if(focused) FontWeight.Medium else FontWeight.Normal)
+                                            if(w>=100.dp && (!tv || Theme.tvDensity=="Large")) Text("${fmt.format(p.start)} – ${fmt.format(p.stop)}",maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,color=Theme.accent)
                                         }
                                     }
                                     if(now in start until end)Box(Modifier.offset(x=unit*((now-start)/1800000f)).width(2.dp).fillMaxHeight().background(Theme.accent))
