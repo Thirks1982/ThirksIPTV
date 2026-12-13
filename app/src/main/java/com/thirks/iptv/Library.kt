@@ -17,7 +17,37 @@ fun fmtTime(ms: Long): String {
 object Library {
     private lateinit var p: SharedPreferences
     private val gson = Gson()
-    fun init(ctx: Context) { p = ctx.getSharedPreferences("library", 0) }
+    private val watched = androidx.compose.runtime.mutableStateOf(emptySet<String>())
+    val watchedMovies: Set<String> get() = watched.value
+
+    // Match different quality copies of the same title while separating remakes.
+    fun movieKey(c:Channel):String {
+        val (title,year)=Ratings.clean(c.name)
+        return if (title.isBlank()) id(c) else title.lowercase(java.util.Locale.ROOT)+"|"+year.orEmpty()
+    }
+    fun isWatched(c:Channel) = c.type=="movie" && movieKey(c) in watchedMovies
+    fun completedMovie(c:Channel,pos:Long,dur:Long) = c.type=="movie" && dur>0 &&
+        (pos>=dur || (pos>=30000L && dur-pos<600000L))
+
+    fun init(ctx: Context) {
+        p = ctx.getSharedPreferences("library", 0)
+        val saved = p.getStringSet("watchedMovies",null)
+        if (saved!=null) watched.value=saved.toSet()
+        else {
+            val known=progress().filter { completedMovie(it.item,it.pos,it.dur) }.map { movieKey(it.item) }.toSet()
+            p.edit().putStringSet("watchedMovies",known).apply()
+            watched.value=known
+        }
+    }
+
+    fun setWatched(c:Channel, value:Boolean) {
+        if (c.type!="movie" || !::p.isInitialized) return
+        val key=movieKey(c)
+        if ((key in watchedMovies)==value) return
+        val updated=if (value) watchedMovies+key else watchedMovies-key
+        p.edit().putStringSet("watchedMovies",updated).apply()
+        watched.value=updated
+    }
     fun id(c: Channel) = if (c.type == "stremio") "stremio:${c.group}:${c.streamId}" else if (c.type == "series") "series:" + c.seriesId else c.type + ":" + c.streamId.ifBlank { c.name }
     private fun read(k: String): List<Channel> = runCatching { gson.fromJson(p.getString(k, "[]"), Array<Channel>::class.java).toList() }.getOrDefault(emptyList())
     fun recent(): List<Channel> = if (::p.isInitialized) read("recent") else emptyList()
@@ -51,6 +81,9 @@ object Library {
         val hidden = rows.any { id(it.item) == id(c) && it.hidden }
         val rest = rows.filter { id(it.item) != id(c) }
         val done = pos >= dur
+        if (completedMovie(c,pos,dur) && rows.none { id(it.item)==id(c) && completedMovie(it.item,it.pos,it.dur) }) {
+            setWatched(c,true)
+        }
         val list = if (pos < 30_000 || done) rest else listOf(WatchProgress(c, pos, dur, System.currentTimeMillis(), hidden)) + rest
         if (rows.filter { it.showOnHome() }.map { id(it.item) } != list.filter { it.showOnHome() }.map { id(it.item) }) progressRevision.intValue++
         p.edit().putString("progress", gson.toJson(list.sortedByDescending { it.ts }.take(30))).apply()

@@ -336,9 +336,20 @@ private object HomeCache {
         return HomeContent(trending,series,added,featured)
     }
 }
-@Composable fun HomeScreen(count: Int, expiry: String?, recent: List<Channel>, cont: List<WatchProgress>, watch: List<Channel>, live: List<Channel>, movies: List<Channel>, series: List<Channel>,
-                           onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit, wide:Boolean=false, onHomeArt: (String) -> Unit) {
-    val snapshot by produceState<HomeContent>(HomeCache.find(movies,series) ?: HomeContent(),movies,series) {
+@Composable fun HomeScreen(count: Int, expiry: String?, recent: List<Channel>, cont: List<WatchProgress>, watch: List<Channel>, live: List<Channel>, libraryMovies: List<Channel>, series: List<Channel>,
+                           onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit, wide:Boolean=false, onHomeArt: (String) -> Unit, onFixturePlay: (SportEvent,Channel) -> Unit) {
+    val watched = Library.watchedMovies
+    val movies = key(libraryMovies,watched) {
+        val discoveries by produceState(if(watched.isEmpty()) libraryMovies else emptyList<Channel>()) {
+            if (watched.isNotEmpty()) value=withContext(Dispatchers.Default) {
+                libraryMovies.filterNot { Library.movieKey(it) in watched }
+            }
+        }
+        discoveries
+    }
+    val unfinished = remember(cont,watched) { cont.filterNot { Library.isWatched(it.item) } }
+    val snapshot = key(movies,series) {
+    val content by produceState<HomeContent>(HomeCache.find(movies,series) ?: HomeContent(),movies,series) {
         val cached=HomeCache.find(movies,series)
         if(cached!=null) { value=cached;return@produceState }
         // Render the local featured row before attempting network metadata.
@@ -350,6 +361,8 @@ private object HomeCache {
         }
         HomeCache.store(movies,series,result)
         value=result
+    }
+    content
     }
     val trendingMovies=snapshot.movies
     val trendingSeries=snapshot.series
@@ -442,12 +455,22 @@ private object HomeCache {
     if (wide) SideEffect {
         onHomeArt(if (row != null) rowArt.ifBlank { row.logo } else heroArt.ifBlank { featured?.logo.orEmpty() })
     }
-    LazyColumn(Modifier.fillMaxSize(), state=scroll, verticalArrangement = Arrangement.spacedBy(if(wide) 20.dp else 14.dp)) {
+    var layout by remember { mutableStateOf(HomeLayout.load(context)) }
+    var customise by remember { mutableStateOf(false) }
+    if (customise) CustomiseHome(layout,{ customise=false }) {
+        layout=it
+        scroll.requestScrollToItem(0)
+        customise=false
+    }
+    val football: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
         item("football") {
             Box(Modifier.onFocusChanged { if (it.hasFocus) rowSelection = null }.focusGroup()) {
-                HomeFootball(live, onOpen)
+                key(layout) { HomeFootball(live, onFixturePlay, layout) }
             }
         }
+    }
+    LazyColumn(Modifier.fillMaxSize(), state=scroll, verticalArrangement = Arrangement.spacedBy(if(wide) 20.dp else 14.dp)) {
+        if (layout.position=="Top") football()
         item {
             Column(Modifier.fillMaxWidth().onFocusChanged { heroFocused=it.hasFocus; if (it.hasFocus) rowSelection = null }.focusGroup().then(if(wide) Modifier.clip(RoundedCornerShape(22.dp)).padding(4.dp) else Modifier),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Box(Modifier.fillMaxWidth().heightIn(min=if(wide) 220.dp else 220.dp).then(if(wide) Modifier.clip(RoundedCornerShape(20.dp)) else Modifier.glass(RoundedCornerShape(20.dp)))) {
@@ -468,9 +491,10 @@ private object HomeCache {
                     else if(featureRating.isNotBlank()) Text("★ $featureRating",color=muted,maxLines=1)
                     val synopsis=cinematic.overview.ifBlank { featured?.plot.orEmpty() }
                     if(wide && synopsis.isNotBlank()) Text(synopsis,color=Color(0xFFDEE5EF),style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
-                    if(featured!=null) Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    if(featured!=null) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         RemoteButton(onClick={onPlay(featured)}) { Text("▶ Watch now") }
                         RemoteButton(onClick={onOpen(featured)}) { Text("Details") }
+                        RemoteButton(onClick={customise=true}) { Text("Customise Home") }
                     } else RemoteButton(onClick={go("Live TV")}) { Text("Watch live") }
                     if(!wide && featuredList.size>1) Row(verticalAlignment=Alignment.CenterVertically) { RemoteButton(onClick={heroIndex=(heroIndex+featuredList.size-1)%featuredList.size}) { Text("‹") }; Text("  ${heroIndex+1} / ${featuredList.size}  ",color=muted); RemoteButton(onClick={heroIndex=(heroIndex+1)%featuredList.size}) { Text("›") } }
                 }
@@ -492,8 +516,10 @@ private object HomeCache {
         }
             }
         }
+        if (layout.position=="Below featured") football()
         if (count == 0) item { Tile("Connect your IPTV source") { go("Settings") } }
-        if (cont.isNotEmpty()) item { Section("Continue watching") { ContinueRow(cont, series, wide, onOpen, focusRow) } }
+        if (unfinished.isNotEmpty()) item { Section("Continue watching") { ContinueRow(unfinished, series, wide, onOpen, focusRow) } }
+        if (layout.position=="Below Continue watching") football()
         val recentMovies=recent.filter{it.type=="movie" || (it.type=="addon" && it.streamId.startsWith("movie:"))}
         val recentSeries=recent.filter{it.type!="live" && it !in recentMovies}
         val recentLive=recent.filter{it.type=="live"}
@@ -506,6 +532,12 @@ private object HomeCache {
         if (added.isNotEmpty()) item { Section("Recently added") { CardRow(added.take(20),true,130,onOpen, focusRow) } }
         if (movies.isNotEmpty()) item { Section("Movies") { CardRow(movies.take(30), true, 120, onOpen, focusRow) } }
         if (series.isNotEmpty()) item { Section("TV shows") { CardRow(series.take(30), true, 120, onOpen, focusRow) } }
+        if (layout.position=="Bottom") football()
+        item("customise") {
+            Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
+                RemoteButton(onClick={customise=true}) { Text("Customise Home") }
+            }
+        }
     }
 }
 }

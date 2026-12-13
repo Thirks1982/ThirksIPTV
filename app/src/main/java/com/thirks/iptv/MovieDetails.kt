@@ -95,6 +95,12 @@ fun MovieDetailsScreen(
                 RemoteButton(onClick=play,modifier=Modifier.focusRequester(watchFocus)){Text(if(resume>0) "Resume · "+fmtTime(resume) else "Watch now")}
                 if(resume>0) RemoteButton(onClick=onStartOver){Text("Start from beginning")}
                 RemoteButton(onClick={Library.toggleWatch(movie);onList=Library.inWatch(Library.watch(),movie);onChanged()}){Text(if(onList) "✓ On watchlist" else "＋ Add to watchlist")}
+                if(movie.type=="movie") {
+                    val watched=Library.isWatched(movie)
+                    RemoteButton(onClick={Library.setWatched(movie,!watched)}) {
+                        Text(if(watched) "✓ Watched · Mark unwatched" else "Mark as watched")
+                    }
+                }
                 if(trailerId.isNotBlank()) RemoteButton(onClick={onTrailer(trailerId)}){Text("▶ Trailer")}
             }
         }

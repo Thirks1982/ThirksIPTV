@@ -26,4 +26,20 @@ class HomeFootballTest {
             e.copy(id="4",kind="ufc"),e.copy(id="5",home="D",start=now-14400000)),now)
         assertEquals(listOf(live,e),result)
     }
+
+    @Test fun selectedCompetitionsOnly() {
+        val home = HomeLayout("Below featured",setOf("eng.1","api-210"))
+        assertTrue(home.includes("eng.1"))
+        assertTrue(home.includes("api-210"))
+        assertFalse(home.includes("api-141"))
+        assertTrue(HomeLayout().includes("api-141"))
+    }
+
+    @Test fun liveScoreWinsWithoutLosingUpcomingFixtures() {
+        val old = SportEvent("espn:1","Arsenal","Chelsea","Arsenal v Chelsea","Premier League","football",1700000000000L)
+        val live = old.copy(id="api:2",score="1 - 0",phase="in")
+        val next = old.copy(id="espn:3",start=old.start+86400000L)
+        assertEquals(listOf(live,next),Sports.overlayLive(listOf(live),listOf(old,next)))
+        assertEquals(listOf(old,next),Sports.overlayLive(emptyList(),listOf(old,next)))
+    }
 }

@@ -183,6 +183,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var category by remember { mutableStateOf<String?>(null) }; var more by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf("Home") }; var tick by remember { mutableStateOf(0) }
     var status by remember { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }
+    var homeMatch by remember { mutableStateOf<SportEvent?>(null) }
     var playing by remember { mutableStateOf<Channel?>(null) }; var full by remember { mutableStateOf(false) }
     var resumedFrom by remember { mutableStateOf(0L) }
     var episodes by remember { mutableStateOf<List<Channel>?>(null) }; var query by remember { mutableStateOf("") }; var searchOpen by remember(tab) { mutableStateOf(false) }
@@ -399,7 +400,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var liveChan by remember { mutableStateOf<Channel?>(null) }
     fun resetLiveNav() { /* Keep browsing selection when returning from playback. */ }
     fun savePosNow() { val c = playing; if (c != null && c.type != "live" && player.duration > 0) try { Library.savePos(c, player.currentPosition, player.duration) } catch (e: Exception) { CrashDiagnostics.record("Save playback position", e) } }
-    fun stopPlayback() { savePosNow(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; full=false; playbackError=""; timedOut=false; resetLiveNav() }
+    fun stopPlayback() { homeMatch=null; savePosNow(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; full=false; playbackError=""; timedOut=false; resetLiveNav() }
     DisposableEffect(player, owner) {
         StreamStats.attach(player)
         owner?.stopPlayback = { stopPlayback() }
@@ -409,7 +410,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         if (playing != null) owner?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { owner?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
-    fun play(c: Channel, startOver:Boolean=false) { if(c.url.isNotBlank()) { if(c.type=="live" && playing?.url==c.url && playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; savePosNow(); player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).build(); PlayerOptions.setSpeed(player, 1f); playing=c; retryPlayback(if(startOver) 0L else null); Library.addRecent(c); if(c.type!="live") full=true } }
+    fun play(c: Channel, startOver:Boolean=false) { if(c.url.isNotBlank()) { homeMatch=null; if(c.type=="live" && playing?.url==c.url && playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; savePosNow(); player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).build(); PlayerOptions.setSpeed(player, 1f); playing=c; retryPlayback(if(startOver) 0L else null); Library.addRecent(c); if(c.type!="live") full=true } }
     fun step(d: Int) { val c = playing ?: return; if (c.type != "live") return; val l = Store.visible("live"); val i = l.indexOfFirst { it.streamId == c.streamId }; if (i >= 0) play(l[(i + d + l.size) % l.size]) }
     LaunchedEffect(playing?.streamId) { val c = playing; if (c != null && c.type == "live" && Epg.now(c) == null) { if (withContext(Dispatchers.IO) { Epg.fetchShort(c) }) tick++ } }
     fun work(block: () -> Unit) { if(!busy) scope.launch { busy=true; status="Working..."; try { withContext(Dispatchers.IO) { block() }; status=Store.status; tick++ } catch(e: Exception) { status="Request failed. Check your source and connection." } finally { tick++; busy=false } } }
@@ -426,6 +427,9 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var stremioOpen by remember { mutableStateOf<Channel?>(null) }   // a Stremio title opened from the Home watchlist
     var playbackMenu by remember { mutableStateOf(false) }
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }  // youtube id, title
+    LaunchedEffect(playbackState) {
+        if (playbackState==Player.STATE_ENDED) playing?.takeIf { it.type=="movie" }?.let { Library.setWatched(it,true) }
+    }
     LaunchedEffect(playing) { val c = playing; if (c != null && c.type != "live") { while (true) { delay(5000); if (player.isPlaying) savePosNow() } } }
     SideEffect {
         owner?.playbackRemote = { phase ->
@@ -496,9 +500,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             if (homeDetailOrigin) { tab = "Home"; homeDetailOrigin = false }
         }
     }
-    BackHandler(trailerKey!=null || full || movieDetails!=null || episodes!=null || tab!="Home") {
+    BackHandler(homeMatch!=null || trailerKey!=null || full || movieDetails!=null || episodes!=null || tab!="Home") {
         if (trailerKey != null) trailerKey = null
         else if (full) { full = false; resetLiveNav() }
+        else if (homeMatch!=null) homeMatch=null
         else if (movieDetails != null || episodes != null) closeDetails()
         else if (tab == "Manage Groups") tab = groupReturn else tab = "Home"
     }
@@ -642,7 +647,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         val wide=tvLayout || maxWidth>=720.dp
         @Composable fun LiveSwitch() { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { FilterChip(selected=liveRecent,onClick={liveRecent=true},label={Text("Continue Watching")}); FilterChip(selected=!guideMode && !liveRecent,onClick={liveRecent=false;guideMode=false},label={Text("Channels")}); FilterChip(selected=guideMode && !liveRecent,onClick={liveRecent=false;guideMode=true},label={Text("Guide")}) } }
         @Composable fun SportsSwitch() { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { FilterChip(selected=sportsMode=="events",onClick={sportsMode="events"},label={Text("Events")}); FilterChip(selected=sportsMode=="fixtures",onClick={fixtureTeam=null;sportsMode="fixtures"},label={Text("Fixtures")}); FilterChip(selected=sportsMode=="tables",onClick={sportsMode="tables"},label={Text("Tables")}); FilterChip(selected=sportsMode=="channels",onClick={sportsMode="channels"},label={Text("Channels")}) } }
-        fun select(t:String) { detailTrail.clear(); pendingSeries=null; if(t=="Live TV") liveRecent=true; homeDetailOrigin=false; resumeEpisode=null; movieDetails=null; tab=t; episodes=null; query=""; category=null; more=false }
+        fun select(t:String) { homeMatch=null; detailTrail.clear(); pendingSeries=null; if(t=="Live TV") liveRecent=true; homeDetailOrigin=false; resumeEpisode=null; movieDetails=null; tab=t; episodes=null; query=""; category=null; more=false }
         val artworkBrowse=tvLayout && tab in listOf("Movies","Series") && movieDetails==null && episodes==null
         var browseSelection by remember(tab,category,query,episodes) { mutableStateOf<Channel?>(null) }
         var browseArt by remember(tab) { mutableStateOf("") }
@@ -730,7 +735,17 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     }
                 }
             }
+            fun playHomeMatch(event:SportEvent, channel:Channel) {
+                if (channel.url.isBlank()) return
+                play(channel)
+                homeMatch=event
+                full=true
+            }
             @Composable fun Content(mod: Modifier) { Column(mod) {
+                val match = homeMatch
+                if (match!=null && tab=="Home" && playing?.type=="live" && movieDetails==null) {
+                    MiniMatchPane(match,remember(tick){Store.visible("live")},::playHomeMatch) { homeMatch=null }
+                } else
                 when(if(movieDetails!=null) "MovieDetails" else if(tab=="Live TV" && liveRecent) "LiveRecent" else if(tab=="Live TV" && guideMode) "LiveGuide" else if(tab=="Sports Centre" && sportsMode=="events") "SportsEvents" else if(tab=="Sports Centre" && sportsMode=="fixtures") "SportsFixtures" else if(tab=="Sports Centre" && sportsMode=="tables") "SportsTables" else if(tab=="Live TV") "LivePanes" else tab) {
                     "MovieDetails" -> {
                         val movie = movieDetails!!
@@ -1021,7 +1036,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                                 scope.launch { val loaded=withContext(Dispatchers.IO){runCatching{Store.client()?.episodes(parent.seriesId).orEmpty()}.getOrDefault(emptyList())}; if(tab=="Series" && openItem==parent) episodes=loaded }
                             }
                         } else {play(c);full=true} },
-                        { select(it) },wide=wide,onHomeArt={ homeArt=it })
+                        { select(it) },wide=wide,onHomeArt={ homeArt=it },onFixturePlay=::playHomeMatch)
                     "Add-ons" -> StremioScreen({ watch = Library.watch() }, stremioOpen, { stremioOpen = null }, onPlaybackOrigin={addonOrigin=it},onArtworkChanged={art,isDetails->addonArt=art;addonDetail=isDetails}) { play(it); full = true }
                     "Recordings" -> Text("Recording support is planned for a future build.")
                     else -> { if(tab=="Home") { Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(26.dp), tint=Color(0x2238BDF8)).padding(16.dp)) { Column { Text("YOUR ENTERTAINMENT CENTRE",color=blue,style=MaterialTheme.typography.labelSmall); Text("Live. Sport. Cinema.",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold); Text("${Store.state.channels.size} items in your library"+(acct?.get("Expires")?.let{" · Expires $it"}?:""),color=muted); Row { TextButton(onClick={select("Live TV")}){Text("Watch live")}; TextButton(onClick={select("Sports Centre")}){Text("Sports Centre")} } } }; if(Store.state.channels.isEmpty()) Tile("Connect your IPTV source") {tab="Settings"}

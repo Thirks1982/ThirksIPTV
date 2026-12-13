@@ -67,25 +67,33 @@ internal fun FixtureDiagnostics() {
     val device = "${Build.MODEL} · Android API ${Build.VERSION.SDK_INT} · ${TimeZone.getDefault().id} · ${installedVersion(ctx)}"
     Text("Football · Home & Sports Centre", color = Theme.accent)
     Text(device)
+    Text("Football source · ${FootballData.mode(ctx)} · " +
+        if (FootballData.usesApi(ctx)) "API-Football live enabled" else "API-Football live disabled")
     FootballData.prefs(ctx).getString("quota",null)?.let { Text("API-Football · $it") }
     Text("Last 100 entries in this session. Responses show fixture summaries only.")
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        SettingsButton(enabled = !busy && group !in listOf("Matches","API-Football"), onClick = {
+        SettingsButton(enabled = !busy && group !in listOf("Matches","API-MMA"), onClick = {
             busy = true
             errors = false
             note = ""
             scope.launch {
                 val slug = Sports.homeLeagues.entries.firstOrNull { it.value == group }?.key ?: "eng.1"
-                withContext(Dispatchers.IO) { Sports.homeFixtures(ctx, slug, System.currentTimeMillis(), true) }
+                if (group=="API-Football") {
+                    note = if (!FootballData.usesApi(ctx)) "Save your key and choose Automatic or API-Football first."
+                    else withContext(Dispatchers.IO) {
+                        FootballData.live(ctx,true)?.let { "API-Football responded · ${it.size} live matches" }
+                            ?: "Live request failed · Check the log below."
+                    }
+                } else withContext(Dispatchers.IO) { Sports.homeFixtures(ctx, slug, System.currentTimeMillis(), true) }
                 rows = FixtureLog.snapshot()
                 busy = false
             }
-        }) { Text(if (group in listOf("Matches","API-Football")) "Refresh from Sports Centre" else if (busy) "Checking…" else if (group == "All") "Test Premier League" else "Test $group") }
+        }) { Text(if (group in listOf("Matches","API-MMA")) "Refresh from Sports Centre" else if (busy) "Checking…" else if (group=="API-Football") "Test live scores" else if (group == "All") "Test Premier League" else "Test $group") }
         SettingsButton(onClick = { rows = FixtureLog.snapshot(); note = "" }) { Text("Refresh log") }
         SettingsButton(onClick = { errors = !errors }) { Text(if (errors) "Show all" else "Errors only") }
     }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        (listOf("All", "Matches","API-Football") + Sports.homeLeagues.values).forEach { label ->
+        (listOf("All", "Matches","API-Football","API-MMA") + Sports.homeLeagues.values).forEach { label ->
             SettingsChip(selected = group == label, onClick = { group = label; note = "" }, label = { Text(label) })
         }
     }

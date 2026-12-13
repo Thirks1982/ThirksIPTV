@@ -57,8 +57,11 @@ internal object FootballData {
     private fun request(ctx: Context, path: String): JsonObject? {
         val p = prefs(ctx)
         val key = p.getString("key", "").orEmpty()
-        if (key.isBlank()) return null
-        if (path != "status" && System.currentTimeMillis() < blockedUntil) return null
+        if (key.isBlank() || (path != "status" && System.currentTimeMillis() < blockedUntil)) {
+            FixtureLog.add(FixtureTrace("API-Football","Skipped $path",
+                if (key.isBlank()) "No key saved" else "Waiting after a provider rejection or rate limit",true))
+            return null
+        }
         val label = when {
             path == "status" -> "Connection test"
             path.startsWith("fixtures/players") -> "Player ratings"
@@ -84,7 +87,8 @@ internal object FootballData {
             val remaining = c.getHeaderField("x-ratelimit-requests-remaining")?.toIntOrNull()
             val limit = c.getHeaderField("x-ratelimit-requests-limit")?.toIntOrNull()
             if (remaining != null && limit != null) quota(remaining,limit)
-            if (code in listOf(401,403,429)) blockedUntil = System.currentTimeMillis() + 900000L
+            if (code == 403 && path.startsWith("fixtures?league=")) scheduleRetry = System.currentTimeMillis() + 900000L
+            else if (code in listOf(401,403,429)) blockedUntil = System.currentTimeMillis() + 900000L
             check(code in 200..299) { "HTTP $code" }
             val json = c.inputStream.bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
             val errors = json.get("errors")
@@ -185,9 +189,25 @@ internal object FootballData {
     @Synchronized fun live(ctx: Context, force: Boolean = false): List<SportEvent>? {
         if (!usesApi(ctx)) return null
         val now = System.currentTimeMillis()
-        liveFeed?.let { if (!force && now - it.first < interval(ctx)) return it.second }
+        liveFeed?.let {
+            if (!force && now - it.first < interval(ctx)) {
+                FixtureLog.add(FixtureTrace("API-Football","Live now · cache","${it.second.size} matches · ${(now-it.first)/1000}s old",false))
+                return it.second
+            }
+        }
         val root = request(ctx,"fixtures?live=all") ?: return null
-        return parseLive(root).also { liveFeed = now to it }
+        val feed = parseLive(root)
+        val seen = ctx.getSharedPreferences("home_football",0).edit()
+        root.rows("response").map { it.child("league") }.distinctBy { it.field("id") }.forEach {
+            val league = it.field("id").toIntOrNull()
+            if (league != null && league !in ids.values && it.field("name").isNotBlank()) {
+                val label = listOf(it.field("country"),it.field("name")).filter(String::isNotBlank).joinToString(" · ")
+                seen.putString("seen:api-$league",label)
+            }
+        }
+        seen.apply()
+        liveFeed = now to feed
+        return feed
     }
 
     @Synchronized fun players(ctx: Context, event: SportEvent): List<PlayerReport>? {
@@ -209,7 +229,10 @@ internal object FootballData {
             val active = old.second.any { now in it.start..(it.start + 10800000L) && it.phase != "post" }
             if (now-old.first < (if (active) interval(ctx) else 3600000L)) return old.second
         }
-        if (now < scheduleRetry) return null
+        if (now < scheduleRetry) {
+            FixtureLog.add(FixtureTrace("API-Football","Schedule · $slug","Skipped after schedule rejection · Live now remains available",true))
+            return null
+        }
         val format = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
         val from = format.format(Date(now - 14 * 86400000L))
         val to = format.format(Date(now + 21 * 86400000L))
@@ -258,8 +281,9 @@ internal fun FootballSettings() {
             SettingsChip(selected = mode == label, onClick = { mode = label }) { Text(label) }
         }
     }
-    Text("Automatic uses API-Football when configured, then ESPN and TheSportsDB. Coverage varies by plan.")
+    Text("Live scores use API-Football when configured. Upcoming schedules may need ESPN or TheSportsDB if your plan restricts season access.")
     ProviderField(key, { key = it }, "API-Football key (API-Sports)", password = true)
+    Text("Selecting UFC uses this API-Sports key for API-MMA. MMA coverage depends on your account.")
     Text("Stored on this device. My teams can request ten competitions. Short intervals use more of your daily allowance.")
     if (mode != "Automatic") SettingsButton(onClick = { fallback = !fallback }) {
         Text("Automatic fallback · " + if (fallback) "On" else "Off")
@@ -277,6 +301,7 @@ internal fun FootballSettings() {
             scope.launch {
                 status = withContext(Dispatchers.IO) {
                     FootballData.clear()
+                    UfcData.clear()
                     Sports.resetSchedules()
                     if (key.isBlank()) "Saved · no API key" else {
                         FootballData.test(ctx)

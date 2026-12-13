@@ -89,19 +89,27 @@ private fun MatchHero(e: SportEvent, now: Long, find: () -> Unit, details: () ->
             if (!e.venue.isNullOrBlank()) Text(e.venue, color = Color(0xFFE0E6F0),
                 style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RemoteButton(onClick = find) { Text("Find channels") }
-                RemoteButton(onClick = details) { Text("Match details") }
-                RemoteButton(onClick = follow) { Text("Follow teams") }
+                RemoteButton(onClick = find) { Text(if(e.kind=="ufc") "Fight card & channels" else "Find channels") }
+                if (e.kind=="football") {
+                    RemoteButton(onClick = details) { Text("Match details") }
+                    RemoteButton(onClick = follow) { Text("Follow teams") }
+                }
             }
         }
     }
 }
 
 @Composable
-internal fun HomeFootball(live: List<Channel>, play: (Channel) -> Unit) {
+internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Unit, layout:HomeLayout) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("home_football", 0) }
-    val options = if (FootballData.usesApi(ctx)) mapOf("live" to "Live now") + Sports.homeLeagues else Sports.homeLeagues
+    val schedules = Sports.homeLeagues.filterKeys(layout::includes)
+    val ufc = if (!FootballData.prefs(ctx).getString("key","").isNullOrBlank()) mapOf("ufc" to "UFC") else emptyMap()
+    val options = (if (FootballData.usesApi(ctx)) mapOf("live" to "Live now") else emptyMap()) + ufc + schedules
+    if (options.isEmpty()) {
+        Text("Select a scheduled competition in Customise Home or enable API-Football for live games.")
+        return
+    }
     var slug by remember { mutableStateOf(prefs.getString("league", null)?.takeIf { it == "mine" || it in options } ?: options.keys.first()) }
     var teams by remember { mutableStateOf(Sports.myTeams) }
     var editing by remember { mutableStateOf(false) }
@@ -111,7 +119,7 @@ internal fun HomeFootball(live: List<Channel>, play: (Channel) -> Unit) {
     var retry by remember { mutableIntStateOf(0) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val mine = slug == "mine"
-    val leagues = remember(slug) { if (mine) options.keys.toList() else listOf(slug) }
+    val leagues = remember(slug) { if (mine) options.keys.filterNot { it=="ufc" } else listOf(slug) }
     val feeds = remember(slug) { mutableStateMapOf<String, List<SportEvent>>() }
     var loading by remember(slug) { mutableStateOf(true) }
     val failures = remember(slug) { mutableStateListOf<String>() }
@@ -132,7 +140,8 @@ internal fun HomeFootball(live: List<Channel>, play: (Channel) -> Unit) {
                     launch {
                         val rows = withContext(Dispatchers.IO) {
                             runCatching {
-                                if (league == "live") FootballData.live(ctx,force)?.let { it to true }
+                                if (league=="ufc") UfcData.upcoming(ctx,force)?.let { it to true }
+                                else if (league == "live") FootballData.live(ctx,force)?.let { it to true }
                                 else Sports.homeFixtures(ctx, league, stamp, force)
                             }.onFailure {
                                 FixtureLog.add(FixtureTrace(options.getValue(league), "Home refresh", FixtureLog.failure(it), true))
@@ -150,16 +159,15 @@ internal fun HomeFootball(live: List<Channel>, play: (Channel) -> Unit) {
             }
             loading = false
             force = false
-            delay(FootballData.interval(ctx))
+            delay(if (slug=="ufc") 300000L else FootballData.interval(ctx))
         }
     }
-    val apiLive = feeds["live"].orEmpty()
-    val all = remember(apiLive, feeds.toMap()) { apiLive + feeds.filterKeys { it!="live" }.values.flatten().filterNot { other ->
-        apiLive.any { match -> kotlin.math.abs(match.start-other.start)<3600000L &&
-            Sports.forTeam(match,other.home) && Sports.forTeam(match,other.away) }
-    } }
+    val apiLive = feeds["live"].orEmpty().filter { layout.includes(it.leagueSlug) }
+    val all = remember(apiLive, feeds.toMap()) {
+        Sports.overlayLive(apiLive,feeds.filterKeys { it!="live" }.values.flatten())
+    }
     val fixtures = remember(all, teams, now, slug) {
-        upcomingFootball(if (mine) all.filter { e -> teams.any { Sports.forTeam(e, it) } } else all, now)
+        if (slug=="ufc") all else upcomingFootball(if (mine) all.filter { e -> teams.any { Sports.forTeam(e, it) } } else all, now)
     }
     val current = fixtures.firstOrNull { it.id == focusId } ?: fixtures.firstOrNull()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -198,7 +206,10 @@ internal fun HomeFootball(live: List<Channel>, play: (Channel) -> Unit) {
             }
         } else if (!loading) Text(when {
             mine && teams.isEmpty() -> "Follow a team to see its fixtures"
+            slug=="ufc" && failures.isNotEmpty() -> "UFC unavailable · Check Diagnostics → API-MMA"
+            slug=="ufc" -> "No upcoming UFC cards returned"
             failures.size == leagues.size -> "Couldn’t reach the fixture services"
+            slug == "live" && layout.competitions.isNotEmpty() -> "No live games in your selected competitions"
             slug == "live" -> "No matches live right now"
             mine -> "No upcoming matches found for your teams"
             else -> "No fixtures in the next 14 days"
@@ -212,11 +223,11 @@ internal fun HomeFootball(live: List<Channel>, play: (Channel) -> Unit) {
             color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
         if (failed || current == null && !loading) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (failed || current == null) RemoteButton(onClick = { if (!loading) retry++ }) { Text(if (loading) "Refreshing…" else "Retry") }
-            if (current == null) TvCommand(onClick = { editing = true }) { Text("Follow teams") }
+            if (current == null && slug!="ufc") TvCommand(onClick = { editing = true }) { Text("Follow teams") }
         }
     }
     centre?.let { e -> MatchDetailsDialog(e, { centre=null; picked=e }) { centre=null } }
-    picked?.let { FixtureChannels(it, live, play) { picked = null } }
+    picked?.let { event -> FixtureChannels(event, live, { play(event,it) }) { picked = null } }
     if (editing) AlertDialog(onDismissRequest = { editing = false }, title = { Text("Follow teams") },
         text = {
             val options = (teams + all.flatMap { listOf(it.home, it.away) } + Sports.presetTeams).distinct().sorted()
@@ -229,4 +240,94 @@ internal fun HomeFootball(live: List<Channel>, play: (Channel) -> Unit) {
                 }
             }
         }, confirmButton = { TextButton(onClick = { editing = false }) { Text("Done") } })
+}
+
+internal data class HomeLayout(val position:String="Top", val competitions:Set<String> = emptySet()) {
+    fun includes(slug:String) = competitions.isEmpty() || slug in competitions
+    companion object {
+        fun load(ctx:android.content.Context): HomeLayout {
+            val prefs = ctx.getSharedPreferences("home_football",0)
+            return HomeLayout(prefs.getString("position","Top") ?: "Top",
+                prefs.getStringSet("competitions",emptySet()).orEmpty().toSet())
+        }
+    }
+}
+
+@Composable
+internal fun CustomiseHome(layout:HomeLayout, close:()->Unit, save:(HomeLayout)->Unit) {
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("home_football",0) }
+    var position by remember { mutableStateOf(layout.position) }
+    var selected by remember { mutableStateOf(layout.competitions) }
+    val choices = remember {
+        val seen = prefs.all.filterKeys { it.startsWith("seen:") }
+            .mapKeys { it.key.removePrefix("seen:") }.mapValues { it.value.toString() }
+        Sports.homeLeagues + (seen - Sports.homeLeagues.keys).toList().sortedBy { it.second }.toMap()
+    }
+    AlertDialog(onDismissRequest=close, title={ Text("Customise Home") }, text={
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max=430.dp),
+            verticalArrangement=Arrangement.spacedBy(3.dp)) {
+            item { Text("Sports banner",color=Theme.accent,fontWeight=FontWeight.Bold) }
+            items(listOf("Top","Below featured","Below Continue watching","Bottom","Hidden")) { place ->
+                SettingsChip(position==place,{ position=place }) { Text(place) }
+            }
+            if (position!="Hidden") {
+                item { Text("Football competitions",color=Theme.accent,fontWeight=FontWeight.Bold) }
+                item { Text("Choose leagues for Home. Sports Centre still shows all competitions. More leagues appear as they go live.",
+                    style=MaterialTheme.typography.bodySmall) }
+                item { SettingsChip(selected.isEmpty(),{selected=emptySet()}) { Text("All competitions") } }
+                items(choices.toList(),key={it.first}) { (id,label) ->
+                    SettingsChip(id in selected,{
+                        selected=if (id in selected) selected-id else selected+id
+                    }) { Text(label) }
+                }
+            }
+        }
+    }, confirmButton={
+        SettingsButton(onClick={
+            prefs.edit().putString("position",position).putStringSet("competitions",selected).apply()
+            save(HomeLayout(position,selected))
+        }) { Text("Save") }
+    }, dismissButton={ TextButton(onClick=close) { Text("Cancel") } })
+}
+
+/** Keep the selected match alongside playback even when the guide is missing or inaccurate. */
+@Composable
+internal fun MiniMatchPane(event:SportEvent, live:List<Channel>, play:(SportEvent,Channel)->Unit, home:()->Unit) {
+    val ctx=LocalContext.current
+    var details by remember { mutableStateOf(false) }
+    var channels by remember { mutableStateOf(false) }
+    val current by produceState(event,event.id,details,channels) {
+        while (event.kind=="football" && !details && !channels && !Sports.finished(value,System.currentTimeMillis())) {
+            val updated = withContext(Dispatchers.IO) {
+                val scores = if (event.id.startsWith("api:")) FootballData.live(ctx) else null
+                scores?.firstOrNull { it.id==event.id } ?: Sports.liveMatch(ctx,event,false).first
+            }
+            value=updated
+            delay(FootballData.interval(ctx))
+        }
+    }
+    androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        item {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                .background(Brush.horizontalGradient(listOf(Color(0xff124469),Color(0xff322b58))))
+                .padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text(current.league,color=Color(0xffb2ddff),style=MaterialTheme.typography.labelLarge)
+                Badges(current,48.dp)
+                Text(current.home+" v "+current.away,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleLarge)
+                Text(if (current.phase=="post") "Full time  "+current.score else kickoff(current,System.currentTimeMillis()),
+                    color=Color(0xff86ffcd),fontWeight=FontWeight.Bold)
+            }
+        }
+        item {
+            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                if (event.kind=="football") RemoteButton(onClick={details=true}) { Text("Match details") }
+                RemoteButton(onClick={channels=true}) { Text("Find channels") }
+                RemoteButton(onClick=home) { Text("Back to Home") }
+            }
+        }
+        items(current.bouts ?: current.scorers.orEmpty()) { Text(it,Modifier.focusable()) }
+    }
+    if (details) MatchDetailsDialog(current) { details=false }
+    if (channels) FixtureChannels(current,live,{play(current,it)}) { channels=false }
 }
