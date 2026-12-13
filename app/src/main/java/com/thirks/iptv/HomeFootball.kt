@@ -3,6 +3,8 @@ package com.thirks.iptv
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -99,8 +101,9 @@ private fun MatchHero(e: SportEvent, now: Long, find: () -> Unit, details: () ->
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Unit, layout:HomeLayout) {
+internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Unit, layout:HomeLayout, wide:Boolean) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("home_football", 0) }
     val schedules = Sports.homeLeagues.filterKeys(layout::includes)
@@ -170,8 +173,17 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
         if (slug=="ufc") all else upcomingFootball(if (mine) all.filter { e -> teams.any { Sports.forTeam(e, it) } } else all, now)
     }
     val current = fixtures.firstOrNull { it.id == focusId } ?: fixtures.firstOrNull()
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (current != null) MatchHero(current, now, { picked = current }, { centre = current }, { editing = true })
+    val compact = wide && !layout.alwaysShowBanner
+    var inMatches by remember { mutableStateOf(false) }
+    val reveal = remember { BringIntoViewRequester() }
+    val expanded = compact && inMatches && current != null
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            withFrameNanos { }
+            reveal.bringIntoView()
+        }
+    }
+    val filters: @Composable () -> Unit = {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items((mapOf("mine" to "★ My teams") + options).toList()) { (id, label) ->
                 FilterChip(selected = slug == id, onClick = {
@@ -182,38 +194,52 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
                 }, label = { Text(label) })
             }
         }
-        if (fixtures.isNotEmpty()) {
-            key(slug) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(3.dp)) {
-                    items(fixtures, key = { it.id }) { e ->
-                        var focused by remember { mutableStateOf(false) }
-                        val shape = RoundedCornerShape(14.dp)
-                        val selected = e.id == current?.id
-                        Column(Modifier.width(182.dp).onFocusChanged {
-                            focused = it.isFocused
-                            if (focused) focusId = e.id
-                        }.focusLift(focused).clip(shape).background(if (selected) Color(0xFF294362) else Color(0xF0162234))
-                            .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else if (selected) Theme.accent else Color(0x26FFFFFF), shape)
-                            .clickable { focusId = e.id; picked = e }.padding(10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Badges(e, 46.dp)
-                            Text(e.home + " v " + e.away, color = Color.White, style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(kickoff(e, now), color = Color(0xFFCFEAFF), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        if (!compact && current != null) MatchHero(current, now, { picked = current }, { centre = current }, { editing = true })
+        if (!compact) filters()
+        if (compact) Text(layout.heading(slug,options[slug]),Modifier.padding(start=4.dp),
+            color=Color.White, style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+        Column(Modifier.fillMaxWidth().bringIntoViewRequester(reveal)
+            .onFocusChanged { inMatches=it.hasFocus }.focusGroup(), verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            if (fixtures.isNotEmpty()) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val cardWidth = if(wide) ((maxWidth-30.dp)/4).coerceIn(166.dp,270.dp) else 182.dp
+                    key(slug) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(3.dp)) {
+                            items(fixtures, key = { it.id }) { e ->
+                                var focused by remember { mutableStateOf(false) }
+                                val shape = RoundedCornerShape(14.dp)
+                                val selected = e.id == current?.id
+                                Column(Modifier.width(cardWidth).onFocusChanged {
+                                    focused = it.isFocused
+                                    if (focused) focusId = e.id
+                                }.focusLift(focused).clip(shape).background(if (focused) Color(0xFF294362) else Color(0xDB152338))
+                                    .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else if (selected && !compact) Theme.accent else Color(0x26FFFFFF), shape)
+                                    .clickable { focusId = e.id; picked = e }.padding(horizontal=8.dp,vertical=if(wide) 7.dp else 10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Badges(e, if(wide) 38.dp else 46.dp)
+                                    Text(e.home + " v " + e.away, color = Color.White, style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(kickoff(e, now), color = if(e.phase=="in" && e.savedAt==null) Color(0xFF77FFBE) else Color(0xFFCFEAFF), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
+                            }
                         }
                     }
                 }
-            }
-        } else if (!loading) Text(when {
-            mine && teams.isEmpty() -> "Follow a team to see its fixtures"
-            slug=="ufc" && failures.isNotEmpty() -> "UFC unavailable · Check Diagnostics → API-MMA"
-            slug=="ufc" -> "No upcoming UFC cards returned"
-            failures.size == leagues.size -> "Couldn’t reach the fixture services"
-            slug == "live" && layout.competitions.isNotEmpty() -> "No live games in your selected competitions"
-            slug == "live" -> "No matches live right now"
-            mine -> "No upcoming matches found for your teams"
-            else -> "No fixtures in the next 14 days"
-        }, color = Color.LightGray)
+            } else if (!loading) Text(when {
+                mine && teams.isEmpty() -> "Follow a team to see its fixtures"
+                slug=="ufc" && failures.isNotEmpty() -> "UFC unavailable · Check Diagnostics → API-MMA"
+                slug=="ufc" -> "No upcoming UFC cards returned"
+                failures.size == leagues.size -> "Couldn’t reach the fixture services"
+                slug == "live" && layout.competitions.isNotEmpty() -> "No live games in your selected competitions"
+                slug == "live" -> "No matches live right now"
+                mine -> "No upcoming matches found for your teams"
+                else -> "No fixtures in the next 14 days"
+            }, color = Color.LightGray)
+            if (expanded && current != null) MatchHero(current, now, { picked=current }, { centre=current }, { editing=true })
+        }
+        if (compact) filters()
         if (loading) {
             Text(if (retry > 0) "Refreshing fixtures…" else "Checking fixtures…", color = Color.LightGray)
             LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -242,13 +268,20 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
         }, confirmButton = { TextButton(onClick = { editing = false }) { Text("Done") } })
 }
 
-internal data class HomeLayout(val position:String="Top", val competitions:Set<String> = emptySet()) {
+internal data class HomeLayout(val position:String="Below featured", val competitions:Set<String> = emptySet(),
+                               val alwaysShowBanner:Boolean=false) {
+    fun heading(slug:String, label:String?) = when(slug) {
+        "mine" -> "My teams"
+        "live" -> "Live now"
+        "ufc" -> "UFC fight cards"
+        else -> label?.let { "$it fixtures" } ?: "Fixtures"
+    }
     fun includes(slug:String) = competitions.isEmpty() || slug in competitions
     companion object {
         fun load(ctx:android.content.Context): HomeLayout {
             val prefs = ctx.getSharedPreferences("home_football",0)
-            return HomeLayout(prefs.getString("position","Top") ?: "Top",
-                prefs.getStringSet("competitions",emptySet()).orEmpty().toSet())
+            return HomeLayout(prefs.getString("position",null) ?: HomeLayout().position,
+                prefs.getStringSet("competitions",emptySet()).orEmpty().toSet(), prefs.getBoolean("alwaysShowBanner",false))
         }
     }
 }
@@ -259,6 +292,7 @@ internal fun CustomiseHome(layout:HomeLayout, close:()->Unit, save:(HomeLayout)-
     val prefs = remember { ctx.getSharedPreferences("home_football",0) }
     var position by remember { mutableStateOf(layout.position) }
     var selected by remember { mutableStateOf(layout.competitions) }
+    var alwaysShow by remember { mutableStateOf(layout.alwaysShowBanner) }
     val choices = remember {
         val seen = prefs.all.filterKeys { it.startsWith("seen:") }
             .mapKeys { it.key.removePrefix("seen:") }.mapValues { it.value.toString() }
@@ -272,6 +306,9 @@ internal fun CustomiseHome(layout:HomeLayout, close:()->Unit, save:(HomeLayout)-
                 SettingsChip(position==place,{ position=place }) { Text(place) }
             }
             if (position!="Hidden") {
+                item { SettingsChip(alwaysShow,{ alwaysShow=!alwaysShow }) {
+                    Text(if(alwaysShow) "TV banner · Always visible" else "TV banner · Expand on focus")
+                } }
                 item { Text("Football competitions",color=Theme.accent,fontWeight=FontWeight.Bold) }
                 item { Text("Choose leagues for Home. Sports Centre still shows all competitions. More leagues appear as they go live.",
                     style=MaterialTheme.typography.bodySmall) }
@@ -285,8 +322,8 @@ internal fun CustomiseHome(layout:HomeLayout, close:()->Unit, save:(HomeLayout)-
         }
     }, confirmButton={
         SettingsButton(onClick={
-            prefs.edit().putString("position",position).putStringSet("competitions",selected).apply()
-            save(HomeLayout(position,selected))
+            prefs.edit().putString("position",position).putStringSet("competitions",selected).putBoolean("alwaysShowBanner",alwaysShow).apply()
+            save(HomeLayout(position,selected,alwaysShow))
         }) { Text("Save") }
     }, dismissButton={ TextButton(onClick=close) { Text("Cancel") } })
 }

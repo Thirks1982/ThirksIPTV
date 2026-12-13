@@ -2,6 +2,7 @@ package com.thirks.iptv
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.focusGroup
@@ -378,10 +379,11 @@ private object HomeCache {
         }
     }
     var heroFocused by remember { mutableStateOf(false) }
+    var sportsFocused by remember { mutableStateOf(false) }
     val featuredScroll=rememberLazyListState()
     val scroll=rememberLazyListState()
-    LaunchedEffect(featuredList,heroFocused,rowSelection,scroll.firstVisibleItemIndex,scroll.isScrollInProgress,wide) {
-        if(rowSelection == null && !heroFocused && scroll.firstVisibleItemIndex<=1 && !scroll.isScrollInProgress && featuredList.size>1) {
+    LaunchedEffect(featuredList,heroFocused,sportsFocused,rowSelection,scroll.firstVisibleItemIndex,scroll.isScrollInProgress,wide) {
+        if(!sportsFocused && rowSelection == null && !heroFocused && scroll.firstVisibleItemIndex<=1 && !scroll.isScrollInProgress && featuredList.size>1) {
             while(true) { kotlinx.coroutines.delay(5000); heroIndex=(heroIndex+1)%featuredList.size }
         }
     }
@@ -464,20 +466,24 @@ private object HomeCache {
     }
     val football: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
         item("football") {
-            Box(Modifier.onFocusChanged { if (it.hasFocus) rowSelection = null }.focusGroup()) {
-                key(layout) { HomeFootball(live, onFixturePlay, layout) }
+            DisposableEffect(Unit) { onDispose { sportsFocused=false } }
+            Box(Modifier.onFocusChanged {
+                sportsFocused=it.hasFocus
+                if (it.hasFocus) rowSelection = null
+            }.focusGroup()) {
+                key(layout) { HomeFootball(live, onFixturePlay, layout, wide) }
             }
         }
     }
-    LazyColumn(Modifier.fillMaxSize(), state=scroll, verticalArrangement = Arrangement.spacedBy(if(wide) 20.dp else 14.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state=scroll, verticalArrangement = Arrangement.spacedBy(if(wide) 12.dp else 14.dp)) {
         if (layout.position=="Top") football()
         item {
             Column(Modifier.fillMaxWidth().onFocusChanged { heroFocused=it.hasFocus; if (it.hasFocus) rowSelection = null }.focusGroup().then(if(wide) Modifier.clip(RoundedCornerShape(22.dp)).padding(4.dp) else Modifier),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.fillMaxWidth().heightIn(min=if(wide) 220.dp else 220.dp).then(if(wide) Modifier.clip(RoundedCornerShape(20.dp)) else Modifier.glass(RoundedCornerShape(20.dp)))) {
+            Box(Modifier.fillMaxWidth().heightIn(min=if(wide) 192.dp else 220.dp).then(if(wide) Modifier.clip(RoundedCornerShape(20.dp)) else Modifier.glass(RoundedCornerShape(20.dp)))) {
                 if(!wide && featured!=null) AsyncImage(model=coil.request.ImageRequest.Builder(context).data(heroArt.ifBlank { featured.logo }).crossfade(260).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=if(heroArt.isNotBlank()) ContentScale.Crop else ContentScale.Fit,alignment=Alignment.CenterEnd)
                 if (!wide) Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Theme.base,Theme.base.copy(alpha=0.85f),Theme.base.copy(alpha=0.08f)))))
-                Column(Modifier.fillMaxWidth(if(wide) 0.58f else 0.72f).padding(if(wide) 12.dp else 20.dp),verticalArrangement=Arrangement.spacedBy(if(wide) 5.dp else 8.dp)) {
-                    Text(if(featured!=null) selected?.second.orEmpty() else "YOUR ENTERTAINMENT CENTRE",color=blue,style=MaterialTheme.typography.labelSmall)
+                Column(Modifier.fillMaxWidth(if(wide) 0.60f else 0.72f).padding(horizontal=if(wide) 12.dp else 20.dp, vertical=if(wide) 4.dp else 20.dp),verticalArrangement=Arrangement.spacedBy(if(wide) 3.dp else 8.dp)) {
+                    Text(if(featured!=null) selected?.second.orEmpty() else "YOUR ENTERTAINMENT CENTRE",color=if(wide) Color.White else blue,style=MaterialTheme.typography.labelSmall)
                     val title=featured?.let { cleanPosterTitle(it.name) } ?: "Live. Sport. Cinema."
                     var logoLoaded by remember(cinematic.logo) { mutableStateOf(false) }
                     if(wide && cinematic.logo.isNotBlank()) {
@@ -488,7 +494,7 @@ private object HomeCache {
                     } else Text(title,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold,color=Color.White,maxLines=2,overflow=TextOverflow.Ellipsis)
                     val featureRating=featured?.rating?.takeIf { it.toDoubleOrNull()?.let { v -> v>0 } == true }.orEmpty()
                     if(featured==null) Text("$count items in your library",color=muted,maxLines=1)
-                    else if(featureRating.isNotBlank()) Text("★ $featureRating",color=muted,maxLines=1)
+                    else if(featureRating.isNotBlank()) Text("★ $featureRating",color=Color(0xFFFFDC87),style=MaterialTheme.typography.labelLarge,maxLines=1)
                     val synopsis=cinematic.overview.ifBlank { featured?.plot.orEmpty() }
                     if(wide && synopsis.isNotBlank()) Text(synopsis,color=Color(0xFFDEE5EF),style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
                     if(featured!=null) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -505,10 +511,19 @@ private object HomeCache {
             LazyRow(state=featuredScroll,horizontalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(4.dp)) {
                 items(featuredList.size) { i ->
                     val tile=featuredList[i];var focused by remember { mutableStateOf(false) }
-                    Box(Modifier.width(tileWidth).aspectRatio(16f/9f).padding(3.dp).onFocusChanged { focused=it.isFocused;if(focused) heroIndex=i }.focusLift(focused).glass(RoundedCornerShape(16.dp),focused,if(heroIndex==i) Theme.accent.copy(alpha=0.22f) else Color.Transparent).clickable { heroIndex=i;onOpen(tile.first) }) {
+                    val shape=RoundedCornerShape(11.dp)
+                    Box(Modifier.width(tileWidth).aspectRatio(2.15f)
+                        .onFocusChanged { focused=it.isFocused; if(focused) heroIndex=i }
+                        .focusLift(focused).clip(shape).background(Color(0xDC172334))
+                        .border(if(focused) 3.dp else 1.dp, when {
+                            focused -> Color.White
+                            heroIndex==i -> Color(0xDBFFFFFF)
+                            else -> Color(0x26FFFFFF)
+                        }, shape)
+                        .clickable { heroIndex=i;onOpen(tile.first) }) {
                         AsyncImage(model=tile.third.ifBlank { if(heroIndex==i) heroArt.ifBlank { tile.first.logo } else HomeCache.artwork[tile.first.url].orEmpty().ifBlank { tile.first.logo } },contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop)
                         Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent,Color(0xDD000000)))))
-                        Text(cleanPosterTitle(tile.first.name),Modifier.align(Alignment.BottomStart).padding(12.dp),color=Color.White,maxLines=2,fontWeight=FontWeight.SemiBold)
+                        Text(cleanPosterTitle(tile.first.name),Modifier.align(Alignment.BottomStart).padding(10.dp),color=Color.White,style=MaterialTheme.typography.titleSmall,maxLines=2,fontWeight=FontWeight.SemiBold)
                     }
                 }
             }

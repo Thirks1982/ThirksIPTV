@@ -680,11 +680,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         val screenArt=when { showHomeArt -> homeArt; detailChannel!=null -> detailArt.ifBlank{detailChannel.logo};tab=="Add-ons" -> addonArt;artworkBrowse -> browseArt;else -> "" }
         Box(Modifier.fillMaxSize()) {
         if((tvLayout || showHomeArt) && screenArt.startsWith("http")) {
-            AsyncImage(model=coil.request.ImageRequest.Builder(ctx).data(screenArt).crossfade(300).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
+            AsyncImage(model=coil.request.ImageRequest.Builder(ctx).data(screenArt).crossfade(300).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop,alignment=if(showHomeArt) Alignment.CenterEnd else Alignment.TopCenter)
             if (showHomeArt) {
                 Box(Modifier.matchParentSize()
-                    .background(Brush.horizontalGradient(listOf(Theme.base.copy(alpha=0.84f), Theme.base.copy(alpha=0.45f), Color.Transparent)))
-                    .background(Brush.verticalGradient(listOf(Theme.base.copy(alpha=0.35f), Color.Transparent, Theme.base.copy(alpha=0.68f)))))
+                    .background(Brush.horizontalGradient(
+                        0f to Color(0xE308101C), 0.36f to Color(0x9208101C), 0.72f to Color.Transparent))
+                    .background(Brush.verticalGradient(
+                        0f to Color(0x7507101D), 0.25f to Color.Transparent,
+                        0.53f to Color(0x3607101D), 0.83f to Color(0xDA07101D), 1f to Color(0xFA07101D))))
             } else {
             val shades=if(isDetail) listOf(0.44f,0.64f,0.86f) else listOf(0.72f,0.83f,0.95f)
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(shades.map{Theme.base.copy(alpha=it)})))
