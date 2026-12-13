@@ -270,6 +270,7 @@ internal fun FootballSettings() {
     val p = FootballData.prefs(ctx)
     val scope = rememberCoroutineScope()
     var key by remember { mutableStateOf(p.getString("key","").orEmpty()) }
+    var mmaKey by remember { mutableStateOf(p.getString("mmaKey","").orEmpty()) }
     var mode by remember { mutableStateOf(FootballData.mode(ctx)) }
     var fallback by remember { mutableStateOf(FootballData.fallback(ctx)) }
     var minutes by remember { mutableIntStateOf(p.getInt("minutes",5)) }
@@ -283,7 +284,8 @@ internal fun FootballSettings() {
     }
     Text("Live scores use API-Football when configured. Upcoming schedules may need ESPN or TheSportsDB if your plan restricts season access.")
     ProviderField(key, { key = it }, "API-Football key (API-Sports)", password = true)
-    Text("Selecting UFC uses this API-Sports key for API-MMA. MMA coverage depends on your account.")
+    ProviderField(mmaKey,{ mmaKey=it },"API-MMA key (optional)",password=true)
+    Text("Leave blank to use your API-Sports key for MMA. With fallback enabled, UFC also checks ESPN and TheSportsDB when no cards are available.")
     Text("Stored on this device. My teams can request ten competitions. Short intervals use more of your daily allowance.")
     if (mode != "Automatic") SettingsButton(onClick = { fallback = !fallback }) {
         Text("Automatic fallback · " + if (fallback) "On" else "Off")
@@ -296,14 +298,14 @@ internal fun FootballSettings() {
         if (mode == "API-Football" && key.isBlank()) status = "Enter an API-Football key first"
         else {
             busy = true
-            p.edit().putString("key",key.trim()).putString("provider",mode).putBoolean("fallback",fallback)
+            p.edit().putString("key",key.trim()).putString("mmaKey",mmaKey.trim()).putString("provider",mode).putBoolean("fallback",fallback)
                 .putInt("minutes",minutes).remove("quota").remove("remaining").apply()
             scope.launch {
                 status = withContext(Dispatchers.IO) {
                     FootballData.clear()
                     UfcData.clear()
                     Sports.resetSchedules()
-                    if (key.isBlank()) "Saved · no API key" else {
+                    if (key.isBlank()) "Saved · no football key" else {
                         FootballData.test(ctx)
                         p.getString("last","").orEmpty()
                     }

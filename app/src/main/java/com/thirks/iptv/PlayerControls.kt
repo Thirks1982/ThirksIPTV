@@ -86,6 +86,32 @@ object PlayerOptions {
     }
 }
 
+interface PlaybackTransport {
+    val currentPosition:Long
+    val duration:Long
+    val playWhenReady:Boolean
+    val isPlaying:Boolean
+    fun play()
+    fun pause()
+    fun seekTo(position:Long)
+}
+
+internal class ExoTransport(private val player:Player):PlaybackTransport {
+    override val currentPosition get()=player.currentPosition
+    override val duration get()=player.duration
+    override val playWhenReady get()=player.playWhenReady
+    override val isPlaying get()=player.isPlaying
+    override fun play() = player.play()
+    override fun pause() = player.pause()
+    override fun seekTo(position:Long) = player.seekTo(position)
+}
+
+internal fun finishAt(now:Long, duration:Long, position:Long, speed:Float):Long? {
+    if (duration<=0 || position !in 0 until duration || speed<=0 || !speed.isFinite()) return null
+    val remaining=((duration-position)/speed.toDouble()).toLong()
+    return if (remaining>Long.MAX_VALUE-now) null else now+remaining
+}
+
 object PlayerControls {
     const val SKIP_MS = 10_000L
 
@@ -115,7 +141,7 @@ object PlayerControls {
     }
 
     /** Seeks relative to the current position, staying clear of the very end. Returns a short on-screen note, or "" if nothing happened. */
-    fun seekBy(player: Player, deltaMs: Long): String {
+    fun seekBy(player: PlaybackTransport, deltaMs: Long): String {
         val dur = player.duration
         if (dur == C.TIME_UNSET || dur <= 0L) return ""
         return try {
@@ -125,10 +151,10 @@ object PlayerControls {
         } catch (e: Exception) { CrashDiagnostics.record("Seek", e); "" }
     }
 
-    fun togglePlay(player: Player) { if (player.playWhenReady) player.pause() else player.play() }
+    fun togglePlay(player: PlaybackTransport) { if (player.playWhenReady) player.pause() else player.play() }
 
     /** Remote media keys. Returns true if the key was a transport key and has been handled. */
-    fun mediaKey(player: Player, code: Int, seekable: Boolean, repeat: Int, note: (String) -> Unit): Boolean {
+    fun mediaKey(player: PlaybackTransport, code: Int, seekable: Boolean, repeat: Int, note: (String) -> Unit): Boolean {
         fun skip(sign: Int) { if (seekable) { val d = holdDelta(repeat); if (d > 0L) note(seekBy(player, sign * d)) } }
         return when (code) {
             AKeyEvent.KEYCODE_MEDIA_PLAY -> { if (repeat == 0) player.play(); true }
@@ -147,7 +173,7 @@ private val barFocus: Color get() = Theme.accent
 
 /** Timeline: elapsed, remaining, focusable for the remote (left/right handled by the player screen), draggable by touch. Shows LIVE for live streams. */
 @Composable
-fun SeekBar(player: Player, seekable: Boolean, live: Boolean, focusRequester: FocusRequester, onFocus: (Boolean) -> Unit, onUse: () -> Unit, modifier: Modifier = Modifier) {
+fun SeekBar(player: PlaybackTransport, seekable: Boolean, live: Boolean, focusRequester: FocusRequester, onFocus: (Boolean) -> Unit, onUse: () -> Unit, modifier: Modifier = Modifier) {
     var pos by remember { mutableStateOf(0L) }
     var dur by remember { mutableStateOf(0L) }
     var scrub by remember { mutableStateOf<Float?>(null) }
@@ -176,12 +202,12 @@ fun SeekBar(player: Player, seekable: Boolean, live: Boolean, focusRequester: Fo
                 .focusRequester(focusRequester)
                 .onFocusChanged { focused = it.isFocused; onFocus(it.isFocused) }
                 .focusable()
-                .pointerInput(dur) {
+                .pointerInput(player,dur) {
                     detectTapGestures { o ->
                         player.seekTo((o.x / size.width * dur).toLong().coerceIn(0L, dur)); onUse()
                     }
                 }
-                .pointerInput(dur) {
+                .pointerInput(player,dur) {
                     detectHorizontalDragGestures(
                         onDragStart = { o -> scrub = (o.x / size.width).coerceIn(0f, 1f); onUse() },
                         onDragEnd = { scrub?.let { player.seekTo((it * dur).toLong().coerceIn(0L, dur)) }; scrub = null; onUse() },

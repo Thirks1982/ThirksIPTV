@@ -176,6 +176,13 @@ object Sports {
     private fun JsonObject.obj(k: String) = get(k)?.takeIf { it.isJsonObject }?.asJsonObject
     private fun JsonObject.list(k: String) = get(k)?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { it.takeIf { el -> el.isJsonObject }?.asJsonObject }.orEmpty()
 
+    internal fun ufcSchedule():List<SportEvent> = tsdbApi("eventsnextleague.php?id=4443").list("events").mapNotNull { raw ->
+        val event=parseTsdb(raw,"ufc") ?: return@mapNotNull null
+        val names=event.title.substringAfter(": ",event.title).split(Regex("(?i) +vs?\\.? +"),limit=2)
+        event.copy(home=event.home.ifBlank { names.first() },away=event.away.ifBlank { names.getOrNull(1) ?: "TBC" },
+            league=event.title,leagueSlug="ufc")
+    }
+
     private fun parseTsdb(o: JsonObject, kind: String): SportEvent? {
         val ts = o.s("strTimestamp").take(19).replace(' ', 'T')
         val t = runCatching { iso.parse(ts)!!.time }.getOrNull()
@@ -335,9 +342,7 @@ object Sports {
 
         // 2. UFC via TheSportsDB
         attempt("UFC") {
-            tsdbApi("eventsnextleague.php?id=4443").list("events").forEach { raw ->
-                parseTsdb(raw, "ufc")?.let(::addEvent)
-            }
+            ufcSchedule().forEach(::addEvent)
         }
 
         // 3. Fallback per-team lookup via TheSportsDB if ESPN missed any tracked team

@@ -72,13 +72,19 @@ internal fun FixtureDiagnostics() {
     FootballData.prefs(ctx).getString("quota",null)?.let { Text("API-Football · $it") }
     Text("Last 100 entries in this session. Responses show fixture summaries only.")
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        SettingsButton(enabled = !busy && group !in listOf("Matches","API-MMA"), onClick = {
+        SettingsButton(enabled = !busy && group != "Matches", onClick = {
             busy = true
             errors = false
             note = ""
             scope.launch {
                 val slug = Sports.homeLeagues.entries.firstOrNull { it.value == group }?.key ?: "eng.1"
-                if (group=="API-Football") {
+                if (group=="API-MMA") {
+                    note=withContext(Dispatchers.IO) {
+                        val status=UfcData.test(ctx)
+                        val events=UfcData.upcoming(ctx,true)
+                        status+" · "+(events?.let { "${it.size} UFC cards" } ?: "Schedule unavailable")
+                    }
+                } else if (group=="API-Football") {
                     note = if (!FootballData.usesApi(ctx)) "Save your key and choose Automatic or API-Football first."
                     else withContext(Dispatchers.IO) {
                         FootballData.live(ctx,true)?.let { "API-Football responded · ${it.size} live matches" }
@@ -88,7 +94,7 @@ internal fun FixtureDiagnostics() {
                 rows = FixtureLog.snapshot()
                 busy = false
             }
-        }) { Text(if (group in listOf("Matches","API-MMA")) "Refresh from Sports Centre" else if (busy) "Checking…" else if (group=="API-Football") "Test live scores" else if (group == "All") "Test Premier League" else "Test $group") }
+        }) { Text(if (group=="Matches") "Refresh from Sports Centre" else if (busy) "Checking…" else if (group=="API-MMA") "Test UFC" else if (group=="API-Football") "Test live scores" else if (group == "All") "Test Premier League" else "Test $group") }
         SettingsButton(onClick = { rows = FixtureLog.snapshot(); note = "" }) { Text("Refresh log") }
         SettingsButton(onClick = { errors = !errors }) { Text(if (errors) "Show all" else "Errors only") }
     }

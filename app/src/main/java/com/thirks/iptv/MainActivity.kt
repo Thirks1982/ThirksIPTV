@@ -229,8 +229,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var engine by remember { mutableStateOf(if(cachePrefs.getBoolean("vlc_removed_migrated",false)) cachePrefs.getString("live_engine","exo").takeIf{it=="native"} ?: "exo" else "exo") }
     LaunchedEffect(Unit) { if(!cachePrefs.getBoolean("vlc_removed_migrated",false)) cachePrefs.edit().putString("live_engine","exo").putBoolean("vlc_removed_migrated",true).apply() }
     val engineLabel=if(engine=="native") "Android Native" else "ExoPlayer"
-    val native = remember { NativeLivePlayer(ctx) }
-    val nativeActive = engine!="exo" && playing?.type == "live"
+    val native = remember { NativePlayback(ctx) }
+    val nativeActive = engine=="native"
+    val exoTransport = remember(player) { ExoTransport(player) }
+    val transport:PlaybackTransport = if (nativeActive) native else exoTransport
     var playbackError by remember { mutableStateOf("") }
     var lastPlaybackDiagnostic by remember { mutableStateOf("Not tested this session") }
     var connectionReport by remember { mutableStateOf("") }
@@ -253,10 +255,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var timedOut by remember { mutableStateOf(false) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
-            override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int) { if (!(engine!="exo" && playing?.type=="live")) wantsPlay=playWhenReady }
-            override fun onPlaybackStateChanged(state: Int) { if(engine!="exo" && playing?.type=="live") return; playbackState = state; if (state == Player.STATE_READY) { lastPlaybackDiagnostic = "Player ready"; if (!loggedReady && playing?.type in listOf("live","movie","episode")) { loggedReady=true; checkProvider("Playback ready | " + requestDiagnostic,false) } } }
+            override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int) { if (!(engine=="native")) wantsPlay=playWhenReady }
+            override fun onPlaybackStateChanged(state: Int) { if(engine=="native") return; playbackState = state; if (state == Player.STATE_READY) { lastPlaybackDiagnostic = "Player ready"; if (!loggedReady && playing?.type in listOf("live","movie","episode")) { loggedReady=true; checkProvider("Playback ready | " + requestDiagnostic,false) } } }
             override fun onPlayerError(error: PlaybackException) {
-                if(engine!="exo" && playing?.type=="live") return
+                if(engine=="native") return
                 val http = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
                 lastPlaybackDiagnostic = error.errorCodeName + (http?.let { " (HTTP ${it.responseCode})" } ?: "")
                 val headers = http?.headerFields?.keys?.filterNotNull()?.map { it.lowercase() }?.filter { it in listOf("location","server","via","content-type","www-authenticate") }?.joinToString(", ").orEmpty()
@@ -274,7 +276,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         timedOut = false
         if (playing != null && playbackState == Player.STATE_BUFFERING && playbackError.isEmpty()) { delay(30000); timedOut = true }
     }
-    fun retryPlayback(position: Long? = null) {
+    fun retryPlayback(position: Long? = null, autoplay:Boolean=true) {
         val c = playing ?: return
         playbackError = ""; timedOut = false; loggedReady=false; providerReport=""; providerCheckId++
         val url = try { StreamUrl.resolve(c, Store.state.xtream, liveFormat) } catch (_: Exception) {
@@ -282,14 +284,15 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
         try {
         native.stop(); player.stop(); player.clearMediaItems()
-        if(engine!="exo" && c.type=="live") {
-            requestDiagnostic="$engineLabel | $liveFormat"; playbackState=Player.STATE_BUFFERING; wantsPlay=true
+        val start = if (c.type=="live") 0L else position ?: Library.resumeFrom(c)
+        resumedFrom=start
+        if(engine=="native") {
+            requestDiagnostic="Android Native | ${c.type}"; playbackState=Player.STATE_BUFFERING; wantsPlay=autoplay
             val onState:(Int,Boolean)->Unit={ state,active -> playbackState=state; wantsPlay=active }
             val onError:(String)->Unit={ message -> playbackError=message; lastPlaybackDiagnostic=message }
-            native.open(url,streamAgent,silentTest,onState,onError)
+            native.open(url,streamAgent,silentTest,start,autoplay,onState,onError)
             return
         }
-        val start = if (c.type == "live") 0L else position ?: Library.resumeFrom(c); resumedFrom = start
         redirectTrace.clear()
         http.setUserAgent(streamAgent.trim().ifBlank { null })
         requestDiagnostic = "Format: " + (if(url.substringBefore('?').endsWith(".m3u8",true)) "HLS" else if(url.substringBefore('?').endsWith(".ts",true)) "MPEG-TS" else "Auto/other") + " | User-Agent: " + if(streamAgent.isBlank()) "Default" else "Custom"
@@ -297,24 +300,30 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         val upstream: androidx.media3.datasource.DataSource.Factory = if(networkClient=="okhttp") androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(okClient).setUserAgent(streamAgent.trim().ifBlank { null }) else http
         val item=MediaItem.fromUri(url)
         val sourceFactory=DefaultMediaSourceFactory(ctx).setDataSourceFactory(if(cacheEnabled && c.type!="live") PlayerMemory.cachedFactory(ctx,upstream) else upstream)
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(audioLanguage.ifBlank { null }).setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,silentTest).build(); player.setMediaSource(sourceFactory.createMediaSource(item), start); player.prepare(); player.playWhenReady = true
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(audioLanguage.ifBlank { null }).setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,silentTest).build(); player.setMediaSource(sourceFactory.createMediaSource(item), start); player.prepare(); player.playWhenReady = autoplay
         } catch (e: Exception) { CrashDiagnostics.record("Playback setup", e); playbackError = "Playback setup failed (${e.javaClass.simpleName})." }
     }
     fun switchEngine(next:String) {
         if(engine==next) return
-        native.stop()
-        if(playing?.type=="live") { player.stop(); player.clearMediaItems() }
+        val position = transport.currentPosition.takeIf { transport.duration>0 && it>=0 }
+        val resume = wantsPlay || playbackError.isNotBlank() || timedOut
         engine=next
         cachePrefs.edit().putString("live_engine",next).apply()
-        if(playing?.type=="live") retryPlayback()
+        if(playing!=null) retryPlayback(position,resume)
     }
     fun cycleEngine() { val choices=listOf("exo","native"); switchEngine(choices[(choices.indexOf(engine)+1)%choices.size]) }
     fun cycleFormat() { val choices=listOf("auto","m3u8","ts"); liveFormat=choices[(choices.indexOf(liveFormat)+1)%choices.size]; cachePrefs.edit().putString("live_format",liveFormat).apply(); if(playing?.type=="live") retryPlayback() }
     val formatLabel=when(liveFormat) {"m3u8"->"HLS";"ts"->"MPEG-TS";else->"Original"}
-    fun togglePlayback() { if(playing?.type=="live" && engine=="native") native.toggle() else if(player.playWhenReady) player.pause() else player.play() }
+    fun togglePlayback() = PlayerControls.togglePlay(transport)
     @Composable fun VideoSurface(mod:Modifier,controller:Boolean=false,aspect:Boolean=false) {
-        if(nativeActive && engine=="native") AndroidView(factory={ native.makeView(it) },modifier=mod,onRelease={native.detach(it)})
-        else AndroidView(factory={newPlayerView(it).apply { useController=controller; if(!controller) { isFocusable=false; descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS } }},modifier=mod,update={attachView(it);if(aspect) PlayerOptions.applyAspect(it)},onRelease={detachView(it)})
+        Box(mod) {
+        if(nativeActive) AndroidView(factory={ native.makeView(it) },modifier=Modifier.fillMaxSize(),onRelease={native.detach(it)})
+        else AndroidView(factory={newPlayerView(it).apply { useController=controller; if(!controller) { isFocusable=false; descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS } }},modifier=Modifier.fillMaxSize(),update={attachView(it);if(aspect) PlayerOptions.applyAspect(it)},onRelease={detachView(it)})
+        playing?.let { channel ->
+            PlaybackClock(channel,transport,full,if(nativeActive) 1f else PlayerOptions.speed,
+                Modifier.align(Alignment.TopEnd).padding(if(full) 18.dp else 6.dp))
+        }
+        }
     }
     var autoRetries by remember { mutableStateOf(0) }
     LaunchedEffect(playing?.url) { autoRetries = 0 }
@@ -381,7 +390,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 playbackState == Player.STATE_IDLE -> Text("Player idle. Select Retry to reconnect.")
                 playbackState == Player.STATE_ENDED -> Text("Playback ended.")
             }
-            if (playbackError.isNotEmpty() || timedOut || playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED || recoveryNotice.startsWith("Automatic recovery limit")) RemoteButton(onClick={autoRetries=0;recoveryNotice="";retryPlayback(player.currentPosition)}) { Text("Retry") }
+            if (playbackError.isNotEmpty() || timedOut || playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED || recoveryNotice.startsWith("Automatic recovery limit")) RemoteButton(onClick={autoRetries=0;recoveryNotice="";retryPlayback(transport.currentPosition.takeIf { transport.duration>0 })}) { Text("Retry") }
         }
     }
     LaunchedEffect(player, playing, engine) {
@@ -399,11 +408,12 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var liveGrp by remember { mutableStateOf<String?>(null) }
     var liveChan by remember { mutableStateOf<Channel?>(null) }
     fun resetLiveNav() { /* Keep browsing selection when returning from playback. */ }
-    fun savePosNow() { val c = playing; if (c != null && c.type != "live" && player.duration > 0) try { Library.savePos(c, player.currentPosition, player.duration) } catch (e: Exception) { CrashDiagnostics.record("Save playback position", e) } }
+    fun savePosNow() { val c = playing; if (c != null && c.type != "live" && transport.duration > 0) try { Library.savePos(c, transport.currentPosition, transport.duration) } catch (e: Exception) { CrashDiagnostics.record("Save playback position", e) } }
     fun stopPlayback() { homeMatch=null; savePosNow(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; full=false; playbackError=""; timedOut=false; resetLiveNav() }
+    val latestStop by rememberUpdatedState(newValue = { stopPlayback() })
     DisposableEffect(player, owner) {
         StreamStats.attach(player)
-        owner?.stopPlayback = { stopPlayback() }
+        owner?.stopPlayback = { latestStop() }
         onDispose { owner?.stopPlayback = null; StreamStats.detach(player); native.stop(); player.release() }
     }
     DisposableEffect(playing, owner) {
@@ -430,7 +440,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     LaunchedEffect(playbackState) {
         if (playbackState==Player.STATE_ENDED) playing?.takeIf { it.type=="movie" }?.let { Library.setWatched(it,true) }
     }
-    LaunchedEffect(playing) { val c = playing; if (c != null && c.type != "live") { while (true) { delay(5000); if (player.isPlaying) savePosNow() } } }
+    LaunchedEffect(playing,engine) { val c = playing; if (c != null && c.type != "live") { while (true) { delay(5000); if (transport.isPlaying) savePosNow() } } }
     SideEffect {
         owner?.playbackRemote = { phase ->
             if(!isTelevision(ctx) || playing==null || trailerKey!=null || playbackMenu) false
@@ -442,7 +452,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         val resumeFocus=remember { FocusRequester() }
         AlertDialog(onDismissRequest={playbackMenu=false},title={Text("Playback options")},text={Column {
             RemoteButton(onClick={playbackMenu=false},modifier=Modifier.focusRequester(resumeFocus)){Text("Resume watching")}
-            if(playing?.type=="live") RemoteButton(onClick={cycleEngine();playbackMenu=false}){Text("Engine: $engineLabel")}
+            RemoteButton(onClick={cycleEngine();playbackMenu=false}){Text("Engine: $engineLabel")}
             if(playing?.type=="live") RemoteButton(onClick={cycleFormat()}){Text("Format: $formatLabel")}
             RemoteButton(onClick={playbackMenu=false;stopPlayback()}){Text("Close player")}
         }},confirmButton={})
@@ -554,22 +564,22 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         var seekMode by remember { mutableStateOf(false) }      // remote left/right keep seeking while the timeline is in use
         var barFocused by remember { mutableStateOf(false) }
         var seekNote by remember { mutableStateOf("") }
-        val seekableNow = remember(playing, playbackState) { PlayerControls.canSeek(player, playing?.type) }
+        val seekableNow = remember(playing, playbackState,engine) { if(nativeActive) playing?.type!="live" && native.duration>0 else PlayerControls.canSeek(player, playing?.type) }
         LaunchedEffect(seekNote) { if (seekNote.isNotEmpty()) { delay(1200); seekNote = "" } }
         LaunchedEffect(controls) { if (!controls) { seekMode = false; barFocused = false } }
         val transportKey: (KeyEvent) -> Boolean = { e ->
             val code = e.nativeKeyEvent.keyCode; val rep = e.nativeKeyEvent.repeatCount
-            if(nativeActive && code in listOf(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,android.view.KeyEvent.KEYCODE_MEDIA_PLAY,android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)) { if(rep==0) { if(code==android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || (code==android.view.KeyEvent.KEYCODE_MEDIA_PLAY && !wantsPlay) || (code==android.view.KeyEvent.KEYCODE_MEDIA_PAUSE && wantsPlay)) togglePlayback() }; true } else if(nativeActive) false else when (code) {
+            when (code) {
                 android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN -> { seekMode = false; false }
                 android.view.KeyEvent.KEYCODE_DPAD_LEFT, android.view.KeyEvent.KEYCODE_DPAD_RIGHT ->
                     if (seekableNow && (!controls || seekMode || barFocused)) {
                         val delta = PlayerControls.holdDelta(rep)
-                        if (delta > 0L) seekNote = PlayerControls.seekBy(player, if (code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) delta else -delta)
+                        if (delta > 0L) seekNote = PlayerControls.seekBy(transport, if (code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) delta else -delta)
                         seekMode = true; controls = true; interaction++; true
                     } else false
                 android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER ->
-                    if (controls && barFocused && rep == 0) { PlayerControls.togglePlay(player); interaction++; true } else false
-                else -> { val handled = PlayerControls.mediaKey(player, code, seekableNow, rep) { seekNote = it }; if (handled) { controls = true; interaction++ }; handled }
+                    if (controls && barFocused && rep == 0) { PlayerControls.togglePlay(transport); interaction++; true } else false
+                else -> { val handled = PlayerControls.mediaKey(transport, code, seekableNow, rep) { seekNote = it }; if (handled) { controls = true; interaction++ }; handled }
             }
         }
         LaunchedEffect(controls) { delay(250); runCatching { if (controls) (if (seekMode && seekableNow) seekFocus else exitFocus).requestFocus() else rootFocus.requestFocus() } }
@@ -586,14 +596,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             }
         }.focusable()) {
             VideoSurface(Modifier.fillMaxSize(),aspect=true)
-            Box(Modifier.fillMaxSize().pointerInput(seekableNow) {
+            Box(Modifier.fillMaxSize().pointerInput(seekableNow,transport) {
                 detectTapGestures(
                     onDoubleTap = { o ->
                         if (seekableNow) {
                             val third = size.width / 3f
                             val d = if (o.x < third) -PlayerControls.SKIP_MS else if (o.x > 2 * third) PlayerControls.SKIP_MS else 0L
-                            if (d != 0L) { seekNote = PlayerControls.seekBy(player, d); controls = true; interaction++ }
-                            else { PlayerControls.togglePlay(player); controls = true; interaction++ }
+                            if (d != 0L) { seekNote = PlayerControls.seekBy(transport, d); controls = true; interaction++ }
+                            else { PlayerControls.togglePlay(transport); controls = true; interaction++ }
                         }
                     },
                     onTap = { controls = !controls; interaction++ }
@@ -617,11 +627,11 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 if ((!compactPlayer || showOptions) && resumedFrom > 30_000L && playing?.type != "live") Text("Resumed from ${fmtTime(resumedFrom)}", color=Color(0xFF9FB4CA),style=MaterialTheme.typography.labelSmall)
                 PlaybackStatus()
                 playing?.let { c -> if(c.type=="live") Text("Now: ${Epg.now(c)?.title ?: "No guide data"}  |  Next: ${Epg.next(c)?.title ?: "-"}",style=if(compactPlayer) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyLarge,maxLines=if(compactPlayer) 1 else 2,overflow=TextOverflow.Ellipsis) }
-                if(!compactPlayer || playing?.type!="live") SeekBar(player, seekableNow, playing?.type=="live", seekFocus, { barFocused = it }, { interaction++ }, Modifier.fillMaxWidth())
+                if(!compactPlayer || playing?.type!="live") SeekBar(transport, seekableNow, playing?.type=="live", seekFocus, { barFocused = it }, { interaction++ }, Modifier.fillMaxWidth())
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement=Arrangement.spacedBy(if(compactPlayer) 5.dp else 8.dp)) {
                     if(playing?.type=="live") { MediaCommand(onClick={step(-1);interaction++}){Text("Previous")}; MediaCommand(onClick={step(1);interaction++}){Text("Next")} }
                     MediaCommand(onClick={togglePlayback();interaction++}, modifier=Modifier.focusRequester(exitFocus)){Icon(if(wantsPlay) Icons.Filled.Pause else Icons.Filled.PlayArrow,contentDescription=null,modifier=Modifier.size(20.dp));Spacer(Modifier.width(5.dp));Text(if(wantsPlay) "Pause" else "Play")}
-                    if (seekableNow) { MediaCommand(onClick={seekNote=PlayerControls.seekBy(player,-PlayerControls.SKIP_MS);interaction++}){Text("−10s")}; MediaCommand(onClick={seekNote=PlayerControls.seekBy(player,PlayerControls.SKIP_MS);interaction++}){Text("+10s")} }
+                    if (seekableNow) { MediaCommand(onClick={seekNote=PlayerControls.seekBy(transport,-PlayerControls.SKIP_MS);interaction++}){Text("−10s")}; MediaCommand(onClick={seekNote=PlayerControls.seekBy(transport,PlayerControls.SKIP_MS);interaction++}){Text("+10s")} }
                     if(!nativeActive) MediaCommand(onClick={showTracks=true;interaction++}){Text("Audio / CC")}
                     if(!nativeActive) MediaCommand(onClick={PlayerOptions.cycleAspect();activeView[0]?.let{PlayerOptions.applyAspect(it)};interaction++}){Text("Aspect: ${PlayerOptions.aspect.label}")}
                     MediaCommand(onClick={showDiagnostics=!showDiagnostics;interaction++}){Text(if(showDiagnostics) "Hide AV info" else "AV info")}
@@ -630,10 +640,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     MediaCommand(onClick={stopPlayback()}){Text("Close")}
                 }
                 if(showOptions) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    if(playing?.type=="live") MediaCommand(onClick={cycleEngine();interaction++}){Text("Engine: $engineLabel")}
+                    MediaCommand(onClick={cycleEngine();interaction++}){Text("Engine: $engineLabel")}
                     if(playing?.type=="live") MediaCommand(onClick={cycleFormat();interaction++}){Text("Format: $formatLabel")}
 
-                    if (resumedFrom > 30_000L && playing?.type != "live") MediaCommand(onClick={ player.seekTo(0); resumedFrom = 0L; interaction++ }){Text("Start over")}
+                    if (resumedFrom > 30_000L && playing?.type != "live") MediaCommand(onClick={ transport.seekTo(0); resumedFrom = 0L; interaction++ }){Text("Start over")}
                     if(playing?.type=="addon" && addonOrigin!=null) MediaCommand(onClick={stopPlayback(); tab="Add-ons"; stremioOpen=addonOrigin}){Text("Return to details")}
                     if(playing?.type=="movie") MediaCommand(onClick={val c=playing; stopPlayback(); movieDetails=c}){Text("Return to details")}
                     if(playing?.type=="episode" && episodes!=null) MediaCommand(onClick={stopPlayback(); tab="Series"}){Text("Return to details")}
@@ -714,7 +724,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             if(c.type=="live") RemoteButton(onClick={step(-1)}) { Text("‹ Ch") }
                             RemoteButton(onClick={togglePlayback()}) { Text(if(wantsPlay) "Pause" else "Play") }
                             if(c.type=="live") RemoteButton(onClick={step(1)}) { Text("Ch ›") }
-                            if(c.type=="live") RemoteButton(onClick={cycleEngine()}) { Text(engineLabel) }
+                            RemoteButton(onClick={cycleEngine()}) { Text(engineLabel) }
                             RemoteButton(onClick={full=!full}) { Text(if(full) "Minimise" else "Full screen") }
                             RemoteButton(onClick={stopPlayback()}) { Text("Close") }
                         }
@@ -787,9 +797,9 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             }
                             Text("Prefers the selected language when a matching audio track is available. You can still choose a different track during playback.",color=muted)
                             Text("Playback compatibility", style=MaterialTheme.typography.titleLarge, color=blue)
-                            Text("Live playback engine",color=muted)
+                            Text("Playback engine",color=muted)
                              Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("exo" to "ExoPlayer","native" to "Android Native").forEach{(id,label)->SettingsChip(engine==id,{switchEngine(id)}){Text(label)}} }
-                             Text("Alternative engines are experimental for live TV. Movies and episodes use ExoPlayer.",color=muted)
+                             Text("Applies to live TV, movies, episodes and direct streams. Native codec support varies by device. Audio track selection, subtitles and aspect controls use ExoPlayer.",color=muted)
                              Text("Network client",color=muted)
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                                 listOf("standard" to "Standard","okhttp" to "OkHttp").forEach { (id,label) -> SettingsChip(networkClient==id,{networkClient=id;cachePrefs.edit().putString("network_client",id).apply()}) { Text(label) } }
@@ -1166,7 +1176,29 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
 
 
 /** Experimental system player for live streams; no bundled decoder dependencies. */
-private class NativeLivePlayer(private val context: android.content.Context) {
+@Composable
+private fun PlaybackClock(channel:Channel, transport:PlaybackTransport, full:Boolean, speed:Float, modifier:Modifier) {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(full) {
+        while (true) {
+            delay(if (full) 60000L - now % 60000L else 2000L)
+            now=System.currentTimeMillis()
+        }
+    }
+    val format=remember { SimpleDateFormat("HH:mm",Locale.UK) }
+    val end=when {
+        full -> null
+        channel.type=="live" -> Epg.now(channel,now)?.stop
+        else -> finishAt(now,transport.duration,transport.currentPosition,speed)
+    }
+    val clock=format.format(java.util.Date(now))
+    val label=if (end==null) clock else "$clock  ·  Ends ${format.format(java.util.Date(end))}"
+    Text(label,modifier.background(Color(0x8A080F18),RoundedCornerShape(10.dp)).padding(horizontal=10.dp,vertical=4.dp),
+        color=Color.White,fontWeight=FontWeight.Medium,maxLines=1,
+        fontSize=if(full) Theme.clockSp else MaterialTheme.typography.labelMedium.fontSize)
+}
+
+private class NativePlayback(private val context: android.content.Context): PlaybackTransport {
     private var media: android.media.MediaPlayer? = null
     private var view: android.view.SurfaceView? = null
     private var ready = false
@@ -1196,15 +1228,30 @@ private class NativeLivePlayer(private val context: android.content.Context) {
     }
     fun detach(v:android.view.SurfaceView) { if(view===v) { view=null; runCatching { media?.setDisplay(null) } } }
     fun stop() { val old=media; media=null; ready=false; state=null; bufferPercent=null;buffering=false; runCatching { old?.release() } }
-    fun open(url:String,agent:String,silent:Boolean,onState:(Int,Boolean)->Unit,onError:(String)->Unit) {
+    override val currentPosition:Long get() = if(ready) runCatching { media?.currentPosition?.toLong() }.getOrNull() ?: 0L else 0L
+    override val duration:Long get() = if(ready) runCatching { media?.duration?.toLong() }.getOrNull() ?: 0L else 0L
+    override val isPlaying:Boolean get() = ready && runCatching { media?.isPlaying==true }.getOrDefault(false)
+    override val playWhenReady get()=desired
+    override fun seekTo(position:Long) {
+        val limit=duration
+        if (limit<=0) return
+        val target=position.coerceIn(0L,limit)
+        runCatching {
+            if (android.os.Build.VERSION.SDK_INT>=26) media?.seekTo(target,android.media.MediaPlayer.SEEK_CLOSEST)
+            else media?.seekTo(target.toInt())
+        }
+    }
+    override fun play() { if(!desired) toggle() }
+    override fun pause() { if(desired) toggle() }
+    fun open(url:String,agent:String,silent:Boolean,start:Long,autoplay:Boolean,onState:(Int,Boolean)->Unit,onError:(String)->Unit) {
         stop()
         val p=android.media.MediaPlayer()
-        media=p; desired=true; state=onState;buffering=true
+        media=p; desired=autoplay; state=onState;buffering=true
         try {
             p.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE).build())
             if(silent) p.setVolume(0f,0f)
             view?.holder?.takeIf{it.surface.isValid}?.let{p.setDisplay(it)}
-            p.setOnPreparedListener { if(media===p) { ready=true; buffering=false; if(desired) p.start(); onState(Player.STATE_READY,desired) } }
+            p.setOnPreparedListener { if(media===p) { ready=true; buffering=false; if(start>0 && start<duration) seekTo(start); if(desired) p.start(); onState(Player.STATE_READY,desired) } }
             p.setOnCompletionListener { if(media===p) { desired=false; onState(Player.STATE_ENDED,false) } }
             p.setOnErrorListener { _,what,extra -> if(media===p) { ready=false; onState(Player.STATE_IDLE,false); onError("Android Native error ($what / $extra)"); stop() }; true }
             p.setOnBufferingUpdateListener { _,percent->if(media===p) bufferPercent=percent }
@@ -1214,5 +1261,5 @@ private class NativeLivePlayer(private val context: android.content.Context) {
             p.prepareAsync()
         } catch(e:Exception) { stop(); onState(Player.STATE_IDLE,false); onError("Android Native setup failed (${e.javaClass.simpleName})") }
     }
-    fun toggle() { desired=!desired; val p=media ?: return; if(ready) { runCatching { if(desired) p.start() else p.pause() }; state?.invoke(Player.STATE_READY,desired) } else state?.invoke(Player.STATE_BUFFERING,desired) }
+    private fun toggle() { desired=!desired; val p=media ?: return; if(ready) { runCatching { if(desired) p.start() else p.pause() }; state?.invoke(Player.STATE_READY,desired) } else state?.invoke(Player.STATE_BUFFERING,desired) }
 }

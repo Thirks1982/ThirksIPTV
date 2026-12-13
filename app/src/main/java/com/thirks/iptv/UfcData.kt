@@ -5,6 +5,8 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Locale
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -40,8 +42,27 @@ internal object UfcData {
         }.sortedBy { it.start }
     }
 
-    private fun season(year:Int,key:String):List<JsonObject>? {
-        val path="fights?season=$year"
+    private fun key(ctx:Context):String {
+        val p=FootballData.prefs(ctx)
+        return p.getString("mmaKey","").orEmpty().ifBlank { p.getString("key","").orEmpty() }
+    }
+
+    // Classify without logging raw error text: account and key details can be echoed by providers.
+    internal fun rejection(json:JsonObject):String? {
+        val errors=json.get("errors")?.toString()?.lowercase(Locale.ROOT) ?: return null
+        return when {
+            errors in listOf("[]","{}","null") -> null
+            "quota" in errors || "rate limit" in errors || "request limit" in errors || "requests" in errors -> "MMA request limit reached"
+            "season" in errors || "year" in errors -> "Season unavailable on this MMA plan"
+            "subscription" in errors || "subscribe" in errors -> "MMA subscription required or inactive"
+            "key" in errors || "token" in errors -> "MMA key rejected"
+            "plan" in errors -> "MMA plan restriction"
+            "ip address" in errors -> "MMA network address restricted"
+            else -> "MMA query rejected"
+        }
+    }
+
+    private fun request(path:String,key:String):JsonObject? {
         fun report(message:String,failed:Boolean) = FixtureLog.add(FixtureTrace("API-MMA","GET $path",message,failed))
         val connection=URL("https://v1.mma.api-sports.io/$path").openConnection() as HttpURLConnection
         return try {
@@ -51,35 +72,102 @@ internal object UfcData {
             connection.setRequestProperty("x-apisports-key",key)
             val code=connection.responseCode
             if (code !in 200..299) {
-                report("HTTP $code · Check MMA access",true)
+                report("HTTP $code · MMA access failed",true)
                 return null
             }
             val json=connection.inputStream.bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
             val left=connection.getHeaderField("x-ratelimit-requests-remaining")?.toIntOrNull()
             val quota=left?.let { " · $it MMA requests left" }.orEmpty()
-            if (json.get("errors").toString() !in listOf("[]","{}","null")) {
-                report("HTTP $code · Check MMA subscription, season coverage or limits$quota",true)
+            val reason=rejection(json)
+            if (reason!=null) {
+                report("HTTP $code · $reason$quota",true)
                 return null
             }
-            json.rows("response").also { report("HTTP $code · ${it.size} fights$quota",false) }
+            if (path=="status") {
+                val active=json.child("response").child("subscription").field("active")=="true"
+                report("HTTP $code · MMA subscription "+if(active) "active" else "inactive",!active)
+            } else report("HTTP $code · ${json.rows("response").size} fights$quota",false)
+            json
         } catch (ex:Exception) {
             report(FixtureLog.failure(ex),true)
             null
         } finally { connection.disconnect() }
     }
 
+    fun test(ctx:Context):String {
+        val saved=key(ctx)
+        if (saved.isBlank()) return "No API-Sports key saved"
+        val response=request("status",saved)?.child("response") ?: return "MMA status failed · See log below"
+        if (response.child("subscription").field("active")!="true") return "MMA subscription inactive"
+        val usage=response.child("requests")
+        val used=usage.field("current").toIntOrNull()
+        val limit=usage.field("limit_day").toIntOrNull()
+        return "MMA active"+if (used!=null && limit!=null) " · $used of $limit daily requests used" else ""
+    }
+
+    internal fun espnCards(root:JsonObject):List<SportEvent> {
+        val format=SimpleDateFormat("yyyy-MM-dd'T'HH:mm",Locale.US).apply { timeZone=TimeZone.getTimeZone("UTC") }
+        return root.rows("events").mapNotNull { e ->
+            val name=e.field("name")
+            val state=e.child("status").child("type")
+            if (!promotion.containsMatchIn(name) || state.field("state")=="post" ||
+                state.field("name") in listOf("STATUS_CANCELED","STATUS_POSTPONED")) return@mapNotNull null
+            val start=runCatching { format.parse(e.field("date"))?.time }.getOrNull() ?: return@mapNotNull null
+            val fights=e.rows("competitions").asReversed().mapNotNull { fight ->
+                val fighters=fight.rows("competitors").map { it.child("athlete").field("displayName") }.filter { it.isNotBlank() }
+                if (fighters.size!=2) null else fighters.joinToString(" v ")+" · "+fight.child("type").field("abbreviation")
+            }
+            val names=name.substringAfter(": ","").split(Regex("(?i) +vs?\\.? +"),limit=2)
+            SportEvent("ufc-espn:"+e.field("id"),names.first().ifBlank { "TBC" },names.getOrNull(1) ?: "TBC",
+                name,name,"ufc",start,phase=if(state.field("state")=="in") "in" else "pre",
+                leagueSlug="ufc",bouts=fights)
+        }.sortedBy { it.start }
+    }
+
+    private fun backup(now:Long):List<SportEvent>? {
+        val format=SimpleDateFormat("yyyyMMdd",Locale.US).apply { timeZone=TimeZone.getTimeZone("UTC") }
+        val dates=format.format(java.util.Date(now-86400000L))+"-"+format.format(java.util.Date(now+90*86400000L))
+        val path="mma/ufc/scoreboard?dates=$dates&limit=50"
+        val cards=runCatching {
+            val c=URL("https://site.api.espn.com/apis/site/v2/sports/$path").openConnection() as HttpURLConnection
+            try {
+                c.connectTimeout=6000
+                c.readTimeout=8000
+                val status=c.responseCode
+                if (status !in 200..299) {
+                    FixtureLog.add(FixtureTrace("API-MMA","ESPN · GET $path","HTTP $status",true))
+                    return@runCatching null
+                }
+                c.inputStream.bufferedReader().use { espnCards(JsonParser.parseReader(it).asJsonObject) }.also {
+                    FixtureLog.add(FixtureTrace("API-MMA","ESPN · GET $path","${it.size} UFC cards",false))
+                }
+            } finally { c.disconnect() }
+        }.onFailure { FixtureLog.add(FixtureTrace("API-MMA","ESPN · GET $path",FixtureLog.failure(it),true)) }.getOrNull()
+        if (!cards.isNullOrEmpty()) return cards
+        return runCatching { Sports.ufcSchedule() }.onSuccess {
+            FixtureLog.add(FixtureTrace("API-MMA","TheSportsDB · UFC","${it.size} events",false))
+        }.onFailure { FixtureLog.add(FixtureTrace("API-MMA","TheSportsDB · UFC",FixtureLog.failure(it),true)) }.getOrNull() ?: cards
+    }
+
     @Synchronized fun upcoming(ctx:Context,force:Boolean):List<SportEvent>? {
-        val key=FootballData.prefs(ctx).getString("key","").orEmpty()
-        if (key.isBlank()) return null
         val now=System.currentTimeMillis()
         if (!force && now<expires) return cached
         val calendar=Calendar.getInstance(TimeZone.getTimeZone("UTC"))
         val year=calendar.get(Calendar.YEAR)
-        val first=season(year,key)
-        val next=if (calendar.get(Calendar.MONTH)==Calendar.DECEMBER) season(year+1,key) else null
-        cached=if (first==null && next==null) null else cards(first.orEmpty()+next.orEmpty(),now)
+        val saved=key(ctx)
+        val first=if (saved.isBlank()) null else request("fights?season=$year",saved)
+        val next=if (first!=null && calendar.get(Calendar.MONTH)==Calendar.DECEMBER)
+            request("fights?season=${year+1}",saved) else null
+        val primary=cards(first?.rows("response").orEmpty()+next?.rows("response").orEmpty(),now)
+        val result=when {
+            primary.isNotEmpty() -> primary
+            FootballData.fallback(ctx) -> backup(now)
+            first!=null -> emptyList()
+            else -> null
+        }
+        cached=result ?: cached?.filter { it.start>now }?.takeIf { it.isNotEmpty() }?.map { it.copy(savedAt=it.savedAt ?: now) }
         expires=now+when {
-            cached==null -> 900000L
+            result==null -> 900000L
             cached.orEmpty().any { now in it.start..it.start+12*3600000L } -> 300000L
             else -> 3600000L
         }

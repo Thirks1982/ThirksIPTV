@@ -89,7 +89,7 @@ private fun MatchHero(e: SportEvent, now: Long, find: () -> Unit, details: () ->
             if (!e.venue.isNullOrBlank()) Text(e.venue, color = Color(0xFFE0E6F0),
                 style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RemoteButton(onClick = find) { Text(if(e.kind=="ufc") "Fight card & channels" else "Find channels") }
+                RemoteButton(onClick = find) { Text(if(!e.bouts.isNullOrEmpty()) "Fight card & channels" else "Find channels") }
                 if (e.kind=="football") {
                     RemoteButton(onClick = details) { Text("Match details") }
                     RemoteButton(onClick = follow) { Text("Follow teams") }
@@ -104,8 +104,8 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("home_football", 0) }
     val schedules = Sports.homeLeagues.filterKeys(layout::includes)
-    val ufc = if (!FootballData.prefs(ctx).getString("key","").isNullOrBlank()) mapOf("ufc" to "UFC") else emptyMap()
-    val options = (if (FootballData.usesApi(ctx)) mapOf("live" to "Live now") else emptyMap()) + ufc + schedules
+    val ufc = mapOf("ufc" to "UFC")
+    val options = if (FootballData.usesApi(ctx)) mapOf("live" to "Live now") + ufc + schedules else schedules + ufc
     if (options.isEmpty()) {
         Text("Select a scheduled competition in Customise Home or enable API-Football for live games.")
         return

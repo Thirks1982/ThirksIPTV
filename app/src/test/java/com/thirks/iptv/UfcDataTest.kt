@@ -22,4 +22,25 @@ class UfcDataTest {
         assertEquals("B",event.away)
         assertEquals(2,event.bouts!!.size)
     }
+
+    @Test fun reportsProviderErrorsWithoutEchoingDetails() {
+        fun reason(error:String)=UfcData.rejection(JsonParser.parseString(error).asJsonObject)
+        assertNull(reason("""{"errors":[]}"""))
+        assertEquals("Season unavailable on this MMA plan",reason("""{"errors":{"plan":"Access denied for season 2026"}}"""))
+        assertEquals("MMA key rejected",reason("""{"errors":{"key":"secret"}}"""))
+        assertEquals("MMA request limit reached",reason("""{"errors":{"requests":"daily quota"}}"""))
+    }
+
+    @Test fun usesEventNameAndSkipsCompletedCards() {
+        val root=JsonParser.parseString("""{"events":[
+            {"id":"1","date":"2027-01-16T22:00Z","name":"UFC Fight Night: Rodriguez vs. Garcia",
+             "status":{"type":{"state":"pre"}},"competitions":[{"type":{"abbreviation":"Featherweight"},
+             "competitors":[{"athlete":{"displayName":"Steve Garcia"}},{"athlete":{"displayName":"Yair Rodriguez"}}]}]},
+            {"id":"2","date":"2026-12-12T22:00Z","name":"UFC 300","status":{"type":{"state":"post"}}}
+        ]}""").asJsonObject
+        val card=UfcData.espnCards(root).single()
+        assertEquals("Rodriguez",card.home)
+        assertEquals("Garcia",card.away)
+        assertTrue(card.bouts!!.single().contains("Featherweight"))
+    }
 }
