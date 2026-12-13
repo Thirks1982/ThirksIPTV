@@ -1,0 +1,293 @@
+package com.thirks.iptv
+
+import android.content.Context
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import kotlinx.coroutines.*
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.*
+
+internal fun JsonObject.field(name: String) = get(name)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+internal fun JsonObject.child(name: String) = get(name)?.takeIf { it.isJsonObject }?.asJsonObject ?: JsonObject()
+internal fun JsonObject.rows(name: String) = get(name)?.takeIf { it.isJsonArray }?.asJsonArray
+    ?.mapNotNull { it.takeIf { item -> item.isJsonObject }?.asJsonObject }.orEmpty()
+
+internal object FootballData {
+    val providers = listOf("Automatic", "API-Football", "ESPN", "TheSportsDB")
+    private val ids = mapOf("eng.1" to 39, "eng.2" to 40, "eng.3" to 41, "eng.fa" to 45,
+        "eng.league_cup" to 48, "uefa.champions" to 2, "uefa.europa" to 3,
+        "esp.1" to 140, "ger.1" to 78, "sco.1" to 179)
+    fun prefs(ctx: Context) = ctx.getSharedPreferences("football_data", 0)
+    fun interval(ctx: Context): Long {
+        val p = prefs(ctx)
+        val chosen = p.getInt("minutes",5)
+        val remaining = if (usesApi(ctx) && p.getLong("quotaDay",-1L) == System.currentTimeMillis()/86400000L)
+            p.getInt("remaining",Int.MAX_VALUE) else Int.MAX_VALUE
+        return maxOf(chosen, when {
+            remaining <= 5 -> 30
+            remaining <= 15 -> 10
+            else -> 1
+        }) * 60000L
+    }
+    fun mode(ctx: Context) = prefs(ctx).getString("provider", "Automatic").orEmpty()
+    fun usesApi(ctx: Context) = mode(ctx) == "API-Football" ||
+        (mode(ctx) == "Automatic" && !prefs(ctx).getString("key", "").isNullOrBlank())
+    fun fallback(ctx: Context) = mode(ctx) == "Automatic" || prefs(ctx).getBoolean("fallback", true)
+
+    private val schedules = mutableMapOf<String, Pair<Long,List<SportEvent>>>()
+    private val matches = object : LinkedHashMap<String, Pair<Long,JsonObject>>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long,JsonObject>>?) = size > 16
+    }
+    private var liveFeed: Pair<Long,List<SportEvent>>? = null
+    private val playerCache = mutableMapOf<Long, Pair<Long,List<PlayerReport>>>()
+    private var scheduleRetry = 0L
+    private var blockedUntil = 0L
+    @Synchronized fun clear() { liveFeed = null; playerCache.clear(); scheduleRetry = 0L; schedules.clear(); matches.clear(); blockedUntil = 0L }
+
+    private fun request(ctx: Context, path: String): JsonObject? {
+        val p = prefs(ctx)
+        val key = p.getString("key", "").orEmpty()
+        if (key.isBlank()) return null
+        if (path != "status" && System.currentTimeMillis() < blockedUntil) return null
+        val label = when {
+            path == "status" -> "Connection test"
+            path.startsWith("fixtures/players") -> "Player ratings"
+            path.startsWith("fixtures?id") -> "Match details"
+            path == "fixtures?live=all" -> "Live now"
+            else -> "Fixtures"
+        }
+        fun quota(left:Int, limit:Int) {
+            p.edit().putString("quota","$left of $limit daily requests left")
+                .putInt("remaining",left).putLong("quotaDay",System.currentTimeMillis()/86400000L).apply()
+        }
+        val c = URL("https://v3.football.api-sports.io/$path").openConnection() as HttpURLConnection
+        fun report(message: String, failed: Boolean) {
+            p.edit().putString("last", message).apply()
+            FixtureLog.add(FixtureTrace("API-Football", "GET $path", message, failed))
+        }
+        return try {
+            c.connectTimeout = 8000
+            c.readTimeout = 12000
+            c.instanceFollowRedirects = false
+            c.setRequestProperty("x-apisports-key", key)
+            val code = c.responseCode
+            val remaining = c.getHeaderField("x-ratelimit-requests-remaining")?.toIntOrNull()
+            val limit = c.getHeaderField("x-ratelimit-requests-limit")?.toIntOrNull()
+            if (remaining != null && limit != null) quota(remaining,limit)
+            if (code in listOf(401,403,429)) blockedUntil = System.currentTimeMillis() + 900000L
+            check(code in 200..299) { "HTTP $code" }
+            val json = c.inputStream.bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
+            val errors = json.get("errors")
+            if (errors != null && errors.toString() !in listOf("[]","{}","null")) {
+                val reason = when {
+                    errors.toString().contains("plan", true) -> "Check plan and season coverage"
+                    errors.toString().contains("limit", true) -> "Request limit reached"
+                    else -> "Check subscription or API key"
+                }
+                if (path.startsWith("fixtures?league=") && errors.isJsonObject && errors.asJsonObject.has("plan"))
+                    scheduleRetry = System.currentTimeMillis() + 6 * 3600000L
+                else if (reason == "Request limit reached") blockedUntil = System.currentTimeMillis() + 900000L
+                report("$label · $reason", true)
+                null
+            } else {
+                if (path == "status") {
+                    val requests = json.child("response").child("requests")
+                    val day = requests.field("limit_day").toIntOrNull()
+                    val used = requests.field("current").toIntOrNull()
+                    if (day != null && used != null) quota(day-used,day)
+                    check(json.child("response").child("subscription").field("active") == "true")
+                }
+                report(if (path == "status") "Connected · active subscription" else "$label · HTTP $code · ${json.rows("response").size} results", false)
+                json
+            }
+        } catch (ex: Exception) {
+            val reason = ex.message?.takeIf { it.matches(Regex("HTTP [0-9]+")) } ?: FixtureLog.failure(ex)
+            report("$label failed · $reason", true)
+            null
+        } finally { c.disconnect() }
+    }
+
+    @Synchronized fun test(ctx: Context) = request(ctx, "status") != null
+
+    internal fun parse(o: JsonObject, slug: String): SportEvent? {
+        val f = o.child("fixture")
+        val id = f.field("id").toLongOrNull() ?: return null
+        val start = (f.field("timestamp").toLongOrNull() ?: return null) * 1000L
+        val state = f.child("status").field("short")
+        if (state in listOf("PST","CANC","ABD","TBD")) return null
+        val phase = when (state) {
+            "FT","AET","PEN","AWD","WO" -> "post"
+            "NS","" -> "pre"
+            else -> "in"
+        }
+        val teams = o.child("teams")
+        val home = teams.child("home").field("name")
+        val away = teams.child("away").field("name")
+        if (home.isBlank() || away.isBlank()) return null
+        val goals = o.child("goals")
+        val score = if (goals.field("home").isNotEmpty() && goals.field("away").isNotEmpty())
+            goals.field("home") + " - " + goals.field("away") else ""
+        val elapsed = f.child("status").field("elapsed")
+        return SportEvent("api:$id", home, away, "$home v $away", Sports.homeLeagues[slug] ?: o.child("league").field("name"),
+            "football", start, score, if (phase == "in" && elapsed.isNotEmpty()) "$elapsed′" else state,
+            phase, slug, teams.child("home").field("logo"), teams.child("away").field("logo"),
+            venue = f.child("venue").field("name"), scorers = o.rows("events").filter {
+                it.field("type") == "Goal" && it.field("detail") != "Missed Penalty"
+            }.map { incident(it) })
+    }
+
+    private fun incident(item: JsonObject): String {
+        val time = item.child("time")
+        val extra = time.field("extra").let { if (it.isBlank()) "" else "+$it" }
+        return listOf(time.field("elapsed") + extra + "′", item.child("team").field("name"),
+            item.field("detail").ifBlank { item.field("type") }, item.child("player").field("name").let { if (item.field("type") == "subst") "Off · $it" else it },
+            item.child("assist").field("name").let { name ->
+                when {
+                    name.isBlank() -> ""
+                    item.field("type") == "subst" -> "On · $name"
+                    item.field("type") == "Goal" -> "Assist · $name"
+                    else -> name
+                }
+            }).filter { it.isNotBlank() }.joinToString(" · ")
+    }
+
+    internal fun details(o: JsonObject, e: SportEvent): Sports.MatchDetails {
+        val lineups = o.rows("lineups").flatMap { side ->
+            val players = listOf("startXI","substitutes").flatMap { group ->
+                side.rows(group).mapNotNull { row ->
+                    val player = row.child("player")
+                    if (player.field("name").isBlank()) null else listOf(player.field("number"), player.field("name"),
+                        player.field("pos"), if (group == "startXI") "Starting XI" else "Substitute")
+                        .filter { it.isNotBlank() }.joinToString(" · ")
+                }
+            }
+            if (players.isEmpty()) emptyList() else listOf(side.child("team").field("name") + "  " + side.field("formation")) + players
+        }
+        return Sports.MatchDetails(e.score, o.rows("events").map(::incident), lineups, centre = parseCentre(o))
+    }
+
+    internal fun parseLive(root: JsonObject) = root.rows("response").mapNotNull { row ->
+        val league = row.child("league").field("id").toIntOrNull()
+        val slug = ids.entries.firstOrNull { it.value == league }?.key ?: "api-$league"
+        parse(row, slug)?.takeIf { it.phase == "in" }
+    }.distinctBy { it.id }.sortedBy { it.league }
+
+    @Synchronized fun live(ctx: Context, force: Boolean = false): List<SportEvent>? {
+        if (!usesApi(ctx)) return null
+        val now = System.currentTimeMillis()
+        liveFeed?.let { if (!force && now - it.first < interval(ctx)) return it.second }
+        val root = request(ctx,"fixtures?live=all") ?: return null
+        return parseLive(root).also { liveFeed = now to it }
+    }
+
+    @Synchronized fun players(ctx: Context, event: SportEvent): List<PlayerReport>? {
+        if (!usesApi(ctx) || !event.id.startsWith("api:")) return null
+        val id = event.id.removePrefix("api:").toLongOrNull() ?: return null
+        val now = System.currentTimeMillis()
+        playerCache[id]?.let { if (now - it.first < maxOf(300000L, interval(ctx))) return it.second }
+        val root = request(ctx, "fixtures/players?fixture=$id") ?: return null
+        playerCache.entries.removeAll { now - it.value.first > 3600000L }
+        return parsePlayers(root.rows("response")).also { playerCache[id] = now to it }
+    }
+
+    @Synchronized fun schedule(ctx: Context, slug: String, force: Boolean = false): List<SportEvent>? {
+        if (!usesApi(ctx)) return null
+        val league = ids[slug] ?: return null
+        val now = System.currentTimeMillis()
+        val old = schedules[slug]
+        if (!force && old != null) {
+            val active = old.second.any { now in it.start..(it.start + 10800000L) && it.phase != "post" }
+            if (now-old.first < (if (active) interval(ctx) else 3600000L)) return old.second
+        }
+        if (now < scheduleRetry) return null
+        val format = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+        val from = format.format(Date(now - 14 * 86400000L))
+        val to = format.format(Date(now + 21 * 86400000L))
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+        val season = cal.get(Calendar.YEAR) - if (cal.get(Calendar.MONTH) < Calendar.JULY) 1 else 0
+        val result = request(ctx, "fixtures?league=$league&season=$season&from=$from&to=$to") ?: return null
+        val rows = result.rows("response").mapNotNull { parse(it, slug) }.sortedBy { it.start }
+        schedules[slug] = now to rows
+        return rows
+    }
+
+    @Synchronized fun match(ctx: Context, e: SportEvent, force: Boolean): Pair<SportEvent,Sports.MatchDetails>? {
+        if (!usesApi(ctx)) return null
+        val event = if (e.id.startsWith("api:")) e else (if (Sports.liveNow(e,System.currentTimeMillis())) live(ctx) else null)?.firstOrNull {
+            kotlin.math.abs(it.start-e.start) < 3600000 && Sports.forTeam(it,e.home) && Sports.forTeam(it,e.away)
+        } ?: schedule(ctx,e.leagueSlug)?.firstOrNull {
+            kotlin.math.abs(it.start-e.start) < 3600000 && Sports.forTeam(it,e.home) && Sports.forTeam(it,e.away)
+        } ?: return null
+        val id = event.id.substringAfter(":").toLongOrNull() ?: return null
+        val now = System.currentTimeMillis()
+        val cached = matches[event.id]
+        val json = if (!force && cached != null && now-cached.first < interval(ctx)) cached.second else {
+            val row = request(ctx,"fixtures?id=$id")?.rows("response")?.firstOrNull() ?: return null
+            matches[event.id] = now to row
+            row
+        }
+        val fresh = parse(json,event.leagueSlug) ?: return null
+        return fresh to details(json,fresh)
+    }
+}
+
+@Composable
+internal fun FootballSettings() {
+    val ctx = LocalContext.current
+    val p = FootballData.prefs(ctx)
+    val scope = rememberCoroutineScope()
+    var key by remember { mutableStateOf(p.getString("key","").orEmpty()) }
+    var mode by remember { mutableStateOf(FootballData.mode(ctx)) }
+    var fallback by remember { mutableStateOf(FootballData.fallback(ctx)) }
+    var minutes by remember { mutableIntStateOf(p.getInt("minutes",5)) }
+    var status by remember { mutableStateOf(p.getString("last","").orEmpty()) }
+    var busy by remember { mutableStateOf(false) }
+    Text("Football data sources", color = Theme.accent)
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FootballData.providers.forEach { label ->
+            SettingsChip(selected = mode == label, onClick = { mode = label }) { Text(label) }
+        }
+    }
+    Text("Automatic uses API-Football when configured, then ESPN and TheSportsDB. Coverage varies by plan.")
+    ProviderField(key, { key = it }, "API-Football key (API-Sports)", password = true)
+    Text("Stored on this device. My teams can request ten competitions. Short intervals use more of your daily allowance.")
+    if (mode != "Automatic") SettingsButton(onClick = { fallback = !fallback }) {
+        Text("Automatic fallback · " + if (fallback) "On" else "Off")
+    }
+    Text("Live refresh · slows automatically at 15 and 5 requests remaining")
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(1,2,5,10).forEach { n -> SettingsChip(selected = minutes == n, onClick = { minutes = n }) { Text("$n min") } }
+    }
+    SettingsButton(enabled = !busy, onClick = {
+        if (mode == "API-Football" && key.isBlank()) status = "Enter an API-Football key first"
+        else {
+            busy = true
+            p.edit().putString("key",key.trim()).putString("provider",mode).putBoolean("fallback",fallback)
+                .putInt("minutes",minutes).remove("quota").remove("remaining").apply()
+            scope.launch {
+                status = withContext(Dispatchers.IO) {
+                    FootballData.clear()
+                    Sports.resetSchedules()
+                    if (key.isBlank()) "Saved · no API key" else {
+                        FootballData.test(ctx)
+                        p.getString("last","").orEmpty()
+                    }
+                }
+                busy = false
+            }
+        }
+    }) { Text(if (busy) "Checking…" else "Save & test") }
+    Text(status)
+    Text(p.getString("quota","").orEmpty())
+    AlertList()
+}

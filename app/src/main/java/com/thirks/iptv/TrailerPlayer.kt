@@ -10,8 +10,6 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,7 +25,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 
 /** Plays a YouTube trailer inside the app via an origin-verified embed wrapper, avoiding Error 150/153 on Fire TV. */
@@ -157,12 +154,6 @@ fun TrailerPlayer(youtubeId: String, title: String, onClose: () -> Unit) {
             }
         )
             customView?.let { v -> AndroidView(factory={ (v.parent as? ViewGroup)?.removeView(v);v },modifier=Modifier.fillMaxSize()) }
-            Row(Modifier.align(Alignment.TopEnd).padding(8.dp).background(Color(0x99000000)),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick={command("back")}){Text("−10s",color=Color.White)}
-                TextButton(onClick={command("toggle")}){Text("Play / Pause",color=Color.White)}
-                TextButton(onClick={command("forward")}){Text("+10s",color=Color.White)}
-                TextButton(onClick={closeTrailer()}){Text("Close trailer",color=Color.White)}
-            }
         }
     }
 }

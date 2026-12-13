@@ -253,15 +253,16 @@ private val blue: Color get() = Theme.accent
 @Composable private fun Section(title: String, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Text(title, modifier=Modifier.padding(start=4.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = Color.White); content() }
 }
-@Composable private fun CardRow(list: List<Channel>, poster: Boolean, width: Int, action: (Channel) -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(list) { c -> Box(Modifier.width(width.dp)) { MediaCard(c, poster) { action(c) } } } }
+@Composable private fun CardRow(list: List<Channel>, poster: Boolean, width: Int, action: (Channel) -> Unit, focus: (Channel) -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(list) { c -> Box(Modifier.width(width.dp)) { MediaCard(c, poster, onFocused = focus) { action(c) } } } }
 }
 
-@Composable private fun ContinueRow(list: List<WatchProgress>, series:List<Channel>, wide:Boolean, action: (Channel) -> Unit) {
+@Composable private fun ContinueRow(list: List<WatchProgress>, series:List<Channel>, wide:Boolean, action: (Channel) -> Unit, focus: (Channel) -> Unit) {
     val ctx=androidx.compose.ui.platform.LocalContext.current
     val parents=remember(list,series) { val ids=list.mapNotNull{it.item.seriesId.takeIf{v->v.isNotBlank()}}.toSet();series.filter{it.seriesId in ids}.associateBy{it.seriesId} }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(list) { w ->
+        items(list, key = { Library.id(it.item) }) { w ->
+            Column(Modifier.onFocusChanged { if (it.hasFocus) focus(w.item) }.focusGroup()) {
             var focused by remember { mutableStateOf(false) }
             Column(Modifier.width(if(wide) 244.dp else 208.dp).padding(if(wide) 5.dp else 3.dp).onFocusChanged { focused=it.isFocused }.focusLift(wide && focused).then(if(wide && !focused) Modifier.clip(RoundedCornerShape(14.dp)) else Modifier.glass(RoundedCornerShape(14.dp),focused)).clickable { action(w.item) }.padding(if(wide) 2.dp else 5.dp)) {
                 val parent=parents[w.item.seriesId]
@@ -301,6 +302,8 @@ private val blue: Color get() = Theme.accent
                 Text("${fmtTime((w.dur-w.pos).coerceAtLeast(0L))} remaining",color=muted,style=MaterialTheme.typography.labelSmall)
                 }
             }
+                TvCommand(onClick = { Library.hideFromContinue(w.item) }) { Text("Remove from row") }
+            }
         }
     }
 }
@@ -334,7 +337,7 @@ private object HomeCache {
     }
 }
 @Composable fun HomeScreen(count: Int, expiry: String?, recent: List<Channel>, cont: List<WatchProgress>, watch: List<Channel>, live: List<Channel>, movies: List<Channel>, series: List<Channel>,
-                           onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit, wide:Boolean=false) {
+                           onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit, wide:Boolean=false, onHomeArt: (String) -> Unit) {
     val snapshot by produceState<HomeContent>(HomeCache.find(movies,series) ?: HomeContent(),movies,series) {
         val cached=HomeCache.find(movies,series)
         if(cached!=null) { value=cached;return@produceState }
@@ -353,11 +356,19 @@ private object HomeCache {
     val added=snapshot.added
     val featuredList=snapshot.featured
     var heroIndex by remember(featuredList) { mutableStateOf(0) }
+    var rowSelection by remember { mutableStateOf<Channel?>(null) }
+    val focusRow: (Channel) -> Unit = { item ->
+        if (wide) rowSelection = when (item.type) {
+            "live" -> null
+            "episode" -> series.firstOrNull { item.seriesId.isNotEmpty() && it.seriesId == item.seriesId } ?: item
+            else -> item
+        }
+    }
     var heroFocused by remember { mutableStateOf(false) }
     val featuredScroll=rememberLazyListState()
     val scroll=rememberLazyListState()
-    LaunchedEffect(featuredList,heroFocused,scroll.firstVisibleItemIndex,scroll.isScrollInProgress,wide) {
-        if(!heroFocused && scroll.firstVisibleItemIndex==0 && !scroll.isScrollInProgress && featuredList.size>1) {
+    LaunchedEffect(featuredList,heroFocused,rowSelection,scroll.firstVisibleItemIndex,scroll.isScrollInProgress,wide) {
+        if(rowSelection == null && !heroFocused && scroll.firstVisibleItemIndex<=1 && !scroll.isScrollInProgress && featuredList.size>1) {
             while(true) { kotlinx.coroutines.delay(5000); heroIndex=(heroIndex+1)%featuredList.size }
         }
     }
@@ -405,16 +416,43 @@ private object HomeCache {
     }
     DisposableEffect(Unit) { onDispose { Theme.updateArtworkAccent(null) } }
     Box(Modifier.fillMaxSize()) {
-    if(wide && heroArt.isNotBlank()) {
-        AsyncImage(model=coil.request.ImageRequest.Builder(context).data(heroArt).crossfade(300).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
-        Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Theme.base.copy(alpha=0.64f),Theme.base.copy(alpha=0.88f),Theme.base))))
+    val row = rowSelection
+    var rowArt by remember { mutableStateOf("") }
+    LaunchedEffect(row) {
+        if (row == null) { rowArt = ""; return@LaunchedEffect }
+        val cacheKey = "home:" + Library.id(row) + ":" + row.name
+        val known = HomeCache.artwork[cacheKey]
+            ?: (trendingMovies + trendingSeries).firstOrNull { it.first == row }?.second?.backdrop
+        if (!known.isNullOrBlank()) {
+            rowArt = known
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(350)
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val show = row.type == "series" || row.type == "episode" || row.streamId.startsWith("series:")
+                Ratings.backdrop(row.name, show).ifBlank {
+                    if (row.type == "movie") Store.client()?.movieInfo(row.streamId)?.get("backdrop").orEmpty() else ""
+                }
+            }.getOrDefault("")
+        }
+        rowArt = result.ifBlank { row.logo }
+        if (rowArt.isNotBlank()) HomeCache.artwork[cacheKey] = rowArt
+    }
+    if (wide) SideEffect {
+        onHomeArt(if (row != null) rowArt.ifBlank { row.logo } else heroArt.ifBlank { featured?.logo.orEmpty() })
     }
     LazyColumn(Modifier.fillMaxSize(), state=scroll, verticalArrangement = Arrangement.spacedBy(if(wide) 20.dp else 14.dp)) {
+        item("football") {
+            Box(Modifier.onFocusChanged { if (it.hasFocus) rowSelection = null }.focusGroup()) {
+                HomeFootball(live, onOpen)
+            }
+        }
         item {
-            Column(Modifier.fillMaxWidth().onFocusChanged { heroFocused=it.hasFocus }.focusGroup().then(if(wide) Modifier.clip(RoundedCornerShape(22.dp)).padding(4.dp) else Modifier),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.fillMaxWidth().onFocusChanged { heroFocused=it.hasFocus; if (it.hasFocus) rowSelection = null }.focusGroup().then(if(wide) Modifier.clip(RoundedCornerShape(22.dp)).padding(4.dp) else Modifier),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Box(Modifier.fillMaxWidth().heightIn(min=if(wide) 220.dp else 220.dp).then(if(wide) Modifier.clip(RoundedCornerShape(20.dp)) else Modifier.glass(RoundedCornerShape(20.dp)))) {
-                if(featured!=null) AsyncImage(model=coil.request.ImageRequest.Builder(context).data(heroArt.ifBlank { featured.logo }).crossfade(260).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=if(heroArt.isNotBlank()) ContentScale.Crop else ContentScale.Fit,alignment=Alignment.CenterEnd)
-                Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Theme.base,Theme.base.copy(alpha=0.85f),Theme.base.copy(alpha=0.08f)))))
+                if(!wide && featured!=null) AsyncImage(model=coil.request.ImageRequest.Builder(context).data(heroArt.ifBlank { featured.logo }).crossfade(260).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=if(heroArt.isNotBlank()) ContentScale.Crop else ContentScale.Fit,alignment=Alignment.CenterEnd)
+                if (!wide) Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Theme.base,Theme.base.copy(alpha=0.85f),Theme.base.copy(alpha=0.08f)))))
                 Column(Modifier.fillMaxWidth(if(wide) 0.58f else 0.72f).padding(if(wide) 12.dp else 20.dp),verticalArrangement=Arrangement.spacedBy(if(wide) 5.dp else 8.dp)) {
                     Text(if(featured!=null) selected?.second.orEmpty() else "YOUR ENTERTAINMENT CENTRE",color=blue,style=MaterialTheme.typography.labelSmall)
                     val title=featured?.let { cleanPosterTitle(it.name) } ?: "Live. Sport. Cinema."
@@ -455,19 +493,19 @@ private object HomeCache {
             }
         }
         if (count == 0) item { Tile("Connect your IPTV source") { go("Settings") } }
-        if (cont.isNotEmpty()) item { Section("Continue watching") { ContinueRow(cont, series, wide, onOpen) } }
+        if (cont.isNotEmpty()) item { Section("Continue watching") { ContinueRow(cont, series, wide, onOpen, focusRow) } }
         val recentMovies=recent.filter{it.type=="movie" || (it.type=="addon" && it.streamId.startsWith("movie:"))}
         val recentSeries=recent.filter{it.type!="live" && it !in recentMovies}
         val recentLive=recent.filter{it.type=="live"}
-        if(recentMovies.isNotEmpty()) item { Section("Recently watched movies") { CardRow(recentMovies,true,if(wide) 160 else 130,onOpen) } }
-        if(recentSeries.isNotEmpty()) item { Section("Recently watched TV shows & add-ons") { CardRow(recentSeries,true,if(wide) 160 else 130,onOpen) } }
-        if(recentLive.isNotEmpty()) item { Section("Recently watched channels") { CardRow(recentLive,false,if(wide) 200 else 150,onPlay) } }
-        if (watch.isNotEmpty()) item { Section("Watchlist") { CardRow(watch, true, 130, onOpen) } }
-        if (trendingMovies.isNotEmpty()) item { Section("Trending movies") { CardRow(trendingMovies.map { it.first },true,130,onOpen) } }
-        if (trendingSeries.isNotEmpty()) item { Section("Trending TV shows") { CardRow(trendingSeries.map { it.first },true,130,onOpen) } }
-        if (added.isNotEmpty()) item { Section("Recently added") { CardRow(added.take(20),true,130,onOpen) } }
-        if (movies.isNotEmpty()) item { Section("Movies") { CardRow(movies.take(30), true, 120, onOpen) } }
-        if (series.isNotEmpty()) item { Section("TV shows") { CardRow(series.take(30), true, 120, onOpen) } }
+        if(recentMovies.isNotEmpty()) item { Section("Recently watched movies") { CardRow(recentMovies,true,if(wide) 160 else 130,onOpen, focusRow) } }
+        if(recentSeries.isNotEmpty()) item { Section("Recently watched TV shows & add-ons") { CardRow(recentSeries,true,if(wide) 160 else 130,onOpen, focusRow) } }
+        if(recentLive.isNotEmpty()) item { Section("Recently watched channels") { CardRow(recentLive,false,if(wide) 200 else 150,onPlay, focusRow) } }
+        if (watch.isNotEmpty()) item { Section("Watchlist") { CardRow(watch, true, 130, onOpen, focusRow) } }
+        if (trendingMovies.isNotEmpty()) item { Section("Trending movies") { CardRow(trendingMovies.map { it.first },true,130,onOpen, focusRow) } }
+        if (trendingSeries.isNotEmpty()) item { Section("Trending TV shows") { CardRow(trendingSeries.map { it.first },true,130,onOpen, focusRow) } }
+        if (added.isNotEmpty()) item { Section("Recently added") { CardRow(added.take(20),true,130,onOpen, focusRow) } }
+        if (movies.isNotEmpty()) item { Section("Movies") { CardRow(movies.take(30), true, 120, onOpen, focusRow) } }
+        if (series.isNotEmpty()) item { Section("TV shows") { CardRow(series.take(30), true, 120, onOpen, focusRow) } }
     }
 }
 }

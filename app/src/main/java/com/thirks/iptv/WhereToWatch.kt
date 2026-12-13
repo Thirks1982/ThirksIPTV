@@ -29,6 +29,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.graphics.Color
@@ -489,17 +493,46 @@ fun WhereToWatchCard(movieName: String, series: Boolean = false, imdb: String = 
     val included = sources.filter { it.type.lowercase(Locale.ROOT) in listOf("sub", "free", "ads") }
     val a = avail
     val providers = ((a?.subscription.orEmpty() + a?.free.orEmpty()).mapNotNull { WhereToWatch.serviceLabel(it) } + included.mapNotNull { WhereToWatch.serviceLabel(it.name) }).distinct().filter { it in mine && NativeStreaming.available(ctx,it) }
+    val firstService = remember { FocusRequester() }
+    val serviceEntry = if (tv && expanded && providers.isNotEmpty()) Modifier.focusProperties {
+        down = firstService
+    } else Modifier
+    fun linksFor(label: String): List<String> {
+        val matching = included.filter { WhereToWatch.serviceLabel(it.name) == label }
+        return (if (tv) matching.map { it.tvUrl } + matching.map { it.androidUrl } + matching.map { it.webUrl }
+            else matching.map { it.webUrl } + matching.map { it.androidUrl }).filterNotNull().filter { it.isNotBlank() }.distinct()
+    }
+    fun activate(label: String) {
+        launchMessage = ""
+        if (tv) {
+            val links = linksFor(label)
+            val result = if (links.isEmpty()) NativeStreaming.home(ctx, label)
+                else NativeStreaming.open(ctx, label, links.first())
+            if (result.startsWith("Sent")) return
+            launchMessage = result
+        }
+        selectedProvider = label
+    }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if(!initiallyExpanded) OutlinedButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide where to watch" else "Where to watch") }
+        if(!initiallyExpanded) OutlinedButton(modifier = serviceEntry, onClick = { expanded = !expanded }) { Text(if (expanded) "Hide where to watch" else "Where to watch") }
         if (expanded) {
             Text(if (series) "Series availability ($region) — individual episodes may differ" else "Also available on your services ($region)", color = wtwAccent)
             if (loading) Text("Checking where it streams…", color = wtwMuted)
             if (message.isNotBlank()) Text(message, color = wtwMuted)
             if (launchMessage.isNotBlank()) Text(launchMessage, color = wtwMuted)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                providers.forEach { label ->
+                providers.forEachIndexed { index, label ->
                     var focused by remember(label){mutableStateOf(false)}
-                    OutlinedButton(onClick={launchMessage="";selectedProvider=label},modifier=Modifier.onFocusChanged{focused=it.isFocused},colors=ButtonDefaults.outlinedButtonColors(containerColor=if(focused) Theme.accent else Color(0xFF142333),contentColor=if(focused) Color.Black else Color.White),border=BorderStroke(if(focused) 3.dp else 1.dp,if(focused) Color.White else Color.LightGray)) {
+                    val button = if (index == 0) Modifier.focusRequester(firstService) else Modifier
+                    OutlinedButton(onClick = { activate(label) }, modifier = button.onFocusChanged { focused = it.hasFocus }
+                        .onPreviewKeyEvent { event ->
+                            val key = event.nativeKeyEvent
+                            if (tv && key.keyCode in listOf(android.view.KeyEvent.KEYCODE_DPAD_CENTER,
+                                    android.view.KeyEvent.KEYCODE_ENTER, android.view.KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+                                if (key.action == android.view.KeyEvent.ACTION_UP && !key.isCanceled) activate(label)
+                                true
+                            } else false
+                        },colors=ButtonDefaults.outlinedButtonColors(containerColor=if(focused) Theme.accent else Color(0xFF142333),contentColor=if(focused) Color.Black else Color.White),border=BorderStroke(if(focused) 3.dp else 1.dp,if(focused) Color.White else Color.LightGray)) {
                         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                             a?.logos?.get(label)?.let { url -> coil.compose.AsyncImage(model=url,contentDescription=null,modifier=Modifier.size(28.dp)) }
                             Text(label)
@@ -508,8 +541,7 @@ fun WhereToWatchCard(movieName: String, series: Boolean = false, imdb: String = 
                 }
             }
             selectedProvider?.let { label ->
-                val matching = included.filter { WhereToWatch.serviceLabel(it.name) == label }
-                val urls = (if (tv) matching.map { it.tvUrl } + matching.map { it.androidUrl } + matching.map { it.webUrl } else matching.map { it.webUrl } + matching.map { it.androidUrl }).filterNotNull().distinct()
+                val urls = linksFor(label)
                 AlertDialog(onDismissRequest={selectedProvider=null},title={Text(label)},text={
                     Column(Modifier.heightIn(max=300.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                         if (urls.isNotEmpty()) {
@@ -522,7 +554,8 @@ fun WhereToWatchCard(movieName: String, series: Boolean = false, imdb: String = 
                 },confirmButton={TextButton(onClick={selectedProvider=null}){Text("Close")}})
             }
             if (!loading && providers.isEmpty() && loaded) Text(if (a == null || (a.subscription + a.free + a.rent + a.buy).isEmpty()) "Availability unknown." else "No matching enabled and installed subscription or free services found.", color = wtwMuted)
-            TextButton(onClick = { details = !details }) { Text(if (details) "Hide all streaming options" else "View all streaming options") }
+            TextButton(modifier = if (tv && providers.isNotEmpty()) Modifier.focusProperties { up = firstService } else Modifier,
+                onClick = { details = !details }) { Text(if (details) "Hide all streaming options" else "View all streaming options") }
             if (details) {
                 a?.let { Text("Subscription: ${names(it.subscription, mine)}\nFree or with ads: ${names(it.free, mine)}\nRent: ${names(it.rent, mine)}\nBuy: ${names(it.buy, mine)}", color = wtwMuted) }
             }

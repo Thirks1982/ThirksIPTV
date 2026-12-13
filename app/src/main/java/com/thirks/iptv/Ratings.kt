@@ -38,15 +38,25 @@ object Ratings {
     }
     private fun JsonObject.s(k: String) = get(k)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
 
+    private val tag = Regex("^\\s*[A-Z0-9]{1,6}\\s*[:|\\-]\\s*")
+    private val parenthesizedYear = Regex("\\(((?:19|20)\\d{2})\\)")
+    private val endingYear = Regex("(?:^|\\s)((?:19|20)\\d{2})\\s*$")
+    private val brackets = Regex("\\[[^\\]]*]|\\([^)]*\\)")
+    private val quality = Regex("\\b(4K|UHD|FHD|HD|SD|1080p|720p|MULTI|HDR|RAW|VIP)\\b", RegexOption.IGNORE_CASE)
+    private val spaces = Regex("\\s+")
+
     /** "EN - Movie Name (2023) 4K" -> "Movie Name" and "2023". */
     fun clean(raw: String): Pair<String, String?> {
         var t = raw
         // Strip one or more leading tags such as "VIP:", "UK|", "4K:", "EN -" before the real title.
-        repeat(3) { t = t.replace(Regex("^\\s*[A-Z0-9]{1,6}\\s*[:|\\-]\\s*"), "") }
-        val year = Regex("\\(((?:19|20)\\d{2})\\)").find(t)?.groupValues?.get(1) ?: Regex("(?:^|\\s)((?:19|20)\\d{2})\\s*$").find(t)?.groupValues?.get(1)
-        t = t.replace(Regex("\\[[^\\]]*]|\\([^)]*\\)"), "").replace(Regex("\\b(4K|UHD|FHD|HD|SD|1080p|720p|MULTI|HDR|RAW|VIP)\\b", RegexOption.IGNORE_CASE), "")
-        if (year != null) t = t.replace(Regex("\\s*[-|]?\\s*$year\\s*$"), "")
-        return t.replace(Regex("\\s+"), " ").trim() to year
+        for (i in 0..2) {
+            val prefix = tag.find(t) ?: break
+            t = t.substring(prefix.range.last + 1)
+        }
+        val year = parenthesizedYear.find(t)?.groupValues?.get(1) ?: endingYear.find(t)?.groupValues?.get(1)
+        t = t.replace(brackets, "").replace(quality, "")
+        if (year != null && t.trimEnd().endsWith(year)) t = t.replace(Regex("\\s*[-|]?\\s*$year\\s*$"), "")
+        return t.replace(spaces, " ").trim() to year
     }
 
     data class TrendingTitle(val title:String,val year:String,val backdrop:String,val id:Int)
@@ -85,6 +95,22 @@ object Ratings {
             chosen?.let { it to hit }
         }.distinctBy { it.second.id }
     }
+    internal fun exactId(title: String, year: String?, series: Boolean, key: String): Int? {
+        if (title.isBlank()) return null
+        val kind = if (series) "tv" else "movie"
+        val yearPart = year?.let { if (series) "&first_air_date_year=$it" else "&year=$it" }.orEmpty()
+        val results = get("https://api.themoviedb.org/3/search/$kind?api_key=${enc(key)}&query=${enc(title)}&include_adult=false$yearPart")
+        val target = discoveryName(title)
+        return results.getAsJsonArray("results").map { it.asJsonObject }.firstOrNull {
+            it.s("adult") != "true" && target.isNotEmpty() &&
+                discoveryName(it.s(if (series) "name" else "title")) == target &&
+                (year == null || it.s(if (series) "first_air_date" else "release_date").startsWith(year))
+        }?.s("id")?.toIntOrNull()
+    }
+
+    internal fun tmdbDetails(path: String, append: String, key: String): JsonObject =
+        get("https://api.themoviedb.org/3/$path?api_key=${enc(key)}&language=en-GB&append_to_response=$append")
+
     data class CinematicArt(val backdrop:String="",val logo:String="",val overview:String="")
     private data class ArtEntry(val art:CinematicArt,val time:Long)
     private val cinematicCache=object:LinkedHashMap<String,ArtEntry>(32,0.75f,true) {
@@ -102,11 +128,7 @@ object Ratings {
             cinematicCache[cacheKey]?.takeIf { System.currentTimeMillis()-it.time<1800000L }?.let{return it.art}
         }
         val art=runCatching {
-            val id=knownId ?: run {
-                val yearPart=year?.let { if(series) "&first_air_date_year=$it" else "&year=$it" }.orEmpty()
-                val hit=get("https://api.themoviedb.org/3/search/$kind?api_key=${enc(key)}&query=${enc(title)}&include_adult=false$yearPart").getAsJsonArray("results").map { it.asJsonObject }.firstOrNull { normalized(it.s(if(series) "name" else "title"))==normalized(title) && (year==null || it.s(if(series) "first_air_date" else "release_date").startsWith(year)) }
-                hit?.get("id")?.asInt
-            }
+            val id=knownId ?: exactId(title, year, series, key)
             if(id==null) CinematicArt() else {
                 val detail=get("https://api.themoviedb.org/3/$kind/$id?api_key=${enc(key)}&language=en-GB&append_to_response=images&include_image_language=en,null")
                 val logos=detail.get("images")?.takeIf{it.isJsonObject}?.asJsonObject?.get("logos")?.takeIf{it.isJsonArray}?.asJsonArray?.mapNotNull{it.takeIf{v->v.isJsonObject}?.asJsonObject}.orEmpty()

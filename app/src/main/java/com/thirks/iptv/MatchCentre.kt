@@ -1,0 +1,231 @@
+package com.thirks.iptv
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.google.gson.JsonObject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+data class SquadMember(val id:String, val name:String, val number:String, val row:Int, val column:Int, val marks:String)
+data class Squad(val name:String, val formation:String, val coach:String, val starters:List<SquadMember>, val bench:List<SquadMember>)
+data class Comparison(val label:String, val home:String, val away:String)
+data class PlayerReport(val id:String, val team:String, val name:String, val photo:String, val rating:Double?, val summary:String)
+data class MatchCentreData(val squads:List<Squad>, val stats:List<Comparison>, val reports:List<PlayerReport>, val referee:String)
+
+internal fun parsePlayers(teams:List<JsonObject>) = teams.flatMap { team ->
+    team.rows("players").mapNotNull { item ->
+        val player = item.child("player")
+        val stats = item.rows("statistics").firstOrNull() ?: return@mapNotNull null
+        val games = stats.child("games")
+        val minutes = games.field("minutes").toIntOrNull() ?: 0
+        val rating = games.field("rating").toDoubleOrNull()?.takeIf { minutes > 0 && it > 0 && it <= 10 }
+        val summary = buildList {
+            add(if (minutes == 0) "Unused" else "$minutes min")
+            if (games.field("captain") == "true") add("Captain")
+            if (minutes > 0) {
+                fun stat(group:String, key:String, label:String) {
+                    stats.child(group).field(key).takeIf { it.isNotBlank() }?.let { add("$label $it") }
+                }
+                stat("goals","total","Goals")
+                stat("goals","assists","Assists")
+                stat("shots","on","Shots on target")
+                stat("passes","total","Passes")
+                stat("passes","key","Key passes")
+                stat("tackles","total","Tackles")
+                stat("duels","won","Duels won")
+                stat("goals","saves","Saves")
+            }
+        }.joinToString("  ·  ")
+        PlayerReport(player.field("id"), team.child("team").field("name"), player.field("name"),
+            player.field("photo"), rating, summary)
+    }
+}.sortedByDescending { it.rating }
+
+internal fun parseCentre(root:JsonObject): MatchCentreData {
+    val events = root.rows("events")
+    fun member(item:JsonObject): SquadMember {
+        val p = item.child("player")
+        val id = p.field("id")
+        val grid = p.field("grid")
+        val marks = events.filter { id.isNotBlank() }.mapNotNull { event ->
+            val actor = event.child("player").field("id") == id
+            when {
+                actor && event.field("type") == "Goal" && event.field("detail") != "Missed Penalty" -> "⚽"
+                actor && event.field("type") == "Card" -> if (event.field("detail") == "Yellow Card") "🟨" else "🟥"
+                event.field("type") != "subst" -> null
+                actor -> "↓"
+                event.child("assist").field("id") == id -> "↑"
+                else -> null
+            }
+        }.joinToString("")
+        return SquadMember(id,p.field("name"),p.field("number"),grid.substringBefore(':').toIntOrNull() ?: 0,
+            grid.substringAfter(':').toIntOrNull() ?: 0,marks)
+    }
+    val squads = root.rows("lineups").map {
+        Squad(it.child("team").field("name"),it.field("formation"),it.child("coach").field("name"),
+            it.rows("startXI").map(::member),it.rows("substitutes").map(::member))
+    }
+    fun stats(side:String):Map<String,String> {
+        val id = root.child("teams").child(side).field("id")
+        return root.rows("statistics").firstOrNull { id.isNotBlank() && it.child("team").field("id")==id }
+            ?.rows("statistics")?.associate { it.field("type") to it.field("value") }.orEmpty()
+    }
+    val home = stats("home")
+    val away = stats("away")
+    val order = listOf("Ball Possession","expected_goals","Total Shots","Shots on Goal","Corner Kicks")
+    val comparisons = (order + home.keys + away.keys).distinct().mapNotNull { key ->
+        val a = home[key].orEmpty()
+        val b = away[key].orEmpty()
+        if (a.isEmpty() && b.isEmpty()) null else Comparison(if (key=="expected_goals") "Expected goals (xG)" else key,a,b)
+    }
+    return MatchCentreData(squads, comparisons, parsePlayers(root.rows("players")),root.child("fixture").field("referee"))
+}
+
+@Composable
+private fun ComparisonRow(stat:Comparison) {
+    var focus by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().onFocusChanged { focus=it.isFocused }.glass(RoundedCornerShape(10.dp),focus)
+        .focusable().padding(10.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+            Text(stat.home.ifBlank { "—" },fontWeight=FontWeight.Bold)
+            Text(stat.label)
+            Text(stat.away.ifBlank { "—" },fontWeight=FontWeight.Bold)
+        }
+        val a = stat.home.removeSuffix("%").toFloatOrNull()
+        val b = stat.away.removeSuffix("%").toFloatOrNull()
+        if (a!=null && b!=null && a>=0 && b>=0 && (a+b).isFinite() && a+b>0) {
+            Row(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),horizontalArrangement=Arrangement.spacedBy(3.dp)) {
+                if (a>0) Spacer(Modifier.weight(a).fillMaxHeight().background(Color(0xff62e1dd)))
+                if (b>0) Spacer(Modifier.weight(b).fillMaxHeight().background(Color(0xffb49aff)))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Pitch(side:Squad, select:(SquadMember)->Unit) {
+    Text(listOf(side.name,side.formation,side.coach).filter { it.isNotBlank() }.joinToString("  ·  "),fontWeight=FontWeight.Bold)
+    val lines = side.starters.groupBy { it.row }.toSortedMap(reverseOrder())
+    if (lines.containsKey(0)) {
+        side.starters.forEach { TextButton(onClick={select(it)}) { Text("#${it.number}  ${it.name}  ${it.marks}") } }
+    } else Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+        .background(Brush.verticalGradient(listOf(Color(0xff10594f),Color(0xff103d40))))
+        .drawPitch().padding(vertical=10.dp)) {
+        lines.values.forEach { line ->
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
+                line.sortedBy { it.column }.forEach { member ->
+                    var focus by remember { mutableStateOf(false) }
+                    Column(Modifier.weight(1f).onFocusChanged { focus=it.isFocused }.clip(RoundedCornerShape(10.dp))
+                        .background(if(focus) Color(0xff256ba3) else Color.Transparent)
+                        .clickable { select(member) }.padding(vertical=5.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                        Box(Modifier.size(29.dp).background(Color.White,CircleShape),contentAlignment=Alignment.Center) {
+                            Text(member.number,color=Color(0xff0a2439),fontWeight=FontWeight.Bold)
+                        }
+                        Text(member.marks + member.name.substringAfter(' '),style=MaterialTheme.typography.labelMedium,
+                            color=Color.White,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun Modifier.drawPitch() = drawBehind {
+    val ink = Color.White.copy(alpha=.22f)
+    val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
+    drawLine(ink, androidx.compose.ui.geometry.Offset(0f,center.y),androidx.compose.ui.geometry.Offset(size.width,center.y),stroke.width)
+    drawCircle(ink,size.minDimension*.14f,style=stroke)
+    for (y in listOf(0f,size.height*.84f)) drawRect(ink,androidx.compose.ui.geometry.Offset(size.width*.29f,y),
+        androidx.compose.ui.geometry.Size(size.width*.42f,size.height*.16f),style=stroke)
+}
+
+@Composable
+internal fun CentreSection(centre:MatchCentreData, event:SportEvent, section:String, revision:Int, openPlayers:()->Unit) {
+    val ctx = LocalContext.current
+    var selected by remember(event.id) { mutableStateOf<SquadMember?>(null) }
+    var side by remember(event.id) { mutableIntStateOf(0) }
+    var reports by remember(event.id) { mutableStateOf<List<PlayerReport>?>(null) }
+    var failed by remember(event.id) { mutableStateOf(false) }
+    LaunchedEffect(section,event.id,centre,revision) {
+        if (section=="Players") {
+            failed=false
+            reports=centre.reports.ifEmpty { withContext(Dispatchers.IO) { FootballData.players(ctx,event) } }
+            failed=reports==null
+        }
+    }
+    when(section) {
+        "Statistics" -> LazyColumn(verticalArrangement=Arrangement.spacedBy(5.dp)) {
+            if (centre.stats.isEmpty()) item { Text("Statistics haven’t been supplied for this match.") }
+            items(centre.stats) { ComparisonRow(it) }
+        }
+        "Line-ups" -> {
+            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                centre.squads.forEachIndexed { index, squad ->
+                    FilterChip(selected=side==index,onClick={side=index},label={Text(squad.name)})
+                }
+            }
+            val squad = centre.squads.getOrNull(side) ?: centre.squads.firstOrNull() ?: return
+            val show:(SquadMember)->Unit = { selected=it; openPlayers() }
+            key(squad.name) {
+                LazyColumn(verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                    item { Pitch(squad,show) }
+                    item { Text("Substitutes",color=Theme.accent) }
+                    items(squad.bench) { member ->
+                        TextButton(onClick={show(member)}) { Text("#${member.number}  ${member.name}  ${member.marks}") }
+                    }
+                }
+            }
+        }
+        "Players" -> {
+            val chosen = selected
+            val all = reports.orEmpty()
+            val profile = all.firstOrNull { chosen!=null && chosen.id.isNotBlank() && it.id==chosen.id }
+            if (chosen!=null) TextButton(onClick={selected=null}) { Text("← All players  ·  ${chosen.name}") }
+            LazyColumn(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                if (profile==null && (chosen!=null || all.isEmpty())) item {
+                    Text(when {
+                        failed -> "Couldn’t load player data. Select Refresh to retry."
+                        reports==null -> "Loading player ratings…"
+                        else -> "No player statistics supplied."
+                    })
+                }
+                items(if (chosen==null) all else listOfNotNull(profile)) { player ->
+                    var focus by remember { mutableStateOf(false) }
+                    Row(Modifier.fillMaxWidth().onFocusChanged { focus=it.isFocused }.glass(RoundedCornerShape(12.dp),focus)
+                        .focusable().padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                        AsyncImage(player.photo,null,Modifier.size(50.dp).clip(CircleShape))
+                        Column(Modifier.weight(1f)) {
+                            Text(player.name+" · "+player.team,fontWeight=FontWeight.Bold)
+                            Text(player.summary,style=MaterialTheme.typography.bodySmall)
+                        }
+                        val rating=player.rating
+                        if (rating!=null) Text(rating.toString(),fontWeight=FontWeight.Bold,color=when {
+                            rating>=9 -> Color(0xff82cbff)
+                            rating>=7 -> Color(0xff75efb4)
+                            rating>=6 -> Color(0xffffd477)
+                            else -> Color(0xffff948f)
+                        })
+                    }
+                }
+            }
+        }
+    }
+}

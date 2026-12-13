@@ -21,7 +21,7 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private fun extractYoutubeId(raw: String): String {
+internal fun extractYoutubeId(raw: String): String {
     val trimmed = raw.trim()
     if (trimmed.isBlank()) return ""
     val patterns = listOf(
@@ -31,7 +31,7 @@ private fun extractYoutubeId(raw: String): String {
     for (p in patterns) {
         p.find(trimmed)?.groupValues?.getOrNull(1)?.let { return it }
     }
-    return trimmed
+    return ""
 }
 
 @Composable
@@ -42,6 +42,8 @@ fun MovieDetailsScreen(
     onChanged: () -> Unit = {},
     onTrailer: (String) -> Unit = {},
     onArtworkChanged: (String) -> Unit = {},
+    openTitle: (Channel) -> Unit,
+    playVideo: (String, String) -> Unit,
     onStartOver: () -> Unit = play
 ) {
     var onList by remember(movie) { mutableStateOf(Library.inWatch(Library.watch(), movie)) }
@@ -81,7 +83,7 @@ fun MovieDetailsScreen(
         Modifier.fillMaxSize().tvScroll(scroll).verticalScroll(scroll).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        TextButton(onClick = back) { Text("‹ Back to library") }
+        TextButton(onClick = back) { Text("‹ Back") }
         DetailArtworkPanel(cleanPosterTitle(movie.name),poster,backdrop,if(tv) 146.dp else 104.dp) {
             Text(listOf(info["releasedate"].orEmpty(),info["duration"].orEmpty(),info["genre"].orEmpty(),info["rating"].orEmpty().ifBlank{movie.rating}).filter{it.isNotBlank()}.joinToString(" · "),color=Color.LightGray,style=MaterialTheme.typography.bodySmall)
             val scores=listOfNotNull(rating?.imdb?.takeIf{it.isNotBlank()}?.let{"IMDb $it"+rating?.imdbVotes?.takeIf{v->v.isNotBlank()}?.let{v->" ($v)"}.orEmpty()},rating?.tmdb?.takeIf{it.isNotBlank() && it!="0.0"}?.let{"TMDB $it"})
@@ -106,7 +108,11 @@ fun MovieDetailsScreen(
             if(season!=null && ep!=null && show.isNotBlank()) EpisodeStreamingOptions(show,"",season,ep)
             else Text("Episode streaming lookup needs a series title and episode number.")
             if(parent!=null) WhereToWatchCard(parent.name,series=true)
-        } else WhereToWatchCard(movie.name)
+        } else {
+            DiscoveryRows(movie, info["cast"].orEmpty().ifBlank { info["actors"].orEmpty() },
+                extractYoutubeId(info["youtube_trailer"].orEmpty()).ifBlank { trailerId }, playVideo, openTitle)
+            WhereToWatchCard(movie.name)
+        }
         Text("Synopsis", style = MaterialTheme.typography.titleLarge)
         Text(
             info["plot"].orEmpty()
@@ -115,10 +121,10 @@ fun MovieDetailsScreen(
                 .ifBlank { rating?.overview.orEmpty() }
                 .ifBlank { "Synopsis unavailable." }
         )
-        Text("Cast", style = MaterialTheme.typography.titleLarge)
-        Text(info["cast"].orEmpty().ifBlank { info["actors"].orEmpty() }.ifBlank { "Cast unavailable." })
-        Text("Director", style = MaterialTheme.typography.titleLarge)
-        Text(info["director"].orEmpty().ifBlank { "Director unavailable." })
+        info["director"]?.takeIf { it.isNotBlank() }?.let {
+            Text("Director", style = MaterialTheme.typography.titleLarge)
+            Text(it)
+        }
         if (status.isNotBlank()) Text(status)
     }
 }

@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.google.gson.Gson
 
-data class WatchProgress(val item: Channel, val pos: Long, val dur: Long, val ts: Long)
+data class WatchProgress(val item: Channel, val pos: Long, val dur: Long, val ts: Long, val hidden: Boolean = false) {
+    fun showOnHome() = !hidden && (dur <= 0 || dur - pos >= 600_000L)
+}
 
 fun fmtTime(ms: Long): String {
     val s = ms / 1000; val h = s / 3600; val m = (s % 3600) / 60; val sec = s % 60
@@ -19,8 +21,17 @@ object Library {
     fun id(c: Channel) = if (c.type == "stremio") "stremio:${c.group}:${c.streamId}" else if (c.type == "series") "series:" + c.seriesId else c.type + ":" + c.streamId.ifBlank { c.name }
     private fun read(k: String): List<Channel> = runCatching { gson.fromJson(p.getString(k, "[]"), Array<Channel>::class.java).toList() }.getOrDefault(emptyList())
     fun recent(): List<Channel> = if (::p.isInitialized) read("recent") else emptyList()
+    val progressRevision = androidx.compose.runtime.mutableIntStateOf(0)
+    fun hideFromContinue(c: Channel, hidden: Boolean = true) {
+        val rows = progress()
+        if (rows.none { id(it.item) == id(c) && it.hidden != hidden }) return
+        val updated = rows.map { if (id(it.item) == id(c)) it.copy(hidden = hidden) else it }
+        p.edit().putString("progress", gson.toJson(updated)).apply()
+        progressRevision.intValue++
+    }
     fun addRecent(c: Channel) {
         if (!::p.isInitialized || c.url.isBlank()) return
+        if (c.type != "live") hideFromContinue(c, false)
         p.edit().putString("recent", gson.toJson((listOf(c) + read("recent").filter { id(it) != id(c) }).take(20))).apply()
     }
     fun watch(): List<Channel> = if (::p.isInitialized) read("watch") else emptyList()
@@ -33,12 +44,15 @@ object Library {
     /** Items you stopped part-way through, newest first. */
     fun progress(): List<WatchProgress> = if (::p.isInitialized)
         runCatching { gson.fromJson(p.getString("progress", "[]"), Array<WatchProgress>::class.java).filterNotNull() }.getOrDefault(emptyList()) else emptyList()
-    /** Remembers where you got to. Under 30 seconds or within the last 90 seconds counts as not started or finished, so it is cleared. */
+    /** Remembers where you got to. Under 30 seconds or fully played counts as not started or finished, so it is cleared. */
     fun savePos(c: Channel, pos: Long, dur: Long) {
         if (!::p.isInitialized || c.type == "live" || c.url.isBlank() || dur <= 0) return
-        val rest = progress().filter { id(it.item) != id(c) }
-        val done = pos > dur * 0.95 || dur - pos < 90_000
-        val list = if (pos < 30_000 || done) rest else listOf(WatchProgress(c, pos, dur, System.currentTimeMillis())) + rest
+        val rows = progress()
+        val hidden = rows.any { id(it.item) == id(c) && it.hidden }
+        val rest = rows.filter { id(it.item) != id(c) }
+        val done = pos >= dur
+        val list = if (pos < 30_000 || done) rest else listOf(WatchProgress(c, pos, dur, System.currentTimeMillis(), hidden)) + rest
+        if (rows.filter { it.showOnHome() }.map { id(it.item) } != list.filter { it.showOnHome() }.map { id(it.item) }) progressRevision.intValue++
         p.edit().putString("progress", gson.toJson(list.sortedByDescending { it.ts }.take(30))).apply()
     }
     fun resumeFrom(c: Channel): Long = progress().firstOrNull { id(it.item) == id(c) }?.pos ?: 0L

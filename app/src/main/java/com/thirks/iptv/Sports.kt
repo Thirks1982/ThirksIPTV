@@ -51,7 +51,13 @@ data class SportEvent(
     val score: String = "",
     val liveStatus: String = "",
     val phase: String = "",
-    val leagueSlug: String = ""
+    val leagueSlug: String = "",
+    val homeBadge: String? = null, val awayBadge: String? = null,
+    val homeColour: String? = null, val awayColour: String? = null,
+    val venue: String? = null,
+    val scorers: List<String>? = null,
+    val savedAt: Long? = null,
+    val matchId: String? = null
 )
 
 data class Standing(
@@ -124,7 +130,7 @@ object Sports {
             if (teamsFile.exists()) {
                 runCatching {
                     val saved = gson.fromJson(teamsFile.readText(), Array<String>::class.java)?.filterNotNull().orEmpty()
-                    if (saved.isNotEmpty()) myTeams = saved
+                    myTeams = saved
                 }
             }
         }
@@ -133,7 +139,7 @@ object Sports {
     fun setMyTeams(ctx: Context, teams: List<String>) {
         ensureTeamsLoaded(ctx)
         val cleaned = teams.map { it.trim() }.filter { it.isNotBlank() }.distinct()
-        myTeams = cleaned.ifEmpty { defaultTeams }
+        myTeams = cleaned
         runCatching { teamsFile.writeText(gson.toJson(myTeams)) }
     }
 
@@ -187,11 +193,30 @@ object Sports {
             league = o.s("strLeague"),
             kind = kind,
             start = t,
-            score = score
+            score = score, homeBadge = o.s("strHomeTeamBadge"), awayBadge = o.s("strAwayTeamBadge"), venue = o.s("strVenue")
         )
     }
 
-    private fun parseEspnEvent(o: JsonObject, fallbackLeague: String, slug: String = ""): SportEvent? {
+    internal fun goals(comp: JsonObject): List<String> {
+        val teams = comp.list("competitors").associate { side ->
+            val team = side.obj("team")
+            team?.s("id") to team?.s("abbreviation")?.ifBlank { team.s("displayName") }
+        }
+        return comp.list("details").mapNotNull { play ->
+            if (play.s("scoringPlay") != "true" || play.s("shootout") == "true") return@mapNotNull null
+            val player = play.list("athletesInvolved").firstOrNull()?.s("displayName")
+                ?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val note = when {
+                play.s("ownGoal") == "true" -> "(OG)"
+                play.s("penaltyKick") == "true" -> "(pen)"
+                else -> ""
+            }
+            listOfNotNull(play.obj("clock")?.s("displayValue"), teams[play.obj("team")?.s("id")],
+                player, note).filter { it.isNotBlank() }.joinToString("  ")
+        }
+    }
+
+    internal fun parseEspnEvent(o: JsonObject, fallbackLeague: String, slug: String = ""): SportEvent? {
         val rawDate = o.s("date")
         val t = runCatching { espnIsoShort.parse(rawDate)!!.time }.getOrNull()
             ?: runCatching { iso.parse(rawDate.take(19))!!.time }.getOrNull()
@@ -212,6 +237,7 @@ object Sports {
         val statusType = statusObj?.obj("type")
         val state = statusType?.s("state").orEmpty() // "pre", "in", "post"
         val shortDetail = statusType?.s("shortDetail").orEmpty()
+        if (statusType?.s("name") in listOf("STATUS_POSTPONED", "STATUS_CANCELED", "STATUS_ABANDONED")) return null
 
         fun scoreOf(c:JsonObject):String {
             val raw=c.s("score").ifBlank { c.obj("score")?.s("displayValue").orEmpty().ifBlank { c.obj("score")?.s("value").orEmpty() } }
@@ -229,6 +255,10 @@ object Sports {
         }
 
         val leagueName = o.obj("league")?.s("name").orEmpty().ifBlank { fallbackLeague }
+        fun badge(side: JsonObject): String? {
+            val team = side.obj("team") ?: return null
+            return team.s("logo").ifBlank { team.list("logos").firstOrNull()?.s("href").orEmpty() }
+        }
         val eventId = o.s("id").ifBlank { "$homeName-$awayName-$t" }
 
         return SportEvent(
@@ -239,7 +269,10 @@ object Sports {
             league = leagueName,
             kind = "football",
             start = t,
-            score = scoreText,
+            homeBadge = badge(homeComp), awayBadge = badge(awayComp),
+            homeColour = homeComp.obj("team")?.s("color"), awayColour = awayComp.obj("team")?.s("color"),
+            venue = comp.obj("venue")?.s("fullName"),
+            score = scoreText, scorers = goals(comp),
             liveStatus = liveStatusText, phase = state, leagueSlug = slug.ifBlank { o.obj("league")?.s("slug").orEmpty() }
         )
     }
@@ -256,7 +289,7 @@ object Sports {
                             SportEvent(
                                 cached.id.orEmpty(), cached.home.orEmpty(), cached.away.orEmpty(),
                                 cached.title.orEmpty(), cached.league.orEmpty(), cached.kind.orEmpty(),
-                                cached.start, cached.score.orEmpty(), cached.liveStatus.orEmpty(), cached.phase.orEmpty(), cached.leagueSlug.orEmpty()
+                                cached.start, cached.score.orEmpty(), cached.liveStatus.orEmpty(), cached.phase.orEmpty(), cached.leagueSlug.orEmpty(), cached.homeBadge, cached.awayBadge, cached.homeColour, cached.awayColour, cached.venue, cached.scorers
                             )
                         }?.filter { it.id.isNotBlank() && it.title.isNotBlank() }.orEmpty()
                     updated = file.lastModified()
@@ -264,7 +297,7 @@ object Sports {
             }
         }
         // Cache for 15 minutes (instead of 3 hours) so live scores stay fresh
-        if (!force && events.isNotEmpty()) { status="${events.size} cached events"; return }
+        if (!force && events.isNotEmpty() && System.currentTimeMillis()-updated < FootballData.interval(ctx) && FootballData.mode(ctx)=="Automatic" && !FootballData.usesApi(ctx)) { status="${events.size} cached events"; return }
 
         val out = LinkedHashMap<String, SportEvent>()
         val failed = mutableListOf<String>()
@@ -293,7 +326,7 @@ object Sports {
         // 1. Primary Football Source: ESPN public scoreboard across PL, Championship, League One, Cups & UEFA
         espnLeagues.forEach { (slug, leagueName) ->
             attempt(leagueName) {
-                scoreboardWindow(slug,leagueName,14,21).forEach { ev ->
+                homeFixtures(ctx,slug,System.currentTimeMillis(),force).first.forEach { ev ->
                     addEvent(ev)
                 }
             }
@@ -307,7 +340,7 @@ object Sports {
         }
 
         // 3. Fallback per-team lookup via TheSportsDB if ESPN missed any tracked team
-        myTeams.forEach { team ->
+        if (FootballData.fallback(ctx)) myTeams.forEach { team ->
             val hasTeamEvents = out.values.any { teamMatches(it.home, team) || teamMatches(it.away, team) }
             if (!hasTeamEvents) {
                 val id = tsdbTeamIds.entries.firstOrNull { it.key.equals(team, true) }?.value
@@ -385,6 +418,144 @@ object Sports {
         return out.sortedBy{it.start}
     }
     val fixtureCompetitions = linkedMapOf("eng.1" to "Premier League","eng.3" to "League One","eng.2" to "Championship","uefa.champions" to "Champions League","uefa.europa" to "Europa League")
+    val homeLeagues = espnLeagues + mapOf("esp.1" to "La Liga", "ger.1" to "Bundesliga", "sco.1" to "Scottish Premiership")
+    private val homeCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<SportEvent>>>()
+    private fun secondary(slug: String, start: Long, end: Long): List<SportEvent> {
+            val league = homeLeagues.getValue(slug)
+            val backupId = leagueIds[league] ?: mapOf("esp.1" to "4335", "ger.1" to "4331",
+                "sco.1" to "4330", "uefa.champions" to "4480", "uefa.europa" to "4481",
+                "eng.fa" to "4482", "eng.league_cup" to "4570")[slug]
+            return if (backupId == null) emptyList() else runCatching {
+                tsdbApi("eventsnextleague.php?id=$backupId").list("events").mapNotNull {
+                    parseTsdb(it, "football")?.copy(leagueSlug = slug, league = league)
+                }.filter { it.start in start..end }
+            }.onFailure {
+                FixtureLog.add(FixtureTrace(league, "TheSportsDB backup", FixtureLog.failure(it), true))
+            }.getOrDefault(emptyList())
+    }
+    fun resetSchedules() {
+        homeCache.clear()
+        competitionCache.clear()
+        events = emptyList()
+        updated = 0L
+    }
+    fun homeFixtures(ctx: Context, slug: String, now: Long, force: Boolean): Pair<List<SportEvent>, Boolean> {
+        val league = homeLeagues.getValue(slug)
+        val fallback = FootballData.fallback(ctx)
+        if (FootballData.usesApi(ctx)) {
+            val api = FootballData.schedule(ctx,slug,force)
+            val window = api.orEmpty().filter { it.start in (now-10800000L)..(now+14*86400000L) }
+            if (window.isNotEmpty() || !fallback) return window to (api != null)
+        } else if (FootballData.mode(ctx) == "TheSportsDB") {
+            val rows = secondary(slug,now-10800000L,now+14*86400000L)
+            if (rows.isNotEmpty() || !fallback) return rows to rows.isNotEmpty()
+        }
+        val old = homeCache[slug]
+        if (!force && old != null && now - old.first < FootballData.interval(ctx)) {
+            FixtureLog.add(FixtureTrace(league, "Local cache", "${old.second.size} fixtures · ${(now-old.first)/1000}s old", false))
+            return old.second to true
+        }
+        val start = now - 3 * 3600000L
+        val end = now + 14 * 86400000L
+        val months = listOf(start, end).map { espnDateRange.format(java.util.Date(it)).take(6) }.distinct()
+        val url = "https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/scoreboard"
+        // ESPN soccer accepts YYYYMM even where the date range endpoint returns HTTP 400.
+        val disk = File(ctx.cacheDir, "football_$slug.json")
+        var refused = false
+        fun read(endpoint: String): List<SportEvent>? {
+            if (refused) return null
+            val request = FixtureLog.request(endpoint)
+            val started = System.nanoTime()
+            var status = "No HTTP response"
+            var connection: HttpURLConnection? = null
+            fun record(summary: String, failed: Boolean) {
+                val elapsed = (System.nanoTime() - started) / 1_000_000
+                FixtureLog.add(FixtureTrace(league, request, "$status · ${elapsed}ms · $summary", failed))
+            }
+            try {
+                val c = URL(endpoint).openConnection() as HttpURLConnection
+                connection = c
+                c.connectTimeout = 10000
+                c.readTimeout = 15000
+                c.useCaches = false
+                c.setRequestProperty("Accept", "application/json")
+                c.setRequestProperty("User-Agent", "ThirksIPTV/1.0 (Android)")
+                val code = c.responseCode
+                status = "HTTP $code"
+                if (code !in 200..299) {
+                    refused = code == 403
+                    record("Scoreboard request rejected", true)
+                    return null
+                }
+                // Decode one event at a time to bound peak memory on Fire TV.
+                var received = 0
+                var parsed = 0
+                var found = false
+                val upcoming = mutableListOf<SportEvent>()
+                com.google.gson.stream.JsonReader(c.inputStream.bufferedReader()).use { reader ->
+                    reader.beginObject()
+                    while (reader.hasNext()) {
+                        if (reader.nextName() != "events") {
+                            reader.skipValue()
+                            continue
+                        }
+                        found = true
+                        reader.beginArray()
+                        while (reader.hasNext()) {
+                            val event = JsonParser.parseReader(reader)
+                            received++
+                            val fixture = runCatching { parseEspnEvent(event.asJsonObject, league, slug) }.getOrNull() ?: continue
+                            parsed++
+                            if (fixture.start in start..end) upcoming.add(fixture)
+                        }
+                        reader.endArray()
+                    }
+                    reader.endObject()
+                }
+                val invalid = !found || (received > 0 && parsed == 0)
+                val sample = upcoming.firstOrNull()?.let { " · " + it.title.take(70) }.orEmpty()
+                record(if (!found) "Missing events array" else "$received events · $parsed parsed · ${upcoming.size} in window$sample", invalid)
+                return if (invalid) null else upcoming
+            } catch (error: Exception) {
+                record(FixtureLog.failure(error), true)
+                return null
+            } finally {
+                connection?.disconnect()
+            }
+        }
+        var complete = true
+        val rows = months.flatMap { month ->
+            val normal = "$url?dates=$month"
+            val alternate = "$normal&limit=500"
+            val result = read(if (force) alternate else normal) ?: read(if (force) normal else alternate)
+            if (result == null) {
+                complete = false
+                emptyList()
+            } else result
+        }
+        val fixtures = if (complete) {
+            homeCache[slug] = now to rows
+            runCatching { disk.writeText(gson.toJson(rows)) }
+            rows
+        } else {
+            val stamp = old?.first ?: disk.lastModified()
+            val saved = old?.second ?: runCatching {
+                gson.fromJson(disk.readText(), Array<SportEvent>::class.java).toList()
+            }.getOrDefault(emptyList())
+            val cached = saved.filter { it.start in start..end && !finished(it, now) }.map { it.copy(savedAt = stamp) }
+            val backup = if (FootballData.fallback(ctx)) secondary(slug, start, end) else emptyList()
+            FixtureLog.add(FixtureTrace(league, "Fallback", "${cached.size} saved · ${backup.size} from TheSportsDB", false))
+            val fresh = read(url).orEmpty() + rows
+            val combined = dedupeFixtures(fresh + cached)
+            combined + backup.filterNot { other -> combined.any { match ->
+                kotlin.math.abs(match.start - other.start) < 3 * 3600000L &&
+                    teamMatches(match.home, other.home) && teamMatches(match.away, other.away)
+            } }
+        }
+        return fixtures to complete
+    }
+    fun savedHomeFixtures(slug: String) = homeCache[slug]?.second ?: events.filter { it.leagueSlug == slug }
+
     private val competitionCache=java.util.concurrent.ConcurrentHashMap<String,Pair<Long,List<SportEvent>>>()
     @Synchronized fun competitionFixtures(slug:String,force:Boolean):List<SportEvent> {
         val name=fixtureCompetitions[slug] ?: return emptyList()
@@ -456,7 +627,7 @@ object Sports {
         if(successful) runCatching { cache.writeText(gson.toJson(enriched)) }
         return enriched
     }
-    data class MatchDetails(val score:String,val incidents:List<String>,val lineups:List<String>)
+    data class MatchDetails(val score:String,val incidents:List<String>,val lineups:List<String>, val phase:String?=null, val status:String?=null, val goals:List<String>?=null, val centre:MatchCentreData?=null)
     private val detailCache=java.util.concurrent.ConcurrentHashMap<String,MatchDetails>()
     private fun summarySlug(e:SportEvent):String {
         if(e.leagueSlug.isNotBlank() && e.leagueSlug.matches(Regex("[a-zA-Z0-9._-]+"))) return e.leagueSlug
@@ -473,49 +644,141 @@ object Sports {
             else -> "all"
         }
     }
+    internal fun parseMatchSummary(e: SportEvent, root: JsonObject): MatchDetails {
+        val comp=root.obj("header")?.list("competitions")?.firstOrNull()
+        fun score(c:JsonObject?):String {
+            val raw=c?.s("score").orEmpty().ifBlank { c?.obj("score")?.s("displayValue").orEmpty().ifBlank { c?.obj("score")?.s("value").orEmpty() } }
+            return raw.toDoubleOrNull()?.takeIf { it>=0 && it==it.toInt().toDouble() }?.toInt()?.toString().orEmpty()
+        }
+        val home=score(comp?.list("competitors")?.firstOrNull { it.s("homeAway")=="home" })
+        val away=score(comp?.list("competitors")?.firstOrNull { it.s("homeAway")=="away" })
+        val state = comp?.obj("status")?.obj("type")
+        val phase = state?.s("state").orEmpty()
+        val result=if(home.isNotBlank() && away.isNotBlank() && (phase == "in" || phase == "post" || finished(e,System.currentTimeMillis()))) "$home - $away" else e.score
+        val incidents=(root.list("keyEvents")+root.list("plays")+root.list("commentary")+comp?.list("details").orEmpty()).mapNotNull { item ->
+            val type=item.obj("type")?.s("text").orEmpty().ifBlank { item.obj("type")?.s("name").orEmpty() }.ifBlank { item.s("type") }.ifBlank { when { item.s("redCard")=="true"->"Red card";item.s("yellowCard")=="true"->"Yellow card";item.s("scoringPlay")=="true"->"Goal";else->"" } }
+            val raw=item.s("text").ifBlank { item.s("shortText") }
+            val clock=item.obj("clock")?.s("displayValue").orEmpty()
+            val people=item.list("athletesInvolved").map { it.s("displayName") }.filter { it.isNotBlank() }.ifEmpty { item.list("participants").mapNotNull { it.obj("athlete")?.s("displayName")?.takeIf { n->n.isNotBlank() } } }
+            if(!Regex("(?i)goal|assist|yellow|red card|substitut|penalty").containsMatchIn(type+" "+raw)) null
+            else listOf(clock,type,raw.ifBlank { people.joinToString(" · ") }).filter { it.isNotBlank() }.joinToString("  ")
+        }.distinct().take(100)
+        val lineups=(root.list("rosters").ifEmpty{root.obj("boxscore")?.list("players").orEmpty()}).flatMap { roster ->
+            val title=roster.obj("team")?.s("displayName").orEmpty()
+            val players=roster.list("roster").ifEmpty { roster.list("athletes") }.ifEmpty { roster.list("players") }
+            val names=players.mapNotNull { player ->
+                val person=player.obj("athlete") ?: player
+                val name=person.s("displayName").ifBlank { person.s("fullName") }
+                if(name.isBlank()) null else listOf(player.s("jersey").ifBlank { person.s("jersey") },name,player.obj("position")?.s("abbreviation").orEmpty(),when(player.s("starter")) {"true"->"Starting XI";"false"->"Substitute";else->""}).filter { it.isNotBlank() }.joinToString(" · ")
+            }
+            if(names.isEmpty()) emptyList() else listOf(title)+names
+        }
+        return MatchDetails(result, incidents, lineups, phase, state?.s("shortDetail"), comp?.let { goals(it) })
+    }
+    fun liveMatch(ctx: Context, event: SportEvent, force: Boolean): Pair<SportEvent, MatchDetails?> {
+        val e = event.matchId?.let { event.copy(id=it,matchId=null) } ?: event
+        FootballData.match(ctx,e,force)?.let { return it }
+        if (!FootballData.fallback(ctx) && FootballData.mode(ctx) != "ESPN") return e to null
+        val resolved = if (e.id.startsWith("espn:")) e else {
+            val slug = summarySlug(e)
+            val date = espnDateRange.format(java.util.Date(e.start))
+            if (slug == "all") return e to null
+            runCatching {
+                fetchJson("https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/scoreboard?dates=$date")
+                    .list("events").mapNotNull { parseEspnEvent(it,e.league,slug) }
+                    .firstOrNull { kotlin.math.abs(it.start-e.start)<3600000L && teamMatches(it.home,e.home) && teamMatches(it.away,e.away) }
+            }.getOrNull() ?: return e to null
+        }
+        val details = matchDetails(ctx,resolved,force)
+        return resolved.copy(score=details?.score?.ifBlank { resolved.score } ?: resolved.score,
+            phase=details?.phase?.ifBlank { resolved.phase } ?: resolved.phase,
+            liveStatus=details?.status?.ifBlank { resolved.liveStatus } ?: resolved.liveStatus,
+            scorers=details?.goals?.ifEmpty { resolved.scorers.orEmpty() } ?: resolved.scorers) to details
+    }
     fun matchDetails(ctx:Context,e:SportEvent,force:Boolean=false):MatchDetails? {
+        val group = "Match details · " + e.home + " v " + e.away
+        fun log(request: String, response: String, failed: Boolean = false) {
+            FixtureLog.add(FixtureTrace(group, request, response, failed))
+        }
         val id=e.id.removePrefix("espn:")
-        if(!e.id.startsWith("espn:") || !id.all { it.isDigit() } || id.isBlank()) return null
+        if (!e.id.startsWith("espn:") || !id.all { it.isDigit() } || id.isBlank()) {
+            log("Match lookup", "No ESPN match ID for this fixture", true)
+            return null
+        }
         val cache=File(ctx.cacheDir,"match_v2_$id.json")
         val old=detailCache[id] ?: runCatching { gson.fromJson(cache.readText(),MatchDetails::class.java) }.getOrNull()
-        if(!force && old!=null && old.incidents.isNotEmpty() && cache.exists() && System.currentTimeMillis()-cache.lastModified()<86400000L && finished(e,System.currentTimeMillis())) return old
-        return runCatching {
-            val slug=summarySlug(e)
-            fun summary(kind:String)=fetchJson("https://site.api.espn.com/apis/site/v2/sports/soccer/$kind/summary?event=$id")
-            var root=runCatching{summary(slug)}.getOrElse{if(slug!="all") summary("all") else throw it}
-            fun hasEvents(o:JsonObject)=o.list("keyEvents").isNotEmpty() || o.list("plays").isNotEmpty() || o.obj("header")?.list("competitions")?.firstOrNull()?.list("details").orEmpty().isNotEmpty()
-            if(slug!="all" && !hasEvents(root) && root.list("rosters").isEmpty()) runCatching{summary("all")}.getOrNull()?.takeIf{hasEvents(it)}?.let{root=it}
-            val comp=root.obj("header")?.list("competitions")?.firstOrNull()
-            fun score(c:JsonObject?):String {
-                val raw=c?.s("score").orEmpty().ifBlank { c?.obj("score")?.s("displayValue").orEmpty().ifBlank { c?.obj("score")?.s("value").orEmpty() } }
-                return raw.toDoubleOrNull()?.takeIf { it>=0 && it==it.toInt().toDouble() }?.toInt()?.toString().orEmpty()
-            }
-            val home=score(comp?.list("competitors")?.firstOrNull { it.s("homeAway")=="home" })
-            val away=score(comp?.list("competitors")?.firstOrNull { it.s("homeAway")=="away" })
-            val result=if(home.isNotBlank() && away.isNotBlank() && finished(e,System.currentTimeMillis())) "$home - $away" else e.score
-            val incidents=(root.list("keyEvents")+root.list("plays")+root.list("commentary")+comp?.list("details").orEmpty()).mapNotNull { item ->
-                val type=item.obj("type")?.s("text").orEmpty().ifBlank { item.obj("type")?.s("name").orEmpty() }.ifBlank { item.s("type") }.ifBlank { when { item.s("redCard")=="true"->"Red card";item.s("yellowCard")=="true"->"Yellow card";item.s("scoringPlay")=="true"->"Goal";else->"" } }
-                val raw=item.s("text").ifBlank { item.s("shortText") }
-                val clock=item.obj("clock")?.s("displayValue").orEmpty()
-                val people=item.list("participants").mapNotNull { it.obj("athlete")?.s("displayName")?.takeIf { n->n.isNotBlank() } }
-                if(!Regex("(?i)goal|assist|yellow|red card|substitut|penalty").containsMatchIn(type+" "+raw)) null
-                else listOf(clock,type,raw.ifBlank { people.joinToString(" · ") }).filter { it.isNotBlank() }.joinToString("  ")
-            }.distinct().take(100)
-            val lineups=(root.list("rosters").ifEmpty{root.obj("boxscore")?.list("players").orEmpty()}).flatMap { roster ->
-                val title=roster.obj("team")?.s("displayName").orEmpty()
-                val players=roster.list("roster").ifEmpty { roster.list("athletes") }.ifEmpty { roster.list("players") }
-                val names=players.mapNotNull { player ->
-                    val person=player.obj("athlete") ?: player
-                    val name=person.s("displayName").ifBlank { person.s("fullName") }
-                    if(name.isBlank()) null else listOf(player.s("jersey").ifBlank { person.s("jersey") },name,player.obj("position")?.s("abbreviation").orEmpty(),when(player.s("starter")) {"true"->"Starting XI";"false"->"Substitute";else->""}).filter { it.isNotBlank() }.joinToString(" · ")
+        if (!force && old != null && old.incidents.isNotEmpty() && old.lineups.isNotEmpty() &&
+            cache.exists() && System.currentTimeMillis()-cache.lastModified()<86400000L && finished(e,System.currentTimeMillis())) {
+            log("Cache · $id", "${old.incidents.size} incidents · ${old.lineups.size} line-up rows")
+            return old
+        }
+        fun summary(kind: String): JsonObject? {
+            val endpoint = "https://site.api.espn.com/apis/site/v2/sports/soccer/$kind/summary?event=$id"
+            val request = FixtureLog.request(endpoint)
+            val start = System.nanoTime()
+            var status = "No HTTP response"
+            var connection: HttpURLConnection? = null
+            try {
+                val c = URL(endpoint).openConnection() as HttpURLConnection
+                connection = c
+                c.connectTimeout = 10000
+                c.readTimeout = 15000
+                c.useCaches = false
+                c.setRequestProperty("User-Agent", "ThirksIPTV/1.0 (Android)")
+                val code = c.responseCode
+                status = "HTTP $code"
+                if (code !in 200..299) {
+                    log(request, "$status · ${(System.nanoTime()-start)/1000000}ms", true)
+                    return null
                 }
-                if(names.isEmpty()) emptyList() else listOf(title)+names
-            }
-            MatchDetails(result,incidents,lineups).also { details ->
-                detailCache[id]=details
-                runCatching { cache.writeText(gson.toJson(details)) }
-            }
-        }.getOrElse { old }
+                val root = JsonObject()
+                com.google.gson.stream.JsonReader(c.inputStream.bufferedReader()).use { reader ->
+                    reader.beginObject()
+                    while (reader.hasNext()) {
+                        val field = reader.nextName()
+                        when (field) {
+                            "header", "keyEvents", "plays", "commentary", "rosters", "boxscore" ->
+                                root.add(field, JsonParser.parseReader(reader))
+                            else -> reader.skipValue()
+                        }
+                    }
+                    reader.endObject()
+                }
+                val counts = listOf("keyEvents", "plays", "commentary", "rosters").joinToString(" · ") {
+                    "$it ${root.list(it).size}"
+                }
+                log(request, "$status · ${(System.nanoTime()-start)/1000000}ms · $counts", root.entrySet().isEmpty())
+                return root
+            } catch (error: Exception) {
+                log(request, "$status · ${(System.nanoTime()-start)/1000000}ms · " + FixtureLog.failure(error), true)
+                return null
+            } finally { connection?.disconnect() }
+        }
+        fun attempt(kind: String) = summary(kind)?.let {
+            runCatching { parseMatchSummary(e, it) }.onFailure { error ->
+                log("Parse $kind · $id", FixtureLog.failure(error), true)
+            }.getOrNull()
+        }
+        val slug = summarySlug(e)
+        val first = attempt(slug)
+        val second = if (slug != "all" && (first == null || first.incidents.isEmpty() || first.lineups.isEmpty()))
+            attempt("all") else null
+        if (first == null && second == null) {
+            log("Match lookup · $id", if (old == null) "No available response" else "Using saved details", true)
+            return old
+        }
+        val incidents = first?.incidents.orEmpty().ifEmpty { second?.incidents.orEmpty() }
+        val lineups = first?.lineups.orEmpty().ifEmpty { second?.lineups.orEmpty() }
+        val result = MatchDetails(first?.score.orEmpty().ifBlank { second?.score.orEmpty() }.ifBlank { old?.score.orEmpty() },
+            incidents.ifEmpty { old?.incidents.orEmpty() }, lineups.ifEmpty { old?.lineups.orEmpty() }, first?.phase ?: second?.phase, first?.status ?: second?.status, first?.goals ?: second?.goals)
+        val incomplete = incidents.isEmpty() || lineups.isEmpty()
+        log("Parsed · $id", "${incidents.size} incidents · ${lineups.size} line-up rows" +
+            if (incomplete && old != null) " · retained available saved data" else "", incomplete)
+        if (incidents.isNotEmpty() || lineups.isNotEmpty()) {
+            detailCache[id] = result
+            if (!incomplete || old == null) runCatching { cache.writeText(gson.toJson(result)) }
+        }
+        return result
     }
     fun channelsOf(e: SportEvent): List<Channel>? = guideChannels[e.id]
     fun end(e: SportEvent) = guideEnd[e.id] ?: (e.start + duration(e))
@@ -600,7 +863,7 @@ object Sports {
             val hit=api.filter { a -> kotlin.math.abs(ge.start-a.start)<=90*60000L && fixtureMatch(a,text) && !replay.containsMatchIn(ge.title) }.minByOrNull { kotlin.math.abs(ge.start-it.start) }
             if(hit==null) ge else {
                 matched.add(hit.id)
-                ge.copy(home=hit.home,away=hit.away,league=hit.league.ifBlank{ge.league},score=hit.score,liveStatus=hit.liveStatus,kind=hit.kind,phase=hit.phase)
+                ge.copy(matchId=hit.id,leagueSlug=hit.leagueSlug,scorers=hit.scorers,home=hit.home,away=hit.away,league=hit.league.ifBlank{ge.league},score=hit.score,liveStatus=hit.liveStatus,kind=hit.kind,phase=hit.phase)
             }
         }
         return (enriched+api.filterNot{it.id in matched}).sortedBy{it.start}
@@ -937,34 +1200,73 @@ fun SportsScreen(live: List<Channel>, play: (Channel) -> Unit, switch: @Composab
     }
 
     picked?.let { e ->
-        val matches by produceState<List<Pair<Channel, String>>?>(null, e) {
+        FixtureChannels(e, live, play) { picked = null }
+    }
+}
+
+@Composable
+internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel) -> Unit, close: () -> Unit) {
+        val ctx = LocalContext.current
+        var showDetails by remember(e.id) { mutableStateOf(false) }
+        if (showDetails) {
+            MatchDetailsDialog(e) { showDetails = false }
+            return
+        }
+        val match by produceState(e, e) {
+            if (e.kind == "football") while (true) {
+                val now = System.currentTimeMillis()
+                if (now >= e.start && now < e.start + 4*3600000L) {
+                    value = withContext(Dispatchers.IO) {
+                        val shared = if (e.id.startsWith("api:")) FootballData.live(ctx)?.firstOrNull { it.id==e.id } else null
+                        shared ?: Sports.liveMatch(ctx,e,false).first
+                    }
+                    if (value.phase == "post") break
+                }
+                kotlinx.coroutines.delay(FootballData.interval(ctx))
+            }
+        }
+        val matches by produceState<List<Pair<Channel, String>>?>(null, e, live) {
             value = withContext(Dispatchers.Default) {
                 Sports.channelsFor(e, live)
             }
         }
         AlertDialog(
-            onDismissRequest = { picked = null },
-            title = { Text(Sports.display(e)) },
+            onDismissRequest = { close() },
+            title = { Text(Sports.display(match)) },
             text = {
                 val m = matches
-                when {
-                    m == null -> Text("Searching your channels…")
-                    m.isEmpty() -> Text("No matching channel found in your provider guide or channel names. Try closer to kick-off or refresh the EPG.")
-                    else -> LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                        items(m) { (c, why) ->
-                            TextButton(onClick = { play(c); picked = null }) {
-                                Row(verticalAlignment=Alignment.CenterVertically) {
-                                    ChannelLogo(c,Modifier.size(38.dp)); Spacer(Modifier.width(8.dp))
-                                    Column { Text(c.name); Text(why,color=muted,style=MaterialTheme.typography.labelSmall) }
-                                }
+                LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (e.kind == "football") item {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                            TvCommand(onClick = { showDetails = true }) { Text("Match details") }
+                            NotifyButton(match)
+                        }
+                    }
+                    match.savedAt?.let { stamp ->
+                        item { Text("Saved score · " + SimpleDateFormat("d MMM HH:mm", Locale.UK).format(java.util.Date(stamp))) }
+                    }
+                    if (!match.scorers.isNullOrEmpty()) {
+                        item { Text("Goals", color = Theme.accent, fontWeight = FontWeight.Bold) }
+                        items(match.scorers.orEmpty()) { goal -> Text(goal) }
+                    } else if (match.phase == "in") {
+                        item { Text(if (match.score == "0 - 0") "No goals yet" else "Scorers unavailable") }
+                    }
+                    item { Text("Channels", color = Theme.accent, fontWeight = FontWeight.Bold) }
+                    when {
+                        m == null -> item { Text("Searching your channels…") }
+                        m.isEmpty() -> item { Text("No matching channel found. Try closer to kick-off or refresh the EPG.") }
+                        else -> items(m) { (c, why) ->
+                            TextButton(onClick = { play(c); close() }) {
+                                ChannelLogo(c, Modifier.size(38.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Column { Text(c.name); Text(why, color = Color(0xFF8FA3B5), style = MaterialTheme.typography.labelSmall) }
                             }
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { picked = null }) { Text("Close") } }
+            confirmButton = { TextButton(onClick = { close() }) { Text("Close") } }
         )
-    }
 }
 
 @Composable
@@ -1127,7 +1429,7 @@ fun TablesScreen(onTeam:(String)->Unit = {}) {
 }
 
 @Composable
-fun FixturesScreen(team:String?,selectTeam:(String?)->Unit) {
+fun FixturesScreen(team:String?,selectTeam:(String?)->Unit, live:List<Channel>, play:(Channel)->Unit) {
     val ctx=LocalContext.current
     val scope=rememberCoroutineScope()
     var teams by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -1141,16 +1443,45 @@ fun FixturesScreen(team:String?,selectTeam:(String?)->Unit) {
     LaunchedEffect(team,revision,teams,competition) {
         fixtureError=""
         val slug=competition
+        if (slug == "live") {
+            var force = revision > 0
+            while (true) {
+                busy = true
+                val feed = withContext(Dispatchers.IO) { FootballData.live(ctx, force) }
+                if (feed != null) rows = feed
+                fixtureError = if (feed == null) "Live update failed · Check Fixture API diagnostics" else ""
+                busy = false
+                force = false
+                kotlinx.coroutines.delay(FootballData.interval(ctx))
+            }
+        }
         if(slug!=null) {
             busy=true
-            try { rows=withContext(Dispatchers.IO){Sports.competitionFixtures(slug,revision>0)} }
+            try { rows=withContext(Dispatchers.IO){
+                val data = FootballData.schedule(ctx,slug,revision>0)
+                if (!data.isNullOrEmpty() || (FootballData.usesApi(ctx) && !FootballData.fallback(ctx))) data.orEmpty()
+                else if (FootballData.mode(ctx) == "TheSportsDB") Sports.homeFixtures(ctx,slug,System.currentTimeMillis(),revision>0).first
+                else Sports.competitionFixtures(slug,revision>0)
+            } }
             catch(e:kotlinx.coroutines.CancellationException){throw e}
             catch(e:Exception){fixtureError="Could not load competition fixtures. Select Refresh to retry."}
             finally {busy=false}
             return@LaunchedEffect
         }
         val targets=team?.let { listOf(it) } ?: teams
-        if(targets.isEmpty()) return@LaunchedEffect
+        if(targets.isEmpty()) { rows=emptyList(); return@LaunchedEffect }
+        if (FootballData.usesApi(ctx) || FootballData.mode(ctx)=="TheSportsDB") {
+            busy = true
+            try {
+                rows = withContext(Dispatchers.IO) {
+                    Sports.homeLeagues.keys.flatMap { league ->
+                        val data = FootballData.schedule(ctx,league,revision>0)
+                        if (!data.isNullOrEmpty()) data else Sports.homeFixtures(ctx,league,System.currentTimeMillis(),false).first
+                    }.filter { event -> targets.any { Sports.forTeam(event,it) } }.distinctBy { it.id }.sortedBy { it.start }
+                }
+            } finally { busy = false }
+            return@LaunchedEffect
+        }
         rows=withContext(Dispatchers.IO) { targets.flatMap { Sports.cachedFixtures(ctx,it) }.distinctBy { it.id }.sortedBy { it.start } }
         if(revision==0 && targets.all { Sports.fixtureCacheExists(ctx,it) }) return@LaunchedEffect
         busy=true
@@ -1167,8 +1498,16 @@ fun FixturesScreen(team:String?,selectTeam:(String?)->Unit) {
             TextButton(onClick={revision++},enabled=!busy) { Text(if(busy) "Updating…" else "Refresh") }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            if (FootballData.usesApi(ctx)) FilterChip(selected=competition=="live",onClick={competition="live";selectTeam(null)},label={Text("Live now")})
             Sports.fixtureCompetitions.forEach{(slug,name)->FilterChip(selected=competition==slug,onClick={competition=slug;selectTeam(null)},label={Text(name)})}
         }
+        if (competition == "live") {
+            if (fixtureError.isNotBlank()) Text(fixtureError)
+            if (rows.isEmpty() && fixtureError.isBlank()) Text(if (busy) "Loading matches…" else "No matches live right now")
+            LazyColumn(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                items(rows, key={it.id}) { e -> FixtureCard(e,fmt.format(e.start),now) { selectedMatch=e } }
+            }
+        } else {
         Text(Sports.fixtureCompetitions[competition] ?: team ?: "My teams",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
         if(fixtureError.isNotBlank()) Text(fixtureError,color=Color.LightGray)
         Text("Recent results and upcoming fixtures · local kick-off times",color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
@@ -1186,14 +1525,22 @@ fun FixturesScreen(team:String?,selectTeam:(String?)->Unit) {
             items(if(morePast) past else past.take(5)) { e -> FixtureCard(e,fmt.format(e.start),now) { selectedMatch=e } }
             if(past.size>5) item { TextButton(onClick={morePast=!morePast}){Text(if(morePast) "Show fewer results" else "More recent results (${past.size})")} }
         }
+        }
     }
-    selectedMatch?.let { e -> MatchDetailsDialog(e) { selectedMatch=null } }
+    selectedMatch?.let { e ->
+        var channels by remember(e.id) { mutableStateOf(false) }
+        if (channels) FixtureChannels(e,live,play) { channels=false }
+        else MatchDetailsDialog(e,{ channels=true }) { selectedMatch=null }
+    }
 }
 @Composable private fun FixtureCard(e:SportEvent,date:String,now:Long,onClick:()->Unit) {
     var focused by remember(e.id) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().onFocusChanged{focused=it.isFocused}.glass(RoundedCornerShape(12.dp),focused).clickable(onClick=onClick).padding(12.dp)) {
         Text(e.league+" · "+date,color=Theme.accent,style=MaterialTheme.typography.labelMedium)
         Row(verticalAlignment=Alignment.CenterVertically) {
+            Crest(e.home,e.homeBadge,32.dp)
+            Crest(e.away,e.awayBadge,32.dp)
+            Spacer(Modifier.width(10.dp))
             Text(e.home+" v "+e.away,modifier=Modifier.weight(1f),fontWeight=FontWeight.Bold)
             Text(e.score.ifBlank { if(Sports.liveNow(e,now)) "LIVE" else if(Sports.finished(e,now)) "Score unavailable" else "Upcoming" },color=Color.White,fontWeight=FontWeight.Bold)
         }
@@ -1201,29 +1548,74 @@ fun FixturesScreen(team:String?,selectTeam:(String?)->Unit) {
     }
 }
 
-@Composable private fun MatchDetailsDialog(e:SportEvent,close:()->Unit) {
+@Composable internal fun MatchDetailsDialog(e:SportEvent,find:(()->Unit)?=null,close:()->Unit) {
     val ctx=LocalContext.current
     var revision by remember(e.id){mutableStateOf(0)}
+    var current by remember(e.id) { mutableStateOf(e) }
     var details by remember(e.id){mutableStateOf<Sports.MatchDetails?>(null)}
     var busy by remember(e.id){mutableStateOf(true)}
+    var stale by remember(e.id) { mutableStateOf(false) }
     var section by remember(e.id){mutableStateOf("Incidents")}
     LaunchedEffect(e.id,revision){
         busy=true
-        try { details=withContext(Dispatchers.IO){Sports.matchDetails(ctx,e,revision>0)} } finally { busy=false }
+        var refresh = revision > 0
+        while (true) {
+            val data = withContext(Dispatchers.IO) { Sports.liveMatch(ctx,e,refresh) }
+            if (data.second != null || details == null) {
+                current = data.first
+                details = data.second
+            }
+            stale = data.second == null && details != null
+            busy = false
+            if (Sports.finished(current,System.currentTimeMillis())) break
+            refresh = false
+            kotlinx.coroutines.delay(FootballData.interval(ctx))
+        }
     }
     val tv=isTelevision(ctx)
-    AlertDialog(onDismissRequest=close,containerColor=Theme.panel.copy(alpha=1f),modifier=if(tv) Modifier.fillMaxWidth(0.72f).widthIn(max=640.dp) else Modifier,properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=!tv),title={Text(e.home+" v "+e.away)},text={
-        Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text(details?.score?.ifBlank{e.score}?.ifBlank{"Score unavailable"} ?: e.score.ifBlank{if(Sports.finished(e,System.currentTimeMillis())) "Score unavailable" else "Upcoming"},style=MaterialTheme.typography.headlineMedium,color=Theme.accent,fontWeight=FontWeight.Bold)
-            Text(e.league+" · "+e.liveStatus,color=Color.LightGray)
-            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                listOf("Incidents","Lineups").forEach { name -> FilterChip(selected=section==name,onClick={section=name},label={Text(name)}) }
+    val centre = details?.centre
+    androidx.compose.ui.window.Dialog(onDismissRequest=close,properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
+        CompositionLocalProvider(LocalContentColor provides Color.White) {
+            Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
+                listOf(Color(0xff183c54),Color(0xff101b30),Color(0xff071322)))).padding(if(tv) 22.dp else 12.dp),
+                verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Crest(current.home,current.homeBadge,42.dp)
+                    Text(current.home,Modifier.weight(1f),fontWeight=FontWeight.Bold,maxLines=2)
+                    Text(details?.score.orEmpty().ifBlank { current.score }.ifBlank { "v" },
+                        style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+                    Text(current.away,Modifier.weight(1f),fontWeight=FontWeight.Bold,maxLines=2,textAlign=androidx.compose.ui.text.style.TextAlign.End)
+                    Crest(current.away,current.awayBadge,42.dp)
+                }
+                Text(listOfNotNull(current.league,current.liveStatus,current.venue,centre?.referee).filter { it.isNotBlank() }.joinToString("  ·  "),
+                    color=Color(0xffa4ddd9),style=MaterialTheme.typography.labelMedium,maxLines=2)
+                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically) {
+                    if (find!=null) TvCommand(onClick=find) { Text("Find channels") }
+                    NotifyButton(current)
+                    TextButton(onClick={revision++},enabled=!busy){Text(if(busy) "Updating…" else "Refresh")}
+                    TextButton(onClick=close){Text("Close")}
+                }
+                if (stale) Text("Update failed · Showing the last available match details",color=Color(0xffffd477))
+                val tabs = listOf("Incidents","Line-ups") + if (centre!=null) listOf("Statistics","Players") else emptyList()
+                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    tabs.forEach { name -> FilterChip(selected=section==name,onClick={section=name},label={Text(name)}) }
+                }
+                if (centre!=null && section!="Incidents" && (section!="Line-ups" || centre.squads.isNotEmpty())) {
+                    CentreSection(centre,current,section,revision) { section="Players" }
+                } else {
+                    val list=if(section=="Line-ups") details?.lineups.orEmpty() else details?.incidents ?: current.scorers.orEmpty()
+                    if(list.isEmpty()) Text(if(busy) "Loading match details…" else if (details==null) "Couldn’t load match details. Check Diagnostics → Fixture API → Matches."
+                        else "No ${section.lowercase()} supplied by the match source.")
+                    else LazyColumn(verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                        items(list) { line ->
+                            if(section!="Line-ups") MatchIncidentRow(line)
+                            else Text(line,Modifier.fillMaxWidth().focusable(enabled=tv).padding(6.dp))
+                        }
+                    }
+                }
             }
-            val list=if(section=="Incidents") details?.incidents.orEmpty() else details?.lineups.orEmpty()
-            if(list.isEmpty()) Text(if(busy) "Loading match details…" else "No ${section.lowercase()} supplied by the match source.")
-            else LazyColumn(Modifier.heightIn(max=if(tv) 250.dp else 320.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){items(list){line-> if(section=="Incidents") MatchIncidentRow(line) else { var focused by remember(line){mutableStateOf(false)}; Text(line,Modifier.fillMaxWidth().onFocusChanged{focused=it.isFocused}.glass(RoundedCornerShape(8.dp),focused).focusable(enabled=tv).padding(6.dp)) } }}
         }
-    },confirmButton={TextButton(onClick=close){Text("Close")}},dismissButton={TextButton(onClick={revision++},enabled=!busy){Text("Refresh")}})
+    }
 }
 
 /** Render icons only for recognised event labels; retain the supplied incident text. */
