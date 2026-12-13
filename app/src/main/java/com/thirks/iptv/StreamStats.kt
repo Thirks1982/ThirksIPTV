@@ -95,7 +95,7 @@ object StreamStats {
             }
         }
         if(a!=null) {
-            if(a.sampleMimeType=="audio/eac3-joc") out+="Atmos source"
+            if(atmosSource(a.sampleMimeType,a.codecs)) out+="Dolby Atmos source"
             else name(a.sampleMimeType)?.let { codec -> out+=codec }
             when(a.channelCount) { 2 -> out+="2.0"; 6 -> out+="5.1"; 8 -> out+="7.1" }
         }

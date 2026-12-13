@@ -290,7 +290,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             requestDiagnostic="Android Native | ${c.type}"; playbackState=Player.STATE_BUFFERING; wantsPlay=autoplay
             val onState:(Int,Boolean)->Unit={ state,active -> playbackState=state; wantsPlay=active }
             val onError:(String)->Unit={ message -> playbackError=message; lastPlaybackDiagnostic=message }
-            native.open(url,streamAgent,silentTest,start,autoplay,onState,onError)
+            native.open(url,streamAgent,silentTest,audioLanguage,start,autoplay,onState,onError)
             return
         }
         redirectTrace.clear()
@@ -317,7 +317,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     fun togglePlayback() = PlayerControls.togglePlay(transport)
     @Composable fun VideoSurface(mod:Modifier,controller:Boolean=false,aspect:Boolean=false) {
         Box(mod) {
-        if(nativeActive) AndroidView(factory={ native.makeView(it) },modifier=Modifier.fillMaxSize(),onRelease={native.detach(it)})
+        if(nativeActive) NativeVideo(native)
         else AndroidView(factory={newPlayerView(it).apply { useController=controller; if(!controller) { isFocusable=false; descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS } }},modifier=Modifier.fillMaxSize(),update={attachView(it);if(aspect) PlayerOptions.applyAspect(it)},onRelease={detachView(it)})
         playing?.let { channel ->
             PlaybackClock(channel,transport,full,if(nativeActive) 1f else PlayerOptions.speed,
@@ -380,8 +380,19 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             }
         }
     }
+    var showTracks by remember(playing,engine,full) { mutableStateOf(false) }
+    if(showTracks) {
+        if(nativeActive) NativeTrackPicker(native.tracks,native::select,
+            { showTracks=false; switchEngine("exo") },{ showTracks=false })
+        else TrackPicker(player) { showTracks=false }
+    }
     @Composable fun PlaybackStatus() {
         if (playing != null) {
+            if(nativeActive && native.muted) RemoteButton(onClick={
+                silentTest=false
+                cachePrefs.edit().putBoolean("silent_test",false).apply()
+                native.unmute()
+            }) { Text("Video-only diagnostic · Restore sound") }
             if(recoveryNotice.isNotBlank()) Text(recoveryNotice,color=muted)
             when {
                 playbackError.isNotEmpty() -> Text(playbackError, color=Color(0xFFFF9999))
@@ -396,7 +407,12 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     LaunchedEffect(player, playing, engine) {
         streamInfo = ""; avBadges=emptyList(); StreamStats.reset()
         while (playing != null) {
-            if(nativeActive) { streamInfo=native.diagnostics(); avBadges=native.badges(); delay(1000); continue }
+            if(nativeActive) {
+                streamInfo=native.diagnostics()
+                avBadges=native.badges()
+                delay(1000)
+                continue
+            }
             streamInfo = try { StreamStats.describe(player) } catch (e: Exception) { CrashDiagnostics.record("Stream statistics", e); "Stream statistics unavailable"; }
             val tracks=player.currentTracks.groups.filter{it.type==androidx.media3.common.C.TRACK_TYPE_VIDEO}
             if(player.playbackState==Player.STATE_READY && playing?.type=="live") streamInfo += if(tracks.isEmpty()) " | No video tracks detected" else " | Video: "+tracks.flatMap{g->(0 until g.length).map{i->val f=g.getTrackFormat(i); "${f.sampleMimeType ?: "unknown"} ${f.codecs.orEmpty()} ${f.width}x${f.height} supported=${g.isTrackSupported(i)} selected=${g.isTrackSelected(i)}"}}.joinToString("; ")
@@ -552,10 +568,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         @Composable fun MediaCommand(onClick:()->Unit,modifier:Modifier=Modifier,content:@Composable RowScope.()->Unit) { if(compactPlayer) TvCommand(onClick=onClick,modifier=modifier,content=content) else RemoteButton(onClick=onClick,modifier=modifier,content=content) }
         var controls by remember { mutableStateOf(true) }
         var interaction by remember { mutableStateOf(0) }
-        var showTracks by remember { mutableStateOf(false) }
+
         var showOptions by remember { mutableStateOf(false) }
         var showDiagnostics by remember { mutableStateOf(false) }
-        if (showTracks) TrackPicker(player) { showTracks = false }
+
         val rootFocus = remember { FocusRequester() }
         val exitFocus = remember { FocusRequester() }
         val seekFocus = remember { FocusRequester() }
@@ -632,8 +648,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     if(playing?.type=="live") { MediaCommand(onClick={step(-1);interaction++}){Text("Previous")}; MediaCommand(onClick={step(1);interaction++}){Text("Next")} }
                     MediaCommand(onClick={togglePlayback();interaction++}, modifier=Modifier.focusRequester(exitFocus)){Icon(if(wantsPlay) Icons.Filled.Pause else Icons.Filled.PlayArrow,contentDescription=null,modifier=Modifier.size(20.dp));Spacer(Modifier.width(5.dp));Text(if(wantsPlay) "Pause" else "Play")}
                     if (seekableNow) { MediaCommand(onClick={seekNote=PlayerControls.seekBy(transport,-PlayerControls.SKIP_MS);interaction++}){Text("−10s")}; MediaCommand(onClick={seekNote=PlayerControls.seekBy(transport,PlayerControls.SKIP_MS);interaction++}){Text("+10s")} }
-                    if(!nativeActive) MediaCommand(onClick={showTracks=true;interaction++}){Text("Audio / CC")}
-                    if(!nativeActive) MediaCommand(onClick={PlayerOptions.cycleAspect();activeView[0]?.let{PlayerOptions.applyAspect(it)};interaction++}){Text("Aspect: ${PlayerOptions.aspect.label}")}
+                    MediaCommand(onClick={showTracks=true;interaction++}){Text("Audio / CC")}
+                    MediaCommand(onClick={PlayerOptions.cycleAspect();if(!nativeActive) activeView[0]?.let{PlayerOptions.applyAspect(it)};interaction++}){Text("Aspect: ${PlayerOptions.aspect.label}")}
                     MediaCommand(onClick={showDiagnostics=!showDiagnostics;interaction++}){Text(if(showDiagnostics) "Hide AV info" else "AV info")}
                     MediaCommand(onClick={showOptions=!showOptions;interaction++}){Text(if(showOptions) "Less" else "Options")}
                     MediaCommand(onClick={full=false; resetLiveNav()}){Text("Minimise")}
@@ -728,6 +744,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             RemoteButton(onClick={togglePlayback()}) { Text(if(wantsPlay) "Pause" else "Play") }
                             if(c.type=="live") RemoteButton(onClick={step(1)}) { Text("Ch ›") }
                             RemoteButton(onClick={cycleEngine()}) { Text(engineLabel) }
+                            RemoteButton(onClick={showTracks=true}) { Text("Audio / CC") }
+                            if(nativeActive) RemoteButton(onClick={PlayerOptions.cycleAspect()}) { Text("Aspect: ${PlayerOptions.aspect.label}") }
                             RemoteButton(onClick={full=!full}) { Text(if(full) "Minimise" else "Full screen") }
                             RemoteButton(onClick={stopPlayback()}) { Text("Close") }
                         }
@@ -802,7 +820,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             Text("Playback compatibility", style=MaterialTheme.typography.titleLarge, color=blue)
                             Text("Playback engine",color=muted)
                              Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("exo" to "ExoPlayer","native" to "Android Native").forEach{(id,label)->SettingsChip(engine==id,{switchEngine(id)}){Text(label)}} }
-                             Text("Applies to live TV, movies, episodes and direct streams. Native codec support varies by device. Audio track selection, subtitles and aspect controls use ExoPlayer.",color=muted)
+                             Text("Applies to live TV, movies, episodes and direct streams. Native audio and captions depend on device and stream support. Try ExoPlayer for unsupported tracks.",color=muted)
                              Text("Network client",color=muted)
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                                 listOf("standard" to "Standard","okhttp" to "OkHttp").forEach { (id,label) -> SettingsChip(networkClient==id,{networkClient=id;cachePrefs.edit().putString("network_client",id).apply()}) { Text(label) } }
@@ -1201,6 +1219,27 @@ private fun PlaybackClock(channel:Channel, transport:PlaybackTransport, full:Boo
         fontSize=if(full) Theme.clockSp else MaterialTheme.typography.labelMedium.fontSize)
 }
 
+@Composable
+private fun NativeVideo(native:NativePlayback) {
+    LaunchedEffect(native.caption) {
+        while(native.caption.isNotEmpty()) { delay(150); native.expireCaption() }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize().clip(androidx.compose.ui.graphics.RectangleShape).background(Color.Black),
+        contentAlignment=Alignment.Center) {
+        val mode=PlayerOptions.aspect
+        val ratio=native.videoRatio
+        val fit=ratio>0f && mode!=AspectMode.Stretch && mode!=AspectMode.Zoom
+        val width=if(fit) minOf(maxWidth,maxHeight*ratio) else maxWidth
+        val height=if(fit) minOf(maxHeight,maxWidth/ratio) else maxHeight
+        AndroidView(factory={ native.makeView(it) },
+            modifier=Modifier.requiredSize(width*mode.scaleX,height*mode.scaleY),
+            update={ native.scaling(mode) },onRelease={native.detach(it)})
+        if(native.caption.isNotBlank()) Text(native.caption,Modifier.align(Alignment.BottomCenter)
+            .padding(bottom=maxHeight*0.1f).background(Color(0xBA000000)).padding(5.dp),
+            color=Color.White, textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=4)
+    }
+}
+
 private class NativePlayback(private val context: android.content.Context): PlaybackTransport {
     private var media: android.media.MediaPlayer? = null
     private var view: android.view.SurfaceView? = null
@@ -1208,15 +1247,80 @@ private class NativePlayback(private val context: android.content.Context): Play
     private var desired = true
     private var bufferPercent:Int?=null
     private var buffering=false
-    private fun format(type:Int):android.media.MediaFormat?=runCatching{val p=media ?: return@runCatching null;val tracks=p.trackInfo;val selected=p.getSelectedTrack(type);(tracks.getOrNull(selected) ?: tracks.firstOrNull{it.trackType==type})?.format}.getOrNull()
-    private fun mime(type:Int)=runCatching{format(type)?.getString(android.media.MediaFormat.KEY_MIME)}.getOrNull()
-    fun badges():List<String> = buildList {
-        val w=runCatching{media?.videoWidth ?: 0}.getOrDefault(0);val h=runCatching{media?.videoHeight ?: 0}.getOrDefault(0)
-        if(w>0 && h>0) add(when{w>=3840 && h>=1600->"4K";w>=1920 && h>=800->"1080p";w>=1280 && h>=540->"720p";else->"$w×$h"})
-        mime(android.media.MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_VIDEO)?.let{add(when(it){"video/hevc"->"HEVC";"video/avc"->"H.264";else->it})}
-        mime(android.media.MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO)?.let{add(it)}
+    var tracks by mutableStateOf(emptyList<NativeTrack>())
+        private set
+    var muted by mutableStateOf(false)
+        private set
+    var videoRatio by mutableFloatStateOf(0f)
+        private set
+    var caption by mutableStateOf("")
+        private set
+    private var preparedMs:Long?=null
+    private var frameMs:Long?=null
+    private var audioMime:String?=null
+    private var videoMime:String?=null
+    private var resolution:String?=null
+    private var captionIndex=-1
+    private var captionEnd=Long.MAX_VALUE
+
+    fun scaling(mode:AspectMode) {
+        if(ready) runCatching { media?.setVideoScalingMode(if(mode==AspectMode.Zoom)
+            android.media.MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+            else android.media.MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT) }
     }
-    fun diagnostics():String = "Android Native | "+badges().joinToString(" | ")+" | "+(if(buffering) "BUFFERING" else if(ready) "READY" else "Preparing")+" | Buffer: "+(bufferPercent?.let{"$it% reported"} ?: "not reported")+" | Buffer duration and measured FPS unavailable"
+    fun unmute() {
+        runCatching { media?.setVolume(1f,1f) }.onSuccess { muted=false }
+    }
+    private fun refreshTracks(p:android.media.MediaPlayer) {
+        tracks=p.nativeTracks()
+        audioMime=tracks.firstOrNull { it.audio && it.selected }?.mime
+        if(android.os.Build.VERSION.SDK_INT>=26) runCatching {
+            val metrics=p.metrics
+            videoMime=metrics?.getString(android.media.MediaPlayer.MetricsConstants.MIME_TYPE_VIDEO)
+            audioMime=audioMime ?: metrics?.getString(android.media.MediaPlayer.MetricsConstants.MIME_TYPE_AUDIO)
+        }
+    }
+    fun select(track:NativeTrack?):Boolean {
+        val p=media ?: return false
+        if(!ready || track?.readable==false) return false
+        val ok=runCatching {
+            if(track?.audio!=true) {
+                caption=""
+                captionIndex=-1
+                tracks.filter { !it.audio && it.selected && it!=track }.forEach { p.deselectTrack(it.index) }
+            }
+            if(track!=null && !track.selected) p.selectTrack(track.index)
+            if(track!=null && !track.audio) captionIndex=track.index
+        }.isSuccess
+        refreshTracks(p)
+        return ok
+    }
+    private fun size(w:Int,h:Int) {
+        if(w<=0 || h<=0) return
+        videoRatio=w.toFloat()/h
+        resolution=when { w>=3840 && h>=1600->"4K"; w>=1920 && h>=800->"1080p"; w>=1280 && h>=540->"720p"; else->"${w}×$h" }
+    }
+    fun badges():List<String> = buildList {
+        resolution?.let { add(it) }
+        videoMime?.let { add(when(it) { "video/hevc"->"HEVC"; "video/avc"->"H.264"; else->it }) }
+        if(muted) add("Muted") else audioMime?.let {
+            add(when { atmosSource(it)->"Dolby Atmos source"; it=="audio/eac3"->"Dolby Digital Plus"
+                it=="audio/ac3"->"Dolby Digital"; it=="audio/mp4a-latm"->"AAC"; else->it })
+        }
+    }
+    fun diagnostics():String = buildList {
+        add("Android Native")
+        addAll(badges())
+        add(if(buffering) "BUFFERING" else if(ready) "READY" else "Preparing")
+        preparedMs?.let { add("Prepared in $it ms") }
+        frameMs?.let { add("First frame in $it ms") }
+        add("Audio tracks: "+tracks.count { it.audio })
+        add(tracks.firstOrNull { it.audio && it.selected }?.label ?: "Audio selection unreported")
+        add("Buffer: "+(bufferPercent?.let{"$it% reported"} ?: "not reported"))
+    }.joinToString(" | ")
+    fun expireCaption() {
+        if(caption.isNotEmpty() && captionEnd!=Long.MAX_VALUE && currentPosition>=captionEnd) caption=""
+    }
     private var state: ((Int,Boolean)->Unit)? = null
     fun makeView(ctx: android.content.Context): android.view.SurfaceView {
         val v=android.view.SurfaceView(ctx)
@@ -1230,7 +1334,10 @@ private class NativePlayback(private val context: android.content.Context): Play
         return v
     }
     fun detach(v:android.view.SurfaceView) { if(view===v) { view=null; runCatching { media?.setDisplay(null) } } }
-    fun stop() { val old=media; media=null; ready=false; state=null; bufferPercent=null;buffering=false; runCatching { old?.release() } }
+    fun stop() {
+        tracks=emptyList(); caption=""; captionIndex=-1; captionEnd=Long.MAX_VALUE
+        preparedMs=null; frameMs=null; resolution=null; videoRatio=0f; audioMime=null; videoMime=null; muted=false
+        val old=media; media=null; ready=false; state=null; bufferPercent=null;buffering=false; runCatching { old?.release() } }
     override val currentPosition:Long get() = if(ready) runCatching { media?.currentPosition?.toLong() }.getOrNull() ?: 0L else 0L
     override val duration:Long get() = if(ready) runCatching { media?.duration?.toLong() }.getOrNull() ?: 0L else 0L
     override val isPlaying:Boolean get() = ready && runCatching { media?.isPlaying==true }.getOrDefault(false)
@@ -1238,6 +1345,7 @@ private class NativePlayback(private val context: android.content.Context): Play
     override fun seekTo(position:Long) {
         val limit=duration
         if (limit<=0) return
+        caption=""
         val target=position.coerceIn(0L,limit)
         runCatching {
             if (android.os.Build.VERSION.SDK_INT>=26) media?.seekTo(target,android.media.MediaPlayer.SEEK_CLOSEST)
@@ -1246,21 +1354,57 @@ private class NativePlayback(private val context: android.content.Context): Play
     }
     override fun play() { if(!desired) toggle() }
     override fun pause() { if(desired) toggle() }
-    fun open(url:String,agent:String,silent:Boolean,start:Long,autoplay:Boolean,onState:(Int,Boolean)->Unit,onError:(String)->Unit) {
+    fun open(url:String,agent:String,silent:Boolean,language:String,start:Long,autoplay:Boolean,onState:(Int,Boolean)->Unit,onError:(String)->Unit) {
         stop()
         val p=android.media.MediaPlayer()
         media=p; desired=autoplay; state=onState;buffering=true
         try {
             p.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE).build())
-            if(silent) p.setVolume(0f,0f)
+            muted=silent
+            val volume=if(silent) 0f else 1f
+            p.setVolume(volume,volume)
+            val opened=android.os.SystemClock.elapsedRealtime()
+            p.setOnVideoSizeChangedListener { _,w,h -> if(media===p) size(w,h) }
+            p.setOnTimedTextListener { _,text ->
+                if(media===p && captionIndex>=0) {
+                    captionEnd=Long.MAX_VALUE
+                    caption=text?.text.orEmpty()
+                }
+            }
+            if(android.os.Build.VERSION.SDK_INT>=28) p.setOnSubtitleDataListener { _,data ->
+                if(media===p && data.trackIndex==captionIndex) {
+                    captionEnd=(data.startTimeUs+data.durationUs)/1000
+                    caption=data.data.toString(Charsets.UTF_8).replace(Regex("<[^>]+>"),"").trim()
+                }
+            }
             view?.holder?.takeIf{it.surface.isValid}?.let{p.setDisplay(it)}
-            p.setOnPreparedListener { if(media===p) { ready=true; buffering=false; if(start>0 && start<duration) seekTo(start); if(desired) p.start(); onState(Player.STATE_READY,desired) } }
+            p.setOnPreparedListener {
+                if(media===p) {
+                    preparedMs=android.os.SystemClock.elapsedRealtime()-opened
+                    ready=true
+                    buffering=false
+                    scaling(PlayerOptions.aspect)
+                    size(p.videoWidth,p.videoHeight)
+                    refreshTracks(p)
+                    preferredSound(tracks,language)?.takeUnless { it.selected }?.let { select(it) }
+                    if(start>0 && start<duration) seekTo(start)
+                    if(desired) p.start()
+                    onState(Player.STATE_READY,desired)
+                }
+            }
             p.setOnCompletionListener { if(media===p) { desired=false; onState(Player.STATE_ENDED,false) } }
             p.setOnErrorListener { _,what,extra -> if(media===p) { ready=false; onState(Player.STATE_IDLE,false); onError("Android Native error ($what / $extra)"); stop() }; true }
             p.setOnBufferingUpdateListener { _,percent->if(media===p) bufferPercent=percent }
-            p.setOnInfoListener { _,what,_ -> if(media===p) { if(what==android.media.MediaPlayer.MEDIA_INFO_BUFFERING_START) {buffering=true;onState(Player.STATE_BUFFERING,desired)}; if(what==android.media.MediaPlayer.MEDIA_INFO_BUFFERING_END) {buffering=false;onState(Player.STATE_READY,desired)} }; false }
+            p.setOnInfoListener { _,what,_ -> if(media===p) {
+                if(what==android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START && frameMs==null) {
+                    frameMs=android.os.SystemClock.elapsedRealtime()-opened
+                    refreshTracks(p)
+                }
+                if(ready && what==android.media.MediaPlayer.MEDIA_INFO_METADATA_UPDATE) refreshTracks(p)
+                if(what==android.media.MediaPlayer.MEDIA_INFO_BUFFERING_START) {buffering=true;onState(Player.STATE_BUFFERING,desired)}; if(what==android.media.MediaPlayer.MEDIA_INFO_BUFFERING_END) {buffering=false;onState(Player.STATE_READY,desired)} }; false }
             val headers=if(agent.isBlank()) emptyMap<String,String>() else mapOf("User-Agent" to agent.trim())
-            p.setDataSource(context,android.net.Uri.parse(url),headers)
+            if(headers.isEmpty() && (url.startsWith("https://") || url.startsWith("http://"))) p.setDataSource(url)
+            else p.setDataSource(context,android.net.Uri.parse(url),headers)
             p.prepareAsync()
         } catch(e:Exception) { stop(); onState(Player.STATE_IDLE,false); onError("Android Native setup failed (${e.javaClass.simpleName})") }
     }
