@@ -25,4 +25,28 @@ class NativeTracksTest {
         assertFalse(atmosSource("audio/true-hd"))
         assertFalse(atmosSource(null))
     }
+
+    @Test fun retriesOnlyUntriedNativeAudio() {
+        val surround=english.copy(index=2,mime="audio/true-hd")
+        val captions=english.copy(index=3,type=TrackInfo.MEDIA_TRACK_TYPE_TIMEDTEXT)
+        val tracks=listOf(french,surround,english,captions)
+        assertEquals(english,nextNativeAudio(tracks,emptySet(),"en"))
+        assertEquals(surround,nextNativeAudio(tracks,setOf(1),"en"))
+        assertNull(nextNativeAudio(tracks,setOf(1,2),"en"))
+    }
+
+    @Test fun noAudioRequiresRenderedVideoAndRepeatedChecks() {
+        assertNull(audioFallbackReason(false,false,null,2,true,false,false))
+        assertNull(audioFallbackReason(false,false,null,3,false,false,false))
+        assertNull(audioFallbackReason(false,true,null,3,true,false,false))
+        assertNull(audioFallbackReason(false,false,"audio/ac3",3,true,false,false))
+        assertNotNull(audioFallbackReason(false,false,null,3,true,false,false))
+    }
+
+    @Test fun explicitFailureOverridesMetadataButNeverSwitchesLiveOrMutedPlayback() {
+        assertNotNull(audioFallbackReason(true,true,"audio/ac3",0,true,false,false))
+        assertNull(audioFallbackReason(true,true,"audio/ac3",0,true,true,false))
+        assertNull(audioFallbackReason(true,true,"audio/ac3",0,true,false,true))
+        assertNull(audioFallbackReason(false,false,null,3,true,false,true))
+    }
 }

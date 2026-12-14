@@ -68,3 +68,19 @@ internal fun MediaPlayer.nativeTracks():List<NativeTrack> {
     },dismissButton={ TextButton(onClick=useExo) { Text("Switch to ExoPlayer") } },
         confirmButton={ TextButton(onClick=close) { Text("Close") } })
 }
+
+/** Keep each failed track out of subsequent recovery attempts for this playback. */
+internal fun nextNativeAudio(tracks:List<NativeTrack>, failed:Set<Int>, language:String):NativeTrack? {
+    val remaining=tracks.filter { it.audio && !it.selected && it.index !in failed }
+    val simple=remaining.filter { it.mime in setOf("audio/mp4a-latm","audio/mpeg","audio/opus","audio/vorbis") }
+    return preferredSound(simple.ifEmpty { remaining },language)
+}
+
+internal fun audioFallbackReason(
+    rejected:Boolean, hasAudio:Boolean, mime:String?, checks:Int, rendered:Boolean, muted:Boolean, live:Boolean
+):String? = when {
+    live || muted || !rendered -> null
+    rejected -> "Native audio failed (804)"
+    !hasAudio && mime.isNullOrBlank() && checks>=3 -> "Native found no audio"
+    else -> null
+}

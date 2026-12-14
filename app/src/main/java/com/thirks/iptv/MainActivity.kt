@@ -214,8 +214,11 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         val load = if (standardBuffer) DefaultLoadControl.Builder().build() else PlayerMemory.loadControl(ctx)
         ExoPlayer.Builder(ctx, androidx.media3.exoplayer.DefaultRenderersFactory(ctx).setEnableDecoderFallback(true)).setMediaSourceFactory(DefaultMediaSourceFactory(ctx).setDataSourceFactory(http)).setLoadControl(load).build()
     }
+    var audioFallback by remember { mutableStateOf(cachePrefs.getBoolean("native_audio_fallback",true)) }
+    var fallbackReason by remember { mutableStateOf<String?>(null) }
+    var allowRecovery by remember { mutableStateOf(true) }
     fun newPlayerView(context: android.content.Context): PlayerView =
-        if (textureMode) android.view.LayoutInflater.from(context).inflate(R.layout.player_texture,null) as PlayerView else PlayerView(context)
+        if (textureMode && fallbackReason==null) android.view.LayoutInflater.from(context).inflate(R.layout.player_texture,null) as PlayerView else PlayerView(context)
     val activeView = remember { arrayOfNulls<PlayerView>(1) }
     fun attachView(view: PlayerView) {
         if (activeView[0] !== view || view.player !== player) {
@@ -229,7 +232,12 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     }
     var engine by remember { mutableStateOf(if(cachePrefs.getBoolean("vlc_removed_migrated",false)) cachePrefs.getString("live_engine","exo").takeIf{it=="native"} ?: "exo" else "exo") }
     LaunchedEffect(Unit) { if(!cachePrefs.getBoolean("vlc_removed_migrated",false)) cachePrefs.edit().putString("live_engine","exo").putBoolean("vlc_removed_migrated",true).apply() }
-    val engineLabel=if(engine=="native") "Android Native" else "ExoPlayer"
+    var preferredEngine by remember { mutableStateOf(engine) }
+    val engineLabel=when {
+        engine=="native" -> "Android Native"
+        fallbackReason!=null -> "ExoPlayer · This title"
+        else -> "ExoPlayer"
+    }
     val native = remember { NativePlayback(ctx) }
     val nativeActive = engine=="native"
     val exoTransport = remember(player) { ExoTransport(player) }
@@ -304,12 +312,18 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(audioLanguage.ifBlank { null }).setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,silentTest).build(); player.setMediaSource(sourceFactory.createMediaSource(item), start); player.prepare(); player.playWhenReady = autoplay
         } catch (e: Exception) { CrashDiagnostics.record("Playback setup", e); playbackError = "Playback setup failed (${e.javaClass.simpleName})." }
     }
-    fun switchEngine(next:String) {
-        if(engine==next) return
-        val position = transport.currentPosition.takeIf { transport.duration>0 && it>=0 }
+    fun switchEngine(next:String, reason:String?=null) {
+        if(reason==null) {
+            preferredEngine=next
+            cachePrefs.edit().putString("live_engine",next).apply()
+            allowRecovery=fallbackReason==null && allowRecovery
+        }
+        val previous=fallbackReason
+        fallbackReason=reason
+        if(engine==next && previous==reason) return
+        val position = transport.currentPosition.takeIf { it>=0 && (transport.duration>0 || reason!=null) }
         val resume = wantsPlay || playbackError.isNotBlank() || timedOut
         engine=next
-        cachePrefs.edit().putString("live_engine",next).apply()
         if(playing!=null) retryPlayback(position,resume)
     }
     fun cycleEngine() { val choices=listOf("exo","native"); switchEngine(choices[(choices.indexOf(engine)+1)%choices.size]) }
@@ -319,7 +333,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     @Composable fun VideoSurface(mod:Modifier,controller:Boolean=false,aspect:Boolean=false) {
         Box(mod) {
         if(nativeActive) NativeVideo(native)
-        else AndroidView(factory={newPlayerView(it).apply { useController=controller; if(!controller) { isFocusable=false; descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS } }},modifier=Modifier.fillMaxSize(),update={attachView(it);if(aspect) PlayerOptions.applyAspect(it)},onRelease={detachView(it)})
+        else key(fallbackReason!=null) { AndroidView(factory={newPlayerView(it).apply { useController=controller; if(!controller) { isFocusable=false; descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS } }},modifier=Modifier.fillMaxSize(),update={attachView(it);if(aspect) PlayerOptions.applyAspect(it)},onRelease={detachView(it)}) }
         playing?.let { channel ->
             PlaybackClock(channel,transport,full,if(nativeActive) 1f else PlayerOptions.speed,
                 Modifier.align(Alignment.TopEnd).padding(if(full) 18.dp else 6.dp))
@@ -382,9 +396,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
     }
     var showTracks by remember(playing,engine,full) { mutableStateOf(false) }
+    val trackMenuOpen by rememberUpdatedState(showTracks)
     if(showTracks) {
         if(nativeActive) NativeTrackPicker(native.tracks,native::select,
-            { showTracks=false; switchEngine("exo") },{ showTracks=false })
+            { showTracks=false; switchEngine("exo",if(playing?.type=="live") null else "Manual audio recovery") },{ showTracks=false })
         else TrackPicker(player) { showTracks=false }
     }
     @Composable fun PlaybackStatus() {
@@ -394,6 +409,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 cachePrefs.edit().putBoolean("silent_test",false).apply()
                 native.unmute()
             }) { Text("Video-only diagnostic · Restore sound") }
+            fallbackReason?.let { Text("$it · ExoPlayer for this title",color=muted,style=MaterialTheme.typography.labelSmall) }
             if(recoveryNotice.isNotBlank()) Text(recoveryNotice,color=muted)
             when {
                 playbackError.isNotEmpty() -> Text(playbackError, color=Color(0xFFFF9999))
@@ -410,12 +426,26 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         while (playing != null) {
             if(nativeActive) {
                 native.checkLateAudio()
+                val reason=native.fallbackReason(playing?.type=="live")
+                if(reason!=null && audioFallback && allowRecovery && !silentTest && !trackMenuOpen &&
+                    playbackError.isEmpty() && playbackState==Player.STATE_READY && native.isPlaying) {
+                    switchEngine("exo",reason)
+                    return@LaunchedEffect
+                }
                 streamInfo=native.diagnostics()
                 avBadges=native.badges()
                 delay(1000)
                 continue
             }
             streamInfo = try { StreamStats.describe(player) } catch (e: Exception) { CrashDiagnostics.record("Stream statistics", e); "Stream statistics unavailable"; }
+            fallbackReason?.let { reason ->
+                val audio=player.currentTracks.groups.filter { it.type==androidx.media3.common.C.TRACK_TYPE_AUDIO }
+                val formats=audio.flatMap { group -> (0 until group.length).map { i ->
+                    val format=group.getTrackFormat(i)
+                    (format.sampleMimeType ?: "unknown") + (if(group.isTrackSelected(i)) " (selected)" else if(!group.isTrackSupported(i)) " (unsupported)" else "")
+                } }
+                streamInfo="$reason · Media3 audio: "+formats.distinct().joinToString().ifEmpty { "none reported" }+" | "+streamInfo
+            }
             val tracks=player.currentTracks.groups.filter{it.type==androidx.media3.common.C.TRACK_TYPE_VIDEO}
             if(player.playbackState==Player.STATE_READY && playing?.type=="live") streamInfo += if(tracks.isEmpty()) " | No video tracks detected" else " | Video: "+tracks.flatMap{g->(0 until g.length).map{i->val f=g.getTrackFormat(i); "${f.sampleMimeType ?: "unknown"} ${f.codecs.orEmpty()} ${f.width}x${f.height} supported=${g.isTrackSupported(i)} selected=${g.isTrackSelected(i)}"}}.joinToString("; ")
             avBadges=if(player.playbackState==Player.STATE_READY) StreamStats.badges(player) else emptyList()
@@ -427,7 +457,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var liveChan by remember { mutableStateOf<Channel?>(null) }
     fun resetLiveNav() { /* Keep browsing selection when returning from playback. */ }
     fun savePosNow() { val c = playing; if (c != null && c.type != "live" && transport.duration > 0) try { Library.savePos(c, transport.currentPosition, transport.duration) } catch (e: Exception) { CrashDiagnostics.record("Save playback position", e) } }
-    fun stopPlayback() { homeMatch=null; savePosNow(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; full=false; playbackError=""; timedOut=false; resetLiveNav() }
+    fun stopPlayback() { homeMatch=null; savePosNow(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; engine=preferredEngine; fallbackReason=null; full=false; playbackError=""; timedOut=false; resetLiveNav() }
     val latestStop by rememberUpdatedState(newValue = { stopPlayback() })
     DisposableEffect(player, owner) {
         StreamStats.attach(player)
@@ -438,7 +468,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         if (playing != null) owner?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { owner?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
-    fun play(c: Channel, startOver:Boolean=false) { if(c.url.isNotBlank()) { homeMatch=null; if(c.type=="live" && playing?.url==c.url && playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; savePosNow(); player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).build(); PlayerOptions.setSpeed(player, 1f); playing=c; retryPlayback(if(startOver) 0L else null); Library.addRecent(c); if(c.type!="live") full=true } }
+    fun play(c: Channel, startOver:Boolean=false) { if(c.url.isNotBlank()) { homeMatch=null; if(c.type=="live" && playing?.url==c.url && playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; savePosNow(); player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).build(); PlayerOptions.setSpeed(player, 1f); engine=preferredEngine; fallbackReason=null; allowRecovery=true; playing=c; retryPlayback(if(startOver) 0L else null); Library.addRecent(c); if(c.type!="live") full=true } }
     fun step(d: Int) { val c = playing ?: return; if (c.type != "live") return; val l = Store.visible("live"); val i = l.indexOfFirst { it.streamId == c.streamId }; if (i >= 0) play(l[(i + d + l.size) % l.size]) }
     LaunchedEffect(playing?.streamId) { val c = playing; if (c != null && c.type == "live" && Epg.now(c) == null) { if (withContext(Dispatchers.IO) { Epg.fetchShort(c) }) tick++ } }
     fun work(block: () -> Unit) { if(!busy) scope.launch { busy=true; status="Working..."; try { withContext(Dispatchers.IO) { block() }; status=Store.status; tick++ } catch(e: Exception) { status="Request failed. Check your source and connection." } finally { tick++; busy=false } } }
@@ -639,7 +669,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     Text(streamInfo,color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
                     if(nativeActive) Text("Resume and buffering times can overlap.",color=muted,style=MaterialTheme.typography.labelSmall)
                     Text("HDR / Atmos source metadata • TV and soundbar output not confirmed",color=muted,style=MaterialTheme.typography.labelSmall)
-                    Text("Video surface: "+if(nativeActive || !textureMode) "SurfaceView" else "TextureView",color=muted)
+                    Text("Video surface: "+if(nativeActive || fallbackReason!=null || !textureMode) "SurfaceView" else "TextureView",color=muted)
                     if(playing?.type=="live") Text("Format: $formatLabel",color=muted)
                     if(!fireTv) TextButton(onClick={ val report=if(nativeActive) native.diagnostics() else StreamStats.report(ctx,player,streamInfo); (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("AV diagnostics",report)) }) { Text("Copy AV diagnostics") }
                 }
@@ -832,8 +862,16 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             Text("Prefers the selected language when a matching audio track is available. You can still choose a different track during playback.",color=muted)
                             Text("Playback compatibility", style=MaterialTheme.typography.titleLarge, color=blue)
                             Text("Playback engine",color=muted)
-                             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("exo" to "ExoPlayer","native" to "Android Native").forEach{(id,label)->SettingsChip(engine==id,{switchEngine(id)}){Text(label)}} }
-                             Text("Applies to live TV, movies, episodes and direct streams. Native audio and captions depend on device and stream support. Try ExoPlayer for unsupported tracks.",color=muted)
+                             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("exo" to "ExoPlayer","native" to "Android Native").forEach{(id,label)->SettingsChip(preferredEngine==id,{switchEngine(id)}){Text(label)}} }
+                             Row(verticalAlignment=Alignment.CenterVertically) {
+                                 Text("Recover missing Native audio with ExoPlayer",Modifier.weight(1f))
+                                 Switch(checked=audioFallback,onCheckedChange={
+                                     audioFallback=it
+                                     cachePrefs.edit().putBoolean("native_audio_fallback",it).apply()
+                                 })
+                             }
+                             Text("On-demand playback only. Recovery reopens the current title using SurfaceView and keeps your saved player.",color=muted)
+                             Text("Native audio and captions depend on device and stream support.",color=muted)
                              Text("Network client",color=muted)
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                                 listOf("standard" to "Standard","okhttp" to "OkHttp").forEach { (id,label) -> SettingsChip(networkClient==id,{networkClient=id;cachePrefs.edit().putString("network_client",id).apply()}) { Text(label) } }
@@ -1271,16 +1309,34 @@ private class NativePlayback(private val context: android.content.Context): Play
     private var preparedMs:Long?=null
     private var startup=StartupTiming()
     private var nextAudioCheck=0L
+    private val rejectedAudio=mutableSetOf<Int>()
+    private var nativeAudioIndex=-1
+    private var audioRejected=false
+    private var lastAudioAttempt:Int?=null
     private var audioChecks=0
     private var preferredLanguage=""
     private fun nowMs()=android.os.SystemClock.elapsedRealtime()
+    fun fallbackReason(live:Boolean)=audioFallbackReason(audioRejected,nativeAudioIndex>=0 || tracks.any { it.audio },
+        audioMime,audioChecks,startup.firstFrameMs!=null,muted,live)
+
+    private fun recoverNativeTrack() {
+        // Do not retry the failed stream indefinitely when an OEM keeps reporting the old selection.
+        while(true) {
+            val alternate=nextNativeAudio(tracks,rejectedAudio,preferredLanguage) ?: return
+            if(select(alternate)) return
+            rejectedAudio.add(alternate.index)
+        }
+    }
     fun checkLateAudio() {
         val p=media ?: return
-        if(!ready || muted || tracks.any { it.audio } || audioChecks>=3 || nowMs()<nextAudioCheck) return
+        if(!ready || muted || audioChecks>=3 || nowMs()<nextAudioCheck) return
+        if(!audioRejected && tracks.any { it.audio && it.selected }) return
         audioChecks++
         nextAudioCheck=nowMs()+3000L
         refreshTracks(p)
-        preferredSound(tracks,preferredLanguage)?.takeUnless { it.selected }?.let { select(it) }
+        if(audioRejected) recoverNativeTrack()
+        else if(tracks.none { it.audio && it.selected })
+            preferredSound(tracks,preferredLanguage)?.let { select(it) }
     }
     private var audioMime:String?=null
     private var videoMime:String?=null
@@ -1297,6 +1353,7 @@ private class NativePlayback(private val context: android.content.Context): Play
         runCatching { media?.setVolume(1f,1f) }.onSuccess { muted=false }
     }
     private fun refreshTracks(p:android.media.MediaPlayer) {
+        nativeAudioIndex=runCatching { p.getSelectedTrack(android.media.MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO) }.getOrDefault(-1)
         tracks=p.nativeTracks()
         audioMime=tracks.firstOrNull { it.audio && it.selected }?.mime
         if(android.os.Build.VERSION.SDK_INT>=26) runCatching {
@@ -1317,6 +1374,10 @@ private class NativePlayback(private val context: android.content.Context): Play
             if(track!=null && !track.selected) p.selectTrack(track.index)
             if(track!=null && !track.audio) captionIndex=track.index
         }.isSuccess
+        if(ok && track?.audio==true) {
+            lastAudioAttempt=track.index
+            audioRejected=false
+        }
         refreshTracks(p)
         return ok
     }
@@ -1341,8 +1402,10 @@ private class NativePlayback(private val context: android.content.Context): Play
         startup.firstFrameMs?.let { add("First frame in $it ms") }
         startup.seekMs?.let { add("Resume seek $it ms") }
         add("Startup buffering: "+(startup.bufferMs(nowMs())?.let { "$it ms" } ?: "not reported"))
+        if(rejectedAudio.isNotEmpty() || audioRejected) add("Native audio error 804 · rejected tracks: "+rejectedAudio.size)
         add("Audio tracks: "+tracks.count { it.audio })
-        add(tracks.firstOrNull { it.audio && it.selected }?.label ?: "Audio selection unreported")
+        add(tracks.firstOrNull { it.audio && it.selected }?.label ?:
+            if(nativeAudioIndex>=0) "Selected audio index $nativeAudioIndex" else "Audio selection unreported")
         add("Buffer: "+(bufferPercent?.let{"$it% reported"} ?: "not reported"))
     }.joinToString(" | ")
     fun expireCaption() {
@@ -1363,6 +1426,7 @@ private class NativePlayback(private val context: android.content.Context): Play
     fun detach(v:android.view.SurfaceView) { if(view===v) { view=null; runCatching { media?.setDisplay(null) } } }
     fun stop() {
         tracks=emptyList(); caption=""; captionIndex=-1; captionEnd=Long.MAX_VALUE
+        rejectedAudio.clear(); nativeAudioIndex=-1; audioRejected=false; lastAudioAttempt=null
         preparedMs=null; startup=StartupTiming(); audioChecks=0; resolution=null; videoRatio=0f; audioMime=null; videoMime=null; muted=false
         val old=media; media=null; ready=false; state=null; bufferPercent=null;buffering=false; runCatching { old?.release() } }
     override val currentPosition:Long get() = if(ready) runCatching { media?.currentPosition?.toLong() }.getOrNull() ?: 0L else 0L
@@ -1414,7 +1478,8 @@ private class NativePlayback(private val context: android.content.Context): Play
                     scaling(PlayerOptions.aspect)
                     size(p.videoWidth,p.videoHeight)
                     refreshTracks(p)
-                    preferredSound(tracks,language)?.takeUnless { it.selected }?.let { select(it) }
+                    if(audioRejected) recoverNativeTrack()
+                    else preferredSound(tracks,language)?.takeUnless { it.selected }?.let { select(it) }
                     nextAudioCheck=nowMs()+1500L
                     if(start>0 && start<duration) {
                         startup.seeking(nowMs())
@@ -1437,6 +1502,16 @@ private class NativePlayback(private val context: android.content.Context): Play
                     audioChecks=0
                     nextAudioCheck=nowMs()+1500L
                     refreshTracks(p)
+                }
+                if(what==android.media.MediaPlayer.MEDIA_INFO_AUDIO_NOT_PLAYING && !muted) {
+                    audioRejected=true
+                    audioChecks=0
+                    nextAudioCheck=nowMs()+1000L
+                    if(ready) {
+                        refreshTracks(p)
+                        (lastAudioAttempt ?: tracks.firstOrNull { it.audio && it.selected }?.index)?.let { rejectedAudio.add(it) }
+                        recoverNativeTrack()
+                    }
                 }
                 if(ready && what==android.media.MediaPlayer.MEDIA_INFO_METADATA_UPDATE) refreshTracks(p)
                 if(what==android.media.MediaPlayer.MEDIA_INFO_BUFFERING_START) {startup.buffering(nowMs(),true);buffering=true;onState(Player.STATE_BUFFERING,desired)}; if(what==android.media.MediaPlayer.MEDIA_INFO_BUFFERING_END) {startup.buffering(nowMs(),false);buffering=false;onState(Player.STATE_READY,desired)} }; false }
