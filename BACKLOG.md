@@ -6,6 +6,20 @@
 
 Review the existing implementation before starting each item. Some features are partially implemented. Unchecked items still need verification or development. Update this file as work ships, recording the release and any remaining gaps.
 
+## Next development priorities
+
+### Hybrid football mode
+
+- [ ] Add Hybrid as a separate provider choice. Preserve existing settings. Use ESPN for fixtures, scores, standings and favourite teams across Home and Sports Centre.
+- [ ] Fetch API-Football details only for selected matches. Match competition, teams and kick-off time before linking provider IDs. Cache the mapping and combined fixture response. Keep ESPN details if the match is ambiguous, the key is missing or the quota is exhausted.
+- [ ] Test that browsing uses no API-Football quota and reopening a match reuses fresh data. Check formations, ratings, incidents and statistics where available.
+
+### Secure phone-to-Fire TV WireGuard import
+
+- [ ] Let the TV display a short-lived pairing code or QR code so a phone can send a profile without a TV file picker. Require confirmation on both devices and use an authenticated, encrypted local connection. Keep file import available.
+- [ ] Validate the profile and reuse encrypted storage. Keep private keys out of pairing codes, logs, backups and temporary files. Recommend a separate WireGuard key pair for each device used simultaneously.
+- [ ] Test expiry, replay, cancellation, interrupted transfers and Fire TV remote navigation. Confirm failed imports leave saved profiles intact.
+
 ## 0.21.37 — Movie quality inspection
 
 - [x] Add manual MKV/MP4 family checks, optional checks on opening details, and optional limited scanning while browsing Movies. Reuse playback metadata and preserve provider labels on failure.
