@@ -14,6 +14,10 @@ object StreamUrl {
         require(uri.scheme in setOf("http", "https") && uri.host != null && uri.rawQuery == null && uri.rawFragment == null && uri.userInfo == null)
         return "$base/$kind/${segment(account.user)}/${segment(account.pass)}/$id.$extension"
     }
+    fun canChangeFormat(channel:Channel?, account:Xtream?):Boolean {
+        if(channel?.type!="live" || account==null || channel.streamId.isBlank()) return false
+        return runCatching { resolve(channel,account,"m3u8") != resolve(channel,account,"ts") }.getOrDefault(false)
+    }
     fun resolve(channel: Channel, account: Xtream?, liveFormat: String = "auto"): String {
         if (account == null || channel.streamId.isBlank()) return channel.url
         val kind = when (channel.type) { "live" -> "live"; "movie" -> "movie"; "episode" -> "series"; else -> return channel.url }
