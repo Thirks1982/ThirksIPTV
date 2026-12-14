@@ -120,11 +120,11 @@ fun cleanPosterTitle(name: String): String {
     repeat(5) { title=title.replace(vodPrefix,"").trim() }
     return title.replace(Regex("""\s*\((?:19|20)\d{2}\)\s*$"""),"").trim().ifBlank { name }
 }
-@Composable fun MediaCard(c: Channel, poster: Boolean, onFocused: ((Channel)->Unit)?=null, action: () -> Unit) {
+@Composable fun MediaCard(c: Channel, poster: Boolean, onFocused: ((Channel)->Unit)?=null, home:Boolean=false, action: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val tv=isTelevision(LocalContext.current)
     Column(Modifier.fillMaxWidth().padding(if(tv) 5.dp else 3.dp).onFocusChanged { focused=it.isFocused;if(focused) onFocused?.invoke(c) }.focusLift(tv && focused)
-        .then(if(poster && !focused) Modifier else Modifier.glass(RoundedCornerShape(12.dp), focused, Color.Transparent)).clickable(onClick=action).padding(if(poster) 4.dp else 10.dp)) {
+        .then(if(poster && !focused) Modifier else Modifier.glass(RoundedCornerShape(12.dp), focused, Color.Transparent)).then(if(home) Modifier.homeActions(c,open=action) else Modifier.clickable(onClick=action)).padding(if(poster) 4.dp else 10.dp)) {
         if(poster) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f/3f).clip(RoundedCornerShape(10.dp)).background(navy), contentAlignment=Alignment.Center) {
                 Text(c.name.take(2).uppercase(), color=muted, style=MaterialTheme.typography.headlineMedium)
@@ -207,6 +207,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var requestDiagnostic by remember { mutableStateOf("") }
     var textureMode by remember { mutableStateOf(cachePrefs.getBoolean("texture",true)) }
     var audioLanguage by remember { mutableStateOf(cachePrefs.getString("audio_language","en") ?: "en") }
+    val fireTv=remember(ctx) { ctx.packageManager.hasSystemFeature("amazon.hardware.fire_tv") || android.os.Build.MODEL.startsWith("AFT",true) }
     var silentTest by remember { mutableStateOf(cachePrefs.getBoolean("silent_test",false)) }
     var standardBuffer by remember { mutableStateOf(cachePrefs.getBoolean("standard_buffer",true)) }
     val player=remember {
@@ -408,6 +409,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         streamInfo = ""; avBadges=emptyList(); StreamStats.reset()
         while (playing != null) {
             if(nativeActive) {
+                native.checkLateAudio()
                 streamInfo=native.diagnostics()
                 avBadges=native.badges()
                 delay(1000)
@@ -635,10 +637,11 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 } else { Text(mediaTitle,color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold);AvBadgeRow(avBadges) }
                 if(showDiagnostics) {
                     Text(streamInfo,color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
+                    if(nativeActive) Text("Resume and buffering times can overlap.",color=muted,style=MaterialTheme.typography.labelSmall)
                     Text("HDR / Atmos source metadata • TV and soundbar output not confirmed",color=muted,style=MaterialTheme.typography.labelSmall)
                     Text("Video surface: "+if(nativeActive || !textureMode) "SurfaceView" else "TextureView",color=muted)
                     if(playing?.type=="live") Text("Format: $formatLabel",color=muted)
-                    TextButton(onClick={ val report=if(nativeActive) native.diagnostics() else StreamStats.report(ctx,player,streamInfo); (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("AV diagnostics",report)) }) { Text("Copy AV diagnostics") }
+                    if(!fireTv) TextButton(onClick={ val report=if(nativeActive) native.diagnostics() else StreamStats.report(ctx,player,streamInfo); (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("AV diagnostics",report)) }) { Text("Copy AV diagnostics") }
                 }
                 if ((!compactPlayer || showOptions) && resumedFrom > 30_000L && playing?.type != "live") Text("Resumed from ${fmtTime(resumedFrom)}", color=Color(0xFF9FB4CA),style=MaterialTheme.typography.labelSmall)
                 PlaybackStatus()
@@ -691,12 +694,22 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         var addonArt by remember(tab,movieDetails){mutableStateOf("")}
         var addonDetail by remember(tab,movieDetails){mutableStateOf(false)}
         val isDetail=detailChannel!=null || (tab=="Add-ons" && addonDetail)
-        var homeArt by remember(tab) { mutableStateOf("") }
+        var homeArt by remember(tab) { mutableStateOf(emptyList<String>()) }
+        var artIndex by remember(homeArt) { mutableIntStateOf(0) }
+        var lastImage by remember(tab) { mutableStateOf<coil.memory.MemoryCache.Key?>(null) }
         val showHomeArt = wide && tab == "Home" && !isDetail && !full
-        val screenArt=when { showHomeArt -> homeArt; detailChannel!=null -> detailArt.ifBlank{detailChannel.logo};tab=="Add-ons" -> addonArt;artworkBrowse -> browseArt;else -> "" }
+        val screenArt=when { showHomeArt -> homeArt.getOrNull(artIndex).orEmpty(); detailChannel!=null -> detailArt.ifBlank{detailChannel.logo};tab=="Add-ons" -> addonArt;artworkBrowse -> browseArt;else -> "" }
         Box(Modifier.fillMaxSize()) {
         if((tvLayout || showHomeArt) && screenArt.startsWith("http")) {
-            AsyncImage(model=coil.request.ImageRequest.Builder(ctx).data(screenArt).crossfade(300).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop,alignment=if(showHomeArt) Alignment.CenterEnd else Alignment.TopCenter)
+            val image=remember(screenArt,showHomeArt) {
+                coil.request.ImageRequest.Builder(ctx).data(screenArt)
+                    .apply { if(showHomeArt) placeholderMemoryCacheKey(lastImage) }
+                    .crossfade(if(showHomeArt) 160 else 300).build()
+            }
+            AsyncImage(model=image,contentDescription=null,modifier=Modifier.matchParentSize(),
+                contentScale=ContentScale.Crop,alignment=if(showHomeArt) Alignment.CenterEnd else Alignment.TopCenter,
+                onSuccess={ if(showHomeArt) lastImage=it.result.memoryCacheKey },
+                onError={ if(showHomeArt && artIndex<homeArt.lastIndex) artIndex++ })
             if (showHomeArt) {
                 Box(Modifier.matchParentSize()
                     .background(Brush.horizontalGradient(
@@ -756,7 +769,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         }
                         if(diagnostics) {
                             if(streamInfo.isNotBlank()) Text(streamInfo,color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
-                            TextButton(onClick={val report=if(nativeActive) native.diagnostics() else StreamStats.report(ctx,player,streamInfo); (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("AV diagnostics",report))}) { Text("Copy AV diagnostics") }
+                            if(!fireTv) TextButton(onClick={val report=if(nativeActive) native.diagnostics() else StreamStats.report(ctx,player,streamInfo); (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("AV diagnostics",report))}) { Text("Copy AV diagnostics") }
                         }
                         if(c.type=="live") {
                             Text("Now: ${Epg.now(c)?.title ?: "No guide data"}",color=Color.White,maxLines=2,overflow=TextOverflow.Ellipsis)
@@ -1256,7 +1269,19 @@ private class NativePlayback(private val context: android.content.Context): Play
     var caption by mutableStateOf("")
         private set
     private var preparedMs:Long?=null
-    private var frameMs:Long?=null
+    private var startup=StartupTiming()
+    private var nextAudioCheck=0L
+    private var audioChecks=0
+    private var preferredLanguage=""
+    private fun nowMs()=android.os.SystemClock.elapsedRealtime()
+    fun checkLateAudio() {
+        val p=media ?: return
+        if(!ready || muted || tracks.any { it.audio } || audioChecks>=3 || nowMs()<nextAudioCheck) return
+        audioChecks++
+        nextAudioCheck=nowMs()+3000L
+        refreshTracks(p)
+        preferredSound(tracks,preferredLanguage)?.takeUnless { it.selected }?.let { select(it) }
+    }
     private var audioMime:String?=null
     private var videoMime:String?=null
     private var resolution:String?=null
@@ -1313,7 +1338,9 @@ private class NativePlayback(private val context: android.content.Context): Play
         addAll(badges())
         add(if(buffering) "BUFFERING" else if(ready) "READY" else "Preparing")
         preparedMs?.let { add("Prepared in $it ms") }
-        frameMs?.let { add("First frame in $it ms") }
+        startup.firstFrameMs?.let { add("First frame in $it ms") }
+        startup.seekMs?.let { add("Resume seek $it ms") }
+        add("Startup buffering: "+(startup.bufferMs(nowMs())?.let { "$it ms" } ?: "not reported"))
         add("Audio tracks: "+tracks.count { it.audio })
         add(tracks.firstOrNull { it.audio && it.selected }?.label ?: "Audio selection unreported")
         add("Buffer: "+(bufferPercent?.let{"$it% reported"} ?: "not reported"))
@@ -1336,7 +1363,7 @@ private class NativePlayback(private val context: android.content.Context): Play
     fun detach(v:android.view.SurfaceView) { if(view===v) { view=null; runCatching { media?.setDisplay(null) } } }
     fun stop() {
         tracks=emptyList(); caption=""; captionIndex=-1; captionEnd=Long.MAX_VALUE
-        preparedMs=null; frameMs=null; resolution=null; videoRatio=0f; audioMime=null; videoMime=null; muted=false
+        preparedMs=null; startup=StartupTiming(); audioChecks=0; resolution=null; videoRatio=0f; audioMime=null; videoMime=null; muted=false
         val old=media; media=null; ready=false; state=null; bufferPercent=null;buffering=false; runCatching { old?.release() } }
     override val currentPosition:Long get() = if(ready) runCatching { media?.currentPosition?.toLong() }.getOrNull() ?: 0L else 0L
     override val duration:Long get() = if(ready) runCatching { media?.duration?.toLong() }.getOrNull() ?: 0L else 0L
@@ -1360,6 +1387,7 @@ private class NativePlayback(private val context: android.content.Context): Play
         media=p; desired=autoplay; state=onState;buffering=true
         try {
             p.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE).build())
+            preferredLanguage=language
             muted=silent
             val volume=if(silent) 0f else 1f
             p.setVolume(volume,volume)
@@ -1387,7 +1415,15 @@ private class NativePlayback(private val context: android.content.Context): Play
                     size(p.videoWidth,p.videoHeight)
                     refreshTracks(p)
                     preferredSound(tracks,language)?.takeUnless { it.selected }?.let { select(it) }
-                    if(start>0 && start<duration) seekTo(start)
+                    nextAudioCheck=nowMs()+1500L
+                    if(start>0 && start<duration) {
+                        startup.seeking(nowMs())
+                        p.setOnSeekCompleteListener { if(media===p) startup.sought(nowMs()) }
+                        // Resume on a nearby keyframe, avoiding a long exact decode on remote 4K files.
+                        if(android.os.Build.VERSION.SDK_INT>=26)
+                            p.seekTo(start,android.media.MediaPlayer.SEEK_CLOSEST_SYNC)
+                        else seekTo(start)
+                    }
                     if(desired) p.start()
                     onState(Player.STATE_READY,desired)
                 }
@@ -1396,12 +1432,14 @@ private class NativePlayback(private val context: android.content.Context): Play
             p.setOnErrorListener { _,what,extra -> if(media===p) { ready=false; onState(Player.STATE_IDLE,false); onError("Android Native error ($what / $extra)"); stop() }; true }
             p.setOnBufferingUpdateListener { _,percent->if(media===p) bufferPercent=percent }
             p.setOnInfoListener { _,what,_ -> if(media===p) {
-                if(what==android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START && frameMs==null) {
-                    frameMs=android.os.SystemClock.elapsedRealtime()-opened
+                if(what==android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START && startup.firstFrameMs==null) {
+                    startup.rendered(nowMs(),opened)
+                    audioChecks=0
+                    nextAudioCheck=nowMs()+1500L
                     refreshTracks(p)
                 }
                 if(ready && what==android.media.MediaPlayer.MEDIA_INFO_METADATA_UPDATE) refreshTracks(p)
-                if(what==android.media.MediaPlayer.MEDIA_INFO_BUFFERING_START) {buffering=true;onState(Player.STATE_BUFFERING,desired)}; if(what==android.media.MediaPlayer.MEDIA_INFO_BUFFERING_END) {buffering=false;onState(Player.STATE_READY,desired)} }; false }
+                if(what==android.media.MediaPlayer.MEDIA_INFO_BUFFERING_START) {startup.buffering(nowMs(),true);buffering=true;onState(Player.STATE_BUFFERING,desired)}; if(what==android.media.MediaPlayer.MEDIA_INFO_BUFFERING_END) {startup.buffering(nowMs(),false);buffering=false;onState(Player.STATE_READY,desired)} }; false }
             val headers=if(agent.isBlank()) emptyMap<String,String>() else mapOf("User-Agent" to agent.trim())
             if(headers.isEmpty() && (url.startsWith("https://") || url.startsWith("http://"))) p.setDataSource(url)
             else p.setDataSource(context,android.net.Uri.parse(url),headers)

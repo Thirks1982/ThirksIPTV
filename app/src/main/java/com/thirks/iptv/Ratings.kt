@@ -111,7 +111,12 @@ object Ratings {
     internal fun tmdbDetails(path: String, append: String, key: String): JsonObject =
         get("https://api.themoviedb.org/3/$path?api_key=${enc(key)}&language=en-GB&append_to_response=$append")
 
-    data class CinematicArt(val backdrop:String="",val logo:String="",val overview:String="")
+    data class CinematicArt(val backdrop:String="",val logo:String="",val overview:String="",val alternatives:List<String> = emptyList()) {
+        fun backgroundFor(tile:String):String {
+            val tileFile=tile.substringBefore('?').substringAfterLast('/')
+            return alternatives.firstOrNull { it.substringAfterLast('/')!=tileFile } ?: backdrop
+        }
+    }
     private data class ArtEntry(val art:CinematicArt,val time:Long)
     private val cinematicCache=object:LinkedHashMap<String,ArtEntry>(32,0.75f,true) {
         override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,ArtEntry>?)=size>64
@@ -134,10 +139,15 @@ object Ratings {
                 val logos=detail.get("images")?.takeIf{it.isJsonObject}?.asJsonObject?.get("logos")?.takeIf{it.isJsonArray}?.asJsonArray?.mapNotNull{it.takeIf{v->v.isJsonObject}?.asJsonObject}.orEmpty()
                 val logo=logos.filter{it.s("file_path").endsWith(".png",true) && it.s("file_path").startsWith("/")}.sortedWith(compareByDescending<JsonObject>{it.s("iso_639_1")=="en"}.thenByDescending{it.s("vote_count").toIntOrNull()?:0}).firstOrNull()?.s("file_path").orEmpty()
                 val bg=detail.s("backdrop_path").takeIf{it.startsWith("/")}.orEmpty()
-                CinematicArt(if(bg.isBlank()) "" else "https://image.tmdb.org/t/p/w1280$bg",if(logo.isBlank()) "" else "https://image.tmdb.org/t/p/w500$logo",detail.s("overview"))
+                val alternatives=detail.getAsJsonObject("images")?.getAsJsonArray("backdrops")
+                    ?.mapNotNull { it.takeIf { v -> v.isJsonObject }?.asJsonObject }
+                    ?.filter { it.s("iso_639_1").isBlank() && (it.s("width").toIntOrNull() ?: 0)>=1280 }
+                    ?.map { it.s("file_path") }?.filter { it.startsWith("/") && it!=bg }
+                    ?.take(3)?.map { "https://image.tmdb.org/t/p/w1280$it" }.orEmpty()
+                CinematicArt(if(bg.isBlank()) "" else "https://image.tmdb.org/t/p/w1280$bg",if(logo.isBlank()) "" else "https://image.tmdb.org/t/p/w500$logo",detail.s("overview"),alternatives)
             }
         }.getOrDefault(CinematicArt())
-        synchronized(cinematicCache){cinematicCache[cacheKey]=ArtEntry(art,System.currentTimeMillis())}
+        if(art.backdrop.isNotBlank() || art.alternatives.isNotEmpty()) synchronized(cinematicCache){cinematicCache[cacheKey]=ArtEntry(art,System.currentTimeMillis())}
         return art
     }
     fun backdrop(name:String,series:Boolean=false):String {

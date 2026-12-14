@@ -3,14 +3,11 @@ package com.thirks.iptv
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -101,7 +98,6 @@ private fun MatchHero(e: SportEvent, now: Long, find: () -> Unit, details: () ->
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Unit, layout:HomeLayout, wide:Boolean) {
     val ctx = LocalContext.current
@@ -118,7 +114,7 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
     var editing by remember { mutableStateOf(false) }
     var centre by remember { mutableStateOf<SportEvent?>(null) }
     var picked by remember { mutableStateOf<SportEvent?>(null) }
-    var focusId by rememberSaveable(slug) { mutableStateOf("") }
+    var selectedId by remember(slug) { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val mine = slug == "mine"
@@ -172,15 +168,14 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
     val fixtures = remember(all, teams, now, slug) {
         if (slug=="ufc") all else upcomingFootball(if (mine) all.filter { e -> teams.any { Sports.forTeam(e, it) } } else all, now)
     }
-    val current = fixtures.firstOrNull { it.id == focusId } ?: fixtures.firstOrNull()
-    val compact = wide && !layout.alwaysShowBanner
-    var inMatches by remember { mutableStateOf(false) }
-    val reveal = remember { BringIntoViewRequester() }
-    val expanded = compact && inMatches && current != null
-    LaunchedEffect(expanded) {
-        if (expanded) {
-            withFrameNanos { }
-            reveal.bringIntoView()
+    val selectedMatch = fixtures.firstOrNull { it.id==selectedId }
+    if(selectedMatch!=null && picked==null && centre==null && !editing) {
+        androidx.compose.ui.window.Dialog(onDismissRequest={selectedId=null},
+            properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
+            Column(Modifier.fillMaxWidth(if(wide) 0.90f else 0.96f).verticalScroll(rememberScrollState())) {
+                MatchHero(selectedMatch,now,{picked=selectedMatch},{centre=selectedMatch},{editing=true})
+                RemoteButton(onClick={selectedId=null}) { Text("Close") }
+            }
         }
     }
     val filters: @Composable () -> Unit = {
@@ -188,7 +183,7 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
             items((mapOf("mine" to "★ My teams") + options).toList()) { (id, label) ->
                 FilterChip(selected = slug == id, onClick = {
                     slug = id
-                    focusId = ""
+                    selectedId = null
                     retry = 0
                     prefs.edit().putString("league", id).apply()
                 }, label = { Text(label) })
@@ -196,12 +191,10 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        if (!compact && current != null) MatchHero(current, now, { picked = current }, { centre = current }, { editing = true })
-        if (!compact) filters()
-        if (compact) Text(layout.heading(slug,options[slug]),Modifier.padding(start=4.dp),
+        if (!wide) filters()
+        if (wide) Text(layout.heading(slug,options[slug]),Modifier.padding(start=4.dp),
             color=Color.White, style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
-        Column(Modifier.fillMaxWidth().bringIntoViewRequester(reveal)
-            .onFocusChanged { inMatches=it.hasFocus }.focusGroup(), verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement=Arrangement.spacedBy(6.dp)) {
             if (fixtures.isNotEmpty()) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val cardWidth = if(wide) ((maxWidth-30.dp)/4).coerceIn(166.dp,270.dp) else 182.dp
@@ -210,13 +203,11 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
                             items(fixtures, key = { it.id }) { e ->
                                 var focused by remember { mutableStateOf(false) }
                                 val shape = RoundedCornerShape(14.dp)
-                                val selected = e.id == current?.id
                                 Column(Modifier.width(cardWidth).onFocusChanged {
                                     focused = it.isFocused
-                                    if (focused) focusId = e.id
                                 }.focusLift(focused).clip(shape).background(if (focused) Color(0xFF294362) else Color(0xDB152338))
-                                    .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else if (selected && !compact) Theme.accent else Color(0x26FFFFFF), shape)
-                                    .clickable { focusId = e.id; picked = e }.padding(horizontal=8.dp,vertical=if(wide) 7.dp else 10.dp),
+                                    .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color(0x26FFFFFF), shape)
+                                    .clickable { selectedId = e.id }.padding(horizontal=8.dp,vertical=if(wide) 7.dp else 10.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                     Badges(e, if(wide) 38.dp else 46.dp)
                                     Text(e.home + " v " + e.away, color = Color.White, style = MaterialTheme.typography.labelMedium,
@@ -237,9 +228,8 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
                 mine -> "No upcoming matches found for your teams"
                 else -> "No fixtures in the next 14 days"
             }, color = Color.LightGray)
-            if (expanded && current != null) MatchHero(current, now, { picked=current }, { centre=current }, { editing=true })
         }
-        if (compact) filters()
+        if (wide) filters()
         if (loading) {
             Text(if (retry > 0) "Refreshing fixtures…" else "Checking fixtures…", color = Color.LightGray)
             LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -247,13 +237,13 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
         val failed = failures.isNotEmpty()
         if (failed && !loading) Text("Incomplete schedule · " + failures.joinToString { options.getValue(it) },
             color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
-        if (failed || current == null && !loading) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (failed || current == null) RemoteButton(onClick = { if (!loading) retry++ }) { Text(if (loading) "Refreshing…" else "Retry") }
-            if (current == null && slug!="ufc") TvCommand(onClick = { editing = true }) { Text("Follow teams") }
+        if (failed || fixtures.isEmpty() && !loading) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (failed || fixtures.isEmpty()) RemoteButton(onClick = { if (!loading) retry++ }) { Text(if (loading) "Refreshing…" else "Retry") }
+            if (fixtures.isEmpty() && slug!="ufc") TvCommand(onClick = { editing = true }) { Text("Follow teams") }
         }
     }
     centre?.let { e -> MatchDetailsDialog(e, { centre=null; picked=e }) { centre=null } }
-    picked?.let { event -> FixtureChannels(event, live, { play(event,it) }) { picked = null } }
+    picked?.let { event -> FixtureChannels(event, live, { selectedId=null; play(event,it) }) { picked = null } }
     if (editing) AlertDialog(onDismissRequest = { editing = false }, title = { Text("Follow teams") },
         text = {
             val options = (teams + all.flatMap { listOf(it.home, it.away) } + Sports.presetTeams).distinct().sorted()
@@ -268,8 +258,7 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
         }, confirmButton = { TextButton(onClick = { editing = false }) { Text("Done") } })
 }
 
-internal data class HomeLayout(val position:String="Below featured", val competitions:Set<String> = emptySet(),
-                               val alwaysShowBanner:Boolean=false) {
+internal data class HomeLayout(val position:String="Below featured", val competitions:Set<String> = emptySet()) {
     fun heading(slug:String, label:String?) = when(slug) {
         "mine" -> "My teams"
         "live" -> "Live now"
@@ -281,7 +270,7 @@ internal data class HomeLayout(val position:String="Below featured", val competi
         fun load(ctx:android.content.Context): HomeLayout {
             val prefs = ctx.getSharedPreferences("home_football",0)
             return HomeLayout(prefs.getString("position",null) ?: HomeLayout().position,
-                prefs.getStringSet("competitions",emptySet()).orEmpty().toSet(), prefs.getBoolean("alwaysShowBanner",false))
+                prefs.getStringSet("competitions",emptySet()).orEmpty().toSet())
         }
     }
 }
@@ -292,7 +281,6 @@ internal fun CustomiseHome(layout:HomeLayout, close:()->Unit, save:(HomeLayout)-
     val prefs = remember { ctx.getSharedPreferences("home_football",0) }
     var position by remember { mutableStateOf(layout.position) }
     var selected by remember { mutableStateOf(layout.competitions) }
-    var alwaysShow by remember { mutableStateOf(layout.alwaysShowBanner) }
     val choices = remember {
         val seen = prefs.all.filterKeys { it.startsWith("seen:") }
             .mapKeys { it.key.removePrefix("seen:") }.mapValues { it.value.toString() }
@@ -301,14 +289,11 @@ internal fun CustomiseHome(layout:HomeLayout, close:()->Unit, save:(HomeLayout)-
     AlertDialog(onDismissRequest=close, title={ Text("Customise Home") }, text={
         androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max=430.dp),
             verticalArrangement=Arrangement.spacedBy(3.dp)) {
-            item { Text("Sports banner",color=Theme.accent,fontWeight=FontWeight.Bold) }
+            item { Text("Sports row",color=Theme.accent,fontWeight=FontWeight.Bold) }
             items(listOf("Top","Below featured","Below Continue watching","Bottom","Hidden")) { place ->
                 SettingsChip(position==place,{ position=place }) { Text(place) }
             }
             if (position!="Hidden") {
-                item { SettingsChip(alwaysShow,{ alwaysShow=!alwaysShow }) {
-                    Text(if(alwaysShow) "TV banner · Always visible" else "TV banner · Expand on focus")
-                } }
                 item { Text("Football competitions",color=Theme.accent,fontWeight=FontWeight.Bold) }
                 item { Text("Choose leagues for Home. Sports Centre still shows all competitions. More leagues appear as they go live.",
                     style=MaterialTheme.typography.bodySmall) }
@@ -322,8 +307,8 @@ internal fun CustomiseHome(layout:HomeLayout, close:()->Unit, save:(HomeLayout)-
         }
     }, confirmButton={
         SettingsButton(onClick={
-            prefs.edit().putString("position",position).putStringSet("competitions",selected).putBoolean("alwaysShowBanner",alwaysShow).apply()
-            save(HomeLayout(position,selected,alwaysShow))
+            prefs.edit().putString("position",position).putStringSet("competitions",selected).remove("alwaysShowBanner").apply()
+            save(HomeLayout(position,selected))
         }) { Text("Save") }
     }, dismissButton={ TextButton(onClick=close) { Text("Cancel") } })
 }

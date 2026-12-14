@@ -8,7 +8,6 @@ class HomeFootballTest {
     @Test fun cinematicHomeDefaultsAndHeadings() {
         val layout = HomeLayout()
         assertEquals("Below featured",layout.position)
-        assertFalse(layout.alwaysShowBanner)
         assertEquals("Premier League fixtures",layout.heading("eng.1","Premier League"))
         assertEquals("Live now",layout.heading("live","Live now"))
         assertEquals("My teams",layout.heading("mine",null))

@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -19,6 +20,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -254,8 +256,49 @@ private val blue: Color get() = Theme.accent
 @Composable private fun Section(title: String, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Text(title, modifier=Modifier.padding(start=4.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = Color.White); content() }
 }
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable internal fun Modifier.homeActions(item:Channel, continuing:Boolean=false, open:()->Unit):Modifier {
+    if (!continuing && item.type!="movie") return clickable(onClick=open)
+    var menu by remember(item) { mutableStateOf(false) }
+    if (menu) AlertDialog(
+        onDismissRequest={menu=false},
+        title={Text(cleanPosterTitle(item.name),maxLines=2,overflow=TextOverflow.Ellipsis)},
+        text={
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                if (continuing) Tile("Remove from Continue watching") {
+                    menu=false
+                    Library.hideFromContinue(item)
+                }
+                if (item.type=="movie") {
+                    val watched=Library.isWatched(item)
+                    Tile(if(watched) "Mark as unwatched" else "Already watched") {
+                        menu=false
+                        Library.setWatched(item,!watched)
+                    }
+                }
+            }
+        }, confirmButton={TextButton(onClick={menu=false}) { Text("Cancel") }}
+    )
+    // Compose 1.7 handles pointer holds, but TV centre keys otherwise dispatch a click on release.
+    // Decide on release so the same key-up cannot also select the first dialog action.
+    return onPreviewKeyEvent { event ->
+        val key=event.nativeKeyEvent
+        when(key.keyCode) {
+            android.view.KeyEvent.KEYCODE_DPAD_CENTER,android.view.KeyEvent.KEYCODE_ENTER,
+            android.view.KeyEvent.KEYCODE_NUMPAD_ENTER,android.view.KeyEvent.KEYCODE_BUTTON_A -> {
+                if(key.action==android.view.KeyEvent.ACTION_UP && !key.isCanceled) {
+                    if(key.eventTime-key.downTime>=android.view.ViewConfiguration.getLongPressTimeout()) menu=true
+                    else open()
+                }
+                true
+            }
+            else -> false
+        }
+    }.combinedClickable(onClick=open,onLongClickLabel="More options",onLongClick={menu=true})
+}
+
 @Composable private fun CardRow(list: List<Channel>, poster: Boolean, width: Int, action: (Channel) -> Unit, focus: (Channel) -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(list) { c -> Box(Modifier.width(width.dp)) { MediaCard(c, poster, onFocused = focus) { action(c) } } } }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(list) { c -> Box(Modifier.width(width.dp)) { MediaCard(c, poster, onFocused = focus, home=true) { action(c) } } } }
 }
 
 @Composable private fun ContinueRow(list: List<WatchProgress>, series:List<Channel>, wide:Boolean, action: (Channel) -> Unit, focus: (Channel) -> Unit) {
@@ -265,7 +308,7 @@ private val blue: Color get() = Theme.accent
         items(list, key = { Library.id(it.item) }) { w ->
             Column(Modifier.onFocusChanged { if (it.hasFocus) focus(w.item) }.focusGroup()) {
             var focused by remember { mutableStateOf(false) }
-            Column(Modifier.width(if(wide) 244.dp else 208.dp).padding(if(wide) 5.dp else 3.dp).onFocusChanged { focused=it.isFocused }.focusLift(wide && focused).then(if(wide && !focused) Modifier.clip(RoundedCornerShape(14.dp)) else Modifier.glass(RoundedCornerShape(14.dp),focused)).clickable { action(w.item) }.padding(if(wide) 2.dp else 5.dp)) {
+            Column(Modifier.width(if(wide) 244.dp else 208.dp).padding(if(wide) 5.dp else 3.dp).onFocusChanged { focused=it.isFocused }.focusLift(wide && focused).then(if(wide && !focused) Modifier.clip(RoundedCornerShape(14.dp)) else Modifier.glass(RoundedCornerShape(14.dp),focused)).homeActions(w.item,continuing=true) { action(w.item) }.padding(if(wide) 2.dp else 5.dp)) {
                 val parent=parents[w.item.seriesId]
                 val artKey="resume:"+w.item.type+":"+w.item.url
                 var art by remember(artKey) { mutableStateOf(HomeCache.artwork[artKey].orEmpty()) }
@@ -280,7 +323,7 @@ private val blue: Color get() = Theme.accent
                                 else -> ""
                             }
                         }.getOrDefault("") }
-                        HomeCache.artwork[artKey]=art
+                        if(art.isNotBlank()) HomeCache.artwork[artKey]=art
                     }
                 }
                 if(wide) {
@@ -303,7 +346,6 @@ private val blue: Color get() = Theme.accent
                 Text("${fmtTime((w.dur-w.pos).coerceAtLeast(0L))} remaining",color=muted,style=MaterialTheme.typography.labelSmall)
                 }
             }
-                TvCommand(onClick = { Library.hideFromContinue(w.item) }) { Text("Remove from row") }
             }
         }
     }
@@ -338,7 +380,7 @@ private object HomeCache {
     }
 }
 @Composable fun HomeScreen(count: Int, expiry: String?, recent: List<Channel>, cont: List<WatchProgress>, watch: List<Channel>, live: List<Channel>, libraryMovies: List<Channel>, series: List<Channel>,
-                           onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit, wide:Boolean=false, onHomeArt: (String) -> Unit, onFixturePlay: (SportEvent,Channel) -> Unit) {
+                           onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit, wide:Boolean=false, onHomeArt: (List<String>) -> Unit, onFixturePlay: (SportEvent,Channel) -> Unit) {
     val watched = Library.watchedMovies
     val movies = key(libraryMovies,watched) {
         val discoveries by produceState(if(watched.isEmpty()) libraryMovies else emptyList<Channel>()) {
@@ -394,19 +436,20 @@ private object HomeCache {
     var cinematic by remember(featured,knownId,wide) { mutableStateOf(Ratings.CinematicArt()) }
     LaunchedEffect(featured,knownId,wide) {
         if(wide && featured!=null) {
-            kotlinx.coroutines.delay(300)
+            kotlinx.coroutines.delay(90)
             cinematic=withContext(Dispatchers.IO) { Ratings.cinematic(featured.name,knownId=knownId) }
         }
     }
     var backdrop by remember(featured) { mutableStateOf(selected?.third.orEmpty().ifBlank { featured?.let { HomeCache.artwork[it.url] }.orEmpty() }) }
     LaunchedEffect(featured) {
         if(featured!=null && backdrop.isBlank()) {
-            kotlinx.coroutines.delay(250)
+            kotlinx.coroutines.delay(100)
             backdrop=withContext(Dispatchers.IO) { runCatching { Store.client()?.movieInfo(featured.streamId)?.get("backdrop").orEmpty().ifBlank { Ratings.backdrop(featured.name) } }.getOrDefault("") }
             if(backdrop.isNotBlank()) HomeCache.artwork[featured.url]=backdrop
         }
     }
-    val heroArt=cinematic.backdrop.ifBlank { backdrop }
+    val tileArt=backdrop.ifBlank { cinematic.backdrop.ifBlank { featured?.logo.orEmpty() } }
+    val heroArt=cinematic.backgroundFor(tileArt).ifBlank { backdrop }
     val context=androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(featured,heroArt,Theme.mode) {
         if(Theme.mode=="adaptive" && featured!=null) {
@@ -432,30 +475,32 @@ private object HomeCache {
     DisposableEffect(Unit) { onDispose { Theme.updateArtworkAccent(null) } }
     Box(Modifier.fillMaxSize()) {
     val row = rowSelection
-    var rowArt by remember { mutableStateOf("") }
-    LaunchedEffect(row) {
-        if (row == null) { rowArt = ""; return@LaunchedEffect }
-        val cacheKey = "home:" + Library.id(row) + ":" + row.name
-        val known = HomeCache.artwork[cacheKey]
-            ?: (trendingMovies + trendingSeries).firstOrNull { it.first == row }?.second?.backdrop
-        if (!known.isNullOrBlank()) {
-            rowArt = known
-            return@LaunchedEffect
-        }
-        kotlinx.coroutines.delay(350)
-        val result = withContext(Dispatchers.IO) {
-            runCatching {
-                val show = row.type == "series" || row.type == "episode" || row.streamId.startsWith("series:")
-                Ratings.backdrop(row.name, show).ifBlank {
-                    if (row.type == "movie") Store.client()?.movieInfo(row.streamId)?.get("backdrop").orEmpty() else ""
-                }
-            }.getOrDefault("")
-        }
-        rowArt = result.ifBlank { row.logo }
-        if (rowArt.isNotBlank()) HomeCache.artwork[cacheKey] = rowArt
+    val hit=remember(row,trendingMovies,trendingSeries) {
+        if(row==null) null else (trendingMovies+trendingSeries).firstOrNull { it.first==row }?.second
     }
-    if (wide) SideEffect {
-        onHomeArt(if (row != null) rowArt.ifBlank { row.logo } else heroArt.ifBlank { featured?.logo.orEmpty() })
+    val cacheKey=row?.let { "home:"+Library.id(it)+":"+it.name }
+    var rowArt by remember(cacheKey,hit) { mutableStateOf(HomeCache.artwork[cacheKey] ?: hit?.backdrop.orEmpty()) }
+    LaunchedEffect(row,hit) {
+        if(row==null || cacheKey==null || !wide || HomeCache.artwork.containsKey(cacheKey)) return@LaunchedEffect
+        kotlinx.coroutines.delay(100)
+        val result=withContext(Dispatchers.IO) {
+            val show=row.type=="series" || row.type=="episode" || row.streamId.startsWith("series:")
+            val art=Ratings.cinematic(row.name,show,hit?.id)
+            art.backgroundFor(hit?.backdrop.orEmpty()).ifBlank {
+                hit?.backdrop.orEmpty().ifBlank { Ratings.backdrop(row.name,show) }
+            }.ifBlank {
+                if(row.type=="movie") runCatching { Store.client()?.movieInfo(row.streamId)?.get("backdrop") }.getOrNull().orEmpty() else ""
+            }
+        }
+        if(result.isNotBlank()) {
+            rowArt=result
+            HomeCache.artwork[cacheKey]=result
+        }
+    }
+    if(wide) {
+        val candidates=if(row!=null) listOf(rowArt,hit?.backdrop.orEmpty(),row.logo)
+            else listOf(heroArt,cinematic.backdrop,tileArt,featured?.logo.orEmpty())
+        SideEffect { onHomeArt(candidates.filter { it.startsWith("http") }.distinct()) }
     }
     var layout by remember { mutableStateOf(HomeLayout.load(context)) }
     var customise by remember { mutableStateOf(false) }
@@ -520,8 +565,8 @@ private object HomeCache {
                             heroIndex==i -> Color(0xDBFFFFFF)
                             else -> Color(0x26FFFFFF)
                         }, shape)
-                        .clickable { heroIndex=i;onOpen(tile.first) }) {
-                        AsyncImage(model=tile.third.ifBlank { if(heroIndex==i) heroArt.ifBlank { tile.first.logo } else HomeCache.artwork[tile.first.url].orEmpty().ifBlank { tile.first.logo } },contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop)
+                        .homeActions(tile.first) { heroIndex=i;onOpen(tile.first) }) {
+                        AsyncImage(model=tile.third.ifBlank { if(heroIndex==i) tileArt else HomeCache.artwork[tile.first.url].orEmpty().ifBlank { tile.first.logo } },contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop)
                         Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent,Color(0xDD000000)))))
                         Text(cleanPosterTitle(tile.first.name),Modifier.align(Alignment.BottomStart).padding(10.dp),color=Color.White,style=MaterialTheme.typography.titleSmall,maxLines=2,fontWeight=FontWeight.SemiBold)
                     }
