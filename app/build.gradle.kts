@@ -10,14 +10,16 @@ android {
         val run = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
         val attempt = System.getenv("GITHUB_RUN_ATTEMPT")?.toIntOrNull() ?: 1
         versionCode = if (run != null) 100000 + run * 1000 + attempt else 90
-        versionName = "0.21.37"
+        versionName = "0.21.38"
     }
     buildFeatures { compose = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
-    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    compileOptions { isCoreLibraryDesugaringEnabled = true; sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    implementation("com.wireguard.android:tunnel:1.0.20250531")
     testImplementation("junit:junit:4.13.2")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")

@@ -996,7 +996,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         val tv = isTelevision(ctx)
                         var section by remember { mutableStateOf("Appearance") }
                         fun fieldMod(i:Int):Modifier=Modifier
-                        val sections=listOf("Appearance","Updates","Provider","Playback","Storage","Services","Football data sources","Diagnostics","Library","History")
+                        val sections=listOf("Appearance","Updates","Provider","VPN","Playback","Storage","Services","Football data sources","Diagnostics","Library","History")
                         val sectionScroll=key(section) { rememberScrollState() }
                         Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -1015,6 +1015,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             Column(Modifier.fillMaxWidth().weight(1f).glass(RoundedCornerShape(18.dp)).tvScroll(sectionScroll).verticalScroll(sectionScroll).padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                             if(wide) Text(section,style=MaterialTheme.typography.titleLarge,color=Color.White,fontWeight=FontWeight.SemiBold)
                             if(section=="Updates") { AppUpdatesScreen() }
+                            if(section=="VPN") { VpnSettings() }
                             if(section=="Playback") {
                             Text("Preferred audio language",style=MaterialTheme.typography.titleLarge,color=blue)
                             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {

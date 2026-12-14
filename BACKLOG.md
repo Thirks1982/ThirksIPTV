@@ -1,8 +1,8 @@
 # ThirksIPTV — Development backlog
 
-**Current release** 0.21.37 · [Thirks1982/ThirksIPTV](https://github.com/Thirks1982/ThirksIPTV) · Fire TV, Android TV and Android mobile
+**Current release** 0.21.38 · [Thirks1982/ThirksIPTV](https://github.com/Thirks1982/ThirksIPTV) · Fire TV, Android TV and Android mobile
 
-**Immediate priority** — Check 0.21.37 regressions and prioritise Windscribe feasibility and routing tests ahead of Cinematic Home and Match Day Companion.
+**Immediate priority** — Verify manual Windscribe connections on Fire TV and Android before adding automatic connection or ESPN routing.
 
 Review the existing implementation before starting each item. Some features are partially implemented. Unchecked items still need verification or development. Update this file as work ships, recording the release and any remaining gaps.
 
@@ -13,7 +13,11 @@ Review the existing implementation before starting each item. Some features are 
 
 ## Windscribe VPN — priority research and implementation plan
 
-**Research baseline** — 0.21.37. No VPN features shipped. Keep the release number open until compatibility and privacy tests pass.
+### 0.21.38 — Manual WireGuard profiles
+
+- [x] Settings → VPN supports encrypted local file import, saved locations, removal, manual device-wide connect/disconnect and recent handshake status. WireGuard tunnel 1.0.20250531 supports API 21+ and ARM32/ARM64. Keep the app minimum at API 23.
+- [ ] Verify file picker availability, invalid files, denied consent, replacement of an existing VPN, profile persistence after restart, removal and external revocation on phones, Android TV and Fire TV. Compare public IP before and after connecting. Check playback and reconnection after switching networks.
+- [ ] A recent handshake does not prove all traffic is protected. No automatic connection, kill switch, direct ESPN routing or Windscribe login in this version. Assess newer tunnel releases for compatibility and security updates.
 
 ### Findings
 
