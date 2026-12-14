@@ -54,7 +54,7 @@ class XtreamClient(private val x: Xtream) {
         val info = root.get("info")?.takeIf { it.isJsonObject }?.asJsonObject ?: JsonObject()
         val quality=if(includeQuality) {
             val (lines,tags)=MovieQuality.provider(info)
-            mapOf("qualityLines" to lines.toString(),"qualityTags" to tags.joinToString("|"))
+            mapOf("qualityBitrate" to info.s("bitrate"),"qualityLines" to lines.toString(),"qualityTags" to tags.joinToString("|"))
         } else emptyMap()
         return quality + listOf("plot", "description", "cast", "actors", "director", "genre", "duration", "releasedate", "rating", "movie_image", "youtube_trailer").associateWith { info.s(it) } + ("backdrop" to (info.get("backdrop_path")?.takeIf { it.isJsonArray }?.asJsonArray?.firstOrNull()?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()))
     }

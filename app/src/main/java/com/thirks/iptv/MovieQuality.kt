@@ -63,12 +63,24 @@ internal object MovieQuality {
     }
 
     private lateinit var prefs:android.content.SharedPreferences
+    var autoCheck by mutableStateOf(false)
+        private set
+    var idleScan by mutableStateOf(false)
+        private set
+    fun setChecks(auto:Boolean, idle:Boolean) {
+        autoCheck=auto
+        idleScan=idle
+        prefs.edit().putBoolean("inspectDetails",auto).putBoolean("idleScan",idle).apply()
+    }
+    fun measured(movie:Channel)=cached(movie).endsWith("|played")
     var rules by mutableStateOf(QualityRules())
         private set
     var revision by mutableIntStateOf(0)
         private set
     fun init(ctx:Context) {
         prefs=ctx.getSharedPreferences("movie_quality",0)
+        autoCheck=prefs.getBoolean("inspectDetails",false)
+        idleScan=prefs.getBoolean("idleScan",false)
         rules=QualityRules(prefs.getInt("minimum",720),prefs.getBoolean("cam",true),
             prefs.getBoolean("ts",true),prefs.getBoolean("unknown",false))
     }
@@ -129,5 +141,12 @@ internal object MovieQuality {
         SettingsChip(r.hideTs,{MovieQuality.change(r.copy(hideTs=!r.hideTs))}) { Text("Hide telesync") }
         SettingsChip(r.hideUnknown,{MovieQuality.change(r.copy(hideUnknown=!r.hideUnknown))}) { Text("Hide unknown") }
     }
-    Text("Uses title labels, provider details and previously played video. Select 1080p+ to hide 720p and lower.")
+    Text("Uses title labels, provider details and measured streams. Select 1080p+ to hide 720p and lower.")
+    SettingsChip(MovieQuality.autoCheck,{MovieQuality.setChecks(!MovieQuality.autoCheck,MovieQuality.idleScan)}) {
+        Text("Check quality on movie details")
+    }
+    SettingsChip(MovieQuality.idleScan,{MovieQuality.setChecks(MovieQuality.autoCheck,!MovieQuality.idleScan)}) {
+        Text("Scan while browsing Movies")
+    }
+    Text("Checks use a provider connection and read up to 2 MiB per movie. Scanning checks up to five titles per visit, 30 seconds apart. Both pause during playback.")
 }

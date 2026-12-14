@@ -44,6 +44,8 @@ fun MovieDetailsScreen(
     onArtworkChanged: (String) -> Unit = {},
     openTitle: (Channel) -> Unit,
     playVideo: (String, String) -> Unit,
+    canInspect: Boolean = false,
+    agent: String = "",
     onStartOver: () -> Unit = play
 ) {
     var onList by remember(movie) { mutableStateOf(Library.inWatch(Library.watch(), movie)) }
@@ -93,7 +95,12 @@ fun MovieDetailsScreen(
             else if(!Ratings.enabled) Text("Add a TMDB or OMDb key in Settings for ratings.",color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
             if(movie.type=="movie") {
                 val quality=remember(movie,MovieQuality.revision){ MovieQuality.summary(movie,true) }
-                if(quality.isNotBlank()) Text(quality,color=Color(0xFF81E6ED),style=MaterialTheme.typography.labelLarge)
+                val measured=MovieQuality.measured(movie)
+                val label=if(measured) "Stream" else "Listed"
+                if(quality.isNotBlank()) Text("$label · $quality",color=Color(0xFF81E6ED),style=MaterialTheme.typography.labelLarge)
+            }
+            info["qualityBitrate"]?.toLongOrNull()?.takeIf { it > 0 }?.let {
+                Text("Provider bitrate · $it kbps",color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
             }
             Text(info["plot"].orEmpty().ifBlank{info["description"].orEmpty()}.ifBlank{movie.plot}.ifBlank{rating?.overview.orEmpty()},color=Color.White,maxLines=if(tv) 3 else 2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.bodyMedium)
             Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
@@ -109,6 +116,32 @@ fun MovieDetailsScreen(
                 }
                 if(trailerId.isNotBlank()) RemoteButton(onClick={onTrailer(trailerId)}){Text("▶ Trailer")}
             }
+        }
+        if(MovieProbe.supports(movie)) {
+            var attempt by remember(movie) { mutableIntStateOf(0) }
+            var handled by remember(movie) { mutableIntStateOf(0) }
+            var checking by remember(movie) { mutableStateOf(false) }
+            var failed by remember(movie) { mutableStateOf(false) }
+            val automatic=MovieQuality.autoCheck
+            LaunchedEffect(movie,canInspect,attempt,automatic) {
+                if(attempt>0 && attempt==handled) return@LaunchedEffect
+                if(!canInspect || (attempt==0 && (!automatic || MovieQuality.measured(movie)))) return@LaunchedEffect
+                if(attempt==0) delay(1200)
+                handled=attempt
+                checking=true
+                failed=false
+                try { failed=!MovieProbe.inspect(movie,agent) }
+                finally { checking=false }
+            }
+            RemoteButton(onClick={ if(canInspect && !checking) attempt++ }) {
+                Text(when {
+                    !canInspect -> "Stop playback to check quality"
+                    checking -> "Checking stream…"
+                    MovieQuality.measured(movie) -> "Recheck stream quality"
+                    else -> "Check stream quality"
+                })
+            }
+            if(failed) Text("Couldn’t verify this stream. Playback can still detect quality.",color=Color.LightGray)
         }
         if(movie.type=="episode") {
             val parent=Store.visible("series").firstOrNull{it.seriesId.isNotBlank() && it.seriesId==movie.seriesId}

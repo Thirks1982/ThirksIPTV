@@ -74,8 +74,9 @@ object StreamStats {
     }
     /** Selected decoder input, not proof of HDMI output or receiver passthrough. */
     fun badges(player: ExoPlayer): List<String> {
-        val v=player.videoFormat
-        val a=player.audioFormat
+        return formatBadges(player.videoFormat,player.audioFormat)
+    }
+    fun formatBadges(v:androidx.media3.common.Format?, a:androidx.media3.common.Format?): List<String> {
         val out=mutableListOf<String>()
         if(v!=null && v.width>0 && v.height>0) {
             val longEdge=maxOf(v.width,v.height)

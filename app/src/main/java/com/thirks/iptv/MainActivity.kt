@@ -97,7 +97,8 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
     private var startupMs by mutableStateOf(0L)
-    override fun onStop() { stopPlayback?.invoke(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
+    override fun onStart() { super.onStart(); MovieProbe.foreground.value=true }
+    override fun onStop() { MovieProbe.foreground.value=false; MovieProbe.stop(); stopPlayback?.invoke(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         CrashDiagnostics.install(this)
@@ -359,6 +360,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     }
     fun retryPlayback(position: Long? = null, autoplay:Boolean=true) {
         val c = playing ?: return
+        MovieProbe.stop()
         playbackError = ""; timedOut = false; loggedReady=false; providerReport=""; providerCheckId++
         val url = try { StreamUrl.resolve(c, Store.state.xtream, liveFormat) } catch (_: Exception) {
             playbackError = "Invalid stream address. Refresh the catalogue and retry."; return
@@ -607,6 +609,20 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var stremioOpen by remember { mutableStateOf<Channel?>(null) }   // a Stremio title opened from the Home watchlist
     var playbackMenu by remember(playing) { mutableStateOf(false) }
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }  // youtube id, title
+    val canInspect = MovieProbe.foreground.value && playing==null && trailerKey==null && !full
+    if (tab=="Movies" && movieDetails==null && canInspect && MovieQuality.idleScan && movieCatalogue.isNotEmpty()) {
+        LaunchedEffect(tick,streamAgent) {
+            delay(10000)
+            val batch=withContext(Dispatchers.Default) {
+                movieCatalogue.asSequence().take(250).filter { MovieProbe.supports(it) && !MovieQuality.measured(it) }
+                    .distinctBy { it.url }.take(5).toList()
+            }
+            for (movie in batch) {
+                if (!MovieQuality.measured(movie)) MovieProbe.inspect(movie,streamAgent)
+                delay(30000)
+            }
+        }
+    }
     LaunchedEffect(playbackState) {
         if (playbackState==Player.STATE_ENDED) playing?.takeIf { it.type=="movie" }?.let { Library.setWatched(it,true) }
     }
@@ -968,7 +984,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 when(if(movieDetails!=null) "MovieDetails" else if(tab=="Live TV" && liveRecent) "LiveRecent" else if(tab=="Live TV" && guideMode) "LiveGuide" else if(tab=="Sports Centre" && sportsMode=="events") "SportsEvents" else if(tab=="Sports Centre" && sportsMode=="fixtures") "SportsFixtures" else if(tab=="Sports Centre" && sportsMode=="tables") "SportsTables" else if(tab=="Live TV") "LivePanes" else tab) {
                     "MovieDetails" -> {
                         val movie = movieDetails!!
-                        key(movie) { MovieDetailsScreen(movie, ::closeDetails, { play(movie); full=true }, { watch = Library.watch() }, { k -> trailerKey = k to movie.name }, onArtworkChanged={detailArt=it},openTitle=::openRelated, playVideo={id,name -> trailerKey=id to name}, onStartOver={play(movie,true);full=true}) }
+                        key(movie) { MovieDetailsScreen(movie, ::closeDetails, { play(movie); full=true }, { watch = Library.watch() }, { k -> trailerKey = k to movie.name }, onArtworkChanged={detailArt=it},openTitle=::openRelated, playVideo={id,name -> trailerKey=id to name}, canInspect=canInspect, agent=streamAgent, onStartOver={play(movie,true);full=true}) }
                     }
                     "Settings" -> {
                         var url by remember { mutableStateOf(Store.state.playlistUrl) }

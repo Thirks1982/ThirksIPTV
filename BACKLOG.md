@@ -1,12 +1,17 @@
 # ThirksIPTV — Development backlog
 
-**Current release** 0.21.36 · [Thirks1982/ThirksIPTV](https://github.com/Thirks1982/ThirksIPTV) · Fire TV, Android TV and Android mobile
+**Current release** 0.21.37 · [Thirks1982/ThirksIPTV](https://github.com/Thirks1982/ThirksIPTV) · Fire TV, Android TV and Android mobile
 
 **Immediate priority** — Review 0.21.36 feedback and resolve regressions first. Then proceed with Cinematic Home refinements, followed by Match Day Companion.
 
 Review the existing implementation before starting each item. Some features are partially implemented. Unchecked items still need verification or development. Update this file as work ships, recording the release and any remaining gaps.
 
-## 0.21.37 — Cinematic Home refinements
+## 0.21.37 — Movie quality inspection
+
+- [x] Add manual MKV/MP4 family checks, optional checks on opening details, and optional limited scanning while browsing Movies. Reuse playback metadata and preserve provider labels on failure.
+- [ ] Verify on Fire TV and mobile with real provider streams, including a server without range support.
+
+## Cinematic Home refinements (next after 0.21.37)
 
 - [ ] Use full-screen, borderless cinematic backgrounds with artwork distinct from posters and thumbnails.
 - [ ] Speed up artwork loading with caching and preloading.
@@ -75,8 +80,8 @@ Build on 0.21.36. Release timing remains open.
 - [ ] Display video and audio codec information.
 - [ ] Identify HDR10, HDR10+, Dolby Vision and Atmos sources where possible.
 - [ ] Group duplicate movies under one title with a source selector. Prefer the highest-quality version.
-- [ ] Offer optional, throttled background quality scanning.
-- [ ] Persist detected playback metadata.
+- [x] Offer optional, throttled background quality scanning.
+- [x] Persist detected playback metadata.
 - [ ] Add filters for CAM, telesync, SD and 720p. Keep unknown quality visible unless explicitly excluded.
 - [ ] Separate playback preferences for Live TV, Movies and Series.
 - [ ] Remember successful playback configurations per title.
