@@ -56,11 +56,9 @@ internal object MetadataRoutes {
         val cm=ctx.getSystemService(ConnectivityManager::class.java) ?: return null
         val vpn=cm.activeNetwork ?: return null
         if(cm.getNetworkCapabilities(vpn)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN)!=true) return null
-        // Prefer the VPN's actual upstream. Never silently choose mobile data
-        // when Wi-Fi and mobile are both available and upstream is ambiguous.
-        val underlying=if(android.os.Build.VERSION.SDK_INT>=31)
-            cm.getNetworkCapabilities(vpn)?.underlyingNetworks else null
-        val candidates=(underlying ?: cm.allNetworks.toList()).filter { net ->
+        // API 23+ exposes physical networks via ConnectivityManager. Prefer
+        // one validated Wi-Fi or Ethernet path when several networks exist.
+        val candidates=cm.allNetworks.filter { net ->
             val caps=cm.getNetworkCapabilities(net) ?: return@filter false
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
