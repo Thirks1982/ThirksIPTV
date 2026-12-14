@@ -98,7 +98,58 @@ class MainActivity : ComponentActivity() {
     }
     private var startupMs by mutableStateOf(0L)
     override fun onStop() { stopPlayback?.invoke(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
-    override fun onCreate(b: Bundle?) { super.onCreate(b); val started=android.os.SystemClock.elapsedRealtime(); CrashDiagnostics.install(this); coil.Coil.setImageLoader(coil.ImageLoader.Builder(applicationContext).memoryCache { coil.memory.MemoryCache.Builder(applicationContext).maxSizeBytes((Runtime.getRuntime().maxMemory()/10).coerceIn(16L*1024*1024,32L*1024*1024).toInt()).build() }.diskCache { coil.disk.DiskCache.Builder().directory(java.io.File(cacheDir,"image_cache")).maxSizeBytes(getSharedPreferences("storage_limits",0).getInt("image_mb",250).coerceIn(100,1000).toLong()*1024*1024).build() }.build()); Addons.init(this); Ratings.init(this); Theme.init(this); setContent { MaterialTheme(typography=if(isTelevision(this)) Theme.tvTypography() else Typography(),colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Theme.accent, onSecondary=navy, secondaryContainer=Theme.accent.copy(alpha=0.35f), onSecondaryContainer=Color.White, background=Theme.base, onBackground=Color.White, surface=Theme.panel, onSurface=Color.White, surfaceVariant=Theme.panel.copy(alpha=1f), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=Theme.base, contentColor=Color.White) { var ready by remember { mutableStateOf(false) }; LaunchedEffect(Unit) { withContext(Dispatchers.IO) { Store.init(applicationContext) }; startupMs=android.os.SystemClock.elapsedRealtime()-started; ready=true }; if(ready) App(startupMs) else LibraryLoadingScreen("Loading your library…") } } } }
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        CrashDiagnostics.install(this)
+        val recovery=StartupRecovery(this)
+        if(recovery.interrupted) {
+            setContent {
+                var settings by remember { mutableStateOf<Boolean?>(null) }
+                if(settings==null) StartupRecoveryScreen { settings=it }
+                else StartLibrary(recovery,settings==true)
+            }
+        } else setContent { StartLibrary(recovery,false) }
+    }
+
+    @Composable private fun StartLibrary(recovery:StartupRecovery,settings:Boolean) {
+        var ready by remember { mutableStateOf(false) }
+        var failed by remember { mutableStateOf(false) }
+        var attempt by remember { mutableIntStateOf(0) }
+        var openSettings by remember { mutableStateOf(settings) }
+        LaunchedEffect(attempt) {
+            val started=android.os.SystemClock.elapsedRealtime()
+            try {
+                withContext(Dispatchers.IO) { recovery.begin() }
+                coil.Coil.setImageLoader(coil.ImageLoader.Builder(applicationContext).memoryCache { coil.memory.MemoryCache.Builder(applicationContext).maxSizeBytes((Runtime.getRuntime().maxMemory()/10).coerceIn(16L*1024*1024,32L*1024*1024).toInt()).build() }.diskCache { coil.disk.DiskCache.Builder().directory(java.io.File(cacheDir,"image_cache")).maxSizeBytes(getSharedPreferences("storage_limits",0).getInt("image_mb",250).coerceIn(100,1000).toLong()*1024*1024).build() }.build())
+                Addons.init(this@MainActivity)
+                Ratings.init(this@MainActivity)
+                Theme.init(this@MainActivity)
+
+                withContext(Dispatchers.IO) { Store.init(applicationContext) }
+                startupMs=android.os.SystemClock.elapsedRealtime()-started
+                ready=true
+            } catch(cancel:CancellationException) {
+                throw cancel
+            } catch(error:Exception) {
+                CrashDiagnostics.record("Library startup",error)
+                failed=true
+            }
+        }
+        if(failed) {
+            StartupRecoveryScreen { openSettings=it; failed=false; attempt++ }
+        } else if(!ready) {
+            MaterialTheme(colorScheme=darkColorScheme()) { LibraryLoadingScreen("Loading your library…") }
+        } else {
+            MaterialTheme(typography=if(isTelevision(this)) Theme.tvTypography() else Typography(),colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Theme.accent, onSecondary=navy, secondaryContainer=Theme.accent.copy(alpha=0.35f), onSecondaryContainer=Color.White, background=Theme.base, onBackground=Color.White, surface=Theme.panel, onSurface=Color.White, surfaceVariant=Theme.panel.copy(alpha=1f), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=Theme.base, contentColor=Color.White) {
+                App(startupMs,openSettings)
+                LaunchedEffect(Unit) {
+                    withFrameNanos { }
+                    delay(1500)
+                    recovery.complete()
+                }
+            } }
+        }
+    }
 }
 @Composable private fun AvBadgeRow(badges:List<String>,compact:Boolean=false) {
     if(badges.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical=if(compact) 0.dp else 4.dp),horizontalArrangement=Arrangement.spacedBy(if(compact) 4.dp else 6.dp)) {
@@ -180,14 +231,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
     }
 }
-@Composable fun App(startupMs:Long=0L) {
+@Composable fun App(startupMs:Long=0L,openSettings:Boolean=false) {
     AlertMonitor()
     val ctx=LocalContext.current; val scope=rememberCoroutineScope()
     var groupType by remember { mutableStateOf("live") }; var groupQuery by remember { mutableStateOf("") }; var groupReturn by remember { mutableStateOf("Settings") }
     var streamInfo by remember { mutableStateOf("") }
     var avBadges by remember { mutableStateOf<List<String>>(emptyList()) }
     var category by remember { mutableStateOf<String?>(null) }; var more by remember { mutableStateOf(false) }
-    var tab by remember { mutableStateOf("Home") }; var tick by remember { mutableStateOf(0) }
+    var tab by remember { mutableStateOf(if(openSettings) "Settings" else "Home") }; var tick by remember { mutableStateOf(0) }
     var status by remember { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }
     var homeMatch by remember { mutableStateOf<SportEvent?>(null) }
     var playing by remember { mutableStateOf<Channel?>(null) }; var full by remember { mutableStateOf(false) }
@@ -342,7 +393,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         if(playing!=null) retryPlayback(position,resume)
     }
     fun cycleEngine() { val choices=listOf("exo","native"); switchEngine(choices[(choices.indexOf(engine)+1)%choices.size]) }
-    val canChangeFormat=remember(playing,Store.state.xtream) { StreamUrl.canChangeFormat(playing,Store.state.xtream) }
+    val canChangeFormat=playing?.type=="live" && StreamUrl.canChangeFormat(playing,Store.state.xtream)
     fun changeFormat(format:String) {
         if(format==liveFormat) return
         liveFormat=format
@@ -505,7 +556,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
     }
     DisposableEffect(native) { onDispose { native.stop() } }
-    LaunchedEffect(player) {
+    if(pendingBufferChange!=null) LaunchedEffect(player) {
         val pending=pendingBufferChange ?: return@LaunchedEffect
         pendingBufferChange=null
         if(!nativeActive && playing==pending.channel) {
@@ -546,7 +597,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
     }
     DisposableEffect(owner) { onDispose { owner?.playbackRemote=null } }
-    if(playbackMenu && playing!=null) {
+    @Composable fun PlayerMenu() {
         val resumeFocus=remember { FocusRequester() }
         AlertDialog(onDismissRequest={playbackMenu=false},title={Text("Playback options")},
             text={Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -574,6 +625,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             confirmButton={RemoteButton(onClick={playbackMenu=false}) { Text("Done") }})
         LaunchedEffect(Unit){delay(150);runCatching{resumeFocus.requestFocus()}}
     }
+    if(playbackMenu && playing!=null) PlayerMenu()
     var openItem by remember { mutableStateOf<Channel?>(null) }
     data class DetailOrigin(
         val tab: String, val movie: Channel?, val series: Channel?, val episodes: List<Channel>?,
@@ -662,7 +714,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     }
     StartupUpdatePrompt(canShow=tab=="Home" && playing==null && !full && !more && trailerKey==null && movieDetails==null && episodes==null)
     trailerKey?.let { (key,title) -> TrailerPlayer(key, title) { trailerKey = null } }
-    if (full) {
+    @Composable fun FullScreenPlayer() {
         val compactPlayer=isTelevision(ctx)
         val aspectMode=PlayerOptions.aspect
         @Composable fun MediaCommand(onClick:()->Unit,modifier:Modifier=Modifier,content:@Composable RowScope.()->Unit) { if(compactPlayer) TvCommand(onClick=onClick,modifier=modifier,content=content) else RemoteButton(onClick=onClick,modifier=modifier,content=content) }
@@ -771,8 +823,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 }
             }
         }
-        return
     }
+    if(full) { FullScreenPlayer(); return }
     BoxWithConstraints(Modifier.fillMaxSize().glassBackdrop().onPreviewKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && playing != null) { full = !full; true } else if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && isTelevision(ctx)) { more=!more;true } else if (full && playing?.type == "live" && e.type == KeyEventType.KeyDown && e.key in listOf(Key.DirectionUp, Key.DirectionDown, Key.ChannelUp, Key.ChannelDown)) { step(if (e.key == Key.DirectionUp || e.key == Key.ChannelDown) -1 else 1); true } else false }) {
         val tvLayout=isTelevision(ctx)
         val wide=tvLayout || maxWidth>=720.dp
