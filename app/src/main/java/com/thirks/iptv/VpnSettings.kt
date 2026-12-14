@@ -466,7 +466,10 @@ internal object VpnGuard {
             var previouslyUp=VpnSession.active!=null
             while (isActive) {
                 val up=VpnSession.active!=null
-                if(up) VpnSession.refresh()
+                if(up) {
+                    VpnSession.refresh()
+                    MetadataRoutes.checkChanges()
+                }
                 if(previouslyUp && !up && reconnect && !manualStop && !switching) {
                     delay(1500)
                     if(reconnect && !manualStop && !switching) ensure()

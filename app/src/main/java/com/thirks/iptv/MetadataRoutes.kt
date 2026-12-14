@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.google.gson.JsonParser
@@ -23,7 +24,7 @@ internal object MetadataRoutes {
     private const val FOOTBALL="v3.football.api-sports.io"
     private const val TMDB="api.themoviedb.org"
     val services=linkedMapOf(ESPN to "ESPN", FOOTBALL to "API-Football", TMDB to "TMDB metadata")
-    private data class Path(val vpn:Network,val direct:Network,val generation:Long)
+    private data class Path(val vpn:Network,val direct:Network,val generation:Long,val links:Int)
     private val generation=java.util.concurrent.atomic.AtomicLong()
     @Volatile private var verified:Path?=null
     @Volatile private var app:Context?=null
@@ -33,7 +34,27 @@ internal object MetadataRoutes {
     var report by mutableStateOf("")
         private set
 
-    fun init(ctx:Context) { app=ctx.applicationContext }
+    private var attempted:Path?=null
+    private var failures=0
+    private var retryAt=0L
+    var automatic by mutableStateOf(false)
+        private set
+    var lastSuccess by mutableLongStateOf(0L)
+        private set
+    var summary by mutableStateOf("")
+        private set
+
+    fun init(ctx:Context) {
+        app=ctx.applicationContext
+        val p=prefs(ctx)
+        lastSuccess=p.getLong("last_success",0L)
+        if(!p.getBoolean("routing_42",false)) {
+            val edit=p.edit().putBoolean("routing_42",true)
+            if(!p.contains(FOOTBALL) && (p.getBoolean(ESPN,false) || p.getBoolean(TMDB,false)))
+                edit.putBoolean(FOOTBALL,true)
+            edit.apply()
+        }
+    }
     fun checkSession() {
         if(verified!=null && !VpnGuard.ready()) invalidate()
     }
@@ -43,6 +64,9 @@ internal object MetadataRoutes {
     }
     private fun prefs(ctx:Context)=ctx.getSharedPreferences("metadata_routes",0)
     fun enabled(ctx:Context,host:String)=prefs(ctx).getBoolean(host,false)
+    fun preferAll(ctx:Context) {
+        prefs(ctx).edit().putBoolean(ESPN,true).putBoolean(FOOTBALL,true).putBoolean(TMDB,true).apply()
+    }
     fun toggle(ctx:Context,host:String,on:Boolean) {
         require(host in services)
         prefs(ctx).edit().putBoolean(host,on).apply()
@@ -70,7 +94,7 @@ internal object MetadataRoutes {
             caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true ||
                 caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)==true
         }.singleOrNull() ?: return null
-        Path(vpn,physical,epoch)
+        Path(vpn,physical,epoch,cm.getLinkProperties(physical)?.linkAddresses?.hashCode() ?: 0)
     }.getOrNull()
 
     fun valid():Boolean {
@@ -171,32 +195,92 @@ internal object MetadataRoutes {
             it.address.address.size==16 && !it.address.isLinkLocalAddress
         }==true
 
+    private suspend fun compareExits(application:Context,p:Path):List<Pair<Boolean,InetAddress>> =
+        withContext(Dispatchers.IO) {
+        val families=if(hasV6(application,p.vpn) && hasV6(application,p.direct))
+            listOf(false,true) else listOf(false)
+        families.map { six ->
+            check(path()==p)
+            val normal=address(null,six)
+            val tunnel=address(p.vpn,six)
+            val direct=address(p.direct,six)
+            check(normal==tunnel && direct!=tunnel && path()==p)
+            six to tunnel
+        }
+    }
+
+    private suspend fun confirmExits(p:Path, checks:List<Pair<Boolean,InetAddress>>) {
+        withContext(Dispatchers.IO) {
+            for((six,expected) in checks) check(path()==p && address(null,six)==expected)
+            check(path()==p)
+        }
+    }
+
+    private fun passed(ctx:Context,p:Path) {
+        check(path()==p)
+        verified=p
+        attempted=p
+        failures=0
+        lastSuccess=System.currentTimeMillis()
+        prefs(ctx).edit().putLong("last_success",lastSuccess).apply()
+        summary="IP exits verified"
+    }
+
+    // Called by the foreground WireGuard monitor. No sports or TMDB calls here.
+    suspend fun checkChanges() {
+        val ctx=app ?: return
+        if(running || services.keys.none { enabled(ctx,it) }) return
+        val p=withContext(Dispatchers.IO) { path() }
+        if(running) return
+        if(p==null) {
+            verified=null
+            attempted=null
+            summary=""
+            return
+        }
+        if(verified==p) return
+        verified=null
+        if(attempted!=p) {
+            attempted=p
+            failures=0
+        } else if(failures>=2 || (failures>0 && SystemClock.elapsedRealtime()<retryAt)) return
+        running=true
+        automatic=true
+        summary="Checking IP exits…"
+        // Run separately so verification cannot delay handshake monitoring or playback.
+        job.launch {
+            try {
+                val checks=compareExits(ctx,p)
+                confirmExits(p,checks)
+                passed(ctx,p)
+            } catch (_:Exception) {
+                failures++
+                retryAt=SystemClock.elapsedRealtime()+30000L
+                summary=if(failures==1) "IP check inconclusive · retry in 30s" else "IP check failed · normal routing"
+            } finally {
+                automatic=false
+                running=false
+            }
+        }
+    }
+
     fun runTest(ctx:Context) {
         if(running) return
         val application=ctx.applicationContext
         running=true
         verified=null
+        summary="Manual test in progress…"
         report="Checking WireGuard and the physical network…"
         job.launch {
             val lines=mutableListOf<String>()
             try {
                 val p=withContext(Dispatchers.IO) { path() }
                 if(p==null) {
+                    summary="Waiting for WireGuard"
                     report="No verified WireGuard connection or usable physical network. Connect and retry."
                     return@launch
                 }
-                val checks=withContext(Dispatchers.IO) {
-                    val families=if(hasV6(application,p.vpn) && hasV6(application,p.direct))
-                        listOf(false,true) else listOf(false)
-                    families.map { six ->
-                        check(path()==p)
-                        val normal=address(null,six)
-                        val tunnel=address(p.vpn,six)
-                        val direct=address(p.direct,six)
-                        check(normal==tunnel && direct!=tunnel && path()==p)
-                        six to tunnel
-                    }
-                }
+                val checks=compareExits(application,p)
                 lines.add("IPv4 · default matches VPN · direct exit differs")
                 lines.add(if(checks.size==2) "IPv6 · separate exits confirmed" else "IPv6 · unavailable on one or both routes")
                 for((host,name) in services) {
@@ -209,15 +293,14 @@ internal object MetadataRoutes {
                         lines.add("$name · $route\n$result")
                     }
                 }
-                withContext(Dispatchers.IO) {
-                    for((six,expected) in checks) check(path()==p && address(null,six)==expected)
-                    check(path()==p)
-                }
-                verified=p
+                confirmExits(p,checks)
+                passed(application,p)
                 report="Exit comparison passed · addresses hidden\n"+lines.joinToString("\n")
             } catch (_:Exception) {
                 verified=null
-                report="Inconclusive · routes changed, exits matched or IP check failed. Direct routing inactive.\n"+lines.joinToString("\n")
+                attempted=null
+                summary="Manual check inconclusive"
+                report="Inconclusive · routes changed, exits matched or IP check failed. Check the current routing status above.\n"+lines.joinToString("\n")
             } finally { running=false }
         }
     }
@@ -229,29 +312,83 @@ internal fun SplitSettings() {
     val routes=MetadataRoutes
     var confirmation by remember { mutableStateOf(false) }
     var verified by remember { mutableStateOf(false) }
+    var tunnel by remember { mutableStateOf(false) }
+    var choices by remember { mutableStateOf(routes.services.keys.filter { routes.enabled(ctx,it) }.toSet()) }
+    val good=Color(0xFF55E69E)
+    val warn=Color(0xFFFFC45C)
+    val bad=Color(0xFFFF8585)
     LaunchedEffect(routes.running) {
         while(isActive) {
-            verified=withContext(Dispatchers.IO) { routes.valid() }
-            delay(2000)
+            val state=withContext(Dispatchers.IO) { routes.valid() to VpnGuard.ready() }
+            verified=state.first
+            tunnel=state.second
+            delay(1500)
         }
     }
+    val active=verified && !routes.running && tunnel
+    HorizontalDivider()
     Text("Split tunnelling",style=MaterialTheme.typography.titleMedium)
-    Text(if(verified) "Routes verified for this connection" else "Normal routing · test before using direct connections")
-    Text("Direct services see your ordinary public IP. Choices are saved, but need a new test after a VPN or network change. Streams and artwork keep their normal routing.")
+    val status=when {
+        active -> "IP exits verified"
+        routes.running -> routes.summary
+        choices.isEmpty() -> "Normal routing"
+        !tunnel -> "Waiting for WireGuard"
+        routes.summary.isBlank() || routes.summary=="IP exits verified" -> "Waiting for IP check"
+        else -> routes.summary
+    }
+    Text(status,color=if(active) good else warn)
+    if(routes.lastSuccess>0) {
+        val stamp=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.MEDIUM)
+        Text("Last verified · "+stamp.format(java.util.Date(routes.lastSuccess)),style=MaterialTheme.typography.bodySmall)
+    }
+    Text("Direct services see your usual IP. With Direct enabled, ipify compares exits after VPN or network changes. Automatic checks use no API quota.",style=MaterialTheme.typography.bodySmall)
+    if(choices.size<routes.services.size) RemoteButton(onClick={
+        routes.preferAll(ctx)
+        choices=routes.services.keys.toSet()
+    }) { Text("Use Direct for all three") }
     routes.services.forEach { (host,name) ->
-        var enabled by remember(host) { mutableStateOf(routes.enabled(ctx,host)) }
-        SettingsChip(selected=enabled,onClick={
-            enabled=!enabled
-            routes.toggle(ctx,host,enabled)
-        }) { Text(name+" · "+when { !enabled -> "Normal"; verified -> "Direct"; else -> "Direct pending test" }) }
+        val selected=host in choices
+        Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            SettingsChip(selected=selected,onClick={
+                routes.toggle(ctx,host,!selected)
+                choices=if(selected) choices-host else choices+host
+            }) { Text(name) }
+            val label=when {
+                selected && active -> "Direct"
+                selected -> "Normal · pending"
+                tunnel -> "VPN"
+                else -> "Normal"
+            }
+            Text(label,color=when { selected && active -> good; selected -> warn; else -> Color.LightGray },
+                style=MaterialTheme.typography.labelMedium,modifier=Modifier.weight(1f))
+        }
     }
+    Text("Selected services use normal routing until verified. Streams and artwork are unchanged.",style=MaterialTheme.typography.bodySmall)
+    HorizontalDivider()
     RemoteButton(onClick={if(!routes.running) confirmation=true}) {
-        Text(if(routes.running) "Testing connections…" else "Test connections")
+        Text(when { routes.automatic -> "Checking exits…"; routes.running -> "Testing connections…"; else -> "Test connections" })
     }
-    if(routes.report.isNotBlank()) Text("Last test\n"+routes.report,style=MaterialTheme.typography.bodyMedium)
+    if(routes.report.isNotBlank()) {
+        Text("Last manual test",style=MaterialTheme.typography.titleMedium)
+        Column(verticalArrangement=Arrangement.spacedBy(3.dp)) {
+            routes.report.lines().forEach { line ->
+                val resultColor=when {
+                    "invalid data" in line || "No response" in line || "Inconclusive" in line -> bad
+                    "valid data" in line || "passed" in line || "matches VPN" in line || "confirmed" in line -> good
+                    line.startsWith("HTTP") -> bad
+                    "unavailable" in line || "Skipped" in line || "No verified" in line -> warn
+                    else -> Color.White
+                }
+                if(line.startsWith("ESPN") || line.startsWith("API-Football") || line.startsWith("TMDB"))
+                    Spacer(Modifier.height(5.dp))
+                Text(line,color=resultColor,style=MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
     if(confirmation) AlertDialog(onDismissRequest={confirmation=false},
         title={Text("Compare VPN and direct routes?")},
-        text={Text("ipify receives both public addresses. ESPN and each configured API are tested on both routes, even if their switches are off. Up to two API-Football requests. No automatic repeats. Results exclude addresses and keys.")},
+        text={Text("ipify receives both public addresses. ESPN and each configured API are tested on both routes, even if their switches are off. Up to two API-Football requests. Automatic checks only compare IPs. Results exclude addresses and keys.")},
         confirmButton={TextButton(onClick={confirmation=false; verified=false; routes.runTest(ctx)}){Text("Run test")}},
         dismissButton={TextButton(onClick={confirmation=false}){Text("Cancel")}})
 }

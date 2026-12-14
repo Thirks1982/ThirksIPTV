@@ -1,6 +1,6 @@
 # ThirksIPTV — Development backlog
 
-**Current release** 0.21.41 · [Thirks1982/ThirksIPTV](https://github.com/Thirks1982/ThirksIPTV) · Fire TV, Android TV and Android mobile
+**Current release** 0.21.42 · [Thirks1982/ThirksIPTV](https://github.com/Thirks1982/ThirksIPTV) · Fire TV, Android TV and Android mobile
 
 **Immediate priority** — Verify split routing and playback rules on Fire TV and Android mobile. Manual WireGuard connection was confirmed by the user on 0.21.38.
 
@@ -12,6 +12,12 @@ Review the existing implementation before starting each item. Some features are 
 - [ ] Verify on Fire TV and mobile with real provider streams, including a server without range support.
 
 ## Windscribe VPN — priority research and implementation plan
+
+### 0.21.42 — Automatic route validation
+
+- [x] Prefer Direct for ESPN, API-Football and TMDB metadata. Preserve individual switches. Offer one action to select all three.
+- [x] Recheck IP exits when the built-in VPN connects, changes location or switches physical networks. Automatic checks never run API diagnostics. Show current routes, last verification time and colour-coded manual results.
+- [ ] Verify automatic revalidation after changing locations and networks on Android and Fire TV. Mobile 0.21.41 manual tests confirmed distinct IPv4 exits, ESPN 403 on VPN and 200 direct, and valid responses on both routes for TMDB and API-Football. IPv6 remains unverified.
 
 ### 0.21.41 — Player correction and split routing validation
 
