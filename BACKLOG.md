@@ -13,6 +13,15 @@ Review the existing implementation before starting each item. Some features are 
 
 ## Windscribe VPN — priority research and implementation plan
 
+### Next release — player correction and split routing validation
+
+- [ ] Move the green shield into the player controls beside the title or quality badges. Show it only when connected. Leave the persistent clock colour-coded without a shield in both fullscreen and mini players.
+- [ ] Add **Settings → VPN → Test routes**. Keep ESPN direct routing off by default. Explain that the test reveals both public addresses to the IP check service and the ordinary public IP to ESPN. Require a deliberate test action. Never store or log IPs, account information or endpoints with credentials.
+- [ ] With the built-in WireGuard tunnel verified, compare the default route, the VPN network and a physical network via [Network.openConnection](https://developer.android.com/reference/android/net/Network#openConnection(java.net.URL)). Use fresh uncached HTTPS connections to the same IP echo service, compare like address families in memory, check IPv6 separately when available, and recheck the default route afterwards. Require a stable network and handshake. A pass requires default = VPN before and after, and direct ≠ VPN. Identical exits, unsupported networks, mixed families, failures or a route change are inconclusive. Invalidate results on profile or network changes.
+- [ ] Separately fetch the same public ESPN scoreboard on both routes with identical headers. Show HTTP code, elapsed time and valid JSON result separately from the exit comparison. Never infer the route from a 403 or claim the test proves every playback socket is protected.
+- [ ] Use the same network-specific transport for testing and production, with a separate hard-coded echo destination only for diagnostics. Restrict the optional exception to ESPN HTTPS, use network-specific DNS, disable redirects, respect lockdown and never change process-wide routing. Cover Sports.kt shared JSON, scoreboard and summary plus UfcData.kt ESPN requests. Keep TheSportsDB, API-Sports MMA, API-Football, playlists, movie probes and streams unchanged. If validation fails, leave ESPN on the normal route.
+- [ ] Verify on Fire TV and Android with two VPN locations. Confirm the VPN exit changes while the physical exit stays stable on the same network, then test Wi-Fi loss, switching and VPN revocation. Verify actual playback routing separately with a controlled test stream before making leak protection claims.
+
 ### 0.21.40 — VPN status during playback
 
 - [x] Show a persistent shield beside the fullscreen and mini-player clocks. Match the header clock colour to the built-in WireGuard status. Green requires an active VPN route and a recent handshake.
