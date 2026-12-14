@@ -129,7 +129,7 @@ internal object UfcData {
         val dates=format.format(java.util.Date(now-86400000L))+"-"+format.format(java.util.Date(now+90*86400000L))
         val path="mma/ufc/scoreboard?dates=$dates&limit=50"
         val cards=runCatching {
-            val c=URL("https://site.api.espn.com/apis/site/v2/sports/$path").openConnection() as HttpURLConnection
+            val c=MetadataRoutes.open(URL("https://site.api.espn.com/apis/site/v2/sports/$path"))
             try {
                 c.connectTimeout=6000
                 c.readTimeout=8000

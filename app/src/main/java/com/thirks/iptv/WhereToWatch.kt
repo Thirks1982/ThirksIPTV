@@ -93,7 +93,7 @@ object WhereToWatch {
     private fun <T> fail(message: String): ApiResult<T> = ApiResult(null, message)
 
     private fun httpGet(url: String): Pair<Int, String> {
-        val c = URL(url).openConnection() as HttpURLConnection
+        val c = MetadataRoutes.open(URL(url))
         try {
             c.connectTimeout = 10000; c.readTimeout = 15000
             c.setRequestProperty("Accept", "application/json")

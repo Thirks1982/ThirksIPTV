@@ -155,7 +155,7 @@ object Sports {
     }
 
     private fun fetchJson(urlStr: String): JsonObject {
-        val c = URL(urlStr).openConnection() as HttpURLConnection
+        val c = MetadataRoutes.open(URL(urlStr))
         c.connectTimeout = 10000
         c.readTimeout = 15000
         c.setRequestProperty("User-Agent", "ThirksIPTV/1.0 (Android)")
@@ -498,7 +498,7 @@ object Sports {
                 FixtureLog.add(FixtureTrace(league, request, "$status · ${elapsed}ms · $summary", failed))
             }
             try {
-                val c = URL(endpoint).openConnection() as HttpURLConnection
+                val c = MetadataRoutes.open(URL(endpoint))
                 connection = c
                 c.connectTimeout = 10000
                 c.readTimeout = 15000
@@ -744,7 +744,7 @@ object Sports {
             var status = "No HTTP response"
             var connection: HttpURLConnection? = null
             try {
-                val c = URL(endpoint).openConnection() as HttpURLConnection
+                val c = MetadataRoutes.open(URL(endpoint))
                 connection = c
                 c.connectTimeout = 10000
                 c.readTimeout = 15000

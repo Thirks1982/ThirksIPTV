@@ -152,6 +152,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+@Composable private fun PlayerVpnShield() {
+    val vpn=VpnGuard.indicator
+    if(vpn==VpnGuard.Indicator.Connected) {
+        Icon(Icons.Filled.VerifiedUser,contentDescription=vpn.description,tint=vpn.tint,
+            modifier=Modifier.padding(end=4.dp).size(19.dp))
+    }
+}
+
 @Composable private fun AvBadgeRow(badges:List<String>,compact:Boolean=false) {
     if(badges.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical=if(compact) 0.dp else 4.dp),horizontalArrangement=Arrangement.spacedBy(if(compact) 4.dp else 6.dp)) {
         badges.forEach { badge -> Text(badge,color=Color.White,style=if(compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,modifier=Modifier.glass(RoundedCornerShape(6.dp),tint=Color(0x66121B27)).padding(horizontal=if(compact) 5.dp else 9.dp,vertical=if(compact) 1.dp else 4.dp)) }
@@ -902,10 +910,17 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             if (controls || playbackError.isNotEmpty() || timedOut) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal=18.dp,vertical=if(compactPlayer) 8.dp else 12.dp).glass(RoundedCornerShape(if(compactPlayer) 14.dp else 26.dp), tint=if(compactPlayer) Theme.base.copy(alpha=0.88f) else Color(0xD908111D)).padding(horizontal=if(compactPlayer) 10.dp else 18.dp,vertical=if(compactPlayer) 5.dp else 12.dp),verticalArrangement=Arrangement.spacedBy(if(compactPlayer) 2.dp else 4.dp)) {
                 val mediaTitle=playing?.let { if(it.type in listOf("movie","series","episode","addon","stremio")) cleanPosterTitle(it.name) else it.name }.orEmpty()
                 if(compactPlayer) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    PlayerVpnShield()
                     Text(mediaTitle,color=Color.White,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
                     if(playing?.type=="live") Text("LIVE",color=Theme.accent,style=MaterialTheme.typography.labelSmall)
                     AvBadgeRow(avBadges,compact=true)
-                } else { Text(mediaTitle,color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold);AvBadgeRow(avBadges) }
+                } else {
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        PlayerVpnShield()
+                        Text(mediaTitle,color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+                    }
+                    AvBadgeRow(avBadges)
+                }
                 if(showDiagnostics) {
                     Text(streamInfo,color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
                     if(nativeActive) Text("Resume and buffering times can overlap.",color=muted,style=MaterialTheme.typography.labelSmall)
@@ -1024,6 +1039,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         var diagnostics by remember(c) { mutableStateOf(false) }
                         Row(verticalAlignment=Alignment.CenterVertically) {
                             if(c.type=="live") { ChannelLogo(c,Modifier.size(42.dp)); Spacer(Modifier.width(8.dp)) }
+                            PlayerVpnShield()
                             Text(c.name,color=Color.White,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
                         }
                         AvBadgeRow(avBadges)
@@ -1515,16 +1531,9 @@ private fun PlaybackClock(channel:Channel, transport:PlaybackTransport, full:Boo
     }
     val clock=format.format(java.util.Date(now))
     val vpn=VpnGuard.indicator
-    val shield=when(vpn) {
-        VpnGuard.Indicator.Connected -> Icons.Filled.VerifiedUser
-        VpnGuard.Indicator.Checking -> Icons.Filled.GppMaybe
-        VpnGuard.Indicator.Disconnected -> Icons.Filled.GppBad
-        VpnGuard.Indicator.Off -> Icons.Filled.Shield
-    }
     Row(modifier.background(Color(0xCE080F18),RoundedCornerShape(10.dp))
         .padding(horizontal=8.dp,vertical=4.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-        Icon(shield,contentDescription=vpn.description,tint=vpn.tint,modifier=Modifier.size(if(full) 20.dp else 15.dp))
         Text(clock,color=vpn.tint,fontWeight=FontWeight.SemiBold,maxLines=1,
             fontSize=if(full) Theme.clockSp else MaterialTheme.typography.labelMedium.fontSize)
         if(end!=null) Text("· Ends ${format.format(java.util.Date(end))}",color=Color.White,

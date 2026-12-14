@@ -1,8 +1,8 @@
 # ThirksIPTV — Development backlog
 
-**Current release** 0.21.40 · [Thirks1982/ThirksIPTV](https://github.com/Thirks1982/ThirksIPTV) · Fire TV, Android TV and Android mobile
+**Current release** 0.21.41 · [Thirks1982/ThirksIPTV](https://github.com/Thirks1982/ThirksIPTV) · Fire TV, Android TV and Android mobile
 
-**Immediate priority** — Verify automatic WireGuard connection, playback rules and location switching before split routing. Manual WireGuard connection was confirmed by the user on 0.21.38.
+**Immediate priority** — Verify split routing and playback rules on Fire TV and Android mobile. Manual WireGuard connection was confirmed by the user on 0.21.38.
 
 Review the existing implementation before starting each item. Some features are partially implemented. Unchecked items still need verification or development. Update this file as work ships, recording the release and any remaining gaps.
 
@@ -13,14 +13,14 @@ Review the existing implementation before starting each item. Some features are 
 
 ## Windscribe VPN — priority research and implementation plan
 
-### Next release — player correction and split routing validation
+### 0.21.41 — Player correction and split routing validation
 
-- [ ] Move the green shield into the player controls beside the title or quality badges. Show it only when connected. Leave the persistent clock colour-coded without a shield in both fullscreen and mini players.
-- [ ] Add **Settings → VPN → Test routes**. Offer independent opt-in direct routes for ESPN, API-Football and TMDB metadata. Explain that the test reveals both public addresses to the IP check service and the ordinary public IP to each selected service. Require a deliberate test action. Never store or log IPs, account information or endpoints with credentials.
-- [ ] With the built-in WireGuard tunnel verified, compare the default route, the VPN network and a physical network via [Network.openConnection](https://developer.android.com/reference/android/net/Network#openConnection(java.net.URL)). Use fresh uncached HTTPS connections to the same IP echo service, compare like address families in memory, check IPv6 separately when available, and recheck the default route afterwards. Require a stable network and handshake. A pass requires default = VPN before and after, and direct ≠ VPN. Identical exits, unsupported networks, mixed families, failures or a route change are inconclusive. Invalidate results on profile or network changes.
-- [ ] Separately fetch the same public ESPN scoreboard on both routes with identical headers. Show HTTP code, elapsed time and valid JSON result separately from the exit comparison. Never infer the route from a 403 or claim the test proves every playback socket is protected.
-- [ ] Use the same network-specific transport for testing and production, with a separate hard-coded echo destination only for diagnostics. Allow direct HTTPS only for selected exact hosts (`site.api.espn.com`, `v3.football.api-sports.io`, `api.themoviedb.org`), use network-specific DNS, disable redirects, respect lockdown and never change process-wide routing. Cover Sports.kt shared JSON, scoreboard and summary plus UfcData.kt ESPN requests. Cover FootballData.kt, Ratings.kt and WhereToWatch.kt. Keep TMDB artwork, TheSportsDB, API-Sports MMA, playlists, movie probes and streams unchanged. If validation fails, keep all three services on the normal route.
-- [ ] Show route and response status per service. Use the next normal API-Football request to check connectivity without spending extra daily quota. Never include keys, request headers or authenticated URLs in test results.
+- [x] Move the green shield into the player controls beside the title or quality badges. Show it only when connected. Leave the persistent clock colour-coded without a shield in both fullscreen and mini players.
+- [x] Add **Settings → VPN → Split tunnelling → Test connections**. Offer independent opt-in direct routes for ESPN, API-Football and TMDB metadata. Explain that the test reveals both public addresses to the IP check service and the ordinary public IP to each selected service. Require a deliberate test action. Never store or log IPs, account information or endpoints with credentials.
+- [x] With the built-in WireGuard tunnel verified, compare the default route, the VPN network and a physical network via [Network.openConnection](https://developer.android.com/reference/android/net/Network#openConnection(java.net.URL)). Use fresh uncached HTTPS connections to the same IP echo service, compare like address families in memory, check IPv6 separately when available, and recheck the default route afterwards. Require a stable network and handshake. A pass requires default = VPN before and after, and direct ≠ VPN. Identical exits, unsupported networks, mixed families, failures or a route change are inconclusive. Invalidate results on profile or network changes.
+- [x] Separately fetch the same public ESPN scoreboard on both routes with identical headers. Show HTTP code, elapsed time and valid JSON result separately from the exit comparison. Never infer the route from a 403 or claim the test proves every playback socket is protected.
+- [x] Use the same network-specific transport for testing and production, with a separate hard-coded echo destination only for diagnostics. Allow direct HTTPS only for selected exact hosts (`site.api.espn.com`, `v3.football.api-sports.io`, `api.themoviedb.org`), use network-specific DNS, disable redirects, respect lockdown and never change process-wide routing. Cover Sports.kt shared JSON, scoreboard and summary plus UfcData.kt ESPN requests. Cover FootballData.kt, Ratings.kt and WhereToWatch.kt. Keep TMDB artwork, TheSportsDB, API-Sports MMA, playlists, movie probes and streams unchanged. If validation fails, keep all three services on the normal route.
+- [x] Show route and response status per service. Manual tests use /fixtures?live=all once per route with a configured key. No automatic retests. Never include keys, request headers or authenticated URLs in test results.
 - [ ] Verify on Fire TV and Android with two VPN locations. Confirm the VPN exit changes while the physical exit stays stable on the same network, then test Wi-Fi loss, switching and VPN revocation. Verify actual playback routing separately with a controlled test stream before making leak protection claims.
 
 ### 0.21.40 — VPN status during playback

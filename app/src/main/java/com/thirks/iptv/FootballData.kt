@@ -73,7 +73,7 @@ internal object FootballData {
             p.edit().putString("quota","$left of $limit daily requests left")
                 .putInt("remaining",left).putLong("quotaDay",System.currentTimeMillis()/86400000L).apply()
         }
-        val c = URL("https://v3.football.api-sports.io/$path").openConnection() as HttpURLConnection
+        val c = MetadataRoutes.open(URL("https://v3.football.api-sports.io/$path"))
         fun report(message: String, failed: Boolean) {
             p.edit().putString("last", message).apply()
             FixtureLog.add(FixtureTrace("API-Football", "GET $path", message, failed))

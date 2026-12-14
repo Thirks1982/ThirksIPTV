@@ -250,6 +250,7 @@ internal fun VpnSettings() {
         RemoteButton(onClick={ VpnGuard.manual(true); session.change(app,null) }) { Text("Disconnect") }
     }
     Text("Device-wide VPN. Playback rules are not a system kill switch. Traffic can use your normal connection if the VPN drops.")
+    SplitSettings()
     AutomationSettings(items)
     LaunchedEffect(VpnGuard.profile) { if(VpnGuard.profile.isNotBlank()) selected=VpnGuard.profile }
     if (!session.busy && !editing && active == null) {
@@ -424,6 +425,7 @@ internal object VpnGuard {
     fun canProbe() = !switching && (policy("movie")=="Optional" || ready())
 
     fun reset() {
+        MetadataRoutes.invalidate()
         if(policy("movie")!="Optional") MovieProbe.stop()
         fresh=false
         lastHandshake=0L
@@ -434,6 +436,7 @@ internal object VpnGuard {
         route=if(time>0) network() else null
         // Let the existing foreground monitor expire green even when the timestamp stays unchanged.
         fresh=time>0 && System.currentTimeMillis()-time in 0L..180000L
+        MetadataRoutes.checkSession()
     }
     fun manual(disconnect:Boolean) {
         manualStop=disconnect
@@ -442,6 +445,7 @@ internal object VpnGuard {
 
     fun start(context:Context) {
         app=context.applicationContext
+        MetadataRoutes.init(app)
         if (!::prefs.isInitialized) {
             prefs=app.getSharedPreferences("wireguard_options",Context.MODE_PRIVATE)
             profile=prefs.getString("profile","").orEmpty()

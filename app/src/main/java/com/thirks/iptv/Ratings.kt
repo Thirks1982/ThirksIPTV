@@ -29,7 +29,7 @@ object Ratings {
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
     private fun get(url: String): JsonObject {
-        val c = URL(url).openConnection() as HttpURLConnection
+        val c = MetadataRoutes.open(URL(url))
         c.connectTimeout = 10000; c.readTimeout = 15000
         try {
             check(c.responseCode == 200) { "HTTP ${c.responseCode}" }   // message never includes the link, so keys are not exposed
