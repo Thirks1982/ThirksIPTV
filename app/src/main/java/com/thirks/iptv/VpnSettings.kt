@@ -334,7 +334,25 @@ internal object VpnGuard {
     private var foreground = false
     private var exitJob: Job? = null
     private var monitor: Job? = null
-    private var connecting = false
+    private var connecting by mutableStateOf(false)
+    private var fresh by mutableStateOf(false)
+
+    enum class Indicator(val tint:Color, val description:String) {
+        Connected(Color(0xFF55E69E), "WireGuard connected"),
+        Checking(Color(0xFFFFC45C), "WireGuard connecting or awaiting verification"),
+        Disconnected(Color(0xFFFF8585), "WireGuard disconnected"),
+        Off(Color(0xFFC0C8D4), "Built-in VPN off")
+    }
+
+    val indicator: Indicator
+        get() = when {
+            connecting || switching || VpnSession.busy -> Indicator.Checking
+            VpnSession.active!=null && fresh && ready() -> Indicator.Connected
+            VpnSession.active!=null && lastHandshake>0 && route==null -> Indicator.Disconnected
+            VpnSession.active!=null -> Indicator.Checking
+            profile.isNotBlank() || launch || policies.values.any { it!="Optional" } -> Indicator.Disconnected
+            else -> Indicator.Off
+        }
     var switching by mutableStateOf(false)
         private set
     val currentName get()=VpnSession.active?.label
@@ -407,12 +425,15 @@ internal object VpnGuard {
 
     fun reset() {
         if(policy("movie")!="Optional") MovieProbe.stop()
+        fresh=false
         lastHandshake=0L
         route=null
     }
     fun observed(time:Long) {
         lastHandshake=time
         route=if(time>0) network() else null
+        // Let the existing foreground monitor expire green even when the timestamp stays unchanged.
+        fresh=time>0 && System.currentTimeMillis()-time in 0L..180000L
     }
     fun manual(disconnect:Boolean) {
         manualStop=disconnect

@@ -1,6 +1,6 @@
 # ThirksIPTV — Development backlog
 
-**Current release** 0.21.39 · [Thirks1982/ThirksIPTV](https://github.com/Thirks1982/ThirksIPTV) · Fire TV, Android TV and Android mobile
+**Current release** 0.21.40 · [Thirks1982/ThirksIPTV](https://github.com/Thirks1982/ThirksIPTV) · Fire TV, Android TV and Android mobile
 
 **Immediate priority** — Verify automatic WireGuard connection, playback rules and location switching before ESPN routing. Manual WireGuard connection was confirmed by the user on 0.21.38.
 
@@ -12,6 +12,11 @@ Review the existing implementation before starting each item. Some features are 
 - [ ] Verify on Fire TV and mobile with real provider streams, including a server without range support.
 
 ## Windscribe VPN — priority research and implementation plan
+
+### 0.21.40 — VPN status during playback
+
+- [x] Show a persistent shield beside the fullscreen and mini-player clocks. Match the header clock colour to the built-in WireGuard status. Green requires an active VPN route and a recent handshake.
+- [ ] Check status changes during location switching, handshake expiry and disconnect on mobile and TV.
 
 ### 0.21.39 — Automatic VPN connection and player controls
 

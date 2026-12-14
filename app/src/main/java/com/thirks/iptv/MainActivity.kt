@@ -1013,7 +1013,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     TvCommand(onClick={more=true},modifier=Modifier.onFocusChanged{headerFocused=it.hasFocus}.graphicsLayer{alpha=headerAlpha}) { Icon(Icons.Filled.Menu,contentDescription="Open navigation",modifier=Modifier.size(19.dp)); Spacer(Modifier.width(8.dp)); Text(navLabel(tab)) }
                     Spacer(Modifier.weight(1f))
                     androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark),contentDescription="ThirksIPTV",modifier=Modifier.size(24.dp).graphicsLayer{alpha=headerAlpha})
-                    Spacer(Modifier.width(10.dp)); Text(clock,color=Color.White,fontWeight=FontWeight.Medium,fontSize=if(tvLayout) Theme.clockSp else MaterialTheme.typography.titleMedium.fontSize)
+                    Spacer(Modifier.width(10.dp)); Text(clock,color=VpnGuard.indicator.tint,fontWeight=FontWeight.Medium,fontSize=if(tvLayout) Theme.clockSp else MaterialTheme.typography.titleMedium.fontSize)
                 }
             }
             if(!full && !wide) { Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark), contentDescription="ThirksIPTV", modifier=Modifier.size(34.dp)); Spacer(Modifier.width(8.dp)); Text("ThirksIPTV", style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold, color=blue); Spacer(Modifier.weight(1f)); FilledTonalButton(onClick={select("Settings")}) { Text("Settings") } } }
@@ -1497,7 +1497,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
 }
 
 
-/** Experimental system player for live streams; no bundled decoder dependencies. */
+/** Shared by fullscreen and mini players, including Native playback. */
 @Composable
 private fun PlaybackClock(channel:Channel, transport:PlaybackTransport, full:Boolean, speed:Float, modifier:Modifier) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -1514,10 +1514,22 @@ private fun PlaybackClock(channel:Channel, transport:PlaybackTransport, full:Boo
         else -> finishAt(now,transport.duration,transport.currentPosition,speed)
     }
     val clock=format.format(java.util.Date(now))
-    val label=if (end==null) clock else "$clock  ·  Ends ${format.format(java.util.Date(end))}"
-    Text(label,modifier.background(Color(0x8A080F18),RoundedCornerShape(10.dp)).padding(horizontal=10.dp,vertical=4.dp),
-        color=Color.White,fontWeight=FontWeight.Medium,maxLines=1,
-        fontSize=if(full) Theme.clockSp else MaterialTheme.typography.labelMedium.fontSize)
+    val vpn=VpnGuard.indicator
+    val shield=when(vpn) {
+        VpnGuard.Indicator.Connected -> Icons.Filled.VerifiedUser
+        VpnGuard.Indicator.Checking -> Icons.Filled.GppMaybe
+        VpnGuard.Indicator.Disconnected -> Icons.Filled.GppBad
+        VpnGuard.Indicator.Off -> Icons.Filled.Shield
+    }
+    Row(modifier.background(Color(0xCE080F18),RoundedCornerShape(10.dp))
+        .padding(horizontal=8.dp,vertical=4.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+        Icon(shield,contentDescription=vpn.description,tint=vpn.tint,modifier=Modifier.size(if(full) 20.dp else 15.dp))
+        Text(clock,color=vpn.tint,fontWeight=FontWeight.SemiBold,maxLines=1,
+            fontSize=if(full) Theme.clockSp else MaterialTheme.typography.labelMedium.fontSize)
+        if(end!=null) Text("· Ends ${format.format(java.util.Date(end))}",color=Color.White,
+            style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+    }
 }
 
 @Composable
