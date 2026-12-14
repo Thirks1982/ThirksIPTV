@@ -2,7 +2,7 @@
 
 **Current release** 0.21.37 · [Thirks1982/ThirksIPTV](https://github.com/Thirks1982/ThirksIPTV) · Fire TV, Android TV and Android mobile
 
-**Immediate priority** — Review 0.21.36 feedback and resolve regressions first. Then proceed with Cinematic Home refinements, followed by Match Day Companion.
+**Immediate priority** — Check 0.21.37 regressions and prioritise Windscribe feasibility and routing tests ahead of Cinematic Home and Match Day Companion.
 
 Review the existing implementation before starting each item. Some features are partially implemented. Unchecked items still need verification or development. Update this file as work ships, recording the release and any remaining gaps.
 
@@ -11,7 +11,28 @@ Review the existing implementation before starting each item. Some features are 
 - [x] Add manual MKV/MP4 family checks, optional checks on opening details, and optional limited scanning while browsing Movies. Reuse playback metadata and preserve provider labels on failure.
 - [ ] Verify on Fire TV and mobile with real provider streams, including a server without range support.
 
-## Cinematic Home refinements (next after 0.21.37)
+## Windscribe VPN — priority research and implementation plan
+
+**Research baseline** — 0.21.37. No VPN features shipped. Keep the release number open until compatibility and privacy tests pass.
+
+### Findings
+
+- [UHF](https://getuhf.com/blog/uhfs-new-vpn-integration) documents login, server selection, automatic connection and optional disconnect on backgrounding for Apple devices. It describes device-wide routing and does not document an Android SDK or ESPN-only routing.
+- [Windscribe Android](https://github.com/Windscribe/Android-App) describes its code as proprietary. The [service manifest](https://github.com/Windscribe/Android-App/blob/master/base/src/main/AndroidManifest.xml) requires BIND_VPN_SERVICE. Internal action names do not establish third-party access. No supported account login, location discovery or external control API was verified. Seek provider documentation before implementing login. Do not copy client code or embed private credentials.
+- [Windscribe configuration generator](https://windscribe.com/getconfig/wireguard) offers a practical first route for Pro users. Import one WireGuard configuration per location, select saved locations locally and avoid handling the account password. This does not provide a live server catalogue.
+- [Android VPN rules](https://developer.android.com/develop/connectivity/vpn) allow one active service per user/profile. Ask for system consent and explain the impact on any existing VPN before switching. An app-only tunnel leaves other apps outside it. Respect always-on and lockdown restrictions. Never disconnect another app’s VPN on exit.
+- [WireGuard Android](https://github.com/WireGuard/wireguard-android) documents an embeddable Apache-2.0 tunnel library. Upstream source reviewed targets minSdk 24, while [1.0.20230706](https://github.com/WireGuard/wireguard-android/blob/1.0.20230706/tunnel/build.gradle.kts) used 21. ThirksIPTV supports 23. Verify the actual AAR, native ABIs, desugaring, security updates, licences and notices before choosing a dependency. Preserve API 23 support without forcing an incompatible library.
+
+### First implementation and acceptance tests
+
+- [ ] Confirm Windscribe's supported third-party authentication, MFA, location list, provisioning, token revocation and distribution terms. Keep imported profiles available independently.
+- [ ] Test one imported profile with Android consent, connect/disconnect and a confirmed handshake plus a connectivity check. Test on mobile, Android TV and Fire TV, including remote-friendly import. Encrypt profiles using Android Keystore and exclude keys, endpoints and credentials from logs, backups and exports.
+- [ ] Start with explicit connection controls. Add auto-connect on launch or before playback, optional disconnect on normal backgrounding when playback ends, and saved location selection. Support require VPN, ask before unprotected playback, and optional protection. Never silently downgrade required protection.
+- [ ] Test ESPN alone through a separate opt-in client with tunnel-owned socket exclusion and network-specific DNS. Android [per-app routing](https://developer.android.com/reference/android/net/VpnService.Builder) cannot separate two requests in one app. Avoid global bypass and process-wide network binding. Restrict direct HTTPS to site.api.espn.com and reject unapproved redirects. Explain public IP exposure. Default to the tunnel and leave direct mode disabled when unsupported.
+- [ ] Cover all three Sports.kt paths (fetchJson, scoreboard and summary). The shared helper also serves TheSportsDB. Keep API-Football, playlists, EPG, Xtream, movie probes, playback and artwork on their normal protected route. Compare ESPN response codes on each route under the same conditions. A direct connection may still return 403.
+- [ ] Before claiming leak protection, verify DNS, IPv4/IPv6, redirects, retries, ExoPlayer and Native playback, mini player and idle checks during tunnel failure, permission revocation, network changes, sleep and reconnect. Verify with controlled endpoints that no protected request leaves directly. A VPN icon or playback pause alone cannot guarantee this.
+
+## Cinematic Home refinements
 
 - [ ] Use full-screen, borderless cinematic backgrounds with artwork distinct from posters and thumbnails.
 - [ ] Speed up artwork loading with caching and preloading.
