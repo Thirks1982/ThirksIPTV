@@ -141,6 +141,12 @@ Build on 0.21.36. Release timing remains open.
 - [ ] Remove unnecessary developer controls from Fire TV.
 - [ ] Maintain responsive mobile layouts alongside TV layouts.
 
+## Search, series and Live TV follow-ups
+
+- [ ] Add universal search across live channels, guide programmes, movies and TV shows. Group results by type, respect hidden content and support remote and touch navigation.
+- [ ] Verify TV show cast visibility on mobile and TV. Reuse the existing series discovery row, show character names and photos where available, and retain provider names when TMDB data is missing.
+- [ ] Check a redacted provider `get_live_streams` sample for structured resolution fields. Add Live TV quality filters and highest-quality-first sorting. Distinguish provider labels from last observed playback resolution, account for adaptive HLS changes and keep unknown channels visible by default. Preserve provider order as an option.
+
 ## Future ideas
 
 - Multiple user profiles and personalised Home layouts per profile.
