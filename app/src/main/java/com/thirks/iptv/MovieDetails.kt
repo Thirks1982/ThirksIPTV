@@ -54,9 +54,11 @@ fun MovieDetailsScreen(
     var rating by remember(movie) { mutableStateOf<Rating?>(null) }
 
     LaunchedEffect(movie) {
-        val result = withContext(Dispatchers.IO) { runCatching { Store.client()?.movieInfo(movie.streamId).orEmpty() } }
+        val result = withContext(Dispatchers.IO) { runCatching { Store.client()?.movieInfo(movie.streamId,true).orEmpty() } }
         info = result.getOrDefault(emptyMap())
-        status = if (result.isFailure || info.values.none { it.isNotBlank() }) "Additional provider information unavailable." else ""
+        MovieQuality.save(movie,info["qualityLines"]?.toIntOrNull() ?: 0,
+            info["qualityTags"].orEmpty().split('|').filter { it.isNotBlank() },false)
+        status = if (result.isFailure || info.none { !it.key.startsWith("quality") && it.value.isNotBlank() }) "Additional provider information unavailable." else ""
     }
     LaunchedEffect(movie) {
         if (Ratings.enabled) {
@@ -89,6 +91,10 @@ fun MovieDetailsScreen(
             val scores=listOfNotNull(rating?.imdb?.takeIf{it.isNotBlank()}?.let{"IMDb $it"+rating?.imdbVotes?.takeIf{v->v.isNotBlank()}?.let{v->" ($v)"}.orEmpty()},rating?.tmdb?.takeIf{it.isNotBlank() && it!="0.0"}?.let{"TMDB $it"})
             if(scores.isNotEmpty()) Text(scores.joinToString(" · "),color=Color(0xFFFFD166),fontWeight=FontWeight.Bold)
             else if(!Ratings.enabled) Text("Add a TMDB or OMDb key in Settings for ratings.",color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
+            if(movie.type=="movie") {
+                val quality=remember(movie,MovieQuality.revision){ MovieQuality.summary(movie,true) }
+                if(quality.isNotBlank()) Text(quality,color=Color(0xFF81E6ED),style=MaterialTheme.typography.labelLarge)
+            }
             Text(info["plot"].orEmpty().ifBlank{info["description"].orEmpty()}.ifBlank{movie.plot}.ifBlank{rating?.overview.orEmpty()},color=Color.White,maxLines=if(tv) 3 else 2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.bodyMedium)
             Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
                 val resume=Library.resumeFrom(movie)

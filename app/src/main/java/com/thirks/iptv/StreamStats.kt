@@ -87,7 +87,7 @@ object StreamStats {
                 longEdge>=1280 && shortEdge>=540 -> "720p"
                 else -> "${v.width}×${v.height}"
             }
-            if(v.sampleMimeType=="video/hevc") out+="HEVC"
+            if(v.sampleMimeType=="video/hevc") out+="HEVC" else name(v.sampleMimeType)?.let { out+=it }
             when {
                 v.sampleMimeType=="video/dolby-vision" -> out+="Dolby Vision source"
                 v.colorInfo?.colorTransfer==C.COLOR_TRANSFER_ST2084 -> out+="HDR · PQ source"
@@ -115,6 +115,12 @@ object StreamStats {
         appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}; Android API ${Build.VERSION.SDK_INT}")
         appendLine("Selected stream: $snapshot")
         appendLine("Selected format indicators: "+badges(player).joinToString(" | "))
+        player.videoFormat?.colorInfo?.let { colour ->
+            val space=when(colour.colorSpace) { C.COLOR_SPACE_BT709->"BT.709"; C.COLOR_SPACE_BT2020->"BT.2020"; C.COLOR_SPACE_BT601->"BT.601"; else->"unknown" }
+            val range=when(colour.colorRange) { C.COLOR_RANGE_FULL->"full"; C.COLOR_RANGE_LIMITED->"limited"; else->"unknown" }
+            val transfer=when(colour.colorTransfer) { C.COLOR_TRANSFER_ST2084->"PQ"; C.COLOR_TRANSFER_HLG->"HLG"; C.COLOR_TRANSFER_SDR->"SDR"; else->"unknown" }
+            appendLine("Source colour: $space / $range / $transfer")
+        }
         appendLine("HDR and Atmos indicators refer to source metadata, not active display or receiver output.")
         appendLine("Video decoder: ${videoDecoder.ifBlank { "Unknown" }} (${decoderKind(videoDecoder)})")
         appendLine("Audio decoder: ${audioDecoder.ifBlank { "Unknown" }} (${decoderKind(audioDecoder)})")

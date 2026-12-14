@@ -125,7 +125,7 @@ class MainActivity : ComponentActivity() {
                 Ratings.init(this@MainActivity)
                 Theme.init(this@MainActivity)
 
-                withContext(Dispatchers.IO) { Store.init(applicationContext) }
+                withContext(Dispatchers.IO) { Store.init(applicationContext); MovieQuality.init(applicationContext) }
                 startupMs=android.os.SystemClock.elapsedRealtime()-started
                 ready=true
             } catch(cancel:CancellationException) {
@@ -192,7 +192,7 @@ fun cleanPosterTitle(name: String): String {
         }
         Text(if(poster) cleanPosterTitle(c.name) else c.name, color=Color.White, fontWeight=FontWeight.SemiBold, maxLines=2, overflow=TextOverflow.Ellipsis, modifier=Modifier.padding(top=6.dp))
         val year = Regex("""\(((?:19|20)\d{2})\)\s*$""").find(c.name)?.groupValues?.get(1).orEmpty()
-        val quality = Regex("""(?i)^\s*(4K|8K|UHD|FHD|HD|SD|1080P|2160P)\b""").find(c.name)?.value?.uppercase().orEmpty()
+        val quality = if(c.type=="movie") remember(c,MovieQuality.revision){ MovieQuality.summary(c) } else Regex("""(?i)^\s*(4K|8K|UHD|FHD|HD|SD|1080P|2160P)\b""").find(c.name)?.value?.uppercase().orEmpty()
         val detail = if(poster) listOf(year,quality,c.rating.takeIf { it.isNotBlank() && it!="0" && it!="0.0" }?.let { "★ $it" }.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ") else c.group.ifBlank { c.type.uppercase() }
         if(detail.isNotBlank()) Text(detail, color=muted, maxLines=1, overflow=TextOverflow.Ellipsis, style=MaterialTheme.typography.labelSmall)
     }
@@ -242,6 +242,12 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var status by remember { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }
     var homeMatch by remember { mutableStateOf<SportEvent?>(null) }
     var playing by remember { mutableStateOf<Channel?>(null) }; var full by remember { mutableStateOf(false) }
+    var showAllQuality by remember(tab) { mutableStateOf(false) }
+    val qualityRules = MovieQuality.rules
+    val movieCatalogue by produceState(emptyList<Channel>(), tick, qualityRules, MovieQuality.revision, showAllQuality) {
+        val source=Store.visible("movie")
+        value=if(showAllQuality) source else withContext(Dispatchers.Default) { MovieQuality.filter(source,qualityRules) }
+    }
     var resumedFrom by remember { mutableStateOf(0L) }
     var episodes by remember { mutableStateOf<List<Channel>?>(null) }; var query by remember { mutableStateOf("") }; var searchOpen by remember(tab) { mutableStateOf(false) }
     val cachePrefs=remember { ctx.getSharedPreferences("video_cache",0) }
@@ -262,7 +268,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var liveFormat by remember { mutableStateOf(if(cachePrefs.getBoolean("hls_default_migrated",false)) cachePrefs.getString("live_format","m3u8") ?: "m3u8" else "m3u8") }
     LaunchedEffect(Unit) { if(!cachePrefs.getBoolean("hls_default_migrated",false)) cachePrefs.edit().putString("live_format","m3u8").putBoolean("hls_default_migrated",true).apply() }
     var requestDiagnostic by remember { mutableStateOf("") }
-    var textureMode by remember { mutableStateOf(cachePrefs.getBoolean("texture",true)) }
+    var textureMode by remember { mutableStateOf(cachePrefs.getBoolean("texture",false)) }
     var audioLanguage by remember { mutableStateOf(cachePrefs.getString("audio_language","en") ?: "en") }
     val fireTv=remember(ctx) { ctx.packageManager.hasSystemFeature("amazon.hardware.fire_tv") || android.os.Build.MODEL.startsWith("AFT",true) }
     var silentTest by remember { mutableStateOf(cachePrefs.getBoolean("silent_test",false)) }
@@ -341,7 +347,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 val details = requestDiagnostic + " | Headers: " + headers.ifBlank { "none" } + " | Trace: " + trace.ifBlank { "not available" }
                 if (playing?.type in listOf("live","movie","episode")) checkProvider("Playback failed" + (http?.let { " HTTP ${it.responseCode}" } ?: "") + "\n" + details,true)
                 requestDiagnostic = details
-                playbackError = error.errorCodeName + (http?.let { " (HTTP ${it.responseCode})" } ?: "") + if (http?.responseCode == 403) " — Server refused playback. Check account access and active connections." else if(http?.responseCode == 511) " — Network authentication required. Check VPN and provider access." else ""
+                playbackError = error.errorCodeName + (http?.let { " (HTTP ${it.responseCode})" } ?: "") + if (http?.responseCode == 403) " — Provider refused access. Check VPN, account and active connections." else if(http?.responseCode == 404) " — Stream unavailable. Refresh the catalogue." else if(http?.responseCode == 401) " — Provider authentication required." else if(http?.responseCode == 511) " — Network authentication required. Check VPN and provider access." else ""
             }
         }
         player.addListener(listener)
@@ -387,7 +393,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         val previous=fallbackReason
         fallbackReason=reason
         if(engine==next && previous==reason) return
-        val position = transport.currentPosition.takeIf { it>=0 && (transport.duration>0 || reason!=null) }
+        val position = if(reason!=null && native.stalled()) resumedFrom else transport.currentPosition.takeIf { it>=0 && (transport.duration>0 || reason!=null) }
         val resume = wantsPlay || playbackError.isNotBlank() || timedOut
         engine=next
         if(playing!=null) retryPlayback(position,resume)
@@ -499,7 +505,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             if(recoveryNotice.isNotBlank()) Text(recoveryNotice,color=muted)
             when {
                 playbackError.isNotEmpty() -> Text(playbackError, color=Color(0xFFFF9999))
-                timedOut -> Text("Stream still buffering. Retry or check provider connection.")
+                timedOut -> Text("Still waiting for media after 30 seconds. Retry or check your connection.")
                 playbackState == Player.STATE_BUFFERING -> Text("Connecting to stream...")
                 playbackState == Player.STATE_IDLE -> Text("Player idle. Select Retry to reconnect.")
                 playbackState == Player.STATE_ENDED -> Text("Playback ended.")
@@ -509,9 +515,15 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     }
     LaunchedEffect(player, playing, engine) {
         streamInfo = ""; avBadges=emptyList(); StreamStats.reset()
+        var savedFormat=""
         while (playing != null) {
             if(nativeActive) {
                 native.checkLateAudio()
+                if(playing?.type in listOf("movie","episode") && audioFallback && allowRecovery && !silentTest &&
+                    !trackMenuOpen && playbackError.isEmpty() && wantsPlay && native.stalled()) {
+                    switchEngine("exo","Native startup stalled")
+                    return@LaunchedEffect
+                }
                 val reason=native.fallbackReason(playing?.type=="live")
                 if(reason!=null && audioFallback && allowRecovery && !silentTest && !trackMenuOpen &&
                     playbackError.isEmpty() && playbackState==Player.STATE_READY && native.isPlaying) {
@@ -535,6 +547,15 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             val tracks=player.currentTracks.groups.filter{it.type==androidx.media3.common.C.TRACK_TYPE_VIDEO}
             if(player.playbackState==Player.STATE_READY && playing?.type=="live") streamInfo += if(tracks.isEmpty()) " | No video tracks detected" else " | Video: "+tracks.flatMap{g->(0 until g.length).map{i->val f=g.getTrackFormat(i); "${f.sampleMimeType ?: "unknown"} ${f.codecs.orEmpty()} ${f.width}x${f.height} supported=${g.isTrackSupported(i)} selected=${g.isTrackSelected(i)}"}}.joinToString("; ")
             avBadges=if(player.playbackState==Player.STATE_READY) StreamStats.badges(player) else emptyList()
+            val title=playing
+            val video=player.videoFormat
+            if(title!=null && title.type=="movie" && video!=null && video.width>0 && video.height>0 && avBadges.isNotEmpty()) {
+                val signature=avBadges.joinToString()
+                if(signature!=savedFormat) {
+                    MovieQuality.save(title,MovieQuality.lines(video.width,video.height),avBadges.drop(1),true)
+                    savedFormat=signature
+                }
+            }
             delay(1000)
         }
     }
@@ -984,17 +1005,18 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                                 listOf("en" to "English","" to "Automatic","it" to "Italian","fr" to "French","de" to "German","es" to "Spanish","pt" to "Portuguese","hi" to "Hindi","ar" to "Arabic").forEach { (code,label) -> SettingsChip(selected=audioLanguage==code,onClick={audioLanguage=code;cachePrefs.edit().putString("audio_language",code).apply();player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).setPreferredAudioLanguage(code.ifBlank { null }).build()},label={Text(label)}) }
                             }
                             Text("Prefers the selected language when a matching audio track is available. You can still choose a different track during playback.",color=muted)
+                            QualitySettings()
                             Text("Playback compatibility", style=MaterialTheme.typography.titleLarge, color=blue)
                             Text("Playback engine",color=muted)
                              Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("exo" to "ExoPlayer","native" to "Android Native").forEach{(id,label)->SettingsChip(preferredEngine==id,{switchEngine(id)}){Text(label)}} }
                              Row(verticalAlignment=Alignment.CenterVertically) {
-                                 Text("Recover missing Native audio with ExoPlayer",Modifier.weight(1f))
+                                 Text("Recover Native audio or stalled startup with ExoPlayer",Modifier.weight(1f))
                                  Switch(checked=audioFallback,onCheckedChange={
                                      audioFallback=it
                                      cachePrefs.edit().putBoolean("native_audio_fallback",it).apply()
                                  })
                              }
-                             Text("On-demand playback only. Recovery reopens the current title using SurfaceView and keeps your saved player.",color=muted)
+                             Text("On-demand only, including 12 seconds without startup progress. Recovery reopens the current title using SurfaceView and keeps your saved player.",color=muted)
                              Text("Native audio and captions depend on device and stream support.",color=muted)
                              Text("Network client",color=muted)
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -1021,7 +1043,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             SettingsButton(onClick={recoveryHistory="";cachePrefs.edit().remove("recovery_history").apply()}) { Text("Clear recovery history") }
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Standard Media3 buffering"); Switch(checked=standardBuffer,onCheckedChange={changeBuffer(it)}) }
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Video-only diagnostic (no audio)"); Switch(checked=silentTest,onCheckedChange={silentTest=it; cachePrefs.edit().putBoolean("silent_test",it).apply()}) }
-                            Text("TextureView is recommended for stability. HDR source detection does not confirm HDR display output. SurfaceView may offer different HDR handling on supported devices, but can cause playback instability. Surface changes apply immediately to ExoPlayer. Buffer changes reconnect ExoPlayer. Video-only applies to next stream.",color=muted)
+                            Text("ExoPlayer with SurfaceView is recommended. Try TextureView for display problems. HDR source detection does not confirm HDR display output. Surface changes apply immediately to ExoPlayer. Buffer changes reconnect ExoPlayer. Video-only applies to next stream.",color=muted)
                             Text("Memory & storage", style=MaterialTheme.typography.titleLarge, color=blue)
                             Text(PlayerMemory.describe())
                             Row(verticalAlignment=Alignment.CenterVertically) { Text("Experimental video disk cache"); Switch(checked=cacheEnabled,onCheckedChange={cacheEnabled=it; cachePrefs.edit().putBoolean("enabled",it).apply()}) }
@@ -1233,7 +1255,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         { mod -> if(playing?.type=="live") VideoSurface(mod) else Box(mod, contentAlignment=Alignment.Center) { Text("Select a channel to watch",color=muted) } }) {
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) { LiveSwitch(); OutlinedButton(onClick={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"}) { Text("⚙  Manage groups") } } }
                     "Catch-up" -> CatchUpScreen(remember(tick){Store.visible("live")}) { play(it) }
-                    "Home" -> HomeScreen(Store.state.channels.size, acct?.get("Expires"), remember(tick,playing){Library.recent().filter{!Store.hideChannelPlaceholders() || !Store.isChannelPlaceholder(it)}}, if (!showContinue) emptyList() else remember(tick,playing,Library.progressRevision.intValue){Library.progress().filter { it.showOnHome() }}, watch, remember(tick){Store.visible("live")}, remember(tick){Store.visible("movie")}, remember(tick){Store.visible("series")},
+                    "Home" -> HomeScreen(Store.state.channels.size, acct?.get("Expires"), remember(tick,playing){Library.recent().filter{!Store.hideChannelPlaceholders() || !Store.isChannelPlaceholder(it)}}, if (!showContinue) emptyList() else remember(tick,playing,Library.progressRevision.intValue){Library.progress().filter { it.showOnHome() }}, watch, remember(tick){Store.visible("live")}, movieCatalogue, remember(tick){Store.visible("series")},
                         { play(it) },
                         { c -> if(c.type=="stremio" || c.type=="addon") { stremioOpen=c; select("Add-ons") } else if(c.type=="movie") movieDetails=c else if(c.type=="episode" || c.type=="series") {
                             val parent=if(c.type=="series") c else Store.visible("series").firstOrNull{it.seriesId.isNotBlank() && it.seriesId==c.seriesId}
@@ -1251,7 +1273,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         if(tab=="Home" && watch.isNotEmpty()) { Text("Watchlist",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold); androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(watch) { c -> Box(Modifier.width(120.dp)) { MediaCard(c,true) { select(if(c.type=="series") "Series" else "Movies"); category="＋" } } } } } }
                         Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { if(tab!="Home" && !(tvLayout && tab in listOf("Movies","Series"))) Text(navLabel(tab), style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold); Spacer(Modifier.weight(1f)); IconButton(onClick={searchOpen=!searchOpen; if(!searchOpen) query=""}) { Icon(if(searchOpen) Icons.Filled.Close else Icons.Filled.Search, contentDescription=if(searchOpen) "Close search" else "Search", tint=blue) }; if(tab in listOf("Movies","Series") && episodes==null) IconButton(onClick={groupType=if(tab=="Movies") "movie" else "series";groupQuery="";groupReturn=tab;tab="Manage Groups"}) { Icon(Icons.Filled.Settings,contentDescription="Manage groups",tint=blue) } }; if(tab=="Sports Centre") Text("LIVE SPORTS  /  Channel discovery",color=blue)
                         if(searchOpen) ProviderField(query,{query=it},"Search channels and titles")
-                        val list=remember(tab,tick,episodes,query,fav) { (episodes ?: when(tab) { "Movies"->Store.visible("movie"); "Series"->Store.visible("series"); "Sports Centre"->Store.visible("live").filter { Regex("sport|football|soccer|cricket|rugby|tennis|f1|racing|espn",RegexOption.IGNORE_CASE).containsMatchIn(it.group+" "+it.name) }; "Favourites"->Store.state.channels.filter{it.name in fav}; "Catch-up"->Store.visible("live").filter{it.archiveDays>0}; else->Store.visible("live") }).filter{it.name.contains(query,true)} }
+                        val list=remember(tab,tick,episodes,query,fav,movieCatalogue) { (episodes ?: when(tab) { "Movies"->movieCatalogue; "Series"->Store.visible("series"); "Sports Centre"->Store.visible("live").filter { Regex("sport|football|soccer|cricket|rugby|tennis|f1|racing|espn",RegexOption.IGNORE_CASE).containsMatchIn(it.group+" "+it.name) }; "Favourites"->Store.state.channels.filter{it.name in fav}; "Catch-up"->Store.visible("live").filter{it.archiveDays>0}; else->Store.visible("live") }).filter{it.name.contains(query,true)} }
                         if(tab=="Live TV") LiveSwitch()
                         if(tab=="Sports Centre") SportsSwitch()
                         if(tab=="Live TV" && episodes==null) OutlinedButton(onClick={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"}) { Text("⚙  Manage groups") }
@@ -1303,6 +1325,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         val categories=remember(list,tick){ val present=list.map{it.group}.toSet(); Store.allGroups(when(tab){"Movies"->"movie";"Series"->"series";else->"live"}).filter{it in present} }
                         if(episodes==null && tab in listOf("Live TV","Movies","Series","Sports Centre")) {
                             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                if(tab=="Movies") FilterChip(selected=showAllQuality,onClick={showAllQuality=!showAllQuality},label={Text(if(showAllQuality) "Restore quality filters" else "Show all qualities")})
                                 FilterChip(selected=category==null,onClick={category=null},label={Text("All")})
                                 FilterChip(selected=category=="★",onClick={category="★"},label={Text("★ Favourites")}); if(tab=="Movies"||tab=="Series") { FilterChip(selected=category=="＋",onClick={category="＋"},label={Text("＋ Watchlist")}); FilterChip(selected=category=="history",onClick={category="history"},label={Text("History")}); FilterChip(selected=category=="new",onClick={category="new"},label={Text("Recently added")}) }
                                 categories.forEach { g -> FilterChip(selected=category==g,onClick={category=g},label={Text(g.ifBlank{"Uncategorised"})}) }
@@ -1431,6 +1454,9 @@ private class NativePlayback(private val context: android.content.Context): Play
     var caption by mutableStateOf("")
         private set
     private var preparedMs:Long?=null
+    private var openedAt=0L
+    fun stalled()=media!=null && desired && startup.firstFrameMs==null && nowMs()-openedAt>=12000L &&
+        (!ready || !isPlaying || currentPosition==0L)
     private var startup=StartupTiming()
     private var nextAudioCheck=0L
     private val rejectedAudio=mutableSetOf<Int>()
@@ -1579,7 +1605,7 @@ private class NativePlayback(private val context: android.content.Context): Play
             muted=silent
             val volume=if(silent) 0f else 1f
             p.setVolume(volume,volume)
-            val opened=android.os.SystemClock.elapsedRealtime()
+            val opened=nowMs(); openedAt=opened
             p.setOnVideoSizeChangedListener { _,w,h -> if(media===p) size(w,h) }
             p.setOnTimedTextListener { _,text ->
                 if(media===p && captionIndex>=0) {

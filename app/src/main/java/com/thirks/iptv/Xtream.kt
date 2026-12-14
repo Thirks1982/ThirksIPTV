@@ -49,10 +49,14 @@ class XtreamClient(private val x: Xtream) {
         return api("get_series").asJsonArray.map { val o = it.asJsonObject
             Channel(o.s("name"), "", c[o.s("category_id")] ?: "", o.s("cover"), type = "series",
                 plot = o.s("plot"), rating = o.s("rating"), seriesId = o.s("series_id"), addedAt = o.s("added").toLongOrNull() ?: 0L) } }
-    fun movieInfo(id: String): Map<String,String> {
+    fun movieInfo(id: String, includeQuality:Boolean=false): Map<String,String> {
         val root = api("get_vod_info", "&vod_id=${enc(id)}").asJsonObject
         val info = root.get("info")?.takeIf { it.isJsonObject }?.asJsonObject ?: JsonObject()
-        return listOf("plot", "description", "cast", "actors", "director", "genre", "duration", "releasedate", "rating", "movie_image", "youtube_trailer").associateWith { info.s(it) } + ("backdrop" to (info.get("backdrop_path")?.takeIf { it.isJsonArray }?.asJsonArray?.firstOrNull()?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()))
+        val quality=if(includeQuality) {
+            val (lines,tags)=MovieQuality.provider(info)
+            mapOf("qualityLines" to lines.toString(),"qualityTags" to tags.joinToString("|"))
+        } else emptyMap()
+        return quality + listOf("plot", "description", "cast", "actors", "director", "genre", "duration", "releasedate", "rating", "movie_image", "youtube_trailer").associateWith { info.s(it) } + ("backdrop" to (info.get("backdrop_path")?.takeIf { it.isJsonArray }?.asJsonArray?.firstOrNull()?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()))
     }
     /** Series synopsis, cast, genre, rating and cover. Mirrors movieInfo but for the series as a whole. */
     fun seriesInfo(seriesId: String): Map<String, String> {
