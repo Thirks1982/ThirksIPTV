@@ -50,7 +50,7 @@ internal object MovieProbe {
     }
 
     suspend fun inspect(movie: Channel, agent: String): Boolean = lock.withLock {
-        if (!supports(movie)) return@withLock false
+        if (!supports(movie) || !VpnGuard.canProbe()) return@withLock false
         val tracks = withTimeoutOrNull(9000L) {
             coroutineScope {
                 val task = async(Dispatchers.IO) {
@@ -82,7 +82,7 @@ internal object MovieProbe {
             // when the server honours byte ranges. Never skip through a whole movie.
             repeat(3) {
                 job.ensureActive()
-                if (remaining <= 0) return null
+                if (!VpnGuard.canProbe() || remaining <= 0) return null
                 val request = Request.Builder().url(movie.url)
                     .header("Accept-Encoding", "identity")
                     .header("Range", "bytes=$offset-${offset + remaining - 1}")

@@ -10,6 +10,8 @@ import android.util.AtomicFile
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -139,6 +141,7 @@ private object VpnSession : Tunnel {
     override fun getName() = "ThirksIPTV"
     override fun onStateChange(newState: Tunnel.State) {
         if (newState == Tunnel.State.DOWN) scope.launch {
+            VpnGuard.reset()
             active = null
             status = "Disconnected"
         }
@@ -147,6 +150,7 @@ private object VpnSession : Tunnel {
     fun change(context: Context, target: Location?) {
         if (busy || (target != null && active != null)) return
         val app = context.applicationContext
+        VpnGuard.reset()
         busy = true
         status = if (target == null) "Disconnecting…" else "Connecting…"
         scope.launch {
@@ -175,10 +179,12 @@ private object VpnSession : Tunnel {
         val item = active ?: return
         if (busy) return
         val engine = backend ?: return
+        var handshake=0L
         val message = withContext(serial) {
             runCatching {
                 val stats = engine.getStatistics(this@VpnSession)
                 val last = stats.peers().maxOfOrNull { stats.peer(it)?.latestHandshakeEpochMillis() ?: 0L } ?: 0L
+                handshake=last
                 when {
                     last <= 0 -> "Tunnel up · waiting for handshake"
                     System.currentTimeMillis()-last !in 0L..180000L -> "Tunnel up · no recent handshake"
@@ -186,7 +192,7 @@ private object VpnSession : Tunnel {
                 }
             }.getOrDefault("Tunnel up · handshake unknown")
         }
-        if (!busy && active == item) status = message
+        if (!busy && active == item) { VpnGuard.observed(handshake); status = message }
     }
 }
 
@@ -207,14 +213,10 @@ internal fun VpnSettings() {
     val chosen = items.firstOrNull { it.id == selected }
     LaunchedEffect(Unit) {
         items = withContext(Dispatchers.IO) { Profiles.list(app) }
-        if (selected == null) selected = items.firstOrNull()?.id
+        if (selected == null) selected = items.firstOrNull { it.id==VpnGuard.profile }?.id ?: items.firstOrNull()?.id
+        if(VpnGuard.profile.isBlank() && items.size==1) VpnGuard.select(items.first().id)
     }
-    LaunchedEffect(active) {
-        while (active != null) {
-            session.refresh()
-            delay(3000)
-        }
-    }
+
 
     fun importFile(uri: Uri?) {
         if (uri == null || editing) return
@@ -224,6 +226,7 @@ internal fun VpnSettings() {
                 val added = withContext(Dispatchers.IO) { Profiles.save(app,uri,label) }
                 items = (items + added).sortedBy { it.label }
                 selected = added.id
+                if(VpnGuard.profile.isBlank()) VpnGuard.select(added.id)
                 label = ""
                 note = "Saved locally. Keep the original file private."
             } catch (_: Exception) {
@@ -244,9 +247,11 @@ internal fun VpnSettings() {
     Text(session.status,color=Theme.accent,style=MaterialTheme.typography.titleMedium)
     if (active != null) {
         Text(active.label)
-        RemoteButton(onClick={ session.change(app,null) }) { Text("Disconnect") }
+        RemoteButton(onClick={ VpnGuard.manual(true); session.change(app,null) }) { Text("Disconnect") }
     }
-    Text("Device-wide VPN. Leaving this app does not request disconnection. No automatic reconnect or kill switch. Traffic may use your normal connection if the VPN stops.")
+    Text("Device-wide VPN. Playback rules are not a system kill switch. Traffic can use your normal connection if the VPN drops.")
+    AutomationSettings(items)
+    LaunchedEffect(VpnGuard.profile) { if(VpnGuard.profile.isNotBlank()) selected=VpnGuard.profile }
     if (!session.busy && !editing && active == null) {
         if (chosen != null) {
             RemoteButton(onClick={ note=""; confirm="connect" }) { Text("Connect · "+chosen.label) }
@@ -261,6 +266,8 @@ internal fun VpnSettings() {
         if (chosen != null) {
             TextButton(onClick={ confirm="remove" }) { Text("Remove selected profile") }
         }
+    }
+    if (!session.busy && !editing) {
         Text("Import a location",style=MaterialTheme.typography.titleMedium)
         Text("Generate a WireGuard .conf at windscribe.com/getconfig/wireguard. Transfer it privately to this device. Choose a different name for each location.")
         OutlinedTextField(value=label,onValueChange={ label=it.filterNot { c -> c.isISOControl() }.take(40) },
@@ -299,6 +306,7 @@ internal fun VpnSettings() {
                         try {
                             withContext(Dispatchers.IO) { Profiles.delete(app,chosen.id) }
                             items=items.filterNot { it.id==chosen.id }
+                            if(VpnGuard.profile==chosen.id) VpnGuard.select("")
                             selected=items.firstOrNull()?.id
                             note="Profile removed."
                         } catch (_: Exception) { note="Could not remove profile." }
@@ -306,6 +314,8 @@ internal fun VpnSettings() {
                     }
                 } else {
                     try {
+                        VpnGuard.manual(false)
+                        VpnGuard.select(chosen.id)
                         val intent=VpnService.prepare(context)
                         if (intent==null) session.change(app,chosen)
                         else { pending=chosen; consent.launch(intent) }
@@ -313,4 +323,227 @@ internal fun VpnSettings() {
                 }
             }) { Text(if(remove) "Remove" else "Connect") }})
     }
+}
+
+// Keep automation scoped to our own WireGuard session. Never request consent
+// or take over another VPN from a background reconnect.
+internal object VpnGuard {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private lateinit var app: Context
+    private lateinit var prefs: android.content.SharedPreferences
+    private var foreground = false
+    private var exitJob: Job? = null
+    private var monitor: Job? = null
+    private var connecting = false
+    var switching by mutableStateOf(false)
+        private set
+    val currentName get()=VpnSession.active?.label
+    val status get()=VpnSession.status
+    suspend fun switchTo(id:String):Boolean {
+        if(switching || VpnSession.busy || !foreground) return false
+        switching=true
+        try {
+            val item=withContext(Dispatchers.IO) { Profiles.list(app).firstOrNull { it.id==id } } ?: return false
+            if(!foreground || VpnSession.busy || !runCatching { VpnService.prepare(app)==null }.getOrDefault(false)) return false
+            manual(false)
+            if(VpnSession.active!=null) {
+                VpnSession.change(app,null)
+                while(VpnSession.busy) delay(100)
+                if(VpnSession.active!=null) return false
+                if(withTimeoutOrNull(4000L) { while(network()!=null) delay(100); true }!=true) return false
+            }
+            if(!foreground || network()!=null) return false
+            VpnSession.change(app,item)
+            val success=ensure() && VpnSession.active?.id==id
+            if(success) select(id)
+            return success
+        } finally { switching=false }
+    }
+    private var lastHandshake by mutableLongStateOf(0L)
+    private var route by mutableStateOf<android.net.Network?>(null)
+    var manualStop by mutableStateOf(false)
+        private set
+    var profile by mutableStateOf("")
+        private set
+    var launch by mutableStateOf(false)
+        private set
+    var exit by mutableStateOf(false)
+        private set
+    var reconnect by mutableStateOf(false)
+        private set
+    private val policies = mutableStateMapOf<String,String>()
+    val modes = listOf("Optional","Ask","Auto","Require")
+    val groups = mapOf("live" to "Live TV and catch-up","movie" to "Movies","episode" to "Series")
+    fun policy(type: String) = policies[when(type) {
+        "series" -> "episode"
+        "catchup","catch-up" -> "live"
+        else -> type
+    }] ?: "Optional"
+    fun setMode(type: String, mode: String) {
+        policies[type]=mode
+        prefs.edit().putString(type,mode).apply()
+    }
+    fun options(start:Boolean=launch, leave:Boolean=exit, retry:Boolean=reconnect) {
+        launch=start; exit=leave; reconnect=retry
+        prefs.edit().putBoolean("start",start).putBoolean("exit",leave).putBoolean("retry",retry).apply()
+    }
+    fun select(id:String) {
+        profile=id
+        prefs.edit().putString("profile",id).apply()
+    }
+
+    private fun network(): android.net.Network? = runCatching {
+        val cm = app.getSystemService(android.net.ConnectivityManager::class.java)!!
+        cm.activeNetwork?.takeIf {
+            cm.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)==true
+        }
+    }.getOrNull()
+
+    fun ready(): Boolean = VpnSession.active!=null && !VpnSession.busy &&
+        !manualStop && lastHandshake>0 && System.currentTimeMillis()-lastHandshake in 0L..180000L &&
+        route!=null && route==network()
+
+    fun canProbe() = !switching && (policy("movie")=="Optional" || ready())
+
+    fun reset() {
+        if(policy("movie")!="Optional") MovieProbe.stop()
+        lastHandshake=0L
+        route=null
+    }
+    fun observed(time:Long) {
+        lastHandshake=time
+        route=if(time>0) network() else null
+    }
+    fun manual(disconnect:Boolean) {
+        manualStop=disconnect
+        reset()
+    }
+
+    fun start(context:Context) {
+        app=context.applicationContext
+        if (!::prefs.isInitialized) {
+            prefs=app.getSharedPreferences("wireguard_options",Context.MODE_PRIVATE)
+            profile=prefs.getString("profile","").orEmpty()
+            launch=prefs.getBoolean("start",false)
+            exit=prefs.getBoolean("exit",false)
+            reconnect=prefs.getBoolean("retry",false)
+            groups.keys.forEach { policies[it]=prefs.getString(it,null)?.takeIf { m -> m in modes } ?: "Optional" }
+        }
+        foreground=true
+        val returning=exitJob?.isActive==true
+        exitJob?.cancel()
+        monitor?.cancel()
+        monitor=scope.launch {
+            if (!returning && VpnGuard.launch && VpnSession.active==null) {
+                manualStop=false
+                ensure()
+            }
+            var previouslyUp=VpnSession.active!=null
+            while (isActive) {
+                val up=VpnSession.active!=null
+                if(up) VpnSession.refresh()
+                if(previouslyUp && !up && reconnect && !manualStop && !switching) {
+                    delay(1500)
+                    if(reconnect && !manualStop && !switching) ensure()
+                }
+                previouslyUp=up
+                delay(2000)
+            }
+        }
+    }
+
+    fun stop() {
+        foreground=false
+        monitor?.cancel()
+        exitJob=scope.launch {
+            delay(4000)
+            while(VpnSession.busy) delay(200)
+            if(!foreground && exit && VpnSession.active!=null) {
+                reset()
+                VpnSession.change(app,null)
+            }
+        }
+    }
+
+    suspend fun ensure():Boolean {
+        if(ready()) return true
+        if(!foreground || manualStop) return false
+        if(!switching && !connecting && !VpnSession.busy && VpnSession.active==null) {
+            if(profile.isBlank() || network()!=null ||
+                !runCatching { VpnService.prepare(app)==null }.getOrDefault(false)) return false
+            connecting=true
+            try {
+                val id=profile
+                val target=withContext(Dispatchers.IO) { Profiles.list(app).firstOrNull { it.id==id } }
+                if(target==null || id!=profile || !foreground || manualStop || network()!=null) return false
+                VpnSession.change(app,target)
+            } finally { connecting=false }
+        }
+        var prompted=false
+        return withTimeoutOrNull(18000L) {
+            while(foreground && !manualStop && (connecting || VpnSession.busy || VpnSession.active!=null)) {
+                if(VpnSession.active!=null && !VpnSession.busy) {
+                    VpnSession.refresh()
+                    if(ready()) return@withTimeoutOrNull true
+                    // WireGuard initiates a handshake on traffic. Resolve only on
+                    // the tunnel network, without contacting the IPTV provider.
+                    val vpn=network()
+                    if(!prompted && vpn!=null) {
+                        prompted=true
+                        scope.launch(Dispatchers.IO) { runCatching { vpn.getAllByName("windscribe.com") } }
+                    }
+                }
+                delay(500)
+            }
+            false
+        } ?: false
+    }
+}
+
+@Composable
+private fun AutomationSettings(items:List<Location>) {
+    val guard=VpnGuard
+    Text("Automatic connection",style=MaterialTheme.typography.titleMedium)
+    Text("Default location · "+(items.firstOrNull { it.id==guard.profile }?.label ?: "Choose a saved profile"))
+    items.forEach { item ->
+        SettingsChip(selected=item.id==guard.profile,onClick={guard.select(item.id)}) { Text(item.label) }
+    }
+    Text("Connect manually once to grant Android permission. Automation uses this device-wide VPN and will not replace another active VPN.")
+    SettingsChip(selected=guard.launch,onClick={guard.options(start=!guard.launch)}) { Text("Connect on opening ThirksIPTV") }
+    SettingsChip(selected=guard.reconnect,onClick={guard.options(retry=!guard.reconnect)}) { Text("Reconnect after a drop") }
+    SettingsChip(selected=guard.exit,onClick={guard.options(leave=!guard.exit)}) { Text("Disconnect after 4 seconds away") }
+    Text("Playback rules",style=MaterialTheme.typography.titleMedium)
+    Text("Optional plays normally. Ask prompts before playing without this VPN. Auto tries to connect first, then asks. Require blocks playback until connected.")
+    guard.groups.forEach { (type,title) ->
+        Text(title+" · "+guard.policy(type))
+        Column {
+            guard.modes.chunked(2).forEach { pair ->
+                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    pair.forEach { mode ->
+                        SettingsChip(selected=guard.policy(type)==mode,onClick={guard.setMode(type,mode)}) { Text(mode) }
+                    }
+                }
+            }
+        }
+    }
+    Text("Rules cover the built-in player. Movie scans wait for VPN when a movie rule is enabled. Other requests, external players and trailers are outside these rules.")
+}
+
+@Composable
+internal fun PlayerLocations(close:()->Unit, choose:(String)->Unit) {
+    val app=LocalContext.current.applicationContext
+    var items by remember { mutableStateOf<List<Location>?>(null) }
+    LaunchedEffect(Unit) { items=withContext(Dispatchers.IO) { Profiles.list(app) } }
+    AlertDialog(onDismissRequest=close,title={Text("VPN location")},
+        text={Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text(VpnGuard.status)
+            Text("Switching restarts this stream and changes the VPN for the whole device. Traffic can go directly during the switch. The new location becomes your default after connecting.")
+            if(items?.isEmpty()==true) Text("Import a profile in Settings → VPN first.")
+            items.orEmpty().forEach { item ->
+                RemoteButton(onClick={ if(!VpnSession.busy) choose(item.id) },modifier=Modifier.fillMaxWidth()) {
+                    Text(item.label + if(item.id==VpnSession.active?.id) " · Current" else "")
+                }
+            }
+        }},confirmButton={TextButton(onClick=close){ Text("Cancel") }})
 }

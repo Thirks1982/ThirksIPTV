@@ -1,8 +1,8 @@
 # ThirksIPTV — Development backlog
 
-**Current release** 0.21.38 · [Thirks1982/ThirksIPTV](https://github.com/Thirks1982/ThirksIPTV) · Fire TV, Android TV and Android mobile
+**Current release** 0.21.39 · [Thirks1982/ThirksIPTV](https://github.com/Thirks1982/ThirksIPTV) · Fire TV, Android TV and Android mobile
 
-**Immediate priority** — Verify manual Windscribe connections on Fire TV and Android before adding automatic connection or ESPN routing.
+**Immediate priority** — Verify automatic WireGuard connection, playback rules and location switching before ESPN routing. Manual WireGuard connection was confirmed by the user on 0.21.38.
 
 Review the existing implementation before starting each item. Some features are partially implemented. Unchecked items still need verification or development. Update this file as work ships, recording the release and any remaining gaps.
 
@@ -12,6 +12,12 @@ Review the existing implementation before starting each item. Some features are 
 - [ ] Verify on Fire TV and mobile with real provider streams, including a server without range support.
 
 ## Windscribe VPN — priority research and implementation plan
+
+### 0.21.39 — Automatic VPN connection and player controls
+
+- [x] Add opt-in connection on app open, reconnect after a drop, delayed disconnect after backgrounding, and per-content Optional, Ask, Auto and Require playback rules.
+- [x] Choose a saved WireGuard location in fullscreen and mini players. Stop the stream first and resume after checking the new tunnel and handshake. Remember the successful location.
+- [ ] Verify on phone and TV with two locations. Test live channels, catch-up, paused films, episodes, failed switches, manual disconnect, Android revocation, stale handshakes, backgrounding and movie scans. Test both players. Playback checks are app-level and do not guarantee network isolation.
 
 ### 0.21.38 — Manual WireGuard profiles
 

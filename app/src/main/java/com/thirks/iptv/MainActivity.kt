@@ -97,8 +97,8 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
     private var startupMs by mutableStateOf(0L)
-    override fun onStart() { super.onStart(); MovieProbe.foreground.value=true }
-    override fun onStop() { MovieProbe.foreground.value=false; MovieProbe.stop(); stopPlayback?.invoke(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
+    override fun onStart() { super.onStart(); VpnGuard.start(this); MovieProbe.foreground.value=true }
+    override fun onStop() { MovieProbe.foreground.value=false; MovieProbe.stop(); stopPlayback?.invoke(); VpnGuard.stop(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         CrashDiagnostics.install(this)
@@ -358,8 +358,29 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         timedOut = false
         if (playing != null && playbackState == Player.STATE_BUFFERING && playbackError.isEmpty()) { delay(30000); timedOut = true }
     }
+    class VpnWait(val channel: Channel, val position: Long?, val autoplay:Boolean,
+                  val location:String?=null, val lost:Boolean=false)
+    var vpnWait by remember { mutableStateOf<VpnWait?>(null) }
+    var locations by remember { mutableStateOf(false) }
+    var directAllowed by remember { mutableStateOf(false) }
+    fun holdForVpn(wait:VpnWait) {
+        MovieProbe.stop()
+        native.stop()
+        player.stop()
+        player.clearMediaItems()
+        playbackState=Player.STATE_IDLE
+        playbackError="Waiting for VPN"
+        vpnWait=wait
+    }
     fun retryPlayback(position: Long? = null, autoplay:Boolean=true) {
         val c = playing ?: return
+        if(vpnWait!=null) return
+        val mode=VpnGuard.policy(c.type)
+        val needsVpn=mode!="Optional" && (mode=="Require" || !directAllowed)
+        if(needsVpn && !VpnGuard.ready()) {
+            holdForVpn(VpnWait(c,position,autoplay))
+            return
+        }
         MovieProbe.stop()
         playbackError = ""; timedOut = false; loggedReady=false; providerReport=""; providerCheckId++
         val url = try { StreamUrl.resolve(c, Store.state.xtream, liveFormat) } catch (_: Exception) {
@@ -566,7 +587,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var liveChan by remember { mutableStateOf<Channel?>(null) }
     fun resetLiveNav() { /* Keep browsing selection when returning from playback. */ }
     fun savePosNow() { val c = playing; if (c != null && c.type != "live" && transport.duration > 0) try { Library.savePos(c, transport.currentPosition, transport.duration) } catch (e: Exception) { CrashDiagnostics.record("Save playback position", e) } }
-    fun stopPlayback() { homeMatch=null; savePosNow(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; engine=preferredEngine; fallbackReason=null; full=false; playbackError=""; timedOut=false; resetLiveNav() }
+    fun stopPlayback() { vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; engine=preferredEngine; fallbackReason=null; full=false; playbackError=""; timedOut=false; resetLiveNav() }
     val latestStop by rememberUpdatedState(newValue = { stopPlayback() })
     DisposableEffect(player, owner) {
         StreamStats.attach(player)
@@ -592,7 +613,69 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         if (playing != null) owner?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { owner?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
-    fun play(c: Channel, startOver:Boolean=false) { if(c.url.isNotBlank()) { homeMatch=null; if(c.type=="live" && playing?.url==c.url && playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; savePosNow(); player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).build(); PlayerOptions.setSpeed(player, 1f); engine=preferredEngine; fallbackReason=null; allowRecovery=true; playing=c; retryPlayback(if(startOver) 0L else null); Library.addRecent(c); if(c.type!="live") full=true } }
+    fun play(c: Channel, startOver:Boolean=false) { if(c.url.isNotBlank()) { homeMatch=null; if(c.type=="live" && playing?.url==c.url && playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; savePosNow(); player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).build(); PlayerOptions.setSpeed(player, 1f); engine=preferredEngine; fallbackReason=null; allowRecovery=true; vpnWait=null; directAllowed=false; playing=c; retryPlayback(if(startOver) 0L else null); Library.addRecent(c); if(c.type!="live") full=true } }
+    fun suspendStream(c:Channel,location:String?=null) {
+        val pos=if(c.type=="live") 0L else transport.currentPosition.takeIf { it>0 } ?: resumedFrom
+        savePosNow()
+        directAllowed=false
+        holdForVpn(VpnWait(c,pos,wantsPlay,location,lost=location==null))
+    }
+    val vpnMode=playing?.let { VpnGuard.policy(it.type) } ?: "Optional"
+    LaunchedEffect(playing,vpnMode,vpnWait,player,directAllowed) {
+        val channel=playing ?: return@LaunchedEffect
+        if(vpnMode=="Optional" || vpnWait!=null || (directAllowed && vpnMode!="Require")) return@LaunchedEffect
+        while(isActive) {
+            if(!VpnGuard.ready()) {
+                suspendStream(channel)
+                break
+            }
+            delay(500)
+        }
+    }
+    if(locations) PlayerLocations({locations=false}) { id ->
+        locations=false
+        playing?.let { c ->
+            val previous=vpnWait
+            if(previous==null) suspendStream(c,id)
+            else holdForVpn(VpnWait(c,previous.position,previous.autoplay,id))
+        }
+    }
+    vpnWait?.let { request ->
+        var waiting by remember(request) { mutableStateOf(true) }
+        val strict=vpnMode=="Require" || request.location!=null
+        fun resumeStream(direct:Boolean) {
+            if(playing!=request.channel || vpnWait!==request) return
+            vpnWait=null
+            directAllowed=direct
+            retryPlayback(request.position,request.autoplay)
+        }
+        LaunchedEffect(request) {
+            val connected=when {
+                request.location!=null -> VpnGuard.switchTo(request.location)
+                request.lost && !VpnGuard.reconnect -> false
+                vpnMode=="Ask" && !request.lost -> VpnGuard.ready()
+                else -> VpnGuard.ensure()
+            }
+            if(connected && VpnGuard.ready()) resumeStream(false) else waiting=false
+        }
+        if(!locations) AlertDialog(
+            onDismissRequest={stopPlayback()},
+            title={Text(if(waiting) "Checking VPN…" else if(strict) "Playback blocked" else "VPN unavailable")},
+            text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text(VpnGuard.status)
+                if(waiting) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else {
+                    Text(if(strict) "A working WireGuard connection is needed. Choose a saved location or check permission in Settings → VPN."
+                        else "You can choose a location or allow this stream to play without VPN protection.")
+                    RemoteButton(onClick={locations=true}) { Text("Choose location") }
+                    if(!strict) RemoteButton(onClick={resumeStream(true)}) { Text("Allow without VPN for this stream") }
+                }
+            }},
+            confirmButton={if(!waiting && (vpnMode!="Ask" || strict)) TextButton(onClick={
+                vpnWait=VpnWait(request.channel,request.position,request.autoplay,request.location)
+            }) { Text("Retry") }},
+            dismissButton={TextButton(onClick={stopPlayback()}) { Text("Stop playback") }})
+    }
     fun step(d: Int) { val c = playing ?: return; if (c.type != "live") return; val l = Store.visible("live"); val i = l.indexOfFirst { it.streamId == c.streamId }; if (i >= 0) play(l[(i + d + l.size) % l.size]) }
     LaunchedEffect(playing?.streamId) { val c = playing; if (c != null && c.type == "live" && Epg.now(c) == null) { if (withContext(Dispatchers.IO) { Epg.fetchShort(c) }) tick++ } }
     fun work(block: () -> Unit) { if(!busy) scope.launch { busy=true; status="Working..."; try { withContext(Dispatchers.IO) { block() }; status=Store.status; tick++ } catch(e: Exception) { status="Request failed. Check your source and connection." } finally { tick++; busy=false } } }
@@ -609,7 +692,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var stremioOpen by remember { mutableStateOf<Channel?>(null) }   // a Stremio title opened from the Home watchlist
     var playbackMenu by remember(playing) { mutableStateOf(false) }
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }  // youtube id, title
-    val canInspect = MovieProbe.foreground.value && playing==null && trailerKey==null && !full
+    val canInspect = MovieProbe.foreground.value && playing==null && trailerKey==null && !full && VpnGuard.canProbe()
     if (tab=="Movies" && movieDetails==null && canInspect && MovieQuality.idleScan && movieCatalogue.isNotEmpty()) {
         LaunchedEffect(tick,streamAgent) {
             delay(10000)
@@ -642,6 +725,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 RemoteButton(onClick={cycleEngine()},modifier=Modifier.fillMaxWidth().focusRequester(resumeFocus)) {
                     Text("Engine: $engineLabel")
                 }
+                RemoteButton(onClick={playbackMenu=false; locations=true}) { Text("VPN location") }
                 if(nativeActive) {
                     Text("Android Native uses SurfaceView and manages its own buffer. Switch to ExoPlayer to change these.",color=muted)
                 } else {
@@ -838,6 +922,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     if(playing?.type=="live") { MediaCommand(onClick={step(-1);interaction++}){Text("Previous")}; MediaCommand(onClick={step(1);interaction++}){Text("Next")} }
                     MediaCommand(onClick={togglePlayback();interaction++}, modifier=Modifier.focusRequester(exitFocus)){Icon(if(wantsPlay) Icons.Filled.Pause else Icons.Filled.PlayArrow,contentDescription=null,modifier=Modifier.size(20.dp));Spacer(Modifier.width(5.dp));Text(if(wantsPlay) "Pause" else "Play")}
                     if (seekableNow) { MediaCommand(onClick={seekNote=PlayerControls.seekBy(transport,-PlayerControls.SKIP_MS);interaction++}){Text("−10s")}; MediaCommand(onClick={seekNote=PlayerControls.seekBy(transport,PlayerControls.SKIP_MS);interaction++}){Text("+10s")} }
+                    MediaCommand(onClick={locations=true;interaction++}){Text("VPN · "+(VpnGuard.currentName ?: "Location"))}
                     MediaCommand(onClick={showTracks=true;interaction++}){Text("Audio / CC")}
                     MediaCommand(onClick={PlayerOptions.cycleAspect();if(!nativeActive) activeView[0]?.let{PlayerOptions.applyAspect(it)};interaction++}){Text("Aspect: ${PlayerOptions.aspect.label}")}
                     MediaCommand(onClick={showDiagnostics=!showDiagnostics;interaction++}){Text(if(showDiagnostics) "Hide AV info" else "AV info")}
@@ -948,6 +1033,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             RemoteButton(onClick={togglePlayback()}) { Text(if(wantsPlay) "Pause" else "Play") }
                             if(c.type=="live") RemoteButton(onClick={step(1)}) { Text("Ch ›") }
                             RemoteButton(onClick={playbackMenu=true}) { Text("Options") }
+                            RemoteButton(onClick={locations=true}) { Text("VPN location") }
                             RemoteButton(onClick={showTracks=true}) { Text("Audio / CC") }
                             if(nativeActive) RemoteButton(onClick={PlayerOptions.cycleAspect()}) { Text("Aspect: ${PlayerOptions.aspect.label}") }
                             RemoteButton(onClick={full=!full}) { Text(if(full) "Minimise" else "Full screen") }
