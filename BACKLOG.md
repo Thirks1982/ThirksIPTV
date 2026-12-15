@@ -300,3 +300,11 @@ Backup and restore show category counts, filtered values and duplicate WireGuard
 ## 0.21.46 · WireGuard backup retry
 
 Keep WireGuard selected after upload failure, block empty opted-in exports and show explicit VPN counts. The cross-device regression uses the production encryption format and separate device keys. Fire TV acceptance remains pending.
+
+## 0.21.52 · Single-connection playback hotfix
+
+The 0.21.50 preflight could block a local transfer on a delayed aggregate provider count. After an actual start on this account, allow 15 seconds from retirement for a local transfer once the loader count is zero and the release grace has elapsed. Keep the provider check for fresh playback. The counter cannot identify the remote session owner. A provider can still decline a request.
+
+Disable manual and automatic media probes, including saved opt-ins. Persist actual IPTV and Add ons quality, starts and errors per source. Hold Back to save progress, stop and close the task through normal VPN lifecycle handling. Short Back and Menu retain their roles.
+
+33 focused JVM checks passed. API 28 ART loaded the affected DEX classes. Check rapid channel changes, movie to Live TV, Retry, Back hold and relaunch with the owner's provider. Phase 4 remains paused.

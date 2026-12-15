@@ -136,6 +136,13 @@ internal object SourceQuality {
         }
         return Observation(MovieQuality.lines(v.width,v.height),labels.joinToString(" · "),System.currentTimeMillis(),verified,compatible,response)
     }
+    fun outcome(success:Boolean) {
+        val item=MovieProbe.handoff.outcome(success) ?: return
+        update(item) { old ->
+            old.copy(success=old.success+(if(success) 1 else 0),errors=old.errors+(if(success) 0 else 1),
+                attempted=System.currentTimeMillis())
+        }
+    }
     fun record(c:Channel,result:Observation?) {
         update(c) { old ->
             val now=System.currentTimeMillis()
@@ -147,20 +154,8 @@ internal object SourceQuality {
 }
 
 @Composable internal fun ScanningSettings() {
-    Text("Stream quality scanning")
     val config=SourceQuality
-    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-        SettingsChip(config.automatic,{config.automatic=!config.automatic; config.save()}) { Text("Automatic") }
-        SettingsChip(config.iptv,{config.iptv=!config.iptv; config.save()}) { Text("IPTV") }
-        SettingsChip(config.addons,{config.addons=!config.addons; config.save()}) { Text("Add ons") }
-    }
-    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-        listOf(3,5,10,15).forEach { n -> SettingsChip(config.timeout==n,{config.timeout=n; config.save()}) { Text("$n s timeout") } }
-    }
-    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-        listOf(1,3,7,14,30).forEach { n -> SettingsChip(config.days==n,{config.days=n; config.save()}) { Text("Cache $n days") } }
-    }
-    Text("One connection at a time · Up to 2 MiB per source")
+    Text("Stream checks paused. Quality is recorded during playback.")
     Text("Playback source preference")
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
         SourceMode.values().forEach { option -> SettingsChip(config.mode==option,{config.mode=option; config.save()}) { Text(option.label) } }

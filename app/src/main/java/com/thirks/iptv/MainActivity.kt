@@ -74,6 +74,17 @@ class MainActivity : ComponentActivity() {
     private var playbackKeyDown=false
     private var playbackKeyLong=false
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if(event.keyCode==android.view.KeyEvent.KEYCODE_BACK && !event.isCanceled &&
+            (event.isLongPress || (event.action==android.view.KeyEvent.ACTION_UP &&
+                event.eventTime-event.downTime>=android.view.ViewConfiguration.getLongPressTimeout()))) {
+            playbackKeyDown=false
+            if(!isFinishing) {
+                stopPlayback?.invoke()
+                // Normal onStop handles the configured VPN disconnect delay.
+                finishAndRemoveTask()
+            }
+            return true
+        }
         if(event.keyCode in listOf(android.view.KeyEvent.KEYCODE_BACK,android.view.KeyEvent.KEYCODE_MENU) && playbackRemote!=null) {
             if(event.action==android.view.KeyEvent.ACTION_DOWN) {
                 if(event.repeatCount==0) {
@@ -381,8 +392,12 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         val listener = object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int) { if (!(engine=="native")) wantsPlay=playWhenReady }
             override fun onPlaybackStateChanged(state: Int) { if(engine=="native") return; playbackState = state; if (state == Player.STATE_READY) { CrashDiagnostics.mediaStage="ExoPlayer ready"; lastPlaybackDiagnostic = "Player ready"; if (!loggedReady && playing?.type in listOf("live","movie","episode")) { loggedReady=true; checkProvider("Playback ready | " + requestDiagnostic,false) } } }
+            override fun onIsPlayingChanged(isPlaying:Boolean) {
+                if(isPlaying && engine!="native") SourceQuality.outcome(true)
+            }
             override fun onPlayerError(error: PlaybackException) {
                 if(engine=="native") return
+                SourceQuality.outcome(false)
                 val http = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
                 lastPlaybackDiagnostic = error.errorCodeName + (http?.let { " (HTTP ${it.responseCode})" } ?: "")
                 val headers = http?.headerFields?.keys?.filterNotNull()?.map { it.lowercase() }?.filter { it in listOf("location","server","via","content-type","www-authenticate") }?.joinToString(", ").orEmpty()
@@ -412,10 +427,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         pendingOpen=null
         val ticket=handoff.retire(player.mediaItemCount>0 || native.isPlaying)
         CrashDiagnostics.mediaStage="Releasing player"
+        okClient.dispatcher.cancelAll()
         native.stop()
         player.stop()
         player.clearMediaItems()
-        okClient.dispatcher.cancelAll()
         return ticket
     }
     fun holdForVpn(wait:VpnWait) {
@@ -439,13 +454,18 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             playbackError = "Invalid stream address. Refresh the catalogue and retry."; return
         }
         try {
+        handoff.opening(ticket,c,Store.state.xtream)
         CrashDiagnostics.mediaStage="Opening $engine"
         val start = if (c.type=="live") 0L else position ?: Library.resumeFrom(c)
         resumedFrom=start
         if(engine=="native") {
             requestDiagnostic="Android Native | ${c.type}"; playbackState=Player.STATE_BUFFERING; wantsPlay=autoplay
-            val onState:(Int,Boolean)->Unit={ state,active -> playbackState=state; wantsPlay=active }
-            val onError:(String)->Unit={ message -> playbackError=message; lastPlaybackDiagnostic=message }
+            val onState:(Int,Boolean)->Unit={ state,active ->
+                playbackState=state
+                wantsPlay=active
+                if(state==Player.STATE_READY && native.isPlaying) SourceQuality.outcome(true)
+            }
+            val onError:(String)->Unit={ message -> SourceQuality.outcome(false); playbackError=message; lastPlaybackDiagnostic=message }
             native.open(url,streamAgent,silentTest,audioLanguage,start,autoplay,onState,onError)
             return
         }
@@ -457,7 +477,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         val item=MediaItem.fromUri(url)
         val sourceFactory=DefaultMediaSourceFactory(ctx).setDataSourceFactory(handoff.track(if(cacheEnabled && c.type!="live") PlayerMemory.cachedFactory(ctx,upstream) else upstream,ticket))
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(audioLanguage.ifBlank { null }).setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,silentTest).build(); player.setMediaSource(sourceFactory.createMediaSource(item), start); player.prepare(); player.playWhenReady = autoplay
-        } catch (e: Exception) { CrashDiagnostics.record("Playback setup", e); playbackError = "Playback setup failed (${e.javaClass.simpleName})." }
+        } catch (e: Exception) { SourceQuality.outcome(false); CrashDiagnostics.record("Playback setup", e); playbackError = "Playback setup failed (${e.javaClass.simpleName})." }
     }
     fun retryPlayback(position:Long?=null,autoplay:Boolean=true) {
         val c=playing ?: return
@@ -477,7 +497,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             val account=Store.state.xtream
             val policy=VpnGuard.policy(c.type)
             val routed=policy=="Optional" || policy!="Require" && directAllowed || VpnGuard.ready()
-            if(account!=null && c.type in listOf("live","movie","episode") && routed) {
+            if(account!=null && c.type in listOf("live","movie","episode") && routed && !handoff.localTransfer(account)) {
                 val busy=providerBusy {
                     runInterruptible(Dispatchers.IO) { Account.fetch(account,1200)["Connections"] }
                 }
@@ -571,6 +591,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 else -> ""
             }
             if(reason.isNotEmpty() && autoRetries<3) {
+                SourceQuality.outcome(false)
                 autoRetries++
                 recoveryNotice="Reconnecting live TV ("+autoRetries+"/3)…"
                 val stamp=java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z",java.util.Locale.UK).format(java.util.Date())
@@ -588,6 +609,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         if (c.type != "live" && playbackState == Player.STATE_BUFFERING && playbackError.isEmpty() && autoRetries < 2) {
             delay(25000)
             if (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING) {
+                SourceQuality.outcome(false)
                 autoRetries++
                 retryPlayback(player.currentPosition)
             }
@@ -639,7 +661,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 streamInfo=native.diagnostics()
                 avBadges=native.badges()
                 val current=playing
-                if(current!=null && current.type in listOf("movie","episode","addon") && native.isPlaying) {
+                if(current!=null && current.type in listOf("live","movie","episode","addon") && native.isPlaying) {
                     val signature=avBadges.joinToString()
                     if(signature!=savedFormat) native.observation()?.let {
                         SourceQuality.record(current,it)
@@ -663,7 +685,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             avBadges=if(player.playbackState==Player.STATE_READY) StreamStats.badges(player) else emptyList()
             val title=playing
             val video=player.videoFormat
-            if(title!=null && player.isPlaying && title.type in listOf("movie","episode","addon") && video!=null && video.width>0 && video.height>0 && avBadges.isNotEmpty()) {
+            if(title!=null && player.isPlaying && title.type in listOf("live","movie","episode","addon") && video!=null && video.width>0 && video.height>0 && avBadges.isNotEmpty()) {
                 val signature=avBadges.joinToString()
                 if(signature!=savedFormat) {
                     SourceQuality.record(title,SourceQuality.measured(video,player.audioFormat,true))
@@ -689,6 +711,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             activeView[0]?.let { detachView(it) }
             pendingOpen?.cancel()
             handoff.retire(player.mediaItemCount>0)
+            okClient.dispatcher.cancelAll()
             StreamStats.detach(player)
             player.release()
         }
@@ -713,7 +736,6 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         if(playbackState==Player.STATE_READY && playbackError.isEmpty() && vpnWait==null) {
             delay(1500)
             if(transport.isPlaying) {
-                playing?.let { item -> SourceQuality.update(item) { it.copy(success=it.success+1) } }
                 save()
                 onSuccessfulSource=null
             }
@@ -836,9 +858,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     }
     LaunchedEffect(playing,playbackState,playbackError) {
         val item=playing ?: return@LaunchedEffect
-        if(item.type !in listOf("movie","episode","addon") || vpnWait!=null) return@LaunchedEffect
-        if(playbackError.isNotBlank() && !playbackError.startsWith("Connection in use") && !playbackError.startsWith("Previous connection")) SourceQuality.update(item) { it.copy(errors=it.errors+1) }
-        else if(playbackState==Player.STATE_BUFFERING && transport.currentPosition>0) {
+        if(item.type !in listOf("live","movie","episode","addon") || vpnWait!=null) return@LaunchedEffect
+        if(playbackError.isEmpty() && playbackState==Player.STATE_BUFFERING && transport.currentPosition>0) {
             delay(3000)
             SourceQuality.update(item) { it.copy(stalls=it.stalls+1) }
         }

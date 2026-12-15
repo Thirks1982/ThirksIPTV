@@ -16,6 +16,8 @@ import java.util.concurrent.atomic.AtomicReference
 internal object MovieProbe {
     val foreground = androidx.compose.runtime.mutableStateOf(false)
     private const val LIMIT = 2 * 1024 * 1024
+    // Single safety switch covers saved opt-ins, legacy details and manual checks.
+    const val enabled=false
     val gate=InspectionGate()
     val handoff=MediaHandoff()
     private val active = AtomicReference<okhttp3.Call?>()
@@ -52,7 +54,7 @@ internal object MovieProbe {
         val policy=if(c.type=="addon") {
             if(c.streamId.startsWith("series:")) "episode" else "movie"
         } else c.type
-        return foreground.value && !gate.blocked && !VpnGuard.switching &&
+        return enabled && foreground.value && !gate.blocked && !VpnGuard.switching &&
             ((VpnGuard.policy(policy)=="Optional" && VpnGuard.policy(c.type)=="Optional") || VpnGuard.ready())
     }
 
@@ -64,6 +66,7 @@ internal object MovieProbe {
     }
 
     suspend fun scan(movie:Channel,agent:String,onSkip:(String)->Unit={}):Observation? {
+        if(!enabled) return null
         if(movie.type!="addon") {
             val account=Store.state.xtream
             if(account==null || !movie.url.startsWith(account.host.trim().trimEnd('/')+"/") ||

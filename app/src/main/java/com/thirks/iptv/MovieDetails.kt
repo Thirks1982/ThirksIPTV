@@ -117,7 +117,7 @@ fun MovieDetailsScreen(
                 if(trailerId.isNotBlank()) RemoteButton(onClick={onTrailer(trailerId)}){Text("▶ Trailer")}
             }
         }
-        if(MovieProbe.supports(movie)) {
+        if(MovieProbe.enabled && MovieProbe.supports(movie)) {
             var attempt by remember(movie) { mutableIntStateOf(0) }
             var handled by remember(movie) { mutableIntStateOf(0) }
             var checking by remember(movie) { mutableStateOf(false) }

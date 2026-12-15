@@ -12,8 +12,43 @@ internal class MediaHandoff(private val clock:()->Long={System.nanoTime()/1_000_
     private var generation=0L
     private var pending=0
     private var releasedAt:Long?=null
+    private var attempt:Channel?=null
+    private var account:Xtream?=null
+    private var started=false
+    private var failed=false
+    private var previous:Xtream?=null
+    private var stoppedAt=0L
+
+    @Synchronized fun opening(ticket:Long,item:Channel,provider:Xtream?) {
+        if(!current(ticket)) return
+        attempt=item
+        account=provider?.takeIf { item.type in listOf("live","movie","episode") &&
+            item.url.startsWith(it.host.trim().trimEnd('/')+"/") }
+        started=false
+        failed=false
+    }
+
+    // Consume one start and at most one terminal failure per actual open.
+    @Synchronized fun outcome(success:Boolean):Channel? {
+        val item=attempt ?: return null
+        if(failed || (success && started)) return null
+        if(success) started=true else failed=true
+        return item
+    }
+
+    // The account API supplies an aggregate count, with no session ownership.
+    // During a local transfer only, that count can include our retired stream.
+    @Synchronized fun localTransfer(provider:Xtream)=
+        previous==provider && clock()-stoppedAt in 0L..15000L && clear()
+
     @Synchronized fun retire(wasPlaying:Boolean=false):Long {
-        if(wasPlaying) releasedAt=clock()
+        if(account!=null && started) {
+            previous=account
+            stoppedAt=clock()
+        }
+        if(wasPlaying || attempt!=null) releasedAt=clock()
+        account=null
+        attempt=null
         return ++generation
     }
     @Synchronized fun current(ticket:Long)=ticket==generation

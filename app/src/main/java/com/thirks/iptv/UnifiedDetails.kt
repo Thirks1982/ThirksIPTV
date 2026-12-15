@@ -167,7 +167,7 @@ internal fun UnifiedDetails(
     }
     val streams=(discovered+listOfNotNull(rememberedLink?.let { StreamChoice(it,"Previous link") })).distinctBy { it.item.url }
     val immediate=(local+streams.map { it.item }).distinctBy { it.url }
-    val scan=scanSources(immediate,idle,agent,selected)
+    val scan=if(MovieProbe.enabled) scanSources(immediate,idle,agent,selected) else null
     val showChooser=immediate.size>1
     val variants=remember(immediate,SourceQuality.revision,streams,MovieQuality.revision) {
         immediate.map { item ->
@@ -257,15 +257,15 @@ internal fun UnifiedDetails(
                 if(showChooser) RemoteButton({ chooser=true }) { Text("Choose source") }
                 if(canFind) RemoteButton({ find() }) { Text("Find streams") }
                 RemoteButton({ where=true }) { Text("Where to Watch") }
-                if(immediate.isNotEmpty()) TvCommand({scan.cancelled=false; scan.recheck++},enabled=!scan.busy) { Text("Recheck stream quality") }
+                if(scan!=null && immediate.isNotEmpty()) TvCommand({scan.cancelled=false; scan.recheck++},enabled=!scan.busy) { Text("Recheck stream quality") }
             }
             if(finding || !details.loaded && immediate.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if(scan.busy && scan.total>0) {
+            if(scan!=null && scan.busy && scan.total>0) {
                 LinearProgressIndicator(progress={scan.checked.toFloat()/scan.total},modifier=Modifier.fillMaxWidth())
                 Text("Checking ${scan.current} · ${scan.checked} of ${scan.total} · ${scan.skipped} skipped or unverified",maxLines=1)
                 TvCommand({ scan.cancelled=true; MovieProbe.stop() }) { Text("Cancel check") }
-            } else if(scan.status.isNotBlank()) Text("${scan.status} · ${scan.checked} of ${scan.total}")
-            if(!scan.busy && immediate.isNotEmpty() && recommended==null && !showChooser )
+            } else if(scan!=null && scan.status.isNotBlank()) Text("${scan.status} · ${scan.checked} of ${scan.total}")
+            if(scan?.busy!=true && immediate.isNotEmpty() && recommended==null && !showChooser )
                 Text("No source meets the current playback preference")
             if(recommended!=null) Text("${immediate.size} links · Best known · "+
                 (if(best?.type=="addon") "Add ons" else "IPTV")+" · "+recommended.quality.label(),maxLines=2)
