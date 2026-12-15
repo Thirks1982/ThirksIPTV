@@ -241,7 +241,10 @@ private val groupingLock=kotlinx.coroutines.sync.Mutex()
             groupingLock.lock()
             try {
                 val rows=ArrayList<Listing>(provider.size)
-                provider.forEach { rows.add(index.resolve(Listing(it))) }
+                provider.forEachIndexed { i,channel ->
+                    if(i%256==0) ensureActive()
+                    rows.add(index.resolve(Listing(channel)))
+                }
                 val cats=Stremio.sorted(manifests.values.flatten().distinct())
                 for(cat in cats) {
                     ensureActive()
@@ -262,7 +265,10 @@ private val groupingLock=kotlinx.coroutines.sync.Mutex()
             groups.forEach { group ->
                 val first=group.listings.firstOrNull { it.meta==null && (allowed==null || it.channel.url in allowed) }
                 group.listings.forEach { ids[Library.id(it.channel)]=group }
-                if(first!=null) cards.add(group.card(first))
+                if(first!=null) {
+                    val card=group.card(first)
+                    cards.add(if(card==first.channel) first.channel else card)
+                }
             }
             ids to cards
         }

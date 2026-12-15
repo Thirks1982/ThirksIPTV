@@ -29,8 +29,9 @@ object Epg {
     @Volatile var status = "Not refreshed"; private set
     // Small bounded hot cache; never retain the entire XMLTV guide.
     private val hot=object:LinkedHashMap<String,List<Prog>>(128,0.75f,true) {
-        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,List<Prog>>?)=size>128
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,List<Prog>>?)=size>DeviceMemory.budget.channels
     }
+    internal fun trimCache()=synchronized(hot){ hot.clear() }
     private val lock=Any()
     private fun norm(s:String)=s.trim().lowercase(Locale.ROOT)
     private fun open(ctx:Context):android.database.sqlite.SQLiteDatabase {

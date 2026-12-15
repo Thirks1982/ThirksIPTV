@@ -17,7 +17,7 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
     private val directory=File(ctx.noBackupFilesDir,"catalogue-index")
     private val times=ctx.getSharedPreferences("catalogue_times",0)
     private val gson=Gson()
-    private val slots=Semaphore(3)
+    private val slots=Semaphore(DeviceMemory.budget.workers)
     private var maintenance=false
     private val ttl=6*3600000L
     var running by mutableStateOf(false)
@@ -193,7 +193,7 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
                     try {
                         if(force || old==null || due(key(cat))) page(cat,true)
                         val current=state(cat.type).pages[cat]
-                        if(current!=null && !current.failed && !current.ended && current.titles.size<300 && due("next"+key(cat))) {
+                        if(current!=null && !current.failed && !current.ended && current.titles.size<DeviceMemory.budget.prefetch && due("next"+key(cat))) {
                             page(cat)
                             stamp("next"+key(cat))
                         }

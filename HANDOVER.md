@@ -66,3 +66,17 @@ Code inspection found that Home relied on a previous grid visit, filtering could
 No device crash trace was available. The crash cause, decoder pressure, native release timing and provider-side disconnect remain unconfirmed. Diagnostics include player and index stages plus heap usage. Request the redacted report and reproduction steps if a crash recurs. Reproduce with automatic checks off before opting in. Check both engines. ExoPlayer loaders are tracked, Android Native exposes release and first-frame events but no server-side close acknowledgement. A 750 ms local grace is followed by a bounded account check where available. A retired loader still open after 22 seconds needs Retry.
 
 Use Settings → Provider → Refresh catalogues for the global VOD refresh. Rebuild discards derived partitions and mappings and requests refresh. Clear drops derived caches, retaining source data and library. Background refresh can populate them again. Existing IPTV account, Add ons, VPN, Dropbox and viewing data do not require a reset. Signed links with unknown expiry may still need Refresh streams. Unknown identifiers, ambiguous remakes or insufficient corroboration can leave separate cards. Probe limits and unsupported stream types from 0.21.49 still apply. A playback format does not verify HDR or Atmos output.
+
+## 0.21.51 · Android 9 startup hotfix
+
+Reproduced on the official x86_64 Android 9 API 28 image with the published 0.21.50 APK. Logcat reported the same App line 1057 and StartLibrary line 147 as AFTGAZL. The verifier message, with the installation path omitted, was
+
+```
+java.lang.VerifyError: Verifier rejected class com.thirks.iptv.MainActivityKt$App$42: void com.thirks.iptv.MainActivityKt$App$42.invoke(androidx.compose.foundation.layout.BoxWithConstraintsScope, androidx.compose.runtime.Composer, int) failed to verify: void com.thirks.iptv.MainActivityKt$App$42.invoke(androidx.compose.foundation.layout.BoxWithConstraintsScope, androidx.compose.runtime.Composer, int): [0x1AAA] copy1 v3<-v259 type=Undefined cat=1
+```
+
+dexdump of classes3.dex at 0x1AAA confirms move/from16 v3, v259 just before remembered dialog setup. The failing invoke had 266 registers. The nested Content grew from 38,250 to 38,746 code units between 0.21.49 and 0.21.50. Splitting just Content still left 267 registers in invoke during a DEX-only check. Isolate both navigation dialogs and the screen bodies and reduce captures passed to Content. Kotlin 1.9.24 matches Compose compiler 1.5.14. The workflow uses D8 with core library desugaring, minSdk 23 and no R8 minification. No missing framework method was reported. These observations locate the invalid generated code but do not isolate a particular compiler pass. Keep API 28 cold startup in the regression gate.
+
+The AFTGAZL report supplied 54 MiB used of 384 MiB maximum with media and catalogue idle. No normal/large class pair, native allocation or peak was available from that report. Read the new device metrics under Settings → Playback or copy the latest diagnostic in Recovery. Peak is sampled in the process and can miss brief spikes. Native heap excludes other processes and some graphics allocations. Diagnostics are local, limited to six records and 64 KiB of text characters. They include bounded ART messages and cause frames. Untrusted arbitrary provider errors omit message bodies.
+
+For a regression, record screen, build, device, last actions and the redacted diagnostic. Do not clear data or uninstall. Keep further Phase 4 work on hold.

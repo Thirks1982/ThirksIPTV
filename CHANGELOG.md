@@ -47,3 +47,10 @@ Keep WireGuard selected after upload failure, block empty opted-in exports and s
 - Home now prepares the same title groups as Movies and TV shows. Search and details retain duplicate variants. Consolidated TV metadata keeps valid episodes when another record is incomplete.
 - Direct links remain selectable when inspection or the provider status API fails. Review sources after an error, filter Add ons links, refresh discovery and see playback evidence on Resume.
 - Settings → Provider offers Refresh catalogues, Rebuild unified catalogue index and Clear catalogue and matching cache.
+
+## 0.21.51 · Android 9 startup hotfix
+
+- Isolate navigation dialogs, screen routing and pane bodies to avoid the generated register read that crashed 0.21.50 before Home.
+- Show sampled heap use, native allocation and memory classes. Copy the latest local diagnostic from Recovery.
+- Scale artwork, EPG, metadata and index prefetch budgets. Release temporary caches on Android memory pressure.
+- Skip optional IPTV media checks without a known free slot. Preserve the existing playback preferences, account data and default-off automatic inspection.

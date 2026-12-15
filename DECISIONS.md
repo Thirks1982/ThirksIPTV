@@ -156,3 +156,7 @@ Explicit successful selection takes priority when eligible. Automatic, quality, 
 Automatic media checks default off, including on upgrades from 0.21.49. A new explicit opt-in enables them. Catalogue refresh remains independent. Manual checks retain the five-second default and 2 MiB read budget. Probe evidence defaults to seven days, while playback evidence survives probe expiry. Provider status failure skips an optional Xtream probe but permits a user playback request. A confirmed full account gets one delayed recheck before playback is held. A local handoff retires stale opens and drains probe and player work before switching. A provider counter is a snapshot and cannot reserve a slot.
 
 Keep quality visibility separate from identity and retain the original provider records for source selection. Leave Phase 4C gated on device feedback.
+
+## 0.21.51 · Android 9 stability
+
+Keep the existing largeHeap request. Budget against the granted Java limit, Android low-RAM flag and total physical memory. Retain playback buffer preferences and persistent storage. Trim disposable caches on pressure. Sampling and memory limits do not correct bytecode verification. Automatic checks stay off by default. Skip optional IPTV checks without a matching provider and confirmed capacity. Preserve normal playback on a status API failure.

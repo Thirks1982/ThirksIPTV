@@ -31,7 +31,9 @@ internal class StartupRecovery(ctx:Context) {
 @Composable internal fun StartupRecoveryScreen(retry:(Boolean)->Unit) {
     var updates by remember { mutableStateOf(false) }
     val focus=remember { FocusRequester() }
+    val context=androidx.compose.ui.platform.LocalContext.current
     val report=remember { CrashDiagnostics.read().substringBefore("\n---\n") }
+    LaunchedEffect(Unit) { CrashDiagnostics.screen="Recovery"; CrashDiagnostics.event("Recovery") }
     MaterialTheme(colorScheme=darkColorScheme()) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),
@@ -43,6 +45,10 @@ internal class StartupRecovery(ctx:Context) {
                 Button(onClick={updates=!updates}) { Text(if(updates) "Hide updates" else "Updates") }
                 if(updates) AppUpdatesScreen()
                 Text("Latest local diagnostic",style=MaterialTheme.typography.titleMedium)
+                if(report.isNotBlank()) Button(onClick={
+                    val clipboard=context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("ThirksIPTV diagnostic", report))
+                }) { Text("Copy diagnostic") }
                 report.ifBlank { "No error was recorded." }.lines().chunked(5).forEach {
                     Text(it.joinToString("\n"),Modifier.focusable(),style=MaterialTheme.typography.bodyMedium)
                 }

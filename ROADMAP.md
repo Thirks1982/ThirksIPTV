@@ -85,3 +85,7 @@ Deferred: D073 multiview, D082 profiles, D083 parental controls, D084 Trakt, D08
 ## 0.21.50 · Current gate
 
 Phase 4A/4B stabilisation awaits Fire TV and Android mobile feedback. Keep automatic probing off by default. Check the single-connection handoff and catalogue consistency in TEST_PLAN.md before considering Phase 4C. Live channel merging, further VPN and Dropbox work remain parked.
+
+## 0.21.51 · Hotfix acceptance
+
+The immediate gate is cold startup and repeated navigation on AFTGAZL and Android mobile with existing user data. Verify the single-session provider separately. Await owner feedback before any additional Phase 4 work.

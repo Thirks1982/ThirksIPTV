@@ -358,18 +358,20 @@ private data class HomeContent(
     val added:List<Channel> = emptyList(),
     val featured:List<Triple<Channel,String,String>> = emptyList()
 )
+internal fun trimHomeCache()=HomeCache.trim()
 private object HomeCache {
-    private var movieSource:List<Channel>?=null
-    private var seriesSource:List<Channel>?=null
+    fun trim() { movieSource=null; seriesSource=null; cached=null; artwork.clear() }
+    private var movieSource:java.lang.ref.WeakReference<List<Channel>>?=null
+    private var seriesSource:java.lang.ref.WeakReference<List<Channel>>?=null
     private var cached:HomeContent?=null
     private var updated=0L
     val artwork=object:LinkedHashMap<String,String>(32,0.75f,true) {
         override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,String>?)=size>32
     }
     fun find(movies:List<Channel>,series:List<Channel>):HomeContent? =
-        cached?.takeIf { System.currentTimeMillis()-updated<30*60000L && movieSource==movies && seriesSource==series }
+        cached?.takeIf { System.currentTimeMillis()-updated<30*60000L && movieSource?.get()==movies && seriesSource?.get()==series }
     fun store(movies:List<Channel>,series:List<Channel>,content:HomeContent) {
-        movieSource=movies;seriesSource=series;cached=content;updated=System.currentTimeMillis()
+        movieSource=java.lang.ref.WeakReference(movies);seriesSource=java.lang.ref.WeakReference(series);cached=content;updated=System.currentTimeMillis()
     }
     fun build(movies:List<Channel>,trending:List<Pair<Channel,Ratings.TrendingTitle>>,series:List<Pair<Channel,Ratings.TrendingTitle>>,prepared:List<Channel>?=null):HomeContent {
         val added=prepared ?: movies.asSequence().filter { it.addedAt>0 }.sortedByDescending { it.addedAt }.distinctBy { Ratings.clean(it.name) }.take(30).toList()

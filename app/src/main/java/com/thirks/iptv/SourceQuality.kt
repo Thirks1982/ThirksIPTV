@@ -178,6 +178,13 @@ internal suspend fun providerBusy(grace:Long=1000L,fetch:suspend ()->String?):Bo
     return full()
 }
 
+internal fun probeSlotAvailable(connection:String?):Boolean {
+    val parts=connection?.split(" ") ?: return false
+    val used=parts.firstOrNull()?.toIntOrNull() ?: return false
+    val limit=parts.getOrNull(2)?.toIntOrNull() ?: return false
+    return parts.getOrNull(1)=="of" && used in 0 until limit
+}
+
 internal fun occupied(connection:String?):Boolean {
     val fields=connection?.split(" ") ?: return false
     val used=fields.firstOrNull()?.toIntOrNull() ?: return false
@@ -224,15 +231,9 @@ internal class ScanProgress {
                 ensureActive()
                 state.current=if(item.type=="addon") "Add ons" else "IPTV · "+item.name.take(44)
                 if(!MovieProbe.permitted(item)) { state.skipped++; state.status="Checks paused · playback or VPN"; continue }
-                val account=Store.state.xtream
-                if(item.type!="addon" && account!=null) {
-                    val status=try { runInterruptible(Dispatchers.IO) { Account.fetch(account,config.timeout*1000)["Connections"] } }
-                        catch(e:CancellationException) { throw e }
-                        catch(e:Exception) { state.skipped++; state.status="Provider status unavailable"; continue }
-                    if(status==null) { state.skipped++; state.status="Provider status unavailable"; continue }
-                    if(occupied(status)) { state.skipped++; state.status="Provider connection in use"; continue }
-                }
-                val observation=MovieProbe.scan(item,agent)
+                var skipped=false
+                val observation=MovieProbe.scan(item,agent) { reason -> state.status=reason; skipped=true }
+                if(skipped) { state.skipped++; continue }
                 ensureActive()
                 config.record(item,observation)
                 if(observation==null) { incomplete++; state.skipped++ }

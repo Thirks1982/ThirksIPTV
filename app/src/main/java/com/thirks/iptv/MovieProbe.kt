@@ -58,23 +58,35 @@ internal object MovieProbe {
 
     suspend fun inspect(movie:Channel,agent:String):Boolean {
         if(!permitted(movie)) return false
-        val account=Store.state.xtream
-        if(account!=null) {
-            val clear=runInterruptible(Dispatchers.IO) {
-                runCatching { Account.fetch(account,SourceQuality.timeout*1000)["Connections"]?.let { !occupied(it) }==true }.getOrDefault(false)
-            }
-            if(!clear) return false
-        }
         val result=scan(movie,agent)
         SourceQuality.record(movie,result)
         return result?.detected?.let { it>0 }==true
     }
 
-    suspend fun scan(movie:Channel,agent:String):Observation? = gate.inspect({ permitted(movie) }) {
+    suspend fun scan(movie:Channel,agent:String,onSkip:(String)->Unit={}):Observation? {
+        if(movie.type!="addon") {
+            val account=Store.state.xtream
+            if(account==null || !movie.url.startsWith(account.host.trim().trimEnd('/')+"/") ||
+                !runCatching { StreamUrl.resolve(movie,account)==movie.url }.getOrDefault(false)) {
+                onSkip("No matching provider status")
+                return null
+            }
+            val status=try {
+                runInterruptible(Dispatchers.IO) { Account.fetch(account,SourceQuality.timeout*1000)["Connections"] }
+            } catch(e:CancellationException) { throw e }
+            catch(_:Exception) { null }
+            if(!probeSlotAvailable(status)) {
+                onSkip(if(occupied(status)) "Connection in use" else "Provider limit unknown")
+                return null
+            }
+        }
+        return gate.inspect({ permitted(movie) }) {
+        val started=android.os.SystemClock.elapsedRealtime()
         while(!handoff.clear()) {
-            if(!permitted(movie)) return@inspect null
+            if(!permitted(movie) || android.os.SystemClock.elapsedRealtime()-started>1500L) return@inspect null
             delay(50)
         }
+        CrashDiagnostics.probing=true
         CrashDiagnostics.mediaStage="Checking ${movie.type.takeIf { it in listOf("movie","episode","addon") } ?: "media"}"
         try { withTimeoutOrNull(SourceQuality.timeout*1000L) {
             coroutineScope {
@@ -92,9 +104,12 @@ internal object MovieProbe {
                 try { task.await() } finally { guard.cancel(); stop() }
             }
         } } finally {
+            CrashDiagnostics.probing=false
             handoff.cooling()
             CrashDiagnostics.mediaStage="Probe released"
         }
+    }
+
     }
 
     private suspend fun readHeaders(movie: Channel, agent: String): Observation? {

@@ -118,8 +118,9 @@ object Ratings {
         }
     }
     private data class ArtEntry(val art:CinematicArt,val time:Long)
+    internal fun trimArtwork()=synchronized(cinematicCache){ cinematicCache.clear() }
     private val cinematicCache=object:LinkedHashMap<String,ArtEntry>(32,0.75f,true) {
-        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,ArtEntry>?)=size>64
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,ArtEntry>?)=size>DeviceMemory.budget.pages+8
     }
     /** Called on IO, only for the selected featured title. Cache successful and missing artwork. */
     fun cinematic(name:String,series:Boolean=false,knownId:Int?=null):CinematicArt {

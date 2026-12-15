@@ -44,3 +44,19 @@ Install over 0.21.49. Record Pass, Fail or Not tested for each device. Record fa
 | Verify stored preference and quality after restart on both engines. Compare advertised and verified formats. | Not tested | Not tested |
 | Recheck manually, cancel, change episodes, navigate rapidly, play during inspection and retry after failure. Check provider session count, unavailable status and confirmed busy state. | Not tested | Not tested |
 | Check VPN loss and recovery, split routes, Live TV switching and playback recovery. Watch for crashes or decoder errors. | Not tested | Not tested |
+
+## 0.21.51 update only
+
+Install over 0.21.50 with no reset. Record Pass, Fail or Not tested per device. Report redacted diagnostics only.
+
+| Scenario | AFTGAZL | Android mobile |
+| --- | --- | --- |
+| Cold start, relaunch three times and open Home, menu and Settings | Not tested | Not tested |
+| Recovery if interrupted, Copy diagnostic, Retry and Open Settings | Not tested | Not tested |
+| Movies and TV shows with a large catalogue and repeated details navigation | Not tested | Not tested |
+| Compare current, sampled peak and native allocations before and after navigation and backgrounding | Not tested | Not tested |
+| Live TV, channel changes, VPN interruption and recovery | Not tested | Not tested |
+| Automatic checks off, cancel manual check, start playback during check, verify one provider session | Not tested | Not tested |
+| Library, credentials, profiles, preferences, history, watchlists and resume retained | Not tested | Not tested |
+
+On an API 28 test image check logcat for VerifyError on the first real launch. A loading screen or a successful build is insufficient. ART can reject a class before any corresponding UI branch is selected.

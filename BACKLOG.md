@@ -36,6 +36,13 @@ Android compilation and 16 targeted tests passed. Signed build 343-1 (443001) pu
 - [x] 52 focused JVM tests passed across 11 suites, including 8 stability tests. No device or live provider execution.
 - [ ] Reproduce the reported crashes with redacted diagnostics. Verify both engines, remote focus, VPN routing, actual provider release, quality persistence and all update cases in TEST_PLAN.md before Phase 4C.
 
+## 0.21.51 · Android 9 startup hotfix
+
+- [x] Reproduced the 0.21.50 VerifyError and subsequent recovery on API 28. Matched the verifier offset to DEX. See HANDOVER.md for evidence.
+- [x] Extract navigation and screens, bound disposable caches and report memory classes, heap and verifier context. Preserve data stores.
+- [x] Loaded the revised layout, Settings and browsing DEX classes under API 28 ART. All 56 focused JVM tests passed, including a synthetic 12,000-row catalogue.
+- [ ] Verify on Fire TV Cube Gen 3 and mobile with real data, repeated navigation, manual checks and single-session playback before any further phase.
+
 ## Active phase backlog (audit before implementation)
 
 - [ ] Phase 1: bugs, focus, playback stability and diagnostics (D044–D054, D057–D058, D067, D086).

@@ -158,10 +158,10 @@ object Stremio {
     }
     data class Browse(val titles:List<StMeta>,val offset:Int,val ended:Boolean,val time:Long=android.os.SystemClock.elapsedRealtime())
     private val browse=object:LinkedHashMap<String,Browse>(16,0.75f,true){
-        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,Browse>?)=size>12
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,Browse>?)=size>maxOf(3,DeviceMemory.budget.pages/4)
     }
     private val pages=object:LinkedHashMap<String,Pair<Long,List<StMeta>>>(32,0.75f,true){
-        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,Pair<Long,List<StMeta>>>?)=size>48
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,Pair<Long,List<StMeta>>>?)=size>DeviceMemory.budget.pages
     }
     private const val ttl=1800000L
     fun lastCatalogue(cats:List<StCat>)=cats.firstOrNull { catKey(it)==hidePrefs.getString("last_catalogue","") } ?: cats.firstOrNull()
