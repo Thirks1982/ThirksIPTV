@@ -60,6 +60,7 @@ internal fun DropboxSettings() {
                 }
             } catch(e:CloudFailure) { message=e.safe }
             catch(e:RollbackFailure) { message="Rollback incomplete. Check local storage and settings before continuing." }
+            catch(e:kotlinx.coroutines.CancellationException) { throw e }
             catch(e:Exception) { message="Could not finish. Check connection, storage, backup and passphrase. Refresh before retrying." }
             finally {
                 linked=Dropbox(ctx).linked
@@ -153,12 +154,19 @@ internal fun DropboxSettings() {
     } else Text("Selective Restore · "+date)
     val choices=if(archive==null) backup else selected
     val available=archive?.entries?.map { it.part }?.toSet() ?: Part.values().toSet()
+    if(archive!=null && Part.VPN !in available) Text("This backup contains no WireGuard profiles.")
+    val all=available-Part.VPN
+    TvCommand(onClick={
+        val next=all+(choices intersect setOf(Part.VPN))
+        if(archive==null) backup=next else selected=next
+    },enabled=all.isNotEmpty()) { Text("Select All · WireGuard opt-in below") }
+    val counts=archive?.let { remember(it) { data.counts(it.entries) } }
     Part.values().filter { it in available }.forEach { part ->
         TvCommand(onClick={
             val next=if(part in choices) choices-part else choices+part
             if(archive==null) backup=next else selected=next
         },modifier=Modifier.fillMaxWidth()) {
-            Text((if(part in choices) "✓  " else "○  ")+part.title)
+            Text((if(part in choices) "✓  " else "○  ")+part.title+(counts?.get(part)?.let { " · "+it+" item(s)" } ?: ""))
         }
     }
     if(Part.VPN in choices) Text("Includes private keys. Disconnect the source VPN and disable its auto-connect before handover. Use separate identities for simultaneous connections.")
@@ -169,12 +177,12 @@ internal fun DropboxSettings() {
             password=""
             backup=backup-Part.VPN
             task {
-                val captured=data.capture(parts)
+                val (captured,summary)=data.capture(parts)
                 val bytes=Backup.seal(captured,pass)
                 data.validate(Backup.open(bytes,pass))
                 publish(bytes,pass)
                 listing=inventory()
-                "Verified backup · "+captured.entries.map { it.part.title }.distinct().joinToString()
+                "Verified backup\n"+summary
             }
         },enabled=password.length>=12 && password.isNotBlank() && backup.isNotEmpty() && info!=null) { Text("Backup Now") }
         Text("Selective Restore · Enter your passphrase above, then choose a backup to validate.")
@@ -183,7 +191,9 @@ internal fun DropboxSettings() {
                 val pass=password
                 password=""
                 task {
-                    val decoded=data.validate(Backup.open(download(file),pass))
+                    val bytes=download(file)
+                    val decoded=try { data.validate(Backup.open(bytes,pass)) }
+                        catch(e:Exception) { throw CloudFailure("Backup validation failed. Check the passphrase or choose another backup. No settings changed.") }
                     selected=emptySet()
                     date=file.date
                     preview=decoded
@@ -203,9 +213,9 @@ internal fun DropboxSettings() {
                 confirm=false
                 val parts=selected
                 task {
-                    data.restore(archive,parts)
+                    val summary=data.restore(archive,parts)
                     preview=null
-                    "Restored. Reopen the app for all changes. Select VPN locations manually in Settings → VPN."
+                    "Restore complete\n"+summary+(if(Part.VPN in parts) "\nFind imported profiles in Settings → VPN. Connect manually." else "")
                 }
             }) { Text("Confirm and restore") }})
     }

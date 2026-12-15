@@ -35,6 +35,14 @@ import javax.crypto.spec.GCMParameterSpec
 internal data class Location(val id: String, val label: String)
 
 internal object Profiles {
+    private val changes=kotlinx.coroutines.flow.MutableStateFlow(0)
+    val revision:kotlinx.coroutines.flow.StateFlow<Int> = changes
+    fun refresh() { changes.value++ }
+    fun verify(ctx:Context,id:String,expected:ByteArray) {
+        read(ctx,id) { _,data -> check(data.contentEquals(expected)); validate(data) }
+        check(list(ctx).any { it.id==id })
+    }
+
     private const val alias = "thirks.wg.v1"
     private const val limit = 65536
 
@@ -221,7 +229,8 @@ internal fun VpnSettings() {
     var pending by remember { mutableStateOf<Location?>(null) }
     var confirm by remember { mutableStateOf("") }
     val chosen = items.firstOrNull { it.id == selected }
-    LaunchedEffect(Unit) {
+    val profileRevision by Profiles.revision.collectAsState()
+    LaunchedEffect(profileRevision) {
         items = withContext(Dispatchers.IO) { Profiles.list(app) }
         if (selected == null) selected = items.firstOrNull { it.id==VpnGuard.profile }?.id ?: items.firstOrNull()?.id
         // Restored locations must never become defaults just by opening Settings.
@@ -571,7 +580,8 @@ private fun AutomationSettings(items:List<Location>) {
 internal fun PlayerLocations(close:()->Unit, choose:(String)->Unit) {
     val app=LocalContext.current.applicationContext
     var items by remember { mutableStateOf<List<Location>?>(null) }
-    LaunchedEffect(Unit) { items=withContext(Dispatchers.IO) { Profiles.list(app) } }
+    val profileRevision by Profiles.revision.collectAsState()
+    LaunchedEffect(profileRevision) { items=withContext(Dispatchers.IO) { Profiles.list(app) } }
     AlertDialog(onDismissRequest=close,title={Text("VPN location")},
         text={Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
             verticalArrangement=Arrangement.spacedBy(8.dp)) {

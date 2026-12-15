@@ -41,15 +41,21 @@ internal class BackupData(private val ctx:Context) {
     private fun teamNames()=if(teams.exists()) gson.fromJson(teams.readText(),Array<String>::class.java).toList() else Sports.myTeams
     private fun values(v:Any)=if(v is Set<*>) v.map { it as String } else listOf(v.toString())
 
-    fun capture(parts:Set<Part>):Archive = synchronized(Store) {
+    fun capture(parts:Set<Part>):Pair<Archive,String> = synchronized(Store) {
         val rows=mutableListOf<Entry>()
+        val skipped=mutableMapOf<Part,Int>()
+        fun skip(part:Part,n:Int) { if(n>0) skipped[part]=(skipped[part] ?: 0)+n }
         val state=Store.state
+        if(Part.ACCOUNT in parts && (sessionBearing(state.playlistUrl) || sessionBearing(state.xtream?.host.orEmpty()))) skip(Part.ACCOUNT,1)
         if(Part.ACCOUNT in parts && !sessionBearing(state.playlistUrl) && !sessionBearing(state.xtream?.host.orEmpty()) && (state.xtream!=null || state.playlistUrl.isNotBlank())) {
             val x=state.xtream ?: Xtream()
             rows.add(Entry(Part.ACCOUNT,"provider","login",listOf(x.host,x.user,x.pass,state.playlistUrl)))
         }
         if(Part.TEAMS in parts) rows.add(Entry(Part.TEAMS,"sports","teams",teamNames()))
-        if(Part.VPN in parts) rows.addAll(Profiles.export(ctx))
+        if(Part.VPN in parts) {
+            try { rows.addAll(Profiles.export(ctx)) }
+            catch(e:Exception) { throw CloudFailure("Backup failed while reading WireGuard profiles. No backup uploaded.") }
+        }
         val keys=schema.keys + prefs("groups").all.keys.map { "groups" to it }
         for((store,key) in keys) {
             val part=field(store,key)?.first ?: continue
@@ -60,16 +66,19 @@ internal class BackupData(private val ctx:Context) {
                 store=="library" && key in setOf("watch","recent","progress") -> {
                     val items=com.google.gson.JsonParser.parseString(raw.single()).asJsonArray
                     val kept=items.filterNot { sessionBearing(it.toString()) }
+                    skip(part,items.size()-kept.size)
                     if(kept.isEmpty() && items.size()>0) continue
                     listOf(gson.toJson(kept))
                 }
                 store=="addons" -> raw.filterNot(::sessionBearing)
                 else -> raw
             }
+            if(store=="addons") skip(part,raw.size-safe.size)
             if(safe.isEmpty() && raw.isNotEmpty()) continue
             rows.add(Entry(part,store,key,safe))
         }
-        validate(Archive(rows))
+        if(rows.isEmpty()) throw CloudFailure("No selected data to back up.\n"+categorySummary(parts,emptyMap(),skipped,"session credentials"))
+        validate(Archive(rows)) to categorySummary(parts,counts(rows),skipped,"session credentials")
     }
 
     fun validate(archive:Archive):Archive {
@@ -120,41 +129,70 @@ internal class BackupData(private val ctx:Context) {
         check(edit.commit())
     }
 
-    fun restore(archive:Archive,parts:Set<Part>)=synchronized(Store) {
-        val rows=validate(archive).select(parts)
-        val existing=if(Part.VPN in parts) Profiles.export(ctx) else emptyList()
-        val labels=existing.map { it.values.first() }.toMutableSet()
-        val configs=existing.map { it.values.last() }.toMutableSet()
-        rollbackOnFailure {
-            if(Part.HISTORY in parts) add { Library.init(ctx) }
-            for(row in rows) when(row.part) {
-                Part.ACCOUNT -> Unit // last fallible operation, with Store's own rollback
-                Part.VPN -> {
-                    if(!configs.add(row.values.last())) continue
-                    val id=UUID.randomUUID().toString()
-                    var label=row.values.first()
-                    var n=1
-                    while(!labels.add(label)) label=row.values.first()+" (import "+(n++)+")"
-                    add { Profiles.delete(ctx,id) }
-                    val data=Base64.decode(row.values.last(),2)
-                    try { Profiles.install(ctx,id,label,data); Profiles.load(ctx,id) } finally { data.fill(0) }
-                }
-                Part.TEAMS -> {
-                    val old=teamNames()
-                    add { Sports.setMyTeams(ctx,old); check(teamNames()==old) }
-                    Sports.setMyTeams(ctx,row.values)
-                    check(teams.exists() && teamNames()==row.values)
-                }
-                else -> {
-                    val old=prefs(row.store).all[row.key]?.let(::values)
-                    add { write(row,old) }
-                    write(row,row.values)
-                }
-            }
-            if(Part.HISTORY in parts) Library.init(ctx)
-            rows.singleOrNull { it.part==Part.ACCOUNT }?.values?.let {
-                Store.restoreAccount(if(it[0].isBlank()) null else Xtream(it[0],it[1],it[2]),it[3])
+    fun counts(rows:List<Entry>):Map<Part,Int> = rows.groupBy { it.part }.mapValues { (_, entries) ->
+        entries.sumOf { row ->
+            when {
+                row.part==Part.TEAMS || field(row.store,row.key)?.second==Kind.SET -> row.values.size
+                row.store=="library" -> com.google.gson.JsonParser.parseString(row.values.single()).asJsonArray.size()
+                else -> 1
             }
         }
+    }
+
+    fun restore(archive:Archive,parts:Set<Part>)=synchronized(Store) {
+        val rows=validate(archive).select(parts)
+        val existing=try { if(Part.VPN in parts) Profiles.export(ctx) else emptyList() }
+        catch(e:Exception) { throw CloudFailure("Restore failed while checking existing WireGuard profiles. No settings changed.") }
+        val labels=existing.map { it.values.first() }.toMutableSet()
+        val configs=existing.map { it.values.last() }.toMutableSet()
+        val skipped=mutableMapOf<Part,Int>()
+        var processing:Part?=if(Part.VPN in parts) Part.VPN else null
+        try {
+            rollbackOnFailure {
+                if(Part.HISTORY in parts) add { Library.init(ctx) }
+                for(row in rows) {
+                    processing=row.part
+                    when(row.part) {
+                        Part.ACCOUNT -> Unit // last fallible operation, with Store's own rollback
+                        Part.VPN -> {
+                            if(!configs.add(row.values.last())) {
+                                skipped[Part.VPN]=(skipped[Part.VPN] ?: 0)+1
+                                continue
+                            }
+                            val id=UUID.randomUUID().toString()
+                            var label=row.values.first()
+                            var n=1
+                            while(!labels.add(label)) label=row.values.first()+" (import "+(n++)+")"
+                            add { Profiles.delete(ctx,id) }
+                            val data=Base64.decode(row.values.last(),2)
+                            try { Profiles.install(ctx,id,label,data); Profiles.verify(ctx,id,data) } finally { data.fill(0) }
+                        }
+                        Part.TEAMS -> {
+                            val old=teamNames()
+                            add { Sports.setMyTeams(ctx,old); check(teamNames()==old) }
+                            Sports.setMyTeams(ctx,row.values)
+                            check(teams.exists() && teamNames()==row.values)
+                        }
+                        else -> {
+                            val old=prefs(row.store).all[row.key]?.let(::values)
+                            add { write(row,old) }
+                            write(row,row.values)
+                        }
+                    }
+                }
+                if(Part.HISTORY in parts) { processing=Part.HISTORY; Library.init(ctx) }
+                rows.singleOrNull { it.part==Part.ACCOUNT }?.values?.let {
+                    processing=Part.ACCOUNT
+                    Store.restoreAccount(if(it[0].isBlank()) null else Xtream(it[0],it[1],it[2]),it[3])
+                }
+            }
+        } catch(e:RollbackFailure) {
+            throw CloudFailure("Restore failed in "+(processing?.title ?: "selected data")+". Rollback incomplete. Check local settings.")
+        } catch(e:Exception) {
+            throw CloudFailure("Restore failed in "+(processing?.title ?: "selected data")+". Changes were rolled back.")
+        }
+        if(Part.VPN in parts && rows.count { it.part==Part.VPN }>(skipped[Part.VPN] ?: 0)) Profiles.refresh()
+        val restored=counts(rows).mapValues { (part,count) -> count-(skipped[part] ?: 0) }
+        categorySummary(parts,restored,skipped,"already present")
     }
 }

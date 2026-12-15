@@ -164,3 +164,11 @@ internal fun sessionBearing(value:String):Boolean {
     }
     return sessionParameter.containsMatchIn(text)
 }
+
+
+internal fun categorySummary(parts:Set<Part>, counts:Map<Part,Int>, skipped:Map<Part,Int>, reason:String):String =
+    parts.sorted().joinToString("\n") { part ->
+        val count=counts[part] ?: 0
+        val omitted=skipped[part] ?: 0
+        part.title+": "+count+" item(s)"+(if(omitted>0) ", "+omitted+" skipped ("+reason+")" else "")
+    }

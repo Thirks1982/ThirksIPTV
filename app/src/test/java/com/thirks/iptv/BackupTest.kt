@@ -28,6 +28,12 @@ class BackupTest {
         assertEquals(Part.VPN,archive.select(setOf(Part.VPN)).single().part)
         assertTrue(runCatching { archive.select(setOf(Part.UI)) }.isFailure)
     }
+    @Test fun summaryShowsMissingAndDuplicateProfiles() {
+        val summary=categorySummary(setOf(Part.VPN,Part.WATCH),mapOf(Part.WATCH to 2),mapOf(Part.VPN to 1),"already present")
+        assertTrue(summary.contains("Watchlist: 2 item(s)"))
+        assertTrue(summary.contains("Share WireGuard profiles: 0 item(s), 1 skipped (already present)"))
+    }
+
     @Test fun wrongPassword() { assertTrue(runCatching { Backup.open(bytes,"wrong") }.isFailure) }
     @Test fun damagedAndTruncated() {
         val copy=bytes.clone()

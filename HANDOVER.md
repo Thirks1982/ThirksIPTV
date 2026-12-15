@@ -30,3 +30,7 @@ Focused JUnit run before CI passed 10/10 on the JVM, covering PBKDF, authenticat
 ## 0.21.44 · Fire TV Dropbox code entry
 
 Owner confirmed Android backup on 0.21.43 and reported inaccessible one-time code entry on Fire TV. The TV sign-in pane now focuses Enter one-time code alongside the QR, opens the existing masked system editor on Select and focuses Finish connecting after entry. Mobile retains its original field. Verify remote focus, Select, Cancel, Save and successful linking on Fire TV. Device checks pending.
+
+## 0.21.45 · Dropbox restore reporting
+
+Backup and restore show category counts, filtered values and duplicate WireGuard profiles. Select All covers ordinary categories while WireGuard retains its explicit switch. Restore checks imported WireGuard bytes against encrypted local storage and refreshes the VPN lists. Existing profiles remain inactive unless selected by the user. Destination-device acceptance pending.
