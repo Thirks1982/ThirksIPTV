@@ -17,6 +17,7 @@ internal object MovieProbe {
     val foreground = androidx.compose.runtime.mutableStateOf(false)
     private const val LIMIT = 2 * 1024 * 1024
     val gate=InspectionGate()
+    val handoff=MediaHandoff()
     private val active = AtomicReference<okhttp3.Call?>()
     private val client by lazy {
         OkHttpClient.Builder().callTimeout(7, TimeUnit.SECONDS)
@@ -60,7 +61,7 @@ internal object MovieProbe {
         val account=Store.state.xtream
         if(account!=null) {
             val clear=runInterruptible(Dispatchers.IO) {
-                runCatching { !occupied(Account.fetch(account,SourceQuality.timeout*1000)["Connections"]) }.getOrDefault(false)
+                runCatching { Account.fetch(account,SourceQuality.timeout*1000)["Connections"]?.let { !occupied(it) }==true }.getOrDefault(false)
             }
             if(!clear) return false
         }
@@ -70,7 +71,12 @@ internal object MovieProbe {
     }
 
     suspend fun scan(movie:Channel,agent:String):Observation? = gate.inspect({ permitted(movie) }) {
-        withTimeoutOrNull(SourceQuality.timeout*1000L) {
+        while(!handoff.clear()) {
+            if(!permitted(movie)) return@inspect null
+            delay(50)
+        }
+        CrashDiagnostics.mediaStage="Checking ${movie.type.takeIf { it in listOf("movie","episode","addon") } ?: "media"}"
+        try { withTimeoutOrNull(SourceQuality.timeout*1000L) {
             coroutineScope {
                 val task=async(Dispatchers.IO) {
                     try { readHeaders(movie,agent) }
@@ -85,6 +91,9 @@ internal object MovieProbe {
                 }
                 try { task.await() } finally { guard.cancel(); stop() }
             }
+        } } finally {
+            handoff.cooling()
+            CrashDiagnostics.mediaStage="Probe released"
         }
     }
 

@@ -150,3 +150,9 @@ Use the cached IPTV database and atomic per-catalogue Add ons files. Reconcile v
 Inspect only the open title or selected episode. Defaults are automatic checks for both source types, one probe, five seconds per media request sequence and a seven-day variant cache. Retry unknown results after 15 minutes or on manual recheck. Keep a two MiB media limit. A probe reports source metadata and initial latency. Only normal playback supplies observed starts, stalls and errors. Device HDR and Atmos output require separate verification.
 
 Explicit successful selection takes priority when eligible. Automatic, quality, stability, IPTV, Add ons, 1080p and ask modes apply to known links. Keep specials accessible and start new sessions on a regular episode when available.
+
+## 0.21.50 · Stability override for Phase 4A/4B
+
+Automatic media checks default off, including on upgrades from 0.21.49. A new explicit opt-in enables them. Catalogue refresh remains independent. Manual checks retain the five-second default and 2 MiB read budget. Probe evidence defaults to seven days, while playback evidence survives probe expiry. Provider status failure skips an optional Xtream probe but permits a user playback request. A confirmed full account gets one delayed recheck before playback is held. A local handoff retires stale opens and drains probe and player work before switching. A provider counter is a snapshot and cannot reserve a slot.
+
+Keep quality visibility separate from identity and retain the original provider records for source selection. Leave Phase 4C gated on device feedback.

@@ -18,6 +18,7 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
     private val times=ctx.getSharedPreferences("catalogue_times",0)
     private val gson=Gson()
     private val slots=Semaphore(3)
+    private var maintenance=false
     private val ttl=6*3600000L
     var running by mutableStateOf(false)
     var completed by mutableIntStateOf(0)
@@ -77,14 +78,14 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
     }
     suspend fun page(cat:StCat,reset:Boolean=false) {
         val owner=state(cat.type)
-        if(cat in owner.loading) return
+        if(maintenance || cat in owner.loading) return
         owner.loading[cat]=true
         try {
             val old=owner.pages[cat] ?: CataloguePage()
             val next=slots.withPermit { withContext(Dispatchers.IO) {
                 val start=if(reset) CataloguePage() else old
                 val fresh=start.next(cat) { Stremio.catalog(cat,skip=it) }
-                check(!fresh.failed)
+                check(!fresh.failed && !(reset && fresh.titles.isEmpty() && old.titles.isNotEmpty()))
                 val merged=if(reset && cat.pagination && fresh.titles.isNotEmpty())
                     fresh.copy(titles=(fresh.titles+old.titles).distinctBy { it.id },skip=maxOf(fresh.skip,old.skip)) else fresh
                 if(merged.titles.size<=1500) save(key(cat),merged)
@@ -99,8 +100,38 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
         } finally { owner.loading.remove(cat) }
     }
 
+    suspend fun clear(rebuild:Boolean) {
+        if(running || maintenance || states.values.any { it.loading.isNotEmpty() }) return
+        maintenance=true
+        running=true
+        try {
+            withContext(Dispatchers.IO) {
+                clearCatalogueFiles(directory)
+                times.edit().clear().apply()
+                mappings.edit().clear().apply()
+                Stremio.clearIndexCaches()
+                TitleStreams.clear()
+            }
+            states.values.forEach {
+                it.pages.clear()
+                it.manifests.clear()
+                it.knownGroups=emptyList()
+                it.byId=emptyMap()
+                it.homeRows=emptyList()
+                it.selected=null
+                it.mappingRevision++
+            }
+            errors=emptyList()
+            revision++
+            if(rebuild) request++
+        } catch(e:CancellationException) { throw e }
+        catch(e:Exception) { errors=listOf("Catalogue cache maintenance failed") }
+        finally { maintenance=false; running=false }
+    }
+
     suspend fun refresh(force:Boolean) = coroutineScope {
-        if(running) return@coroutineScope
+        if(running || maintenance) return@coroutineScope
+        CrashDiagnostics.indexStage="Refreshing"
         running=true
         completed=0
         errors=emptyList()
@@ -170,6 +201,22 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
                 } }
             } }
             coroutineContext.job.children.toList().joinAll()
-        } finally { running=false }
+        } finally { running=false; CrashDiagnostics.indexStage="Idle" }
     }
+}
+
+internal fun clearCatalogueFiles(directory:File) {
+    require(directory.name=="catalogue-index")
+    directory.listFiles()?.filter { it.isFile && it.name.matches(Regex("[0-9a-f]{64}([.](bak|new))?")) }
+        ?.forEach { check(it.delete()) }
+}
+
+@Composable internal fun CatalogueMaintenance(index:CatalogueIndex) {
+    val scope=rememberCoroutineScope()
+    androidx.compose.material3.Text("Catalogue maintenance")
+    SettingsButton(enabled=!index.running,onClick={index.request++}) { androidx.compose.material3.Text("Refresh catalogues") }
+    SettingsButton(enabled=!index.running,onClick={scope.launch { index.clear(true) }}) { androidx.compose.material3.Text("Rebuild unified catalogue index") }
+    SettingsButton(enabled=!index.running,onClick={scope.launch { index.clear(false) }}) { androidx.compose.material3.Text("Clear catalogue and matching cache") }
+    if(index.running) androidx.compose.material3.Text("${index.completed} of ${index.total} complete")
+    if(index.errors.isNotEmpty()) androidx.compose.material3.Text(index.errors.distinct().joinToString(" · "))
 }

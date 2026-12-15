@@ -24,7 +24,7 @@ object Account {
             val ms = exp * 1000; val days = (ms - System.currentTimeMillis()) / 86400000L
             SimpleDateFormat("d MMM yyyy", Locale.UK).format(Date(ms)) + if (ms > System.currentTimeMillis()) " · $days days left" else " · expired" }
         val max = s("max_connections")
-        if (max.isNotBlank()) out["Connections"] = "${s("active_cons").ifBlank { "0" }} of $max in use"
+        if (max.toIntOrNull()!=null && s("active_cons").toIntOrNull()!=null) out["Connections"] = "${s("active_cons").ifBlank { "0" }} of $max in use"
         if (s("is_trial") == "1") out["Trial"] = "Yes"
         return out
     }

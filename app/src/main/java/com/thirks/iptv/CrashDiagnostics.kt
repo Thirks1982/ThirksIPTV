@@ -6,6 +6,8 @@ import android.content.SharedPreferences
 /** Local-only report: no exception messages, URLs, account values or arbitrary thread names. */
 object CrashDiagnostics {
     private var prefs: SharedPreferences? = null
+    @Volatile var mediaStage="Idle"
+    @Volatile var indexStage="Idle"
     private var installed = false
     private var environment = ""
     @Synchronized fun install(context: Context) {
@@ -24,6 +26,9 @@ object CrashDiagnostics {
                 appendLine(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", java.util.Locale.UK).format(java.util.Date()))
                 appendLine(environment)
                 appendLine(stage)
+                appendLine("Media $mediaStage · Catalogue $indexStage")
+                val runtime=Runtime.getRuntime()
+                appendLine("Heap MiB ${(runtime.totalMemory()-runtime.freeMemory())/1048576} of ${runtime.maxMemory()/1048576}")
                 appendLine(error.javaClass.name)
                 error.stackTrace.take(20).forEach { frame ->
                     appendLine("${frame.className}.${frame.methodName}:${frame.lineNumber}")

@@ -18,6 +18,9 @@ internal class CatalogueState {
     var selected by mutableStateOf<StCat?>(null)
     var detail by mutableStateOf<TitleDetails?>(null)
     var knownGroups by mutableStateOf<List<TitleGroup>>(emptyList())
+    var homeRows by mutableStateOf<List<Channel>>(emptyList())
+    var byId by mutableStateOf<Map<String,TitleGroup>>(emptyMap())
+    var mappingRevision by mutableIntStateOf(0)
     val grid=LazyGridState()
     val categoryScroll=androidx.compose.foundation.lazy.LazyListState()
     val manifests=mutableStateMapOf<String,List<StCat>>()
@@ -44,19 +47,20 @@ internal fun ColumnScope.CatalogueGrid(
     val enabled=state.source!=CatalogueSource.IPTV
     val term=query.trim()
     val searching=term.isNotEmpty()
-    val results=remember(term,kind,state.selected) { mutableStateMapOf<StCat,List<StMeta>>() }
-    var pendingSearch by remember(term,enabled,kind,state.selected) { mutableIntStateOf(if(enabled && searching) urls.size else 0) }
-    var failedSearch by remember(term,enabled,kind,state.selected) { mutableIntStateOf(0) }
-    LaunchedEffect(term,enabled,kind,urls,state.selected) {
+    val results=remember(term,kind,state.selected,index.revision) { mutableStateMapOf<StCat,List<StMeta>>() }
+    var pendingSearch by remember(term,enabled,kind,state.selected,index.revision) { mutableIntStateOf(if(enabled && searching) urls.size else 0) }
+    var failedSearch by remember(term,enabled,kind,state.selected,index.revision) { mutableIntStateOf(0) }
+    LaunchedEffect(term,enabled,kind,urls,state.selected,index.revision) {
         if(!enabled || !searching) return@LaunchedEffect
         delay(350)
+        state.grid.scrollToItem(0)
         val requests=kotlinx.coroutines.sync.Semaphore(4)
         coroutineScope {
             urls.forEach { url -> launch {
                 try {
                     val manifest=requests.withPermit { runInterruptible(Dispatchers.IO) { Stremio.load(url) } }
                     val searchable=Stremio.searchCatalogues(Stremio.cats(manifest)).filter {
-                        it.type==kind && !Stremio.isHidden(it) && (state.selected==null || it==state.selected)
+                        it.type==kind && !Stremio.isHidden(it)
                     }
                     coroutineScope {
                         searchable.forEach { cat -> launch {
@@ -75,39 +79,39 @@ internal fun ColumnScope.CatalogueGrid(
     val cats=remember(urls,state.manifests.toMap()) {
         Stremio.sorted(urls.flatMap { state.manifests[it].orEmpty() }).distinct()
     }
-    val selected=state.selected
+    val selected=state.selected?.takeIf { !searching && it in cats }
     val snapshot=state.pages.toMap()
-    // Parse large provider lists once. Page arrivals reuse the evidence for every IPTV row.
-    val iptv by produceState(emptyList<Listing>(),provider) {
-        value=withContext(Dispatchers.Default) { provider.map { Listing(it) } }
-    }
     val loaded=remember(cats,snapshot) { cats.filter { snapshot[it]?.titles?.isNotEmpty()==true } }
     val matchesFromAddons=results.toMap()
-    var mappingRevision by remember { mutableIntStateOf(0) }
-    LaunchedEffect(term,iptv,matchesFromAddons) {
+    val base=state.knownGroups
+    LaunchedEffect(term,base,matchesFromAddons) {
         if(term.isBlank()) return@LaunchedEffect
         delay(500)
-        val remote=matchesFromAddons.flatMap { (cat,titles) -> titles.map { Listing(stremioChannel(it),cat,it) } }
-        if(index.enrich(iptv+remote,term)) mappingRevision++
+        val candidates=withContext(Dispatchers.Default) {
+            base.asSequence().flatMap { it.listings.asSequence() }.filter { it.identity.title.contains(term,true) }.toList()+
+                matchesFromAddons.flatMap { (cat,titles) -> titles.map { Listing(stremioChannel(it),cat,it) } }
+        }
+        if(index.enrich(candidates,term)) state.mappingRevision++
     }
-    val groups by produceState(emptyList<TitleGroup>(),iptv,loaded,snapshot,matchesFromAddons,mappingRevision) {
-        if(iptv.isNotEmpty()) delay(100)
+    val groups by produceState(base,base,matchesFromAddons,term) {
+        value=base
+        if(matchesFromAddons.isEmpty()) return@produceState
         value=withContext(Dispatchers.Default) {
-            groupTitles(buildList {
-                iptv.mapTo(this,index::resolve)
-                val pages=if(searching) {
-                    val cached=loaded.associateWith { cat -> snapshot[cat]!!.titles }
-                    (cached.keys+matchesFromAddons.keys).associateWith { cat ->
-                        (matchesFromAddons[cat].orEmpty()+cached[cat].orEmpty()).distinctBy { it.id }
-                    }
-                } else loaded.associateWith { snapshot[it]!!.titles }
-                Stremio.sorted(pages.keys.toList()).forEach { cat ->
-                    pages[cat].orEmpty().forEach { add(index.resolve(Listing(stremioChannel(it),cat,it))) }
-                }
+            val remote=Stremio.sorted(matchesFromAddons.keys.toList()).flatMap { cat ->
+                matchesFromAddons[cat].orEmpty().map { index.resolve(Listing(stremioChannel(it),cat,it)) }
+            }
+            val titles=remote.mapTo(HashSet()) { it.identity.nameKey }
+            val imdb=remote.mapNotNullTo(HashSet()) { it.identity.imdb }
+            val tmdb=remote.mapNotNullTo(HashSet()) { it.identity.tmdb }
+            val affected=base.filter { group -> group.listings.any {
+                it.identity.nameKey in titles || it.identity.imdb in imdb || it.identity.tmdb in tmdb ||
+                    it.identity.title.contains(term,true)
+            } }
+            groupTitles((affected.flatMap { it.listings }+remote).distinctBy {
+                Triple(it.catalog,Library.id(it.channel),it.channel.url to it.channel.group)
             })
         }
     }
-    LaunchedEffect(groups) { if(groups.isNotEmpty()) state.knownGroups=groups }
     val source=state.source
     val categories by produceState(emptyList<String>(),provider,source) {
         value=if(source==CatalogueSource.ADDONS) emptyList() else withContext(Dispatchers.Default) {
@@ -118,10 +122,11 @@ internal fun ColumnScope.CatalogueGrid(
     val recent=remember(category,Library.progressRevision.intValue) {
         if(category=="history") Library.recent().map(::watchTitleKey) else emptyList()
     }
-    val visible by produceState(emptyList<Pair<TitleGroup,Listing>>(),groups,source,selected,category,query,favourites,watch,recent,loaded) {
+    val visible by produceState(emptyList<Pair<TitleGroup,Listing>>(),groups,source,selected,category,query,favourites,watch,recent,loaded,provider,categories) {
         if(query.isNotBlank()) delay(180)
         value=withContext(Dispatchers.Default) {
-            val watched=watch.mapTo(HashSet(),Library::id)
+            val watched=watch.mapTo(HashSet(),::watchTitleKey)
+            val allowed=if(kind=="movie") provider.mapTo(HashSet()) { it.url } else null
             val order=if(source==CatalogueSource.ADDONS || selected!=null) {
                 val positions=HashMap<StCat,Map<String,Int>>()
                 loaded.forEach { cat -> positions[cat]=snapshot[cat]!!.titles.mapIndexed { index,m -> m.id to index }.toMap() }
@@ -133,12 +138,12 @@ internal fun ColumnScope.CatalogueGrid(
                     else group.listings
                 val row=candidates.firstOrNull { item ->
                     val c=item.channel
-                    item.accepts(source) && (selected==null || item.catalog==selected) &&
-                        (item.identity.title.contains(term,true) || item.catalog!=null && item.meta in matchesFromAddons[item.catalog].orEmpty()) && when(category) {
+                    (allowed==null || item.meta!=null || c.url in allowed) && item.accepts(source) && (selected==null || item.catalog==selected) &&
+                        (item.identity.title.contains(term,true) || item.catalog!=null && item.meta in matchesFromAddons[item.catalog].orEmpty()) && when(if(searching && category in categories) null else category) {
                             null -> true
-                            "★" -> c.name in favourites
-                            "＋" -> Library.id(c) in watched
-                            "history" -> Library.id(c) in recent
+                            "★" -> group.listings.any { it.channel.name in favourites }
+                            "＋" -> group.listings.any { Library.id(it.channel) in watched }
+                            "history" -> group.listings.any { Library.id(it.channel) in recent }
                             "new" -> c.addedAt>0
                             else -> item.catalog==null && c.group==category
                         }
@@ -220,5 +225,48 @@ internal fun ColumnScope.CatalogueGrid(
         if(!searching && enabled && selected!=null && snapshot[selected]?.ended==false) item {
             TextButton(onClick={load(selected)}) { Text(if(snapshot[selected]?.failed==true) "Retry" else "Load more") }
         }
+    }
+}
+
+/** Materialise the same visible groups for browsing, Home and library entry points.
+ * Build one section at a time on low-memory devices. */
+private val groupingLock=kotlinx.coroutines.sync.Mutex()
+@Composable internal fun PrepareCatalogue(state:CatalogueState,index:CatalogueIndex,provider:List<Channel>,visible:List<Channel> = provider) {
+    val pages=state.pages.toMap()
+    val manifests=state.manifests.toMap()
+    val version=state.mappingRevision
+    LaunchedEffect(provider,pages,manifests,version) {
+        if(state.knownGroups.isNotEmpty()) delay(250)
+        val groups=withContext(Dispatchers.Default) {
+            groupingLock.lock()
+            try {
+                val rows=ArrayList<Listing>(provider.size)
+                provider.forEach { rows.add(index.resolve(Listing(it))) }
+                val cats=Stremio.sorted(manifests.values.flatten().distinct())
+                for(cat in cats) {
+                    ensureActive()
+                    pages[cat]?.titles?.forEach { rows.add(index.resolve(Listing(stremioChannel(it),cat,it))) }
+                }
+                ensureActive()
+                groupTitles(rows)
+            } finally { groupingLock.unlock() }
+        }
+        state.knownGroups=groups
+    }
+    val groups=state.knownGroups
+    LaunchedEffect(groups,visible) {
+        val (ids,home)=withContext(Dispatchers.Default) {
+            val allowed=if(visible===provider) null else visible.mapTo(HashSet()) { it.url }
+            val ids=HashMap<String,TitleGroup>()
+            val cards=ArrayList<Channel>()
+            groups.forEach { group ->
+                val first=group.listings.firstOrNull { it.meta==null && (allowed==null || it.channel.url in allowed) }
+                group.listings.forEach { ids[Library.id(it.channel)]=group }
+                if(first!=null) cards.add(group.card(first))
+            }
+            ids to cards
+        }
+        state.byId=ids
+        state.homeRows=home
     }
 }

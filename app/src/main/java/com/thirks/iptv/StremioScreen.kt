@@ -237,9 +237,8 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
                     return when { Regex("2160p|4k|uhd", RegexOption.IGNORE_CASE).containsMatchIn(t) -> 2160; t.contains("1080", true) -> 1080; t.contains("720", true) -> 720; else -> 0 }
                 }
                 val atmosPattern = Regex("""\b(atmos|joc)\b""", RegexOption.IGNORE_CASE)
-                fun hasAtmos(source: StSource): Boolean = atmosPattern.containsMatchIn(source.name + " " + source.detail)
                 val filtered = f?.first.orEmpty().distinctBy { Triple(it.url, it.name, it.detail) }.filter {
-                    when (filter) { "4K" -> resolution(it) == 2160; "1080p" -> resolution(it) == 1080; "Playable" -> it.playable; "Atmos" -> hasAtmos(it); else -> true }
+                    streamMatches(filter,it.name+" "+it.detail,it.playable)
                 }
                 val shown = when(sort) {
                     "Smallest" -> filtered.sortedBy { sizeMb(it) ?: Double.MAX_VALUE }
@@ -249,7 +248,7 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
                 }
                 if (f != null && f.first.isNotEmpty()) {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("All", "4K", "1080p", "Atmos", "Playable").forEach { option -> FilterChip(selected = filter == option, onClick = { filter = option }, label = { Text(option) }) }
+                        streamFilters.forEach { option -> FilterChip(selected = filter == option, onClick = { filter = option }, label = { Text(option) }) }
                     }
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("Default", "Smallest", "Largest", "Quality").forEach { option -> FilterChip(selected = sort == option, onClick = { sort = option }, label = { Text(option) }) }

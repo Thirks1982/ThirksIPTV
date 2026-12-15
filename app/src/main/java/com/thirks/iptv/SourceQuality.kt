@@ -46,6 +46,7 @@ internal fun recommend(variants:List<Variant>,mode:SourceMode,preferred:String?,
         it.quality.supported!=false && (!occupied || it.item.type=="addon") &&
             (mode!=SourceMode.HD || it.quality.lines<=1080)
     }
+
     eligible.firstOrNull { it.key==preferred }?.let { return it }
     if(mode==SourceMode.ASK && eligible.size>1) return null
     return eligible.maxByOrNull { variant ->
@@ -57,8 +58,8 @@ internal fun recommend(variants:List<Variant>,mode:SourceMode,preferred:String?,
         }
         val confidence=when { q.verified -> 100; q.detected>0 -> 90; else -> 45 }
         val fidelity=q.lines.coerceIn(0,4320)*confidence/100+
-            (if(Regex("HDR|Dolby Vision|HLG").containsMatchIn(q.description)) 120 else 0)+
-            (if(Regex("Atmos|7[.]1|5[.]1").containsMatchIn(q.description)) 75 else 0)
+            (if(Regex("HDR|Dolby Vision|HLG",RegexOption.IGNORE_CASE).containsMatchIn(q.description)) 120 else 0)+
+            (if(Regex("Atmos|7[.]1|5[.]1",RegexOption.IGNORE_CASE).containsMatchIn(q.description)) 75 else 0)
         val reliability=q.success.coerceAtMost(4)*150-q.stalls.coerceAtMost(6)*120-q.errors.coerceAtMost(4)*400
         bias+when(mode) {
             SourceMode.QUALITY -> fidelity+reliability/10
@@ -83,7 +84,7 @@ internal object SourceQuality {
     private val gson=Gson()
     var revision by mutableIntStateOf(0)
     var mode by mutableStateOf(SourceMode.AUTO)
-    var automatic by mutableStateOf(true)
+    var automatic by mutableStateOf(false)
     var iptv by mutableStateOf(true)
     var addons by mutableStateOf(true)
     var timeout by mutableIntStateOf(5)
@@ -91,19 +92,20 @@ internal object SourceQuality {
     fun init(ctx:Context) {
         prefs=ctx.getSharedPreferences("source_inspection",0)
         mode=SourceMode.values().getOrNull(prefs.getInt("mode",0)) ?: SourceMode.AUTO
-        automatic=prefs.getBoolean("auto",true)
+        automatic=prefs.getBoolean("optIn50",false)
         iptv=prefs.getBoolean("iptv",true)
         addons=prefs.getBoolean("addons",true)
         timeout=prefs.getInt("timeout",5).coerceIn(2,15)
         days=prefs.getInt("days",7).coerceIn(1,30)
     }
     fun save() {
-        prefs.edit().putBoolean("auto",automatic).putBoolean("iptv",iptv).putBoolean("addons",addons)
+        prefs.edit().putBoolean("optIn50",automatic).putBoolean("iptv",iptv).putBoolean("addons",addons)
             .putInt("mode",mode.ordinal).putInt("timeout",timeout).putInt("days",days).apply()
     }
-    private fun key(c:Channel)=streamKey(c.type+"|"+c.url)
+    private fun key(c:Channel)=qualityKey(c)
     fun read(c:Channel):Observation {
-        val raw=prefs.getString(key(c),null) ?: return Observation()
+        val raw=prefs.getString(key(c),null)
+            ?: prefs.getString(streamKey(c.type+"|"+c.url),null) ?: return Observation()
         return runCatching { gson.fromJson(raw,Observation::class.java) }.getOrNull() ?: Observation()
     }
     fun fresh(q:Observation,now:Long=System.currentTimeMillis())=
@@ -117,6 +119,9 @@ internal object SourceQuality {
         if(v.width>0 && v.height>0) labels+="${v.width}×${v.height}"
         if(v.colorInfo?.colorTransfer==androidx.media3.common.C.COLOR_TRANSFER_ST2084 && v.colorInfo?.hdrStaticInfo!=null)
             labels+="PQ · static HDR metadata"
+        v.containerMimeType?.let { labels+=it }
+        v.sampleMimeType?.let { labels+=it }
+        a?.sampleMimeType?.let { labels+=it }
         if(v.frameRate>0) labels+="${v.frameRate} fps"
         if(v.bitrate>0) labels+="${v.bitrate/1000} kbps"
         if(size>0) labels+="%.2f GiB".format(java.util.Locale.ROOT,size/1073741824.0)
@@ -134,7 +139,7 @@ internal object SourceQuality {
     fun record(c:Channel,result:Observation?) {
         update(c) { old ->
             val now=System.currentTimeMillis()
-            if(result==null || old.verified && !result.verified && !stale(old.detected,now,days*86400000L))
+            if(result==null || old.verified && !result.verified)
                 old.copy(attempted=now)
             else result.copy(success=old.success,errors=old.errors,stalls=old.stalls,attempted=now)
         }
@@ -162,6 +167,17 @@ internal object SourceQuality {
     }
 }
 
+// A full account can be the previous session still closing. Recheck once.
+// Unknown status must never veto a normal player request.
+internal suspend fun providerBusy(grace:Long=1000L,fetch:suspend ()->String?):Boolean {
+    suspend fun full()=try { occupied(fetch()) }
+        catch(e:CancellationException) { throw e }
+        catch(_:Exception) { false }
+    if(!full()) return false
+    delay(grace)
+    return full()
+}
+
 internal fun occupied(connection:String?):Boolean {
     val fields=connection?.split(" ") ?: return false
     val used=fields.firstOrNull()?.toIntOrNull() ?: return false
@@ -174,7 +190,9 @@ internal class ScanProgress {
     var total by mutableIntStateOf(0)
     var status by mutableStateOf("")
     var busy by mutableStateOf(false)
-    var occupied by mutableStateOf(false)
+    var current by mutableStateOf("")
+    var skipped by mutableIntStateOf(0)
+    var cancelled by mutableStateOf(false)
     var recheck by mutableIntStateOf(0)
     var handled=0
 }
@@ -183,9 +201,11 @@ internal class ScanProgress {
     val state=remember(selection) { ScanProgress() }
     val config=SourceQuality
     val active=enabled && MovieProbe.foreground.value
-    LaunchedEffect(items,state,active,state.recheck,config.automatic,config.iptv,config.addons) {
+    LaunchedEffect(items,state,active,state.recheck,state.cancelled,config.automatic,config.iptv,config.addons) {
         state.busy=false
+        if(state.cancelled) { state.status="Cancelled"; return@LaunchedEffect }
         state.checked=0
+        state.skipped=0
         val force=state.recheck!=state.handled
         state.handled=state.recheck
         val queue=items.distinctBy { it.url }.filter {
@@ -197,24 +217,25 @@ internal class ScanProgress {
         if(!active) { state.status="Checks paused"; return@LaunchedEffect }
         state.busy=true
         var incomplete=0
-        state.occupied=false
+
         try {
             delay(250)
             for(item in queue) {
                 ensureActive()
-                if(!MovieProbe.permitted(item)) { state.status="Checks paused · playback or VPN"; continue }
+                state.current=if(item.type=="addon") "Add ons" else "IPTV · "+item.name.take(44)
+                if(!MovieProbe.permitted(item)) { state.skipped++; state.status="Checks paused · playback or VPN"; continue }
                 val account=Store.state.xtream
                 if(item.type!="addon" && account!=null) {
                     val status=try { runInterruptible(Dispatchers.IO) { Account.fetch(account,config.timeout*1000)["Connections"] } }
                         catch(e:CancellationException) { throw e }
-                        catch(e:Exception) { state.status="Provider status unavailable"; continue }
-                    state.occupied=occupied(status)
-                    if(state.occupied) { state.status="Provider connection in use"; continue }
+                        catch(e:Exception) { state.skipped++; state.status="Provider status unavailable"; continue }
+                    if(status==null) { state.skipped++; state.status="Provider status unavailable"; continue }
+                    if(occupied(status)) { state.skipped++; state.status="Provider connection in use"; continue }
                 }
                 val observation=MovieProbe.scan(item,agent)
                 ensureActive()
                 config.record(item,observation)
-                if(observation==null) incomplete++
+                if(observation==null) { incomplete++; state.skipped++ }
                 state.checked++
             }
             if(state.status.isBlank()) state.status=if(incomplete==0) "Checks complete" else "$incomplete incomplete"

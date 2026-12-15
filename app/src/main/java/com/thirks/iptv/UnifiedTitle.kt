@@ -17,8 +17,31 @@ internal fun episodeNumber(name:String):EpisodeNumber? =
         if(s!=null && e!=null) EpisodeNumber(s,e) else null
     }
 
-internal fun streamKey(value:String):String = MessageDigest.getInstance("SHA-256")
-    .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+internal fun streamKey(value:String):String {
+    val hex="0123456789abcdef"
+    val bytes=MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+    return buildString(64) {
+        for(byte in bytes) {
+            append(hex[(byte.toInt() and 255) ushr 4])
+            append(hex[byte.toInt() and 15])
+        }
+    }
+}
+
+internal fun reusableLink(url:String,now:Long=System.currentTimeMillis()):Boolean {
+    if(!url.startsWith("https://")) return false
+    val params=url.substringAfter('?',"").substringBefore('#').split('&')
+    return params.none {
+        val key=it.substringBefore('=').lowercase()
+        when(key) {
+            "expires","exp" -> it.substringAfter('=').toLongOrNull()?.let { time ->
+                (if(time>100000000000L) time else time*1000)<=now
+            } ?: true
+            "x-amz-expires","x-goog-expires" -> true
+            else -> false
+        }
+    }
+}
 
 internal fun listingKeys(group:TitleGroup):List<String> = group.listings.flatMap { listing ->
     val c=listing.channel
@@ -27,8 +50,16 @@ internal fun listingKeys(group:TitleGroup):List<String> = group.listings.flatMap
         "${listing.catalog?.addonUrl.orEmpty()}/${Library.id(c)}")
 }.distinct().map(::streamKey)
 
+internal fun stableStreamId(c:Channel):String {
+    val host=runCatching { java.net.URI(c.url).host }.getOrNull().orEmpty()
+    return streamKey(listOf(c.type,c.streamId,c.seriesId,host,c.url.substringBefore('?').substringAfterLast('/')).joinToString("|"))
+}
+
+internal fun qualityKey(c:Channel)=streamKey(listOf(c.type,c.streamId,c.seriesId,c.catalogueEpisode.orEmpty(),
+    c.sourceVariant ?: stableStreamId(c)).joinToString("|"))
+
 internal fun playbackKey(channel:Channel):String = streamKey(when {
-    channel.type=="addon" -> channel.url
+    channel.type=="addon" -> channel.sourceVariant ?: stableStreamId(channel)
     channel.type=="episode" && channel.seriesId.isNotBlank() -> "series:${channel.seriesId}"
     else -> Library.id(channel)
 })
@@ -62,14 +93,24 @@ internal object TitleStreams {
         override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,Pair<Long,StreamResults>>?)=size>24
     }
 
-    private fun resolveSearchTarget(addon:StAddon,title:Channel,type:String,episode:EpisodeNumber?):List<String> {
+    @Synchronized fun clear() { cache.clear() }
+
+    fun searchSummary(addon:StAddon,title:Channel,type:String,refresh:Boolean):StMeta? {
         val identity=Identity(title)
-        val expected=identity.fallback ?: return emptyList()
+        val expected=identity.fallback ?: return null
         val cat=Stremio.searchCatalogues(Stremio.cats(addon)).firstOrNull { it.type==type && !Stremio.isHidden(it) }
-            ?: return emptyList()
-        val hit=Stremio.catalog(cat,identity.title).filter {
-            it.type==type && Identity(stremioChannel(it)).fallback==expected
-        }.distinctBy { it.id }.singleOrNull() ?: return emptyList()
+            ?: return null
+        return Stremio.catalog(cat,identity.title,refresh=refresh).filter {
+            val other=Identity(stremioChannel(it))
+            it.type==type && other.fallback==expected &&
+                (identity.tmdb==null || other.tmdb==null || identity.tmdb==other.tmdb) &&
+                (identity.imdb==null || other.imdb==null || identity.imdb==other.imdb) &&
+                (identity.region==null || other.region==null || identity.region==other.region)
+        }.distinctBy { it.id }.singleOrNull()
+    }
+
+    private fun resolveSearchTarget(addon:StAddon,title:Channel,type:String,episode:EpisodeNumber?,refresh:Boolean):List<String> {
+        val hit=searchSummary(addon,title,type,refresh) ?: return emptyList()
         if(episode==null) return listOf(hit.id)
         val full=Stremio.fullMeta(hit,listOf(addon),addon.url)
         return (hit.videos+full.videos).filter { it.season==episode.season && it.episode==episode.episode }.map { it.id }
@@ -90,21 +131,31 @@ internal object TitleStreams {
                 episode?.let { "$imdb:${it.season}:${it.episode}" } ?: imdb
             })
             val slots=kotlinx.coroutines.sync.Semaphore(4)
-            val all=manifests.map { url -> async {
+            val loaded=manifests.map { url -> async {
                 slots.withPermit {
-                    val addon=try { runInterruptible(Dispatchers.IO) { Stremio.load(url) } }
+                    try { runInterruptible(Dispatchers.IO) { Stremio.load(url,refresh) } }
                     catch(e:CancellationException) { throw e }
-                    catch(e:Exception) { return@withPermit StreamResults(emptyList(),1) }
+                    catch(e:Exception) { null }
+                }
+            } }.awaitAll()
+            val addons=loaded.filterNotNull()
+            val resolved=if(ids.none { it.startsWith("tt") }) addons.map { addon -> async {
+                slots.withPermit {
+                    try { runInterruptible(Dispatchers.IO) { resolveSearchTarget(addon,title,type,episode,refresh) } }
+                    catch(e:CancellationException) { throw e }
+                    catch(e:Exception) { emptyList() }
+                }
+            } }.awaitAll().flatten() else emptyList()
+            val targetsForStreams=(ids+resolved).distinct()
+            val all=addons.map { addon -> async {
+                slots.withPermit {
                     var failures=0
-                    val resolved=if(ids.isEmpty()) try {
-                        runInterruptible(Dispatchers.IO) { resolveSearchTarget(addon,title,type,episode) }
-                    } catch(e:CancellationException) { throw e }
-                    catch(e:Exception) { failures++; emptyList() } else emptyList()
-                    val choices=(ids+resolved).distinct().filter { Stremio.supports(addon,"stream",type,it) }.flatMap { id ->
+                    val choices=targetsForStreams.filter { Stremio.supports(addon,"stream",type,it) }.flatMap { id ->
                         try {
                             runInterruptible(Dispatchers.IO) { Stremio.streamsFrom(addon,type,id) }.filter { it.playable }.map { stream ->
                                 val size=stream.advertisedSize?.let { "%.2f GiB".format(java.util.Locale.ROOT,it/1073741824.0) }
-                                StreamChoice(Channel(title.name,stream.url,"Stremio",title.logo,type="addon",streamId="$type:$id"),
+                                StreamChoice(Channel(title.name,stream.url,"Stremio",title.logo,type="addon",streamId="$type:$id",
+                                    sourceVariant=streamKey(listOf(addon.name,type,id,stream.name,stream.detail,stream.advertisedSize).joinToString("|"))),
                                     "${stream.addon} · ${stream.name}",listOfNotNull(stream.detail.takeIf { it.isNotBlank() },size).joinToString(" · "))
                             }
                         } catch(e:CancellationException) { throw e }
@@ -113,7 +164,7 @@ internal object TitleStreams {
                     StreamResults(choices,failures)
                 }
             } }.awaitAll()
-            val result=StreamResults(all.flatMap { it.choices }.distinctBy { it.item.url },all.sumOf { it.failures })
+            val result=StreamResults(all.flatMap { it.choices }.distinctBy { it.item.url },all.sumOf { it.failures }+loaded.count { it==null })
             synchronized(cache) { cache[key]=android.os.SystemClock.elapsedRealtime() to result }
             result
         }
@@ -130,6 +181,10 @@ internal fun homeListing(channel:Channel):Listing {
 internal fun mergeEpisodes(summary:StMeta,full:StMeta):StMeta {
     if(full.id!=summary.id || full.type!=summary.type) return summary
     return full.copy(videos=(full.videos+summary.videos).distinctBy { it.id },
+        name=full.name.ifBlank { summary.name },background=full.background.ifBlank { summary.background },
+        trailer=full.trailer.ifBlank { summary.trailer },rating=full.rating.ifBlank { summary.rating },
+        year=full.year.ifBlank { summary.year },genres=full.genres.ifBlank { summary.genres },
+        imdbId=full.imdbId.ifBlank { summary.imdbId },tmdbId=full.tmdbId.ifBlank { summary.tmdbId },
         description=full.description.ifBlank { summary.description },poster=full.poster.ifBlank { summary.poster })
 }
 
@@ -140,4 +195,16 @@ internal fun initialEpisode(numbers:List<EpisodeNumber>,last:EpisodeNumber?,fini
         return last
     }
     return regular.firstOrNull() ?: numbers.minOrNull()
+}
+
+internal val streamFilters=listOf("All","4K","1080p","720p","HDR","Dolby Vision","Atmos","Playable")
+internal fun streamMatches(filter:String,text:String,playable:Boolean=true):Boolean = when(filter) {
+    "4K" -> Regex("""(?i)\b(2160p?|4k|uhd)\b""").containsMatchIn(text)
+    "1080p" -> text.contains("1080")
+    "720p" -> text.contains("720")
+    "HDR" -> text.contains("HDR",true) || text.contains("HLG",true)
+    "Dolby Vision" -> Regex("""(?i)dolby[ ._-]?vision|\b(dv|dovi)\b""").containsMatchIn(text)
+    "Atmos" -> Regex("""(?i)\b(atmos|joc)\b""").containsMatchIn(text)
+    "Playable" -> playable
+    else -> true
 }

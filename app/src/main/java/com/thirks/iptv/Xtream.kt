@@ -63,19 +63,40 @@ class XtreamClient(private val x: Xtream) {
         return quality + listOf("plot", "description", "cast", "actors", "director", "genre", "duration", "releasedate", "rating", "movie_image", "youtube_trailer").associateWith { info.s(it) } + ("backdrop" to (info.get("backdrop_path")?.takeIf { it.isJsonArray }?.asJsonArray?.firstOrNull()?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()))
     }
     /** Series synopsis, cast, genre, rating and cover. Mirrors movieInfo but for the series as a whole. */
-    fun seriesInfo(seriesId: String): Map<String, String> {
-        val root = api("get_series_info", "&series_id=$seriesId").asJsonObject
+    private fun show(seriesId:String)=api("get_series_info", "&series_id="+enc(seriesId)).asJsonObject
+    fun seriesInfo(seriesId:String)=seriesInfo(show(seriesId))
+    fun seriesDetails(seriesId:String):Pair<Map<String,String>,List<Channel>> {
+        val root=show(seriesId)
+        return seriesInfo(root) to parseEpisodes(root,seriesId)
+    }
+    private fun seriesInfo(root:JsonObject): Map<String,String> {
         val info = root.get("info")?.takeIf { it.isJsonObject }?.asJsonObject ?: return emptyMap()
         return listOf("plot", "cast", "genre", "director", "releaseDate", "rating", "cover", "youtube_trailer").associateWith { info.s(it) } + ("backdrop" to (info.get("backdrop_path")?.takeIf { it.isJsonArray }?.asJsonArray?.firstOrNull()?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()))
     }
-    fun episodes(seriesId: String): List<Channel> {
-        val eps = api("get_series_info", "&series_id=$seriesId").asJsonObject.getAsJsonObject("episodes") ?: return emptyList()
-        return eps.entrySet().sortedBy { it.key.toIntOrNull() ?: 0 }.flatMap { (season, arr) ->
-            arr.asJsonArray.map { val o = it.asJsonObject
-                val ext = o.s("container_extension").ifEmpty { "mkv" }
-                val n = o.s("episode_num").padStart(2, '0')
-                Channel("S${season.padStart(2, '0')}E$n  ${o.s("title")}", StreamUrl.build(x, "series", o.s("id"), ext),
-                    logo = o.get("info")?.takeIf { it.isJsonObject }?.asJsonObject?.s("movie_image").orEmpty(), plot = o.get("info")?.takeIf { it.isJsonObject }?.asJsonObject?.s("plot").orEmpty(), rating = o.get("info")?.takeIf { it.isJsonObject }?.asJsonObject?.s("rating").orEmpty(), type = "episode", streamId = o.s("id"), seriesId = seriesId) } }
+    fun episodes(seriesId:String)=parseEpisodes(show(seriesId),seriesId)
+    internal fun parseEpisodes(root:JsonObject,seriesId:String):List<Channel> {
+        val eps=root.get("episodes") ?: return emptyList()
+        val seasons=when {
+            eps.isJsonObject -> eps.asJsonObject.entrySet().map { it.key.toIntOrNull() to it.value }
+            eps.isJsonArray -> listOf(null to eps)
+            else -> return emptyList()
+        }
+        return seasons.flatMap { (key,arr) ->
+            if(!arr.isJsonArray) return@flatMap emptyList()
+            arr.asJsonArray.mapNotNull { raw ->
+                val o=raw.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
+                val id=o.s("id").ifBlank { o.s("stream_id") }.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val parsed=episodeNumber(o.s("title"))
+                val season=o.s("season").toIntOrNull() ?: key ?: parsed?.season ?: return@mapNotNull null
+                val n=o.s("episode_num").toIntOrNull() ?: o.s("episode").toIntOrNull() ?: parsed?.episode ?: return@mapNotNull null
+                if(season<0 || n<0) return@mapNotNull null
+                val info=o.get("info")?.takeIf { it.isJsonObject }?.asJsonObject ?: JsonObject()
+                val ext=o.s("container_extension").ifBlank { "mkv" }
+                val link=try { StreamUrl.build(x,"series",id,ext) } catch(_:IllegalArgumentException) { return@mapNotNull null }
+                Channel(EpisodeNumber(season,n).label()+"  "+o.s("title"),link,
+                    logo=info.s("movie_image"),plot=info.s("plot"),rating=info.s("rating"),type="episode",streamId=id,seriesId=seriesId)
+            }
+        }.sortedBy { episodeNumber(it.name) }
     }
     /** Catch-up (timeshift). Provider-local time; adjust if your provider is in another timezone. */
     fun catchupUrl(streamId: String, startMs: Long, minutes: Long): String {

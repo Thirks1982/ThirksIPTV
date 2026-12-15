@@ -43,7 +43,7 @@ object Stremio {
                     url = java.net.URL(u, loc).toString(); return@repeat
                 }
                 if (code != 200) throw StremioHttp("HTTP $code from ${u.host}")
-                return JsonParser.parseString(c.inputStream.bufferedReader().use { it.readText() }).asJsonObject
+                return c.inputStream.bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
             } finally { c.disconnect() }
         }
         throw StremioHttp("Too many redirects")
@@ -168,12 +168,13 @@ object Stremio {
     fun selectCatalogue(c:StCat){hidePrefs.edit().putString("last_catalogue",catKey(c)).apply()}
     @Synchronized fun savedBrowse(c:StCat):Browse?=browse[catKey(c)]?.takeIf{android.os.SystemClock.elapsedRealtime()-it.time<ttl}
     @Synchronized fun saveBrowse(c:StCat,b:Browse){if(b.titles.size<=1500)browse[catKey(c)]=b else browse.remove(catKey(c))}
+    @Synchronized fun clearIndexCaches() { cache.clear(); clearCatalogues() }
     @Synchronized fun clearCatalogues(){browse.clear();pages.clear()}
-    fun catalog(c: StCat, search: String? = null, skip: Int = 0): List<StMeta> {
+    fun catalog(c: StCat, search: String? = null, skip: Int = 0, refresh:Boolean=false): List<StMeta> {
         val extra = listOfNotNull(search?.takeIf { it.isNotBlank() }?.let { "search=${enc(it)}" }, if (skip > 0) "skip=$skip" else null).joinToString("&")
         val path = "catalog/${enc(c.type)}/${enc(c.id)}" + (if (extra.isEmpty()) "" else "/$extra") + ".json"
         val key=hashKey(c.addonUrl+path)
-        synchronized(this){pages[key]?.takeIf{android.os.SystemClock.elapsedRealtime()-it.first<ttl}?.let{return it.second}}
+        if(!refresh) synchronized(this){pages[key]?.takeIf{android.os.SystemClock.elapsedRealtime()-it.first<ttl}?.let{return it.second}}
         val result=Addons.rows(fetch(base(c.addonUrl) + path), "metas").mapNotNull(::meta).map { if (it.type.isBlank()) it.copy(type = c.type) else it }
         if(result.size<=500) synchronized(this){pages[key]=android.os.SystemClock.elapsedRealtime() to result}
         return result

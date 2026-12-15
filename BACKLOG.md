@@ -27,6 +27,13 @@ Android compilation and 16 targeted tests passed. Signed build 343-1 (443001) pu
 - [x] Android compilation and 24 focused tests passed, including synthetic Fire TV cases and coroutine cancellation and cleanup.
 - [ ] Verify provider availability, real episode mappings, cache across restart, network cancellation and VPN behaviour, actual video formats and device output on Fire TV and Android. Follow TEST_PLAN.md before Phase 4C.
 
+## 0.21.50 · Phase 4A/4B stabilisation
+
+- [x] Disable automatic probes by default, coordinate player and probe release, separate status failure from a confirmed full account and add stage diagnostics.
+- [x] Prepare canonical groups at startup, retain original links and metadata, consolidate episodes, share stream filters and isolate catalogue maintenance.
+- [x] 52 focused JVM tests passed across 11 suites, including 8 stability tests. No device or live provider execution.
+- [ ] Reproduce the reported crashes with redacted diagnostics. Verify both engines, remote focus, VPN routing, actual provider release, quality persistence and all update cases in TEST_PLAN.md before Phase 4C.
+
 ## Active phase backlog (audit before implementation)
 
 - [ ] Phase 1: bugs, focus, playback stability and diagnostics (D044–D054, D057–D058, D067, D086).

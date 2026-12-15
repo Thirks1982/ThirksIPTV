@@ -29,3 +29,18 @@ Search Home Alone (1990), Home Alone 2: Lost in New York (1992), Home Sweet Home
 ## 0.21.49 update only
 
 Record Pass, Fail or Not tested on Fire TV and Android mobile or foldable. Restart with a warm index, disconnect an Add on, check completed and outstanding counts and run Refresh catalogues. Search Interstellar, Interstellar Wars, the three Home Alone titles, Superbad and Game of Thrones. Compare each source filter, retained variants, season 1, specials, resume and episode 3. Check scan progress, device decoder compatibility, recheck, persistence, preference override and the single-link control. Test occupied provider, VPN drop, immediate play, Back and changing episodes against controlled connection logs. Check playback recovery, watchlist and history after updating.
+
+## 0.21.50 update only
+
+Install over 0.21.49. Record Pass, Fail or Not tested for each device. Record failures with title, engine, reproduction steps and redacted diagnostics. Do not share provider URLs or credentials.
+
+| Check | Fire TV | Android mobile |
+| --- | --- | --- |
+| Update retains library and settings. Automatic probing starts off. Start Home before visiting Movies or TV shows. | Not tested | Not tested |
+| Refresh, rebuild and clear via Settings → Provider. Check category order, visibility, stale fallback, progress and search before browsing. | Not tested | Not tested |
+| Search Interstellar, Interstellar Wars, Superbad, Dune Part Two, Home Alone, Home Alone 2 and Home Sweet Home Alone. Compare All, IPTV and Add ons. Check unique cards, retained variants, synopsis and distinct adaptations. | Not tested | Not tested |
+| Game of Thrones and FROM load seasons, specials and correct IPTV and Add ons episode IDs. Check first regular episode, next and Resume. | Not tested | Not tested |
+| Compare Home, Watchlist and Continue Watching. Check remote focus or touch, Watch now with one link, multiple-source chooser, filters, Refresh streams and alternatives after errors. | Not tested | Not tested |
+| Verify stored preference and quality after restart on both engines. Compare advertised and verified formats. | Not tested | Not tested |
+| Recheck manually, cancel, change episodes, navigate rapidly, play during inspection and retry after failure. Check provider session count, unavailable status and confirmed busy state. | Not tested | Not tested |
+| Check VPN loss and recovery, split routes, Live TV switching and playback recovery. Watch for crashes or decoder errors. | Not tested | Not tested |

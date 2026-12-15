@@ -16,10 +16,12 @@ internal class Listing(val channel:Channel, val catalog:StCat?=null, val meta:St
 
 private val yearPattern = Regex("""(?:18[89]|19\d|20\d)\d""")
 private val dated = Regex("""\s+[(\[]((?:18[89]|19\d|20\d)\d)[)\]]$""")
-private val providerTag = Regex("""(?i)^(?:D\+|NF|AMZN|DSNP|HMAX|ATVP|MULTI|EN|ENG|UK|US|GB|FR|FRE|DE|GER|IT|ITA|ES|SPA|PT|POR|NL|AR|HI|VIP|VOD|4K|UHD|FHD|HD|SD|1080P|720P|2160P)\s*[-:|]\s*""")
+private val providerTag = Regex("""(?i)^(?:D\+|NF|MAX|TOP|AMZN|DSNP|HMAX|ATVP|MULTI|EN|ENG|UK|US|GB|FR|FRE|DE|GER|IT|ITA|ES|SPA|PT|POR|NL|AR|HI|VIP|VOD|4K|UHD|FHD|HD|SD|1080P|720P|2160P)\s*[-:|]\s*""")
 private val qualityEnd = Regex("""(?i)\s+(?:[-|]\s*)?(?:\[(?:4K|UHD|FHD|HD|SD|1080P|720P|2160P|HDR10\+?|DV)\]|\((?:4K|UHD|FHD|HD|SD|1080P|720P|2160P|HDR10\+?|DV)\)|(?:4K|UHD|FHD|1080P|720P|2160P|HDR10\+?|DV))$""")
 private val suffixFlags=Regex("""(?i)\s+(?:[-|]\s*)?(?:HDR10\+?|HDR|DOLBY VISION|HEVC|H[.]?26[45]|X26[45]|WEB[- ]DL|BLURAY|ATMOS|HD|SD)$""")
 private val rankTag=Regex("""(?i)^TOP\s*[-:|]\s*\d{1,4}[.)]\s*""")
+private val numberedRank=Regex("""^\s*#?\d{1,3}[.)]\s+""")
+private val bracketTag=Regex("""(?i)^\[(?:EN|D\+|NF|MAX|AMZN|4K|UK|US)]\s*""")
 private val countryTag=Regex("""(?i)\s+\((US|UK|GB|AU|CA|FR|DE|ES|IT|IN|KR|JP|BR|MX|NZ|NL|ZA)\)$""")
 private val spaces = Regex("""\s+""")
 private val imdbPattern = Regex("""tt[0-9]{7,}""")
@@ -39,7 +41,7 @@ internal class Identity(c:Channel) {
         var parsed:String?=null
         for(step in 0..7) {
             val before=name
-            name=name.replace(rankTag,"").replace(providerTag,"").replace(qualityEnd,"").replace(suffixFlags,"").trim()
+            name=name.replace(rankTag,"").replace(bracketTag,"").replace(providerTag,"").replace(numberedRank,"").replace(qualityEnd,"").replace(suffixFlags,"").trim()
             countryTag.find(name)?.let {
                 country=it.groupValues[1].uppercase(Locale.ROOT).let { code -> if(code=="GB") "UK" else code }
                 name=name.removeRange(it.range).trim()
@@ -51,7 +53,7 @@ internal class Identity(c:Channel) {
             if(before==name) break
         }
         region=country
-        val supplied = c.releaseYear?.takeIf(yearPattern::matches)
+        val supplied = c.releaseYear?.trim()?.take(4)?.takeIf(yearPattern::matches)
         year = supplied ?: parsed
         title = name.replace(spaces," ")
         nameKey="$type/${title.lowercase(Locale.ROOT)}"
@@ -128,11 +130,12 @@ internal fun groupTitles(rows:List<Listing>):List<TitleGroup> {
             val cover=row.channel.logo.substringBefore('?')
             val rating=row.channel.rating.toDoubleOrNull()
             val sameRating=rating!=null && rating>0 && rating==other.channel.rating.toDoubleOrNull()
-            val samePoster=cover.startsWith("http") && cover==other.channel.logo.substringBefore('?')
+            val samePoster=cover.startsWith("http") && cover==other.channel.logo.substringBefore('?') &&
+                !cover.contains("placeholder",true) && !cover.contains("default",true)
             val sameRegion=k.region!=null && k.region==other.identity.region
             val samePlot=row.channel.plot.length>60 && row.channel.plot==other.channel.plot
             samePoster || samePlot || sameRegion && sameRating ||
-                sameRating && row.catalog==null && other.catalog==null && k.title.length>=8
+                sameRating && (row.catalog==null || other.catalog==null) && k.title.length>=8
         }
         if(evidence) {
             assigned[i]=match

@@ -79,7 +79,7 @@ internal object MovieQuality {
         private set
     fun init(ctx:Context) {
         prefs=ctx.getSharedPreferences("movie_quality",0)
-        autoCheck=prefs.getBoolean("inspectDetails",false)
+        autoCheck=false
         idleScan=prefs.getBoolean("idleScan",false)
         rules=QualityRules(prefs.getInt("minimum",720),prefs.getBoolean("cam",true),
             prefs.getBoolean("ts",true),prefs.getBoolean("unknown",false))

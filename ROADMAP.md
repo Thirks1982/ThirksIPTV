@@ -81,3 +81,7 @@ References: D080–D081, D085–D088, D090. Local recording subject to permissio
 Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
 
 Deferred: D073 multiview, D082 profiles, D083 parental controls, D084 Trakt, D089 local media. See [DECISIONS.md](DECISIONS.md) for defaults and [BACKLOG.md](BACKLOG.md) for historical implementation evidence.
+
+## 0.21.50 · Current gate
+
+Phase 4A/4B stabilisation awaits Fire TV and Android mobile feedback. Keep automatic probing off by default. Check the single-connection handoff and catalogue consistency in TEST_PLAN.md before considering Phase 4C. Live channel merging, further VPN and Dropbox work remain parked.

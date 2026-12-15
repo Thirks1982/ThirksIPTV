@@ -40,3 +40,10 @@ Keep WireGuard selected after upload failure, block empty opted-in exports and s
 - Restore cached catalogue pages automatically, refresh stale data and report source failures.
 - Reconcile ranking labels, country tags and missing years with additional evidence. Combine episode mappings and keep specials accessible.
 - Inspect known movie or selected episode variants sequentially. Choose playback preferences, follow progress and recheck quality from details.
+
+## 0.21.50 · Catalogue and playback stabilisation
+
+- Automatic media checks start off. Manual checks show progress and cancellation. Playback waits for probe cleanup and previous player requests.
+- Home now prepares the same title groups as Movies and TV shows. Search and details retain duplicate variants. Consolidated TV metadata keeps valid episodes when another record is incomplete.
+- Direct links remain selectable when inspection or the provider status API fails. Review sources after an error, filter Add ons links, refresh discovery and see playback evidence on Resume.
+- Settings → Provider offers Refresh catalogues, Rebuild unified catalogue index and Clear catalogue and matching cache.
