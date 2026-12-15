@@ -8,6 +8,16 @@ Review the existing implementation before starting each item. Some features are 
 
 ## Next development priorities
 
+### Dropbox backup, restore and device management
+
+- [ ] Start with one **Connect Dropbox** button. Use [Dropbox-hosted sign-in](https://developers.dropbox.com/oauth-guide) with OAuth authorization code and PKCE, a registered public app key and App Folder access. Keep passwords out of ThirksIPTV. Support phone-assisted setup on Fire TV without entering credentials with a remote.
+- [ ] Encrypt backups on-device before uploading. Use authenticated encryption and a backup passphrase independent of Dropbox, or securely transfer the backup key from an authorised phone. Protect local keys and tokens with Android Keystore. Exclude OAuth tokens, pairing secrets and diagnostics from backups. Never log sensitive data.
+- [ ] Start with manual backup and selective restore. Include IPTV accounts, playlists, API keys, configured add-on manifest URLs and embedded settings, favourites, watchlists, progress, viewing history, favourite teams, Home layout and VPN preferences. Keep playback and device-specific settings optional.
+- [ ] Restore groupings, custom order and visibility separately for Live TV, Movies and Series. Match the source account or playlist, preserve new groups and test duplicate names across providers.
+- [ ] Offer opt-in sharing of an encrypted WireGuard profile for use on one device at a time. Warn that the VPN may stay connected after playback stops. Require a deliberate handover and leave auto-connect off on a newly restored device. Support separate profiles for simultaneous connections.
+- [ ] Add **Devices** with friendly names, last successful sync, per-device settings selection and unlinking. Distinguish stopping future sync from removing files or credentials already downloaded. Support sending selected settings to another authorised device.
+- [ ] Test phone-to-Fire TV restore, failed decryption, revoked access, interrupted transfers and conflicting edits. Validate before applying and provide rollback. Add automatic sync only after selective restore is reliable.
+
 ### Hybrid football mode
 
 - [ ] Add Hybrid as a separate provider choice. Preserve existing settings. Use ESPN for fixtures, scores, standings and favourite teams across Home and Sports Centre.
@@ -186,7 +196,6 @@ Build on 0.21.36. Release timing remains open.
 
 - Multiple user profiles and personalised Home layouts per profile.
 - Cross-device watch history synchronisation.
-- Cloud backup and restore of preferences.
 - Multiview for live sports.
 - Picture-in-picture enhancements.
 - Sports calendar and reminders.
