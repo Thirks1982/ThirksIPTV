@@ -1,0 +1,71 @@
+# Approved development roadmap
+
+Owner-approved order, 15 December 2026. No committed release dates or version numbers. Essential dependencies may be implemented earlier with explanation. Audit before each phase; do not repeat shipped work. Obtain owner testing feedback before advancing major phases.
+
+## Phase 1 — Bug fixes, remote focus and playback stability
+
+References: D044–D054, D057–D058, D067, D086. Audit latest release; reproduce remote focus jumps, search keyboard, black screen/audio-only, buffering, rotation and diagnostics. Preserve ExoPlayer/HLS and Android Native option; bounded recovery and verified badges.
+
+Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
+
+## Phase 2 — VPN protection, split tunnelling and recovery
+
+References: D025–D036. Verify existing WireGuard and routing before extending; implement final defaults, session override and strict mode, direct Dropbox/trailer routing safely.
+
+Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
+
+## Phase 3 — Dropbox backup, sync and device management
+
+References: D001–D011. Manual encrypted backup/selective restore first, then device pairing/cloning, automatic sync, retention and optional VPN sharing. No automatic sync until restore passes.
+
+Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
+
+## Phase 4 — Unified Movies, TV shows and Add ons, including cast bios
+
+References: D091–D096, D078–D079. Canonical content/episode identity, source selection, cast bios, unified details and catalogues; migrate existing history without loss.
+
+Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
+
+## Phase 5 — Duplicate channel merging and intelligent quality selection
+
+References: D097–D104. Persistent quality per variant, conservative reversible merging, EPG/history migration, quality selector and bounded fallback.
+
+Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
+
+## Phase 6 — Dark glass UI and navigation improvements
+
+References: D050, D055–D068. Cinematic Home, floating menu, consistent focus, guide/mini player, responsive settings, mobile PiP/rotation.
+
+Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
+
+## Phase 7 — Hybrid Football and Sports Centre
+
+References: D012–D024, D074. ESPN standard data, on-demand enrichment, quota protection, shared match centre, overlays and channel matching.
+
+Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
+
+## Phase 8 — Universal search, watchlist and recommendations
+
+References: D069–D072, D077–D079. Shared identity, deduplicated discovery, watchlist/history, Next Up, collections and available-content recommendations.
+
+Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
+
+## Phase 9 — Streaming service deep links
+
+References: D037–D043. Installed UK services, exact episode/movie targets, Prime Channels, explicit fallback and diagnostics.
+
+Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
+
+## Phase 10 — Phone companion and cross-device playback transfer
+
+References: D075–D076. Reuse authenticated pairing; app-only remote, confirm transfer and release prior stream; recover if failed.
+
+Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
+
+## Phase 11 — IPTV recording, catch-up and remaining enhancements
+
+References: D080–D081, D085–D088, D090. Local recording subject to permission/allowance/storage; reminders, sleep timer, subtitles, audio preferences, skip intro/credits and catch-up.
+
+Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
+
+Deferred: D073 multiview, D082 profiles, D083 parental controls, D084 Trakt, D089 local media. See [DECISIONS.md](DECISIONS.md) for defaults and [BACKLOG.md](BACKLOG.md) for historical implementation evidence.
