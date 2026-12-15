@@ -165,6 +165,14 @@ object Ratings {
             url
         }.getOrDefault("")
     }
+    internal fun externalImdb(id:Long,series:Boolean):String? {
+        val key=tmdbKey
+        if(key.isBlank() || id<=0) return null
+        val kind=if(series) "tv" else "movie"
+        return runCatching { get("https://api.themoviedb.org/3/$kind/$id/external_ids?api_key=${enc(key)}").s("imdb_id") }
+            .getOrNull()?.takeIf { it.matches(Regex("tt[0-9]{7,}")) }
+    }
+
     fun lookup(name: String, series: Boolean): Rating? {
         if (!enabled || !::p.isInitialized) return null
         val (title, year) = clean(name); if (title.isBlank()) return null

@@ -61,4 +61,17 @@ class CatalogueTest {
         assertFalse(retry.failed)
         assertEquals(2,retry.titles.size)
     }
+    @Test fun reportedTitlesDeduplicateWithoutMergingSequels() {
+        val titles=listOf("Home Alone" to "1990","Home Alone 2: Lost in New York" to "1992",
+            "Home Sweet Home Alone" to "2021","Superbad" to "2007")
+        val rows=titles.flatMapIndexed { index,(title,year) ->
+            val local=film.copy(name="D+ | $title ($year) [4K]",streamId="a$index")
+            val variant=local.copy(name="NF: EN - $title ($year) 1080P",streamId="b$index")
+            val remote=meta.copy(name=title,year=year,id="tt123456$index",imdbId="tt123456$index")
+            listOf(Listing(local),Listing(variant),Listing(stremioChannel(remote),cat,remote))
+        }
+        val groups=groupTitles(rows)
+        assertEquals(titles.map { it.first },groups.map { it.card(it.listings.first()).name })
+        assertTrue(groups.all { it.listings.size==3 })
+    }
 }

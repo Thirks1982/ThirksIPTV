@@ -20,15 +20,19 @@ References: D001–D011. Manual encrypted backup/selective restore first, then d
 
 Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
 
-## Phase 4A — Unified catalogues and matching (current)
+## Phase 4A — Unified catalogues and matching
 
 Owner priority update supersedes the original sequence. Keep current Dropbox and VPN behaviour. Retain all outstanding requirements in the backlog.
 
 Combine visible IPTV and configured Add ons catalogues in Movies and TV shows. Match conservatively, retain every underlying source and use the existing detail and playback paths. Stop for Fire TV and Android mobile feedback.
 
-## Phase 4B and later — Details, source selection and people (gated)
+## Phase 4B — Unified details and source selection
 
-References: D091–D096, D078–D079. Canonical content/episode identity, source selection, cast bios, unified details and catalogues; migrate existing history without loss.
+References D092–D096, D078–D079. Includes on-demand catalogue search, normalization fixes, movie and episode source selection, resume and installed services. Device acceptance gates further development.
+
+## Phase 4C and 4D — People, history and watchlist (gated)
+
+Phase 4C covers cast biographies, directors and filmographies. Phase 4D covers comprehensive viewing history and watchlist changes.
 
 Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
 

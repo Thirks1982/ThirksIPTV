@@ -21,3 +21,7 @@ Before release: run relevant unit/integration/build checks, preserve existing se
 ## Phase 4A update only
 
 On Fire TV Cube Gen 3 and Android mobile, update in place and compare saved groups, favourites, watchlist, Continue Watching and history. Refresh IPTV. Check All, IPTV and Add ons for the same movie and show, remakes, missing years, hidden and reordered groups. Open each source, play and resume a movie and episode 3. Check Back, remote focus and touch. Load multiple pages, repeat a page, disconnect one source, retry and confirm other results remain usable. Check large lists and memory after repeated returns. Record Pass, Fail or Not tested per device.
+
+## Phase 4B update only
+
+Search Home Alone (1990), Home Alone 2: Lost in New York (1992), Home Sweet Home Alone (2021) and Superbad (2007) with each source filter before loading extra catalogue pages. Check clean titles, one card per film and retained variants. Compare loading, unreachable sources and zero results. On Fire TV and Android mobile or foldable, try Watch now, Choose source, Find streams and Refresh. Restart to check the preferred source, then open Continue Watching and resume a movie and episode 3. Verify the exact episode and position. Verify Where to Watch with installed apps, remote focus after closing dialogs and playback with existing VPN rules. Record real catalogue and playback results separately from fixtures.

@@ -5,7 +5,8 @@ data class Channel(val name: String, val url: String, val group: String = "", va
                    val tvgId: String = "", val country: String = "", val type: String = "live",
                    val streamId: String = "", val archiveDays: Int = 0, val plot: String = "",
                    val rating: String = "", val seriesId: String = "", val addedAt: Long = 0L,
-                   val imdbId:String? = null, val tmdbId:String? = null, val releaseYear:String? = null)
+                   val imdbId:String? = null, val tmdbId:String? = null, val releaseYear:String? = null,
+                   val catalogueAliases:List<String>?=null, val catalogueEpisode:String?=null)
 data class Rule(val mode: String, val field: String, val pattern: String)
 data class Profile(val name: String, val rules: List<Rule>)
 data class Xtream(val host: String = "", val user: String = "", val pass: String = "")

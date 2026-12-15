@@ -16,7 +16,7 @@ data class StVideo(val id: String, val title: String, val season: Int, val episo
 data class StMeta(val id: String, val type: String, val name: String, val poster: String = "", val background: String = "",
                   val description: String = "", val rating: String = "", val year: String = "", val genres: String = "",
                   val videos: List<StVideo> = emptyList(), val trailer: String = "", val imdbId:String = "", val tmdbId:String = "")
-data class StSource(val addon: String, val name: String, val detail: String, val url: String, val playable: Boolean, val note: String)
+data class StSource(val addon: String, val name: String, val detail: String, val url: String, val playable: Boolean, val note: String, val advertisedSize:Long?=null)
 
 /** Stremio add-on client. Reuses Addons for storage and the hardened HTTPS-only fetch (no redirects, 200 only). */
 object Stremio {
@@ -108,6 +108,8 @@ object Stremio {
         val o = (if (force) null else cache[url]) ?: run { require(url.endsWith("manifest.json")); fetch(url) }.also { cache[url] = it }
         return StAddon(url, Addons.str(o, "name").ifBlank { host(url) }, Addons.str(o, "version"), Addons.str(o, "description"), o)
     }
+    internal fun cachedAddonFor(type:String,id:String):StAddon? = Addons.saved().asSequence()
+        .filter { cache.containsKey(it) }.map { load(it) }.firstOrNull { supports(it,"meta",type,id) }
     fun install(input: String): StAddon { val u = normalise(input); val a = load(u, true); Addons.save((Addons.saved() + u).distinct()); return a }
     fun remove(url: String) { Addons.save(Addons.saved() - url); cache.remove(url); clearCatalogues() }
     suspend fun loadAll(force: Boolean): List<Pair<String, StAddon?>> = coroutineScope {
@@ -176,9 +178,17 @@ object Stremio {
         if(result.size<=500) synchronized(this){pages[key]=android.os.SystemClock.elapsedRealtime() to result}
         return result
     }
+    internal fun searchCatalogues(cats:List<StCat>) =
+        cats.filter { it.search }.distinctBy { Triple(it.addonUrl,it.type,it.id) }
+
+    internal suspend fun searchPage(c:StCat,q:String):List<StMeta> =
+        kotlinx.coroutines.runInterruptible(Dispatchers.IO) { catalog(c,q) }.filter { it.type==c.type }
+
     suspend fun search(cats: List<StCat>, q: String): List<StMeta> = coroutineScope {
-        cats.filter { it.search }.distinctBy { Triple(it.addonUrl, it.type, it.id) }
-            .map { c -> async(Dispatchers.IO) { runCatching { catalog(c, q) }.getOrDefault(emptyList()) } }.awaitAll().flatten().distinctBy { it.type to it.id }
+        searchCatalogues(cats).map { c -> async {
+            try { searchPage(c,q) } catch(e:kotlinx.coroutines.CancellationException) { throw e }
+            catch(e:Exception) { emptyList() }
+        } }.awaitAll().flatten().distinctBy { it.type to it.id }
     }
     /** Full details (artwork, description, episodes) from an add-on that provides them, usually Cinemeta. */
     fun fullMeta(m: StMeta, addons: List<StAddon>, hint: String?): StMeta {
@@ -200,15 +210,19 @@ object Stremio {
             Addons.str(s, "ytId").isNotBlank() -> false to "YouTube (not supported)"
             else -> false to "Unsupported stream" }
         StSource(a.name, Addons.str(s, "name").replace("\n", " · ").ifBlank { a.name },
-            Addons.str(s, "title").ifBlank { Addons.str(s, "description") }.trim(), url, ok, note)
+            Addons.str(s, "title").ifBlank { Addons.str(s, "description") }.trim(), url, ok, note, s.get("behaviorHints")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.let { Addons.str(it,"videoSize").toLongOrNull() }?.takeIf { it>0 })
     }
+    internal fun streamsFrom(addon:StAddon,type:String,id:String):List<StSource> =
+        sources(addon,fetch(base(addon.url)+"stream/${enc(type)}/${enc(id)}.json"))
+
     /** Asks every stream add-on that handles this id, in parallel. Returns the sources and how many add-ons were asked. */
     suspend fun streams(type: String, id: String, addons: List<StAddon>): Pair<List<StSource>, Int> {
         val targets = addons.filter { supports(it, "stream", type, id) }
         val errs = java.util.Collections.synchronizedList(mutableListOf<String>())
         val results = coroutineScope {
             targets.map { a -> async(Dispatchers.IO) {
-                runCatching { sources(a, fetch(base(a.url) + "stream/${enc(type)}/${enc(id)}.json")) }
+                runCatching { streamsFrom(a,type,id) }
                     .getOrElse { errs.add(a.name + ": " + reason(it)); emptyList() } } }.awaitAll() }
         lastErrors = errs.toList()
         return results.flatten().sortedByDescending { it.playable } to targets.size

@@ -27,3 +27,10 @@ Keep WireGuard selected after upload failure, block empty opted-in exports and s
 - Browse IPTV and configured Add ons together in Movies and TV shows, or filter by source.
 - Group matching titles and share missing artwork and metadata. Keep original playback and episode IDs.
 - Load additional catalogues and pages on demand. Retry individual failures while browsing other sources.
+
+## 0.21.48 · Unified details and source selection
+
+- Search configured Add ons directly from Movies and TV shows. Exact title matches appear first.
+- Remove known provider and quality tags from titles while retaining the original streams and episode IDs.
+- Open unified details with Watch now, Resume, Choose source, Find streams and a separate Where to Watch dialog.
+- Remember a source after successful playback. Find streams queries compatible Add ons on demand.

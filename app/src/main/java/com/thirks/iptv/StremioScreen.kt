@@ -57,7 +57,7 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
 /** A Stremio title stored as a Channel so it can live in the same watchlist as your Xtream movies and series. */
 internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group = m.type, logo = m.poster, type = "stremio", streamId = m.id, plot = m.description, rating = m.rating, imdbId=m.imdbId, tmdbId=m.tmdbId, releaseYear=m.year.take(4))
 
-@Composable fun StremioScreen(onWatchChanged: () -> Unit = {}, initial: Channel? = null, onInitialConsumed: () -> Unit = {}, onPlaybackOrigin: (Channel) -> Unit = {}, onArtworkChanged: (String,Boolean) -> Unit = {_,_->}, initialMeta:StMeta?=null, initialCatalog:StCat?=null, closeEmbedded:(()->Unit)?=null, play: (Channel) -> Unit) {
+@Composable fun StremioScreen(onWatchChanged: () -> Unit = {}, initial: Channel? = null, onInitialConsumed: () -> Unit = {}, onPlaybackOrigin: (Channel) -> Unit = {}, onArtworkChanged: (String,Boolean) -> Unit = {_,_->}, play: (Channel) -> Unit) {
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
     remember(ctx) { Stremio.initHiding(ctx) }   // synchronous, so hidden and reordered catalogues apply from the first frame
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }
@@ -75,7 +75,7 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
     var query by remember { mutableStateOf("") }; var active by remember { mutableStateOf("") }
     var metas by remember { mutableStateOf<List<StMeta>>(emptyList()) }
     var status by remember { mutableStateOf("") }; var loading by remember { mutableStateOf(false) }
-    var detail by remember { mutableStateOf(initialMeta) }
+    var detail by remember { mutableStateOf<StMeta?>(null) }
     var showWatch by remember { mutableStateOf(false) }
     val watchMetas = remember(showWatch, detail) { Library.watch().filter { it.type == "stremio" }.map { StMeta(it.streamId, it.group, it.name, poster = it.logo, description = it.plot, rating = it.rating) } }
     var picked by remember { mutableStateOf<String?>(null) }
@@ -89,7 +89,6 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
     var found by remember { mutableStateOf<Pair<List<StSource>, Int>?>(null) }
 
     LaunchedEffect(cat, active, searchCats, showWatch,refresh) {
-        if(closeEmbedded!=null) return@LaunchedEffect
         pageRequest++
         metas = emptyList(); loading = false; status = ""; offset=0;ended=false
         val c = cat; if (showWatch || (c == null && active.isBlank())) return@LaunchedEffect
@@ -109,8 +108,8 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
         detail = m
         val request = ++detailRequest
         scope.launch {
-            val full = withContext(Dispatchers.IO) { runCatching { Stremio.fullMeta(m, addons, initialCatalog?.addonUrl ?: cat?.addonUrl) }.getOrNull() }
-            if (full != null && request == detailRequest && detail?.id == m.id && detail?.type == m.type) detail = if(initialMeta!=null && full.videos.isEmpty()) full.copy(videos=m.videos) else full
+            val full = withContext(Dispatchers.IO) { runCatching { Stremio.fullMeta(m, addons, cat?.addonUrl) }.getOrNull() }
+            if (full != null && request == detailRequest && detail?.id == m.id && detail?.type == m.type) detail = full
         }
     }
     // Opened from the Home watchlist: jump straight to that title's page once the add-ons have loaded.
@@ -122,7 +121,7 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
             val id=if(c.type=="addon") c.streamId.substringAfter(':') else c.streamId
             val parent=if(kind=="series") id.substringBefore(':') else id
             val name=if(c.type=="addon" && kind=="series") c.name.substringBeforeLast(" S") else c.name
-            open(initialMeta ?: StMeta(parent,kind,name,poster=c.logo,description=c.plot,rating=c.rating))
+            open(StMeta(parent,kind,name,poster=c.logo,description=c.plot,rating=c.rating))
             onInitialConsumed()
         }
     }
@@ -136,8 +135,7 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
         result.onFailure { if (it is CancellationException) throw it }
         found = result.getOrDefault(emptyList<StSource>() to 0)
     }
-    fun closeTitle() { if(closeEmbedded!=null) closeEmbedded() else detail=null }
-    BackHandler(enabled = tab == "Discover" && (picked != null || detail != null)) { if (picked != null) picked = null else closeTitle() }
+    BackHandler(enabled = tab == "Discover" && (picked != null || detail != null)) { if (picked != null) picked = null else detail=null }
 
     val artworkBrowse=isTelevision(ctx) && tab=="Discover" && detail==null && picked==null
     val artworkDetail=isTelevision(ctx) && tab=="Discover" && detail!=null
@@ -175,7 +173,7 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
         onArtworkChanged(if(artworkDetail) detailArt.ifBlank{detailMeta?.background.orEmpty().ifBlank{detailMeta?.poster.orEmpty()}} else if(artworkBrowse) browseArt else "",artworkDetail)
     }
     Column(Modifier.fillMaxSize()) {
-        if(closeEmbedded==null) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Add-ons", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = blue, modifier = Modifier.padding(end = 8.dp))
             FilterChip(selected = tab == "Discover", onClick = { tab = "Discover" }, label = { Text("Discover") })
             FilterChip(selected = tab == "Add-ons", onClick = { tab = "Add-ons" }, label = { Text("Add-ons") })
@@ -288,7 +286,7 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
                 val sel = season ?: seasons.firstOrNull { it > 0 } ?: seasons.firstOrNull()
                 val dScroll = rememberScrollState()
                 Column(Modifier.fillMaxSize().tvScroll(dScroll).verticalScroll(dScroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TextButton(onClick = { closeTitle() }) { Text("‹ Back") }
+                    TextButton(onClick = { detail=null }) { Text("‹ Back") }
                     var fallbackArt by remember(m.id,m.type){mutableStateOf("")}
                     LaunchedEffect(m.id,m.type,m.background){if(!isTelevision(ctx) && !m.background.startsWith("http"))fallbackArt=withContext(Dispatchers.IO){Ratings.backdrop(m.name,m.type=="series")}}
                     DetailArtworkPanel(m.name,m.poster,m.background.takeIf{it.startsWith("http")} ?: if(isTelevision(ctx)) detailArt else fallbackArt,if(isTelevision(ctx)) 140.dp else 100.dp) {

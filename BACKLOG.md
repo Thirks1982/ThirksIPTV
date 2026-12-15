@@ -10,12 +10,19 @@ The owner-approved [DECISIONS.md](DECISIONS.md) contains D001–D104 and final d
 - [ ] Verify signed upgrade, real provider matching, source failures, large-library performance, remote focus, playback and history on both devices. No device regression assessment yet.
 - [ ] Await feedback before Phase 4B. Keep outstanding VPN and Dropbox work parked.
 
+## 0.21.48 · Phase 4A fixes and Phase 4B
+
+- [x] Search Add ons directly from Movies and TV shows. Use shared catalogue request caching and independent source errors.
+- [x] Normalize known provider tags, retain IPTV variants and original episode IDs, and use merged details with explicit source discovery.
+- [ ] Verify the four regression titles against real accounts. Check remote focus, foldable layout, restart preferences, playback, VPN and resume on Fire TV and Android.
+- [ ] Wait for device feedback before Phase 4C.
+
 ## Active phase backlog (audit before implementation)
 
 - [ ] Phase 1: bugs, focus, playback stability and diagnostics (D044–D054, D057–D058, D067, D086).
 - [ ] Phase 2 (parked): VPN protection, routing, recovery and final defaults (D025–D036).
 - [ ] Phase 3 (parked): Dropbox encrypted backup/restore, devices, cloning, sync and retention (D001–D011).
-- [ ] Phase 4B and later: details, cast bios, source selection (D091–D096, D078–D079).
+- [ ] Phase 4C and 4D: cast biographies, directors, filmographies, comprehensive history and watchlist (D091, D070).
 - [ ] Phase 5: reversible duplicate channel merging, quality tracking/selection/fallback (D097–D104).
 - [ ] Phase 6: Dark glass UI, navigation, guide, mobile/foldable/PiP (D050, D055–D068).
 - [ ] Phase 7: Hybrid Football, on-demand enrichment, sports overlay (D012–D024, D074).

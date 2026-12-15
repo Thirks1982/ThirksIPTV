@@ -9,31 +9,34 @@ internal class Listing(val channel:Channel, val catalog:StCat?=null, val meta:St
     val identity=Identity(channel)
     fun accepts(source:CatalogueSource) = when(source) {
         CatalogueSource.ALL -> true
-        CatalogueSource.IPTV -> catalog == null
-        CatalogueSource.ADDONS -> catalog != null
+        CatalogueSource.IPTV -> meta == null
+        CatalogueSource.ADDONS -> meta != null
     }
 }
 
 private val yearPattern = Regex("""(?:18[89]|19\d|20\d)\d""")
 private val dated = Regex("""\s+[(\[]((?:18[89]|19\d|20\d)\d)[)\]]$""")
-private val qualityTag = Regex("""(?i)^(?:4K|UHD|FHD|HD|SD|1080P|720P|2160P)\s*[-:|]\s*""")
+private val providerTag = Regex("""(?i)^(?:D\+|NF|AMZN|DSNP|HMAX|ATVP|MULTI|EN|ENG|UK|US|GB|FR|FRE|DE|GER|IT|ITA|ES|SPA|PT|POR|NL|AR|HI|VIP|VOD|4K|UHD|FHD|HD|SD|1080P|720P|2160P)\s*[-:|]\s*""")
+private val qualityEnd = Regex("""(?i)\s+(?:[-|]\s*)?(?:\[(?:4K|UHD|FHD|HD|SD|1080P|720P|2160P|HDR10\+?|DV)\]|\((?:4K|UHD|FHD|HD|SD|1080P|720P|2160P|HDR10\+?|DV)\)|(?:4K|UHD|FHD|1080P|720P|2160P|HDR10\+?|DV))$""")
 private val spaces = Regex("""\s+""")
 private val imdbPattern = Regex("""tt[0-9]{7,}""")
 
 internal class Identity(c:Channel) {
     val type = if(c.type=="stremio") c.group else c.type
-    val imdb = c.imdbId?.trim()?.takeIf { imdbPattern.matches(it) && it.drop(2).any { d -> d!='0' } }
+    val imdb = (c.imdbId?.trim()?.takeIf { it.isNotBlank() } ?: c.streamId.takeIf { c.type=="stremio" })?.takeIf { imdbPattern.matches(it) && it.drop(2).any { d -> d!='0' } }
     val tmdb = c.tmdbId?.toLongOrNull()?.takeIf { it>0 }
     val year:String?
     val fallback:String?
+    val title:String
     init {
-        val name = c.name.trim().replace(qualityTag,"")
+        var name = c.name.trim()
+        repeat(6) { name=name.replace(providerTag,"").replace(qualityEnd,"").trim() }
         val suffix = dated.find(name)
         val supplied = c.releaseYear?.takeIf(yearPattern::matches)
         val parsed = suffix?.groupValues?.get(1)
         year = supplied ?: parsed
-        val title = name.substring(0,suffix?.range?.first ?: name.length).trim().lowercase(Locale.ROOT).replace(spaces," ")
-        fallback = if(year==null || title.isBlank() || (parsed!=null && parsed!=year)) null else "$type/$year/$title"
+        title = name.substring(0,suffix?.range?.first ?: name.length).trim().replace(spaces," ")
+        fallback = if(year==null || title.isBlank() || (parsed!=null && parsed!=year)) null else "$type/$year/${title.lowercase(Locale.ROOT)}"
     }
 }
 
@@ -41,12 +44,15 @@ internal class TitleGroup {
     val listings = ArrayList<Listing>(1)
     fun card(selected:Listing):Channel {
         val c=selected.channel
-        if(listings.size==1) return c
+        val identity=selected.identity
         return c.copy(
+            name=identity.title.ifBlank { c.name },
+            imdbId=listings.firstNotNullOfOrNull { it.identity.imdb },
+            tmdbId=listings.firstNotNullOfOrNull { it.identity.tmdb }?.toString(),
             logo=c.logo.ifBlank { listings.firstOrNull { it.channel.logo.isNotBlank() }?.channel?.logo.orEmpty() },
             plot=c.plot.ifBlank { listings.firstOrNull { it.channel.plot.isNotBlank() }?.channel?.plot.orEmpty() },
             rating=c.rating.ifBlank { listings.firstOrNull { it.channel.rating.isNotBlank() }?.channel?.rating.orEmpty() },
-            releaseYear=c.releaseYear?.takeIf { it.isNotBlank() } ?: listings.firstNotNullOfOrNull { it.channel.releaseYear?.takeIf(yearPattern::matches) }
+            releaseYear=identity.year ?: listings.firstNotNullOfOrNull { it.identity.year }
         )
     }
 }
