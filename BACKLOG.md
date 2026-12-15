@@ -316,3 +316,12 @@ Use the direct 0.21.48 start and retry path again. Stop and clear old media, can
 ## 0.21.54 · Library and source dialog refinements
 
 Deduplicate home history by title while keeping saved progress. Combine source selection and on-demand discovery, add filters and sorting, and limit automatic choices to known 4K or lower when resolution is supplied. Display reported file sizes. Move series trailers above collapsible episodes. Confirm another catalogue page before offering Load more. Use disk caching for portraits. Playback engines and media probing settings are unchanged. Device acceptance is owner-tested.
+
+## Owner feedback · Phase 4 refinements (15 December 2026)
+
+- [ ] Correct TV show Trailer action alignment.
+- [ ] Resolve IPTV/Add ons sources for related titles opened from cast/person and details pages using the same canonical details/source discovery path as Watchlist. Owner reports Watchlist launch finds streams where direct related-title navigation does not. Keep media probing disabled.
+- [ ] Persist trending carousel data; show cached results immediately on Home entry, refresh stale data in background with deduplicated requests, and update only when content changes. Preserve focus and carousel position.
+- [ ] Verify portrait disk-cache reuse from 0.21.54 on reopening cast/person pages; fix redundant downloads if still present.
+
+Bundle refinements into a focused update; owner performs functional device testing. Essential compile checks and one APK when implementation is requested. No playback engine investigation for suspected provider-side black screens.
