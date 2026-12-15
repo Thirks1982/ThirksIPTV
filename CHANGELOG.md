@@ -34,3 +34,9 @@ Keep WireGuard selected after upload failure, block empty opted-in exports and s
 - Remove known provider and quality tags from titles while retaining the original streams and episode IDs.
 - Open unified details with Watch now, Resume, Choose source, Find streams and a separate Where to Watch dialog.
 - Remember a source after successful playback. Find streams queries compatible Add ons on demand.
+
+## 0.21.49 · Catalogue refresh, episode matching and stream quality
+
+- Restore cached catalogue pages automatically, refresh stale data and report source failures.
+- Reconcile ranking labels, country tags and missing years with additional evidence. Combine episode mappings and keep specials accessible.
+- Inspect known movie or selected episode variants sequentially. Choose playback preferences, follow progress and recheck quality from details.

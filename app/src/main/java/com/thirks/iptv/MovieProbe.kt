@@ -7,8 +7,6 @@ import androidx.media3.extractor.*
 import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.extractor.mp4.Mp4Extractor
 import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
@@ -18,7 +16,7 @@ import java.util.concurrent.atomic.AtomicReference
 internal object MovieProbe {
     val foreground = androidx.compose.runtime.mutableStateOf(false)
     private const val LIMIT = 2 * 1024 * 1024
-    private val lock = Mutex()
+    val gate=InspectionGate()
     private val active = AtomicReference<okhttp3.Call?>()
     private val client by lazy {
         OkHttpClient.Builder().callTimeout(7, TimeUnit.SECONDS)
@@ -49,41 +47,67 @@ internal object MovieProbe {
             }
     }
 
-    suspend fun inspect(movie: Channel, agent: String): Boolean = lock.withLock {
-        if (!supports(movie) || !VpnGuard.canProbe()) return@withLock false
-        val tracks = withTimeoutOrNull(9000L) {
-            coroutineScope {
-                val task = async(Dispatchers.IO) {
-                    try { readHeaders(movie, agent) }
-                    catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { null } // Provider exceptions may contain credentials.
-                }
-                try { task.await() } finally { stop() }
-            }
-        }
-        val video = tracks?.video ?: return@withLock false
-        val tags = StreamStats.formatBadges(video, tracks.audio).drop(1)
-        MovieQuality.save(movie, MovieQuality.lines(video.width, video.height), tags, true)
-        true
+    fun permitted(c:Channel):Boolean {
+        val policy=if(c.type=="addon") {
+            if(c.streamId.startsWith("series:")) "episode" else "movie"
+        } else c.type
+        return foreground.value && !gate.blocked && !VpnGuard.switching &&
+            ((VpnGuard.policy(policy)=="Optional" && VpnGuard.policy(c.type)=="Optional") || VpnGuard.ready())
     }
 
-    private suspend fun readHeaders(movie: Channel, agent: String): Tracks? {
+    suspend fun inspect(movie:Channel,agent:String):Boolean {
+        if(!permitted(movie)) return false
+        val account=Store.state.xtream
+        if(account!=null) {
+            val clear=runInterruptible(Dispatchers.IO) {
+                runCatching { !occupied(Account.fetch(account,SourceQuality.timeout*1000)["Connections"]) }.getOrDefault(false)
+            }
+            if(!clear) return false
+        }
+        val result=scan(movie,agent)
+        SourceQuality.record(movie,result)
+        return result?.detected?.let { it>0 }==true
+    }
+
+    suspend fun scan(movie:Channel,agent:String):Observation? = gate.inspect({ permitted(movie) }) {
+        withTimeoutOrNull(SourceQuality.timeout*1000L) {
+            coroutineScope {
+                val task=async(Dispatchers.IO) {
+                    try { readHeaders(movie,agent) }
+                    catch(e:CancellationException) { throw e }
+                    catch(e:Exception) { null }
+                }
+                val guard=launch {
+                    while(isActive) {
+                        delay(100)
+                        if(!permitted(movie)) { stop(); break }
+                    }
+                }
+                try { task.await() } finally { guard.cancel(); stop() }
+            }
+        }
+    }
+
+    private suspend fun readHeaders(movie: Channel, agent: String): Observation? {
+        val started=android.os.SystemClock.elapsedRealtime()
+        var responseTime=0L
+        var fileSize=0L
         val ext = movie.url.substringBefore('?').substringAfterLast('.').lowercase()
-        val extractor: Extractor = if (ext == "mkv" || ext == "webm")
-            MatroskaExtractor(MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES) else Mp4Extractor()
+        var extractor:Extractor?=null
         val tracks = Tracks()
         val seek = PositionHolder()
         val job = currentCoroutineContext()
         var remaining = LIMIT
         var offset = 0L
         try {
-            extractor.init(tracks)
+            fun observation()=tracks.video?.let { SourceQuality.measured(it,tracks.audio,false,fileSize,responseTime) }
             // MP4 may store its index after the media. Follow extractor seeks only
             // when the server honours byte ranges. Never skip through a whole movie.
             repeat(3) {
                 job.ensureActive()
-                if (!VpnGuard.canProbe() || remaining <= 0) return null
+                if (!permitted(movie) || remaining <= 0) return null
                 val request = Request.Builder().url(movie.url)
+                    .header("Connection","close")
                     .header("Accept-Encoding", "identity")
                     .header("Range", "bytes=$offset-${offset + remaining - 1}")
                 if (agent.isNotBlank()) request.header("User-Agent", agent.trim())
@@ -91,13 +115,29 @@ internal object MovieProbe {
                 active.set(call)
                 try {
                     job.ensureActive()
+                    if(!permitted(movie)) return null
                     call.execute().use { response ->
+                        if(responseTime==0L) responseTime=android.os.SystemClock.elapsedRealtime()-started
                         if (!response.isSuccessful || (offset > 0 && response.code != 206)) return null
                         val body = response.body ?: return null
                         val range = response.header("Content-Range").orEmpty()
                         if (response.code == 206 && !range.startsWith("bytes $offset-")) return null
                         val length = if (response.code == 206) range.substringAfter('/').toLongOrNull() ?: -1L
                             else body.contentLength()
+                        fileSize=length
+                        val head=response.peekBody(16).bytes()
+                        if(ext=="m3u8" || String(head,Charsets.US_ASCII).startsWith("#EXTM3U")) {
+                            val manifest=response.peekBody(65536).string()
+                            val variants=Regex("""RESOLUTION=(\d+)x(\d+)""").findAll(manifest)
+                            val heights=variants.mapNotNull { it.groupValues[2].toIntOrNull() }.toList()
+                            val top=heights.maxOrNull() ?: return null
+                            val bitrate=Regex("""BANDWIDTH=(\d+)""").findAll(manifest)
+                                .mapNotNull { it.groupValues[1].toLongOrNull() }.maxOrNull()
+                            return Observation(top,"HLS manifest up to ${top}p"+(bitrate?.let { " · ${it/1000} kbps" } ?: ""),responseMs=responseTime)
+                        }
+                        val parser=extractor ?: (if(ext=="mkv" || ext=="webm" || head.firstOrNull()?.toInt()==26)
+                            MatroskaExtractor(MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES) else Mp4Extractor())
+                            .also { it.init(tracks); extractor=it }
                         val stream = body.byteStream()
                         val reader = DataReader { bytes, start, size ->
                             job.ensureActive()
@@ -107,18 +147,18 @@ internal object MovieProbe {
                         val input = DefaultExtractorInput(reader, offset, length)
                         while (!tracks.complete) {
                             job.ensureActive()
-                            val result = extractor.read(input, seek)
-                            if (result == Extractor.RESULT_END_OF_INPUT) return tracks
+                            val result = parser.read(input, seek)
+                            if (result == Extractor.RESULT_END_OF_INPUT) return observation()
                             if (result == Extractor.RESULT_SEEK) {
                                 offset = seek.position
                                 break
                             }
                         }
-                        if (tracks.complete) return tracks
+                        if (tracks.complete) return observation()
                     }
                 } finally { active.compareAndSet(call, null) }
             }
             return null
-        } finally { extractor.release() }
+        } finally { extractor?.release() }
     }
 }

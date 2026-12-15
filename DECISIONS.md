@@ -142,3 +142,11 @@ Approved planning baseline: 15 December 2026. Requirements are not implementatio
 ## Implementation notes
 
 The Dropbox public app key was supplied in planning; retrieve from owner-approved configuration (not a secret); never commit credentials or tokens. OAuth redirect registration remains to be implemented/verified. Exact buffer values, cache TTLs other than explicitly specified, and release numbers require audit. Existing route validation evidence is IPv4 only; do not claim IPv6 or leak protection without controlled tests.
+
+## 0.21.49 · Owner-directed corrections to D048, D054, D067, D078, D079 and D092–095
+
+Use the cached IPTV database and atomic per-catalogue Add ons files. Reconcile visible partitions using source IDs, external IDs and conservative title evidence. Refresh stale sources after six hours while the app is running. Discovery accepts three concurrent Add ons catalogue requests and one sequential IPTV refresh. Search remains independent. Xtream returns whole movie and series lists per request.
+
+Inspect only the open title or selected episode. Defaults are automatic checks for both source types, one probe, five seconds per media request sequence and a seven-day variant cache. Retry unknown results after 15 minutes or on manual recheck. Keep a two MiB media limit. A probe reports source metadata and initial latency. Only normal playback supplies observed starts, stalls and errors. Device HDR and Atmos output require separate verification.
+
+Explicit successful selection takes priority when eligible. Automatic, quality, stability, IPTV, Add ons, 1080p and ask modes apply to known links. Keep specials accessible and start new sessions on a regular episode when available.

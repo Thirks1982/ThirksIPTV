@@ -1,0 +1,224 @@
+package com.thirks.iptv
+
+import android.content.Context
+import android.media.MediaCodecList
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.media3.common.Format
+import com.google.gson.Gson
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+internal enum class SourceMode(val label:String) {
+    AUTO("Automatic"), QUALITY("Highest available quality"), STABLE("Stability first"),
+    IPTV("Prefer IPTV"), ADDONS("Prefer Add ons"), HD("Maximum 1080p"), ASK("Always ask")
+}
+
+internal data class Observation(
+    val lines:Int=0,val description:String="",val detected:Long=0,val verified:Boolean=false,
+    val supported:Boolean?=null,val responseMs:Long=0,val success:Int=0,val stalls:Int=0,val errors:Int=0,
+    val attempted:Long=0
+) {
+    fun label():String {
+        val evidence=when {
+            verified -> "Playback verified"
+            detected>0 -> "Probe detected"
+            description.isNotBlank() -> "Advertised"
+            else -> "Quality unknown"
+        }
+        return listOfNotNull(evidence,description.takeIf { it.isNotBlank() },
+            "No compatible decoder".takeIf { supported==false },
+            "${responseMs} ms".takeIf { responseMs>0 },
+            "$success starts · $stalls stalls · $errors errors".takeIf { success+stalls+errors>0 }).joinToString(" · ")
+    }
+}
+
+internal data class Variant(val item:Channel,val quality:Observation,val key:String=playbackKey(item))
+
+internal fun recommend(variants:List<Variant>,mode:SourceMode,preferred:String?,occupied:Boolean):Variant? {
+    val eligible=variants.filter {
+        it.quality.supported!=false && (!occupied || it.item.type=="addon") &&
+            (mode!=SourceMode.HD || it.quality.lines<=1080)
+    }
+    eligible.firstOrNull { it.key==preferred }?.let { return it }
+    if(mode==SourceMode.ASK && eligible.size>1) return null
+    return eligible.maxByOrNull { variant ->
+        val q=variant.quality
+        val addon=variant.item.type=="addon"
+        val bias=when {
+            mode==SourceMode.IPTV && !addon || mode==SourceMode.ADDONS && addon -> 10000
+            else -> 0
+        }
+        val confidence=when { q.verified -> 100; q.detected>0 -> 90; else -> 45 }
+        val fidelity=q.lines.coerceIn(0,4320)*confidence/100+
+            (if(Regex("HDR|Dolby Vision|HLG").containsMatchIn(q.description)) 120 else 0)+
+            (if(Regex("Atmos|7[.]1|5[.]1").containsMatchIn(q.description)) 75 else 0)
+        val reliability=q.success.coerceAtMost(4)*150-q.stalls.coerceAtMost(6)*120-q.errors.coerceAtMost(4)*400
+        bias+when(mode) {
+            SourceMode.QUALITY -> fidelity+reliability/10
+            SourceMode.STABLE -> reliability*4+fidelity/5-q.responseMs.coerceAtMost(5000).toInt()/10
+            else -> fidelity+reliability+(if(q.supported==true) 200 else 0)
+        }
+    }
+}
+
+internal class InspectionGate {
+    private val mutex=Mutex()
+    @Volatile var blocked=false
+    suspend fun <T> inspect(allowed:()->Boolean,operation:suspend ()->T):T? = mutex.withLock {
+        if(blocked || !allowed()) null else operation()
+    }
+    suspend fun drain() { mutex.withLock { } }
+    val busy get()=mutex.isLocked
+}
+
+internal object SourceQuality {
+    private lateinit var prefs:android.content.SharedPreferences
+    private val gson=Gson()
+    var revision by mutableIntStateOf(0)
+    var mode by mutableStateOf(SourceMode.AUTO)
+    var automatic by mutableStateOf(true)
+    var iptv by mutableStateOf(true)
+    var addons by mutableStateOf(true)
+    var timeout by mutableIntStateOf(5)
+    var days by mutableIntStateOf(7)
+    fun init(ctx:Context) {
+        prefs=ctx.getSharedPreferences("source_inspection",0)
+        mode=SourceMode.values().getOrNull(prefs.getInt("mode",0)) ?: SourceMode.AUTO
+        automatic=prefs.getBoolean("auto",true)
+        iptv=prefs.getBoolean("iptv",true)
+        addons=prefs.getBoolean("addons",true)
+        timeout=prefs.getInt("timeout",5).coerceIn(2,15)
+        days=prefs.getInt("days",7).coerceIn(1,30)
+    }
+    fun save() {
+        prefs.edit().putBoolean("auto",automatic).putBoolean("iptv",iptv).putBoolean("addons",addons)
+            .putInt("mode",mode.ordinal).putInt("timeout",timeout).putInt("days",days).apply()
+    }
+    private fun key(c:Channel)=streamKey(c.type+"|"+c.url)
+    fun read(c:Channel):Observation {
+        val raw=prefs.getString(key(c),null) ?: return Observation()
+        return runCatching { gson.fromJson(raw,Observation::class.java) }.getOrNull() ?: Observation()
+    }
+    fun fresh(q:Observation,now:Long=System.currentTimeMillis())=
+        !stale(q.detected,now,days*86400000L) || !stale(q.attempted,now,15*60000L)
+    fun update(c:Channel,change:(Observation)->Observation) {
+        prefs.edit().putString(key(c),gson.toJson(change(read(c)))).apply()
+        revision++
+    }
+    fun measured(v:Format,a:Format?,verified:Boolean,size:Long=0,response:Long=0):Observation {
+        val labels=StreamStats.formatBadges(v,a).toMutableList()
+        if(v.width>0 && v.height>0) labels+="${v.width}×${v.height}"
+        if(v.colorInfo?.colorTransfer==androidx.media3.common.C.COLOR_TRANSFER_ST2084 && v.colorInfo?.hdrStaticInfo!=null)
+            labels+="PQ · static HDR metadata"
+        if(v.frameRate>0) labels+="${v.frameRate} fps"
+        if(v.bitrate>0) labels+="${v.bitrate/1000} kbps"
+        if(size>0) labels+="%.2f GiB".format(java.util.Locale.ROOT,size/1073741824.0)
+        if(a!=null && a.channelCount>0) labels+="${a.channelCount} channels"
+        val compatible=if(verified) true else v.sampleMimeType?.let { mime ->
+            runCatching {
+                MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { codec ->
+                    !codec.isEncoder && mime in codec.supportedTypes &&
+                        codec.getCapabilitiesForType(mime).videoCapabilities?.isSizeSupported(v.width,v.height)!=false
+                }
+            }.getOrNull()
+        }
+        return Observation(MovieQuality.lines(v.width,v.height),labels.joinToString(" · "),System.currentTimeMillis(),verified,compatible,response)
+    }
+    fun record(c:Channel,result:Observation?) {
+        update(c) { old ->
+            val now=System.currentTimeMillis()
+            if(result==null || old.verified && !result.verified && !stale(old.detected,now,days*86400000L))
+                old.copy(attempted=now)
+            else result.copy(success=old.success,errors=old.errors,stalls=old.stalls,attempted=now)
+        }
+    }
+}
+
+@Composable internal fun ScanningSettings() {
+    Text("Stream quality scanning")
+    val config=SourceQuality
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+        SettingsChip(config.automatic,{config.automatic=!config.automatic; config.save()}) { Text("Automatic") }
+        SettingsChip(config.iptv,{config.iptv=!config.iptv; config.save()}) { Text("IPTV") }
+        SettingsChip(config.addons,{config.addons=!config.addons; config.save()}) { Text("Add ons") }
+    }
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+        listOf(3,5,10,15).forEach { n -> SettingsChip(config.timeout==n,{config.timeout=n; config.save()}) { Text("$n s timeout") } }
+    }
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+        listOf(1,3,7,14,30).forEach { n -> SettingsChip(config.days==n,{config.days=n; config.save()}) { Text("Cache $n days") } }
+    }
+    Text("One connection at a time · Up to 2 MiB per source")
+    Text("Playback source preference")
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+        SourceMode.values().forEach { option -> SettingsChip(config.mode==option,{config.mode=option; config.save()}) { Text(option.label) } }
+    }
+}
+
+internal fun occupied(connection:String?):Boolean {
+    val fields=connection?.split(" ") ?: return false
+    val used=fields.firstOrNull()?.toIntOrNull() ?: return false
+    val max=fields.getOrNull(2)?.toIntOrNull() ?: return false
+    return max>0 && used>=max
+}
+
+internal class ScanProgress {
+    var checked by mutableIntStateOf(0)
+    var total by mutableIntStateOf(0)
+    var status by mutableStateOf("")
+    var busy by mutableStateOf(false)
+    var occupied by mutableStateOf(false)
+    var recheck by mutableIntStateOf(0)
+    var handled=0
+}
+
+@Composable internal fun scanSources(items:List<Channel>,enabled:Boolean,agent:String,selection:Any?):ScanProgress {
+    val state=remember(selection) { ScanProgress() }
+    val config=SourceQuality
+    val active=enabled && MovieProbe.foreground.value
+    LaunchedEffect(items,state,active,state.recheck,config.automatic,config.iptv,config.addons) {
+        state.busy=false
+        state.checked=0
+        val force=state.recheck!=state.handled
+        state.handled=state.recheck
+        val queue=items.distinctBy { it.url }.filter {
+            (if(it.type=="addon") config.addons else config.iptv) && (force || !config.fresh(config.read(it)))
+        }
+        state.total=queue.size
+        state.status=""
+        if(queue.isEmpty() || !config.automatic && !force) return@LaunchedEffect
+        if(!active) { state.status="Checks paused"; return@LaunchedEffect }
+        state.busy=true
+        var incomplete=0
+        state.occupied=false
+        try {
+            delay(250)
+            for(item in queue) {
+                ensureActive()
+                if(!MovieProbe.permitted(item)) { state.status="Checks paused · playback or VPN"; continue }
+                val account=Store.state.xtream
+                if(item.type!="addon" && account!=null) {
+                    val status=try { runInterruptible(Dispatchers.IO) { Account.fetch(account,config.timeout*1000)["Connections"] } }
+                        catch(e:CancellationException) { throw e }
+                        catch(e:Exception) { state.status="Provider status unavailable"; continue }
+                    state.occupied=occupied(status)
+                    if(state.occupied) { state.status="Provider connection in use"; continue }
+                }
+                val observation=MovieProbe.scan(item,agent)
+                ensureActive()
+                config.record(item,observation)
+                if(observation==null) incomplete++
+                state.checked++
+            }
+            if(state.status.isBlank()) state.status=if(incomplete==0) "Checks complete" else "$incomplete incomplete"
+        } finally { state.busy=false }
+    }
+    return state
+}

@@ -30,6 +30,8 @@ Combine visible IPTV and configured Add ons catalogues in Movies and TV shows. M
 
 References D092–D096, D078–D079. Includes on-demand catalogue search, normalization fixes, movie and episode source selection, resume and installed services. Device acceptance gates further development.
 
+**Current milestone** · Phase 4A/4B corrections and intelligent playback selection. Verify automatic indexing, title and episode consolidation, single-connection probing and source selection on devices before Phase 4C.
+
 ## Phase 4C and 4D — People, history and watchlist (gated)
 
 Phase 4C covers cast biographies, directors and filmographies. Phase 4D covers comprehensive viewing history and watchlist changes.

@@ -21,10 +21,10 @@ internal class CatalogueState {
     val grid=LazyGridState()
     val categoryScroll=androidx.compose.foundation.lazy.LazyListState()
     val manifests=mutableStateMapOf<String,List<StCat>>()
-    val unavailable=mutableStateMapOf<String,Boolean>()
+
     val pages=mutableStateMapOf<StCat,CataloguePage>()
     val loading=mutableStateMapOf<StCat,Boolean>()
-    var limit by mutableIntStateOf(3)
+
 }
 
 internal fun watchTitleKey(c:Channel):String = when(c.type) {
@@ -35,7 +35,7 @@ internal fun watchTitleKey(c:Channel):String = when(c.type) {
 
 @Composable
 internal fun ColumnScope.CatalogueGrid(
-    state:CatalogueState, kind:String, provider:List<Channel>, category:String?, choose:(String?)->Unit,
+    state:CatalogueState, index:CatalogueIndex, kind:String, provider:List<Channel>, category:String?, choose:(String?)->Unit,
     query:String, favourites:Set<String>, watch:List<Channel>, showAll:Boolean, toggleQuality:()->Unit,
     focus:(Channel)->Unit
 ) {
@@ -44,7 +44,6 @@ internal fun ColumnScope.CatalogueGrid(
     val enabled=state.source!=CatalogueSource.IPTV
     val term=query.trim()
     val searching=term.isNotEmpty()
-    val active=if(enabled && !searching) urls.take(state.limit) else emptyList()
     val results=remember(term,kind,state.selected) { mutableStateMapOf<StCat,List<StMeta>>() }
     var pendingSearch by remember(term,enabled,kind,state.selected) { mutableIntStateOf(if(enabled && searching) urls.size else 0) }
     var failedSearch by remember(term,enabled,kind,state.selected) { mutableIntStateOf(0) }
@@ -72,41 +71,11 @@ internal fun ColumnScope.CatalogueGrid(
             } }
         }
     }
-    fun load(cat:StCat) {
-        if(state.loading.containsKey(cat)) return
-        val previous=state.pages[cat] ?: CataloguePage()
-        if(previous.ended) return
-        state.loading[cat]=true
-        scope.launch {
-            try {
-                state.pages[cat]=withContext(Dispatchers.IO) {
-                    previous.next(cat) { Stremio.catalog(cat,skip=it) }
-                }
-            } finally { state.loading.remove(cat) }
-        }
-    }
-    // Independent requests let a fast manifest and its first page appear immediately.
-    active.forEach { url ->
-        key(url) {
-            LaunchedEffect(state.unavailable[url]) {
-                if(url in state.manifests || url in state.unavailable) return@LaunchedEffect
-                val result=withContext(Dispatchers.IO) {
-                    runCatching { Stremio.cats(Stremio.load(url)).filter {
-                        it.type==kind && !it.searchOnly && !Stremio.isHidden(it)
-                    } }.getOrNull()
-                }
-                if(result==null) state.unavailable[url]=true else state.manifests[url]=result
-            }
-        }
-    }
+    fun load(cat:StCat) { scope.launch { index.page(cat) } }
     val cats=remember(urls,state.manifests.toMap()) {
         Stremio.sorted(urls.flatMap { state.manifests[it].orEmpty() }).distinct()
     }
     val selected=state.selected
-    val auto=if(searching || !enabled) emptyList() else selected?.let { listOf(it) } ?: cats.distinctBy { it.addonUrl }.take(2)
-    LaunchedEffect(auto,state.loading.size) {
-        auto.filter { it !in state.pages && it !in state.loading }.forEach(::load)
-    }
     val snapshot=state.pages.toMap()
     // Parse large provider lists once. Page arrivals reuse the evidence for every IPTV row.
     val iptv by produceState(emptyList<Listing>(),provider) {
@@ -114,18 +83,26 @@ internal fun ColumnScope.CatalogueGrid(
     }
     val loaded=remember(cats,snapshot) { cats.filter { snapshot[it]?.titles?.isNotEmpty()==true } }
     val matchesFromAddons=results.toMap()
-    val groups by produceState(emptyList<TitleGroup>(),iptv,loaded,snapshot,matchesFromAddons) {
+    var mappingRevision by remember { mutableIntStateOf(0) }
+    LaunchedEffect(term,iptv,matchesFromAddons) {
+        if(term.isBlank()) return@LaunchedEffect
+        delay(500)
+        val remote=matchesFromAddons.flatMap { (cat,titles) -> titles.map { Listing(stremioChannel(it),cat,it) } }
+        if(index.enrich(iptv+remote,term)) mappingRevision++
+    }
+    val groups by produceState(emptyList<TitleGroup>(),iptv,loaded,snapshot,matchesFromAddons,mappingRevision) {
+        if(iptv.isNotEmpty()) delay(100)
         value=withContext(Dispatchers.Default) {
             groupTitles(buildList {
-                addAll(iptv)
+                iptv.mapTo(this,index::resolve)
                 val pages=if(searching) {
-                    val cached=loaded.associateWith { cat -> snapshot[cat]!!.titles.filter { it.name.contains(term,true) } }
+                    val cached=loaded.associateWith { cat -> snapshot[cat]!!.titles }
                     (cached.keys+matchesFromAddons.keys).associateWith { cat ->
                         (matchesFromAddons[cat].orEmpty()+cached[cat].orEmpty()).distinctBy { it.id }
                     }
                 } else loaded.associateWith { snapshot[it]!!.titles }
                 Stremio.sorted(pages.keys.toList()).forEach { cat ->
-                    pages[cat].orEmpty().forEach { add(Listing(stremioChannel(it),cat,it)) }
+                    pages[cat].orEmpty().forEach { add(index.resolve(Listing(stremioChannel(it),cat,it))) }
                 }
             })
         }
@@ -157,7 +134,7 @@ internal fun ColumnScope.CatalogueGrid(
                 val row=candidates.firstOrNull { item ->
                     val c=item.channel
                     item.accepts(source) && (selected==null || item.catalog==selected) &&
-                        (item.catalog!=null && searching || item.identity.title.contains(term,true)) && when(category) {
+                        (item.identity.title.contains(term,true) || item.catalog!=null && item.meta in matchesFromAddons[item.catalog].orEmpty()) && when(category) {
                             null -> true
                             "★" -> c.name in favourites
                             "＋" -> Library.id(c) in watched
@@ -195,9 +172,10 @@ internal fun ColumnScope.CatalogueGrid(
         CatalogueSource.values().forEach { option ->
             FilterChip(selected=source==option,onClick={ state.source=option; select(null) },label={Text(option.label)})
         }
+        TextButton(enabled=!index.running,onClick={index.request++}) { Text("Refresh catalogues") }
         if(enabled && !searching) {
-            if(active.size<urls.size) TextButton(onClick={state.limit+=3}) { Text("More Add ons") }
-            if(state.unavailable.isNotEmpty()) TextButton(onClick={state.unavailable.clear()}) { Text("Retry unavailable Add ons") }
+
+
             val next=if(selected!=null) selected.takeIf { snapshot[it]?.ended==false && it !in state.loading }
                 else cats.filter { it !in state.loading && snapshot[it]?.ended!=true && snapshot[it]?.failed!=true }
                     .minByOrNull { snapshot[it]?.skip ?: -1 }
@@ -223,8 +201,10 @@ internal fun ColumnScope.CatalogueGrid(
             FilterChip(selected=selected==cat,onClick={select(null,cat)},label={Text("${cat.addon} · ${cat.name}")})
         }
     }
-    val pending=if(searching) pendingSearch>0 else enabled && (state.loading.isNotEmpty() || active.any { it !in state.manifests && it !in state.unavailable })
-    val failed=if(searching) failedSearch>0 else enabled && (state.unavailable.isNotEmpty() || snapshot.values.any { it.failed })
+    val pending=if(searching) pendingSearch>0 else enabled && (state.loading.isNotEmpty() || index.running)
+    val failed=if(searching) failedSearch>0 else enabled && (index.errors.isNotEmpty() || snapshot.values.any { it.failed })
+    if(index.running) Text("Catalogues · ${index.completed} complete · ${index.total-index.completed} outstanding",style=MaterialTheme.typography.labelSmall)
+    if(index.errors.isNotEmpty()) Text("Unavailable · "+index.errors.distinct().joinToString(" · "),modifier=Modifier.horizontalScroll(rememberScrollState()))
     Text("${visible.size} results"+(if(pending) " · Loading Add ons…" else "")+
         (if(failed) " · Some sources unavailable" else ""),style=MaterialTheme.typography.labelSmall)
     LaunchedEffect(visible.isEmpty(),category,source,selected,query) {

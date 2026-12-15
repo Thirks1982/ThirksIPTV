@@ -31,7 +31,7 @@ internal class TitleDetails(val group:TitleGroup,val selected:Listing) {
 
 @Composable
 internal fun UnifiedDetails(
-    details:TitleDetails, close:()->Unit, artwork:(String)->Unit, changed:()->Unit,
+    details:TitleDetails, idle:Boolean, agent:String, close:()->Unit, artwork:(String)->Unit, changed:()->Unit,
     openRelated:(Channel)->Unit, video:(String,String)->Unit,
     play:(Channel,Long?,()->Unit)->Unit
 ) {
@@ -65,30 +65,37 @@ internal fun UnifiedDetails(
                     catch(e:Exception) { details.failures++ }
                 }
             }
-            details.addons.distinctBy { it.catalog?.addonUrl to it.meta?.id }.forEach { listing ->
+            val summaries=details.addons.distinctBy { it.meta?.id }.toMutableList()
+            if(details.series && summaries.isEmpty() && title.imdbId!=null) summaries.add(details.selected)
+            summaries.forEach { listing ->
                 launch {
-                    val m=listing.meta ?: return@launch
-                    val url=listing.catalog?.addonUrl
-                    try {
-                        slots.withPermit {
-                            details.metadata[listing]=runInterruptible(Dispatchers.IO) {
-                                val available=if(url!=null) listOf(Stremio.load(url)) else listOfNotNull(
-                                    Stremio.cachedAddonFor(m.type,m.id) ?: Stremio.CINEMETA.takeIf {
-                                        it in Addons.saved() && m.id.matches(Regex("tt[0-9]{7,}"))
-                                    }?.let { Stremio.load(it) })
-                                val full=Stremio.fullMeta(m,available,url)
-                                if(full.id==m.id && full.type==m.type) full.copy(videos=(m.videos+full.videos).distinctBy { it.id }) else m
-                            }
-                        }
-                    } catch(e:CancellationException) { throw e }
-                    catch(e:Exception) { details.failures++ }
+                    val m=listing.meta ?: StMeta(title.imdbId ?: return@launch,kind,title.name)
+                    val urls=Addons.saved().sortedByDescending { it==listing.catalog?.addonUrl }
+                    var combined=m
+                    var answered=false
+                    for(url in urls) {
+                        try {
+                            val full=slots.withPermit { runInterruptible(Dispatchers.IO) {
+                                val addon=Stremio.load(url)
+                                if(!Stremio.supports(addon,"meta",kind,m.id)) null
+                                else Stremio.fullMeta(m,listOf(addon),url)
+                            } } ?: continue
+                            if(full.id!=m.id || full.type!=kind) continue
+                            answered=true
+                            combined=mergeEpisodes(combined,full)
+                            details.metadata[listing]=combined
+                            if(!details.series || full.videos.isNotEmpty()) break
+                        } catch(e:CancellationException) { throw e }
+                        catch(e:Exception) { details.failures++ }
+                    }
+                    if(!answered && m.videos.isEmpty() && details.series) details.failures++
                 }
             }
         }
         details.loaded=true
     }
     val episodes=details.iptv.flatMap { details.episodes[it].orEmpty() }.groupBy { episodeNumber(it.name) }
-    val metas=details.addons.mapNotNull { details.metadata[it] ?: it.meta }
+    val metas=group.listings.mapNotNull { details.metadata[it] ?: it.meta }
     val episodeNumbers=(episodes.keys.filterNotNull()+metas.flatMap { meta ->
         meta.videos.map { EpisodeNumber(it.season,it.episode) }
     }).distinct().sorted()
@@ -106,7 +113,8 @@ internal fun UnifiedDetails(
     val lastEpisode=if(details.series) episodeNumbers.mapNotNull { number ->
         previous(number)?.let { number to it.ts }
     }.maxByOrNull { it.second }?.first else null
-    val selected=details.episode ?: lastEpisode ?: episodeNumbers.firstOrNull()
+    val completed=lastEpisode?.let { previous(it) }?.let { it.dur>0 && it.pos>=it.dur*0.95 }==true
+    val selected=details.episode?.takeIf { it in episodeNumbers } ?: initialEpisode(episodeNumbers,lastEpisode,completed)
     val raw=if(details.series) episodes[selected].orEmpty() else details.iptv.map { it.channel }
     val local=raw.filter { it.url.isNotBlank() }.distinctBy(Library::id)
     val old=if(!details.series || selected!=null) previous(selected) else null
@@ -120,17 +128,34 @@ internal fun UnifiedDetails(
     val currentTargets=targets(selected)
     val canFind=(!details.series || selected!=null) && (currentTargets.isNotEmpty() || title.releaseYear!=null || title.tmdbId!=null)
     DisposableEffect(details,selected) { onDispose { task?.cancel() } }
-    val streams=results?.choices.orEmpty()
+    val discovered=results?.choices.orEmpty()
     val preferred=preferredSource(ctx,group)
-    val immediate=local+streams.map { it.item }
+
     val rememberedLink=(listOfNotNull(old?.item)+Library.recent()).firstOrNull {
         it.type=="addon" && it.url.startsWith("https://") && (it.streamId in currentTargets.map { id -> "$kind:$id" } ||
             it.catalogueEpisode==selected?.label() && it.catalogueAliases.orEmpty().any { alias -> alias in aliases }) &&
             playbackKey(it)==preferred
     }
-    val best=immediate.firstOrNull { playbackKey(it)==preferred } ?: rememberedLink ?: immediate.firstOrNull()
-    fun start(item:Channel,pos:Long?) {
-        val callback={ rememberSource(ctx,group,playbackKey(item)) }
+    val streams=(discovered+listOfNotNull(rememberedLink?.let { StreamChoice(it,"Previous link") })).distinctBy { it.item.url }
+    val immediate=(local+streams.map { it.item }).distinctBy { it.url }
+    val scan=scanSources(immediate,idle,agent,selected)
+    val showChooser=immediate.size>1
+    val variants=remember(immediate,SourceQuality.revision,streams,MovieQuality.revision) {
+        immediate.map { item ->
+            val observed=SourceQuality.read(item)
+            val stream=streams.firstOrNull { it.item==item }
+            val listed=if(stream==null) MovieQuality.summary(item,true) else stream.label+" "+stream.advertised
+            val q=if(observed.description.isBlank()) observed.copy(
+                lines=MovieQuality.titleLines(listed),description=listed.trim()) else observed
+            Variant(item,q)
+        }
+    }
+    val recommended=recommend(variants,SourceQuality.mode,preferred,scan.occupied)
+    val best=recommended?.item
+    var rememberChoice by remember { mutableStateOf(false) }
+    fun start(item:Channel,pos:Long?,explicit:Boolean=false) {
+        val save=explicit && rememberChoice
+        val callback={ if(save) rememberSource(ctx,group,playbackKey(item)) }
         chooser=false
         val recorded=if(item.type=="addon") item.copy(catalogueAliases=aliases,catalogueEpisode=selected?.label()) else item
         play(recorded,pos,callback)
@@ -168,19 +193,30 @@ internal fun UnifiedDetails(
             }
             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 if(old!=null) {
-                    val resume=immediate.firstOrNull { Library.id(it)==Library.id(old.item) && (it.type!="addon" || it.url==old.item.url) }
-                        ?: old.item.takeIf { it.type=="addon" && it.url.startsWith("https://") } ?: best
+                    val resume=variants.firstOrNull { v -> v.quality.supported!=false &&
+                        (v.item.type=="addon" || !scan.occupied) && v.item.url==old.item.url }?.item
+                        ?: old.item.takeIf { it.type=="addon" && it.url.startsWith("https://") && variants.none { v -> v.item.url==it.url && v.quality.supported==false } } ?: best
                     if(resume!=null) RemoteButton({ start(resume,old.pos) }) { Text("Resume · "+fmtTime(old.pos)) }
                 }
-                if(best!=null) RemoteButton({ start(best,0L) }) { Text("Watch now") }
-                if(local.isNotEmpty() || streams.isNotEmpty()) RemoteButton({ chooser=true }) { Text("Choose source") }
+                if(best!=null) RemoteButton({ start(best,0L) }) { Text("Watch now"+recommended.quality.lines.takeIf { it>0 }?.let { " · "+MovieQuality.display(it) }.orEmpty()) }
+                if(showChooser) RemoteButton({ chooser=true }) { Text("Choose source") }
                 if(canFind) RemoteButton({ find() }) { Text("Find streams") }
                 RemoteButton({ where=true }) { Text("Where to Watch") }
+                if(immediate.isNotEmpty()) TvCommand({scan.recheck++},enabled=!scan.busy) { Text("Recheck stream quality") }
             }
+            if(finding || !details.loaded && immediate.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if(scan.busy && scan.total>0) {
+                LinearProgressIndicator(progress={scan.checked.toFloat()/scan.total},modifier=Modifier.fillMaxWidth())
+                Text("Checking stream quality… ${scan.checked} of ${scan.total}")
+            } else if(scan.status.isNotBlank()) Text("${scan.status} · ${scan.checked} of ${scan.total}")
+            if(!scan.busy && immediate.isNotEmpty() && recommended==null && !showChooser && !scan.occupied)
+                Text("No source meets the current playback preference")
+            if(recommended!=null) Text("${immediate.size} links · Best known · "+
+                (if(best?.type=="addon") "Add ons" else "IPTV")+" · "+recommended.quality.label(),maxLines=2)
             if(details.series) Text("Episodes",style=MaterialTheme.typography.titleMedium)
             if(!details.loaded) Text("Loading details…")
-            if(details.failures>0) Text("Some source details are unavailable")
-            if(details.series && details.loaded && episodeNumbers.isEmpty()) Text("No episodes available")
+            if(details.failures>0) Text(if(details.series && episodeNumbers.isEmpty()) "Episode retrieval failed" else "Some source details are unavailable")
+            if(details.series && details.loaded && details.failures==0 && episodeNumbers.isEmpty()) Text("No episodes available")
             if(details.series && episodeNumbers.isNotEmpty()) {
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     episodeNumbers.map { it.season }.distinct().forEach { season ->
@@ -230,16 +266,16 @@ internal fun UnifiedDetails(
     },confirmButton={TextButton(onClick={where=false}) { Text("Close") }})
     if(chooser) AlertDialog(onDismissRequest={chooser=false},title={Text(selected?.let { "Choose source · ${it.label()}" } ?: "Choose source")},text={
         LazyColumn(Modifier.heightIn(max=380.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            item { FilterChip(selected=rememberChoice,onClick={rememberChoice=!rememberChoice},label={Text("Remember after successful playback")}) }
             if(local.isNotEmpty()) item { Text("IPTV · Available links") }
             items(local) { item ->
-                val quality=MovieQuality.summary(item,true)
-                val label=if(MovieQuality.measured(item)) "Verified" else "Advertised"
-                TvCommand({ start(item,old?.pos) }) { Text(listOf(item.name,quality.takeIf { it.isNotBlank() }?.let { "$label · $it" }.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ")) }
+                val q=variants.firstOrNull { it.item.url==item.url }?.quality
+                TvCommand({ start(item,old?.pos,true) },enabled=!scan.occupied) { Text(item.name+" · "+q?.label().orEmpty()) }
             }
             if(streams.isNotEmpty()) item { Text("Add ons · Discovered links") }
             items(streams) { stream ->
-                TvCommand({ start(stream.item,old?.pos) }) {
-                    Text(stream.label+stream.advertised.takeIf { it.isNotBlank() }?.let { " · Advertised · $it" }.orEmpty())
+                TvCommand({ start(stream.item,old?.pos,true) }) {
+                    Text(stream.label+" · "+variants.firstOrNull { it.item.url==stream.item.url }?.quality?.label().orEmpty())
                 }
             }
             item {

@@ -127,7 +127,7 @@ class MainActivity : ComponentActivity() {
                 Ratings.init(this@MainActivity)
                 Theme.init(this@MainActivity)
 
-                withContext(Dispatchers.IO) { Store.init(applicationContext); MovieQuality.init(applicationContext) }
+                withContext(Dispatchers.IO) { Store.init(applicationContext); MovieQuality.init(applicationContext); SourceQuality.init(applicationContext) }
                 startupMs=android.os.SystemClock.elapsedRealtime()-started
                 ready=true
             } catch(cancel:CancellationException) {
@@ -381,9 +381,20 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         playbackError="Waiting for VPN"
         vpnWait=wait
     }
+    var startRequest by remember { mutableIntStateOf(0) }
     fun retryPlayback(position: Long? = null, autoplay:Boolean=true) {
         val c = playing ?: return
         if(vpnWait!=null) return
+        MovieProbe.gate.blocked=true
+        MovieProbe.stop()
+        val request=++startRequest
+        if(MovieProbe.gate.busy) {
+            scope.launch {
+                MovieProbe.gate.drain()
+                if(startRequest==request && playing===c && vpnWait==null) retryPlayback(position,autoplay)
+            }
+            return
+        }
         val mode=VpnGuard.policy(c.type)
         val needsVpn=mode!="Optional" && (mode=="Require" || !directAllowed)
         if(needsVpn && !VpnGuard.ready()) {
@@ -581,10 +592,11 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             avBadges=if(player.playbackState==Player.STATE_READY) StreamStats.badges(player) else emptyList()
             val title=playing
             val video=player.videoFormat
-            if(title!=null && title.type=="movie" && video!=null && video.width>0 && video.height>0 && avBadges.isNotEmpty()) {
+            if(title!=null && title.type in listOf("movie","episode","addon") && video!=null && video.width>0 && video.height>0 && avBadges.isNotEmpty()) {
                 val signature=avBadges.joinToString()
                 if(signature!=savedFormat) {
-                    MovieQuality.save(title,MovieQuality.lines(video.width,video.height),avBadges.drop(1),true)
+                    SourceQuality.record(title,SourceQuality.measured(video,player.audioFormat,true))
+                    if(title.type=="movie") MovieQuality.save(title,MovieQuality.lines(video.width,video.height),avBadges.drop(1),true)
                     savedFormat=signature
                 }
             }
@@ -627,7 +639,11 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         val save=onSuccessfulSource ?: return@LaunchedEffect
         if(playbackState==Player.STATE_READY && playbackError.isEmpty() && vpnWait==null) {
             delay(1500)
-            if(transport.isPlaying) { save(); onSuccessfulSource=null }
+            if(transport.isPlaying) {
+                playing?.let { item -> SourceQuality.update(item) { it.copy(success=it.success+1) } }
+                save()
+                onSuccessfulSource=null
+            }
         }
     }
     fun play(c: Channel, startOver:Boolean=false, position:Long?=null) { if(c.url.isNotBlank()) { homeMatch=null; if(c.type=="live" && playing?.url==c.url && playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; onSuccessfulSource=null; savePosNow(); player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).build(); PlayerOptions.setSpeed(player, 1f); engine=preferredEngine; fallbackReason=null; allowRecovery=true; vpnWait=null; directAllowed=false; playing=c; playbackState=Player.STATE_IDLE; retryPlayback(position ?: if(startOver) 0L else null); Library.addRecent(c); if(c.type!="live") full=true } }
@@ -703,6 +719,15 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
     }
     val catalogues=remember { mapOf("Movies" to CatalogueState(),"Series" to CatalogueState()) }
+    val catalogueIndex=remember { CatalogueIndex(ctx.applicationContext,catalogues) }
+    LaunchedEffect(catalogueIndex.request) {
+        catalogueIndex.refresh(catalogueIndex.request>0)
+        while(true) { delay(30*60_000L); catalogueIndex.refresh(false) }
+    }
+    LaunchedEffect(catalogueIndex.revision) { if(catalogueIndex.revision>0) tick++ }
+    LaunchedEffect(tab) {
+        if(tab in listOf("Movies","Series") && !catalogueIndex.running) catalogueIndex.refresh(false)
+    }
     val otherCatalogue=remember { CatalogueState() }
     val catalogue=catalogues[tab] ?: otherCatalogue
     val embedded=catalogue.detail
@@ -714,20 +739,20 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var stremioOpen by remember { mutableStateOf<Channel?>(null) }   // a Stremio title opened from the Home watchlist
     var playbackMenu by remember(playing) { mutableStateOf(false) }
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }  // youtube id, title
-    val canInspect = MovieProbe.foreground.value && playing==null && trailerKey==null && !full && VpnGuard.canProbe()
-    if (embedded==null && tab=="Movies" && movieDetails==null && canInspect && MovieQuality.idleScan && movieCatalogue.isNotEmpty()) {
-        LaunchedEffect(tick,streamAgent) {
-            delay(10000)
-            val batch=withContext(Dispatchers.Default) {
-                movieCatalogue.asSequence().take(250).filter { MovieProbe.supports(it) && !MovieQuality.measured(it) }
-                    .distinctBy { it.url }.take(5).toList()
-            }
-            for (movie in batch) {
-                if (!MovieQuality.measured(movie)) MovieProbe.inspect(movie,streamAgent)
-                delay(30000)
-            }
+    SideEffect {
+        MovieProbe.gate.blocked=playing!=null || trailerKey!=null || full
+        if(MovieProbe.gate.blocked) MovieProbe.stop()
+    }
+    LaunchedEffect(playing,playbackState,playbackError) {
+        val item=playing ?: return@LaunchedEffect
+        if(item.type !in listOf("movie","episode","addon") || vpnWait!=null) return@LaunchedEffect
+        if(playbackError.isNotBlank()) SourceQuality.update(item) { it.copy(errors=it.errors+1) }
+        else if(playbackState==Player.STATE_BUFFERING && transport.currentPosition>0) {
+            delay(3000)
+            SourceQuality.update(item) { it.copy(stalls=it.stalls+1) }
         }
     }
+    val canInspect = MovieProbe.foreground.value && playing==null && trailerKey==null && !full && VpnGuard.canProbe()
     LaunchedEffect(playbackState) {
         if (playbackState==Player.STATE_ENDED) playing?.takeIf { it.type=="movie" }?.let { Library.setWatched(it,true) }
     }
@@ -1100,7 +1125,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 } else
                 when(if(embedded!=null) "CatalogueDetails" else if(movieDetails!=null) "MovieDetails" else if(tab=="Live TV" && liveRecent) "LiveRecent" else if(tab=="Live TV" && guideMode) "LiveGuide" else if(tab=="Sports Centre" && sportsMode=="events") "SportsEvents" else if(tab=="Sports Centre" && sportsMode=="fixtures") "SportsFixtures" else if(tab=="Sports Centre" && sportsMode=="tables") "SportsTables" else if(tab=="Live TV") "LivePanes" else tab) {
                     "CatalogueDetails" -> embedded?.let { details ->
-                        UnifiedDetails(details,close={
+                        UnifiedDetails(details,playing==null && trailerKey==null && !full,streamAgent,close={
                             catalogue.detail=null
                             if(returnHomeFromCatalogue) { returnHomeFromCatalogue=false; tab="Home" }
                         },artwork={addonArt=it},changed={watch=Library.watch()},openRelated={
@@ -1445,7 +1470,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         fun open(c:Channel) { if(c.type=="movie" || c.type=="episode") movieDetails=c else if(c.type=="series") scope.launch { resumeEpisode=null;openItem=c; try { episodes=withContext(Dispatchers.IO){Store.client()?.episodes(c.seriesId).orEmpty()} } catch(e:Exception){status="Could not load episodes"} } else play(c) }
                         if(episodes==null && (tab=="Movies" || tab=="Series")) {
                             val kind=if(tab=="Movies") "movie" else "series"
-                            CatalogueGrid(catalogue,kind,if(kind=="movie") movieCatalogue else remember(tick){ Store.visible("series") },
+                            CatalogueGrid(catalogue,catalogueIndex,kind,if(kind=="movie") movieCatalogue else remember(tick){ Store.visible("series") },
                                 category,{category=it},query,fav,watch,showAllQuality,{showAllQuality=!showAllQuality},
                                 { if(artworkBrowse) browseSelection=it })
                             if(status=="Could not load episodes") Text(status)

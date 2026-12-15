@@ -126,3 +126,18 @@ internal fun homeListing(channel:Channel):Listing {
         rating=channel.rating,year=channel.releaseYear.orEmpty())
     return Listing(channel,null,meta)
 }
+
+internal fun mergeEpisodes(summary:StMeta,full:StMeta):StMeta {
+    if(full.id!=summary.id || full.type!=summary.type) return summary
+    return full.copy(videos=(full.videos+summary.videos).distinctBy { it.id },
+        description=full.description.ifBlank { summary.description },poster=full.poster.ifBlank { summary.poster })
+}
+
+internal fun initialEpisode(numbers:List<EpisodeNumber>,last:EpisodeNumber?,finished:Boolean):EpisodeNumber? {
+    val regular=numbers.filter { it.season>0 && it.episode>0 }.sorted()
+    if(last!=null && last in numbers) {
+        if(finished) return regular.firstOrNull { it>last } ?: last
+        return last
+    }
+    return regular.firstOrNull() ?: numbers.minOrNull()
+}

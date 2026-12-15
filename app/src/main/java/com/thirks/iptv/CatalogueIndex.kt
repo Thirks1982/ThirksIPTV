@@ -1,0 +1,175 @@
+package com.thirks.iptv
+
+import android.content.Context
+import android.util.AtomicFile
+import androidx.compose.runtime.*
+import com.google.gson.Gson
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.io.File
+
+internal fun stale(timestamp:Long,now:Long,ttl:Long)=timestamp<=0 || now<timestamp || now-timestamp>=ttl
+
+// Xtream rows live in Store's SQLite database. Add-on partitions are replaced
+// atomically and only rejoined with currently configured, visible manifests.
+internal class CatalogueIndex(ctx:Context,private val states:Map<String,CatalogueState>) {
+    private val directory=File(ctx.noBackupFilesDir,"catalogue-index")
+    private val times=ctx.getSharedPreferences("catalogue_times",0)
+    private val gson=Gson()
+    private val slots=Semaphore(3)
+    private val ttl=6*3600000L
+    var running by mutableStateOf(false)
+    var completed by mutableIntStateOf(0)
+    var total by mutableIntStateOf(0)
+    var errors by mutableStateOf(listOf<String>())
+    var revision by mutableIntStateOf(0)
+    var request by mutableIntStateOf(0)
+    private fun file(key:String)=AtomicFile(File(directory,streamKey(key)))
+    private fun save(key:String,value:Any) {
+        val target=file(key)
+        val output=target.startWrite()
+        try {
+            val writer=output.bufferedWriter()
+            gson.toJson(value,writer)
+            writer.flush()
+            target.finishWrite(output)
+        } catch(e:Exception) { target.failWrite(output); throw e }
+    }
+    private val mappings=ctx.getSharedPreferences("catalogue_external_ids",0)
+    private fun mappingKey(type:String,id:Long)="$type/$id"
+    fun resolve(row:Listing):Listing {
+        val id=row.identity.tmdb ?: return row
+        if(row.identity.imdb!=null) return row
+        val imdb=mappings.getString(mappingKey(row.identity.type,id),null) ?: return row
+        return Listing(row.channel.copy(imdbId=imdb),row.catalog,row.meta)
+    }
+
+    suspend fun enrich(rows:List<Listing>,query:String):Boolean=withContext(Dispatchers.IO) {
+        if(query.length<4 || Ratings.tmdbKey.isBlank()) return@withContext false
+        val candidates=rows.asSequence().filter { it.identity.imdb==null && it.identity.tmdb!=null &&
+            it.identity.title.contains(query,true) }.distinctBy { it.identity.tmdb }.take(4)
+        var changed=false
+        for(row in candidates) {
+            ensureActive()
+            val id=row.identity.tmdb ?: continue
+            val key=mappingKey(row.identity.type,id)
+            if(mappings.contains(key) || !due("lookup$key")) continue
+            val imdb=Ratings.externalImdb(id,row.identity.type=="series")
+            stamp("lookup$key")
+            if(imdb!=null) {
+                mappings.edit().putString(key,imdb).apply()
+                changed=true
+            }
+        }
+        changed
+    }
+
+    private fun key(cat:StCat)="${cat.addonUrl}|${cat.type}|${cat.id}"
+    private fun state(type:String)=states.getValue(if(type=="movie") "Movies" else "Series")
+    private fun due(key:String)=stale(times.getLong(streamKey(key),0),System.currentTimeMillis(),ttl)
+    private fun stamp(key:String)=times.edit().putLong(streamKey(key),System.currentTimeMillis()).apply()
+    private fun install(url:String,cats:List<StCat>) {
+        for(type in listOf("movie","series")) {
+            val visible=cats.filter { it.type==type && !it.searchOnly && !Stremio.isHidden(it) }
+            state(type).manifests[url]=visible
+        }
+    }
+    suspend fun page(cat:StCat,reset:Boolean=false) {
+        val owner=state(cat.type)
+        if(cat in owner.loading) return
+        owner.loading[cat]=true
+        try {
+            val old=owner.pages[cat] ?: CataloguePage()
+            val next=slots.withPermit { withContext(Dispatchers.IO) {
+                val start=if(reset) CataloguePage() else old
+                val fresh=start.next(cat) { Stremio.catalog(cat,skip=it) }
+                check(!fresh.failed)
+                val merged=if(reset && cat.pagination && fresh.titles.isNotEmpty())
+                    fresh.copy(titles=(fresh.titles+old.titles).distinctBy { it.id },skip=maxOf(fresh.skip,old.skip)) else fresh
+                if(merged.titles.size<=1500) save(key(cat),merged)
+                if(reset) stamp(key(cat))
+                merged
+            } }
+            owner.pages[cat]=next
+        } catch(e:CancellationException) { throw e }
+        catch(e:Exception) {
+            owner.pages[cat]=(owner.pages[cat] ?: CataloguePage()).copy(failed=true)
+            errors=errors+"${cat.addon} · ${cat.name}"
+        } finally { owner.loading.remove(cat) }
+    }
+
+    suspend fun refresh(force:Boolean) = coroutineScope {
+        if(running) return@coroutineScope
+        running=true
+        completed=0
+        errors=emptyList()
+        val urls=Addons.saved()
+        val login=Store.state.xtream?.takeIf { it.host.isNotBlank() }
+        val playlist=Store.state.playlistUrl
+        total=urls.size+if(login!=null) 2 else if(playlist.isNotBlank()) 1 else 0
+        try {
+            states.values.forEach { owner ->
+                owner.manifests.keys.toList().filter { it !in urls }.forEach { owner.manifests.remove(it) }
+                owner.pages.keys.toList().filter { it.addonUrl !in urls || Stremio.isHidden(it) }.forEach { owner.pages.remove(it) }
+            }
+            if(force) Stremio.clearCatalogues()
+            launch {
+                val types=if(login!=null) listOf("movie","series") else if(playlist.isNotBlank()) listOf("playlist") else emptyList()
+                for(type in types) {
+                    val token="iptv|$login|$playlist|$type"
+                    try {
+                        if(force || due(token)) {
+                            withContext(Dispatchers.IO) {
+                                if(login!=null) Store.refreshVod(login,type)
+                                else if(Store.state.playlistUrl==playlist) Store.importPlaylist(playlist)
+                                stamp(token)
+                            }
+                            revision++
+                        }
+                    } catch(e:CancellationException) { throw e }
+                    catch(e:Exception) { errors=errors+"IPTV $type" }
+                    finally { completed++ }
+                }
+            }
+            urls.forEach { url -> launch {
+                val cached=withContext(Dispatchers.IO) {
+                    runCatching { file(url).openRead().bufferedReader().use { gson.fromJson(it,Array<StCat>::class.java).toList() } }.getOrNull()
+                }
+                if(cached!=null) {
+                    install(url,cached)
+                    for(cat in cached.filter { !it.searchOnly && it.type in listOf("movie","series") && !Stremio.isHidden(it) }) {
+                        val owner=state(cat.type)
+                        if(cat !in owner.pages) withContext(Dispatchers.IO) {
+                            runCatching { file(key(cat)).openRead().bufferedReader().use { gson.fromJson(it,CataloguePage::class.java) } }.getOrNull()
+                        }?.let { owner.pages[cat]=it }
+                    }
+                }
+                try {
+                    if(force || cached==null || due(url)) {
+                        val cats=slots.withPermit { withContext(Dispatchers.IO) {
+                            Stremio.cats(Stremio.load(url,true)).distinct().also { save(url,it.toTypedArray()); stamp(url) }
+                        } }
+                        install(url,cats)
+                    }
+                } catch(e:CancellationException) { throw e }
+                catch(e:Exception) { errors=errors+(cached?.firstOrNull()?.addon ?: "Add on ${urls.indexOf(url)+1}") }
+                finally { completed++ }
+                val cats=states.values.flatMap { it.manifests[url].orEmpty() }
+                total+=cats.size
+                cats.forEach { cat -> launch {
+                    val old=state(cat.type).pages[cat]
+                    try {
+                        if(force || old==null || due(key(cat))) page(cat,true)
+                        val current=state(cat.type).pages[cat]
+                        if(current!=null && !current.failed && !current.ended && current.titles.size<300 && due("next"+key(cat))) {
+                            page(cat)
+                            stamp("next"+key(cat))
+                        }
+                    } finally { completed++ }
+                } }
+            } }
+            coroutineContext.job.children.toList().joinAll()
+        } finally { running=false }
+    }
+}

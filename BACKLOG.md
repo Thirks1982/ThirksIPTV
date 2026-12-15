@@ -12,10 +12,18 @@ The owner-approved [DECISIONS.md](DECISIONS.md) contains D001–D104 and final d
 
 ## 0.21.48 · Phase 4A fixes and Phase 4B
 
+Android compilation and 16 targeted tests passed. Signed build 343-1 (443001) published. Fire TV feedback confirmed duplicate titles and missing episode lists.
 - [x] Search Add ons directly from Movies and TV shows. Use shared catalogue request caching and independent source errors.
 - [x] Normalize known provider tags, retain IPTV variants and original episode IDs, and use merged details with explicit source discovery.
 - [ ] Verify the four regression titles against real accounts. Check remote focus, foldable layout, restart preferences, playback, VPN and resume on Fire TV and Android.
 - [ ] Wait for device feedback before Phase 4C.
+
+## 0.21.49 · Catalogue and playback quality corrections
+
+- [x] Add persistent automatic catalogue refresh and source progress, on-demand search, conservative undated matching, metadata fallback and episode consolidation.
+- [x] Add sequential details scans, source quality cache, playback evidence, global ranking and explicit preferences. Remove the browsing scan.
+- [x] Android compilation and 24 focused tests passed, including synthetic Fire TV cases and coroutine cancellation and cleanup.
+- [ ] Verify provider availability, real episode mappings, cache across restart, network cancellation and VPN behaviour, actual video formats and device output on Fire TV and Android. Follow TEST_PLAN.md before Phase 4C.
 
 ## Active phase backlog (audit before implementation)
 

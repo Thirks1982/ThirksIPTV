@@ -136,6 +136,18 @@ object Store {
         runCatching { Epg.load(c, state.channels.filter { it.type == "live" }) }.onFailure { errors.add("guide") }
         status = listOf("live", "movie", "series").joinToString(", ") { t -> "$t: ${state.channels.count { it.type == t }}" } + if (errors.isEmpty()) "" else "; failed: ${errors.joinToString()} (previous data retained)"
     }
+    internal fun refreshVod(account:Xtream,type:String) {
+        val client=XtreamClient(account)
+        val fresh=if(type=="movie") client.movies() else client.series()
+        synchronized(this) {
+            check(state.xtream==account)
+            val previous=state
+            check(fresh.isNotEmpty() || previous.channels.none { it.type==type })
+            state=previous.copy(channels=previous.channels.filter { it.type!=type }+fresh)
+            try { save() } catch(e:Exception) { state=previous; throw e }
+        }
+    }
+
     fun refreshEpg() {
         val c=client() ?: run { status="Connect an Xtream account first"; return }
         Epg.load(c,state.channels.filter{it.type=="live"});status=Epg.status

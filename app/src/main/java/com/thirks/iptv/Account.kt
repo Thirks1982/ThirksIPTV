@@ -10,10 +10,12 @@ import java.util.Locale
 
 /** Xtream account details (status, expiry, connections). Nothing here includes credentials. */
 object Account {
-    fun fetch(x: Xtream): Map<String, String> {
+    fun fetch(x: Xtream,timeout:Int?=null): Map<String, String> {
         val u = "${x.host.trim().trimEnd('/')}/player_api.php?username=${URLEncoder.encode(x.user, "UTF-8")}&password=${URLEncoder.encode(x.pass, "UTF-8")}"
-        val c = URL(u).openConnection() as HttpURLConnection; c.connectTimeout = 10000; c.readTimeout = 15000
-        val info = c.inputStream.bufferedReader().use { JsonParser.parseString(it.readText()) }.asJsonObject.getAsJsonObject("user_info") ?: error("No account info")
+        val c = URL(u).openConnection() as HttpURLConnection; c.connectTimeout = timeout ?: 10000; c.readTimeout = timeout ?: 15000
+        val info = try {
+            c.inputStream.bufferedReader().use { JsonParser.parseString(it.readText()) }.asJsonObject.getAsJsonObject("user_info") ?: error("No account info")
+        } finally { c.disconnect() }
         fun s(k: String) = info.get(k)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
         val out = LinkedHashMap<String, String>()
         out["Status"] = s("status").ifBlank { "Unknown" }

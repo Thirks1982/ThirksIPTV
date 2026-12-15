@@ -52,3 +52,9 @@ Unified browse shares the standalone Add ons search request and page cache. The 
 Source preference keys store hashes of original listing IDs and successful stream identities. Add ons links can expire. Refresh streams to resolve a new link. Resume uses existing viewing history and an explicit saved position. No progress migration. Episodes use source episode IDs when supplied and IMDb season/episode IDs when supported. Where to Watch uses the existing installed-app integration.
 
 Stop before Phase 4C and await Fire TV and Android feedback.
+
+## 0.21.49 · Catalogue corrections and quality selection
+
+The Fire TV screenshots showed inconsistent groups between search and browsing. The grid previously rebuilt from a few in-memory pages and queried one metadata provider per detail entry. The index now owns automatic page refresh. Use Refresh catalogues from either grid. Playback → Stream quality scanning controls inspection and ranking. Select Remember after successful playback in the source dialog to pin an eligible source.
+
+Check against actual provider listings and mappings. Stream URLs and manifest settings can change. A changed URL gets a new quality record. MP4 and Matroska header reads require enough initial metadata or working byte ranges. HLS reports advertised master-playlist limits. Other containers, encrypted streams, missing headers and large indexes may return unknown. Provider counters are snapshots. Check connection release and network routing on devices. Stop before Phase 4C.
