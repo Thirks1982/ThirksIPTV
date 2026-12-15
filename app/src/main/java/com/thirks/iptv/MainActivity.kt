@@ -997,6 +997,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 }
                 if(showDiagnostics) {
                     Text(streamInfo,color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
+                    playing?.fileSize?.let { Text("File size (reported) · "+formatBytes(it)) }
                     if(nativeActive) Text("Resume and buffering times can overlap.",color=muted,style=MaterialTheme.typography.labelSmall)
                     Text("HDR / Atmos source metadata • TV and soundbar output not confirmed",color=muted,style=MaterialTheme.typography.labelSmall)
                     Text("Video surface: $surfaceLabel"+if(nativeActive) "" else " · Buffer: $bufferLabel",color=muted)
@@ -1140,6 +1141,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         }
                         if(diagnostics) {
                             if(streamInfo.isNotBlank()) Text(streamInfo,color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
+                    playing?.fileSize?.let { Text("File size (reported) · "+formatBytes(it)) }
                             if(!fireTv) TextButton(onClick={val report=if(nativeActive) native.diagnostics() else StreamStats.report(ctx,player,streamInfo); (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("AV diagnostics",report))}) { Text("Copy AV diagnostics") }
                         }
                         if(c.type=="live") {
@@ -1432,8 +1434,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             }
 
             @Composable fun ColumnScope.HomePane() {
-                HomeScreen(Store.state.channels.size, acct?.get("Expires"), remember(tick,playing){Library.recent().filter{!Store.hideChannelPlaceholders() || !Store.isChannelPlaceholder(it)}}, if (!showContinue) emptyList() else remember(tick,playing,Library.progressRevision.intValue,movieState.byId,seriesState.byId){
-                    Library.progress().filter { it.showOnHome() }.distinctBy { libraryGroup(it.item) ?: Library.id(it.item) }
+                HomeScreen(Store.state.channels.size, acct?.get("Expires"), remember(tick,playing,movieState.byId,seriesState.byId){Library.recent().filter{!Store.hideChannelPlaceholders() || !Store.isChannelPlaceholder(it)}.distinctBy { libraryGroup(it) ?: watchTitleKey(it) }}, if (!showContinue) emptyList() else remember(tick,playing,Library.progressRevision.intValue,movieState.byId,seriesState.byId){
+                    Library.progress().filter { it.showOnHome() }.sortedByDescending { it.ts }.distinctBy { libraryGroup(it.item) ?: watchTitleKey(it.item) }
                 }, remember(watch,movieState.byId,seriesState.byId) {
                     watch.distinctBy { libraryGroup(it) ?: Library.id(it) }.map { c ->
                         libraryGroup(c)?.let { it.card(it.listings.first()) } ?: c

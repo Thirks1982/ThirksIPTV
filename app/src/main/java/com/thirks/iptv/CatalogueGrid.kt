@@ -178,18 +178,32 @@ internal fun ColumnScope.CatalogueGrid(
             FilterChip(selected=source==option,onClick={ state.source=option; select(null) },label={Text(option.label)})
         }
         TextButton(enabled=!index.running,onClick={index.request++}) { Text("Refresh catalogues") }
-        if(enabled && !searching) {
-
-
-            val next=if(selected!=null) selected.takeIf { snapshot[it]?.ended==false && it !in state.loading }
-                else cats.filter { it !in state.loading && snapshot[it]?.ended!=true && snapshot[it]?.failed!=true }
-                    .minByOrNull { snapshot[it]?.skip ?: -1 }
-            if(selected==null) cats.firstOrNull { snapshot[it]?.failed==true && it !in state.loading }?.let { failed ->
+    }
+    if(enabled && !searching) {
+        val exhausted=remember(snapshot) { mutableStateMapOf<StCat,Boolean>() }
+        val candidates=if(selected!=null) listOf(selected) else cats
+        val next=candidates.filter {
+            snapshot[it]?.let { page -> !page.ended && !page.failed }==true &&
+                it !in state.loading && it !in exhausted
+        }.minByOrNull { snapshot[it]?.skip ?: 0 }
+        val page=snapshot[next]
+        var confirmed by remember(next,page) { mutableStateOf(false) }
+        var retryPreview by remember(next,page) { mutableIntStateOf(0) }
+        var failedPreview by remember(next,page) { mutableStateOf(false) }
+        LaunchedEffect(next,page,retryPreview) {
+            if(next!=null && page!=null) {
+                val more=index.hasMore(next,page)
+                confirmed=more==true
+                failedPreview=more==null
+                if(more==false) exhausted[next]=true
+            }
+        }
+        Row {
+            candidates.firstOrNull { snapshot[it]?.failed==true && it !in state.loading }?.let { failed ->
                 TextButton(onClick={load(failed)}) { Text("Retry · ${failed.name}") }
             }
-            if(next!=null) TextButton(onClick={ load(next) }) {
-                Text(if(snapshot[next]?.failed==true) "Retry · ${next.name}" else "Load more · ${next.name}")
-            }
+            if(next!=null && confirmed) TextButton(onClick={load(next)}) { Text("Load more · ${next.name}") }
+            if(failedPreview) TextButton(onClick={failedPreview=false;retryPreview++}) { Text("Retry next page") }
         }
     }
     LazyRow(state=state.categoryScroll,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -222,9 +236,7 @@ internal fun ColumnScope.CatalogueGrid(
                 state.detail=TitleDetails(group,row)
             }
         }
-        if(!searching && enabled && selected!=null && snapshot[selected]?.ended==false) item {
-            TextButton(onClick={load(selected)}) { Text(if(snapshot[selected]?.failed==true) "Retry" else "Load more") }
-        }
+
     }
 }
 

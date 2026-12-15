@@ -312,3 +312,7 @@ Disable manual and automatic media probes, including saved opt-ins. Persist actu
 ## 0.21.53 · Owner-requested playback rollback
 
 Use the direct 0.21.48 start and retry path again. Stop and clear old media, cancel playback client requests and keep VPN policy checks. Remove playback waits, account polling, the tracked loader wrapper and new stream scoring and outcome recording from active playback. Retain manual account diagnostics, legacy movie quality labels, remembered title choices, long-press Back and the Android 9 layout fix. Media probing stays disabled. Restore the earlier cache targets. Provider-side release and actual switch latency require owner testing.
+
+## 0.21.54 · Library and source dialog refinements
+
+Deduplicate home history by title while keeping saved progress. Combine source selection and on-demand discovery, add filters and sorting, and limit automatic choices to known 4K or lower when resolution is supplied. Display reported file sizes. Move series trailers above collapsible episodes. Confirm another catalogue page before offering Load more. Use disk caching for portraits. Playback engines and media probing settings are unchanged. Device acceptance is owner-tested.

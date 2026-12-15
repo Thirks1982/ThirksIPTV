@@ -76,6 +76,11 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
             state(type).manifests[url]=visible
         }
     }
+    suspend fun hasMore(cat:StCat,page:CataloguePage):Boolean? = slots.withPermit {
+        val next=runInterruptible(Dispatchers.IO) { page.next(cat) { Stremio.catalog(cat,skip=it) } }
+        if(next.failed) null else next.titles.size>page.titles.size
+    }
+
     suspend fun page(cat:StCat,reset:Boolean=false) {
         val owner=state(cat.type)
         if(maintenance || cat in owner.loading) return

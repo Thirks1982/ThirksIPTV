@@ -46,7 +46,7 @@ private fun Artwork(url: String, label: String, modifier: Modifier, shape: Shape
             color = pearl, fontWeight = FontWeight.Bold)
         if (url.isNotBlank()) {
             val context = LocalContext.current
-            AsyncImage(remember(context, url) { ImageRequest.Builder(context).data(url).crossfade(180).build() },
+            AsyncImage(remember(context, url) { ImageRequest.Builder(context).data(url).diskCacheKey(url).diskCachePolicy(coil.request.CachePolicy.ENABLED).crossfade(180).build() },
                 contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter, onSuccess = { loaded = true }, onError = { loaded = false })
         }

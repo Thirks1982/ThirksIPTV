@@ -27,7 +27,7 @@ private fun usage(ctx:Context)=StorageUsage(
     ctx.cacheDir.listFiles().orEmpty().filter{it.name.startsWith("match_v") && it.name.endsWith(".json")}.sumOf{it.length()},
     ctx.filesDir.usableSpace
 )
-private fun formatBytes(n:Long):String=when {
+internal fun formatBytes(n:Long):String=when {
     n>=1073741824L -> String.format(Locale.UK,"%.2f GB",n/1073741824.0)
     n>=1048576L -> String.format(Locale.UK,"%.1f MB",n/1048576.0)
     n>=1024 -> String.format(Locale.UK,"%.1f KB",n/1024.0)

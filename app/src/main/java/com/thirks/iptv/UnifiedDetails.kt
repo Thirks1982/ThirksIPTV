@@ -174,10 +174,29 @@ internal fun UnifiedDetails(
             details.alternatives=false
         }
     }
-    val filteredStreams=remember(streams,filter) {
-        streams.filter { streamMatches(filter,it.label+" "+it.advertised) }
+    var sourceFilter by remember(details,selected) { mutableStateOf("All") }
+    var sort by remember(details,selected) { mutableStateOf("Provider order") }
+    var episodesExpanded by remember(details) { mutableStateOf(true) }
+    fun qualityText(item:Channel):String =
+        streams.firstOrNull { it.item==item }?.let { it.label+" "+it.advertised } ?: MovieQuality.summary(item,true)+" "+item.name
+    fun resolution(item:Channel):Int {
+        val label=qualityText(item)
+        val numeric=Regex("""(?i)\b(\d{3,4})p\b""").findAll(label).mapNotNull { it.groupValues[1].toIntOrNull() }.maxOrNull() ?: 0
+        val above4k=Regex("""(?i)\b([5-9]|1[0-6])k\b""").containsMatchIn(label)
+        return if(above4k) maxOf(4320,numeric) else maxOf(numeric,MovieQuality.titleLines(label))
     }
-    val best=immediate.firstOrNull { playbackKey(it)==preferred } ?: immediate.firstOrNull()
+    val eligible=immediate.filter { resolution(it)<=2160 }
+    val best=eligible.firstOrNull { playbackKey(it)==preferred } ?: eligible.firstOrNull()
+    val filtered=if(chooser) immediate.filter {
+        (sourceFilter=="All" || (sourceFilter=="Add ons")== (it.type=="addon")) &&
+            streamMatches(filter,qualityText(it))
+    }.let { rows ->
+        when(sort) {
+            "Quality" -> rows.sortedByDescending(::resolution)
+            "File size" -> rows.sortedByDescending { it.fileSize ?: -1L }
+            else -> rows
+        }
+    } else emptyList()
     var rememberChoice by remember { mutableStateOf(false) }
     fun start(item:Channel,pos:Long?,explicit:Boolean=false) {
         val save=explicit && rememberChoice
@@ -235,16 +254,16 @@ internal fun UnifiedDetails(
                     }
                 }
                 if(best!=null) RemoteButton({ start(best,0L) }) { Text("Watch now") }
-                if(showChooser) RemoteButton({ chooser=true }) { Text("Choose source") }
-                if(canFind) RemoteButton({ find() }) { Text("Find streams") }
+                if(showChooser || canFind || (best==null && immediate.isNotEmpty())) RemoteButton({ chooser=true }) { Text("Choose source") }
+                if(details.series && trailer.isNotBlank()) TvCommand({ video(trailer,title.name) }) { Text("Trailer") }
                 RemoteButton({ where=true }) { Text("Where to Watch") }
             }
             if(finding || !details.loaded && immediate.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if(details.series) Text("Episodes",style=MaterialTheme.typography.titleMedium)
+            if(details.series) TvCommand({ episodesExpanded=!episodesExpanded }) { Text(if(episodesExpanded) "Hide episodes" else "Show episodes") }
             if(!details.loaded) Text("Loading details…")
             if(details.failures>0) Text(if(details.series && episodeNumbers.isEmpty()) "Episode retrieval failed" else "Some source details are unavailable")
             if(details.series && details.loaded && details.failures==0 && episodeNumbers.isEmpty()) Text("No episodes available")
-            if(details.series && episodeNumbers.isNotEmpty()) {
+            if(details.series && episodesExpanded && episodeNumbers.isNotEmpty()) {
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     episodeNumbers.map { it.season }.distinct().forEach { season ->
                         FilterChip(selected=(details.season ?: selected?.season)==season,onClick={
@@ -255,7 +274,7 @@ internal fun UnifiedDetails(
                 }
             }
         }
-        items(episodeNumbers.filter { it.season==(details.season ?: selected?.season) },key={it.label()}) { number ->
+        if(episodesExpanded) items(episodeNumbers.filter { it.season==(details.season ?: selected?.season) },key={it.label()}) { number ->
             val name=metas.firstNotNullOfOrNull { meta ->
                 meta.videos.firstOrNull { it.season==number.season && it.episode==number.episode }?.title?.takeIf { it.isNotBlank() }
             } ?: episodes[number]?.firstOrNull()?.name?.replace(Regex("""(?i)^S\d+E\d+\s*"""),"").orEmpty()
@@ -279,7 +298,7 @@ internal fun UnifiedDetails(
                         details.iptv.forEach { Library.setWatched(it.channel,!watched) }
                     }) { Text(if(watched) "Mark unwatched" else "Mark watched") }
                 }
-                if(trailer.isNotBlank()) TvCommand({ video(trailer,title.name) }) { Text("Trailer") }
+                if(!details.series && trailer.isNotBlank()) TvCommand({ video(trailer,title.name) }) { Text("Trailer") }
             }
             DiscoveryRows(title,details.info["cast"].orEmpty().ifBlank { details.info["actors"].orEmpty() },trailer,video,openRelated)
         }
@@ -294,22 +313,25 @@ internal fun UnifiedDetails(
     if(chooser) AlertDialog(onDismissRequest={chooser=false},title={Text(selected?.let { "Choose source · ${it.label()}" } ?: "Choose source")},text={
         LazyColumn(Modifier.heightIn(max=380.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             item { FilterChip(selected=rememberChoice,onClick={rememberChoice=!rememberChoice},label={Text("Remember after successful playback")}) }
-            if(local.isNotEmpty()) item { Text("IPTV · Available links") }
-            items(local) { item ->
-                TvCommand({ start(item,old?.pos,true) },enabled=true) { Text(item.name+" · "+MovieQuality.summary(item,true)) }
-            }
-            if(streams.isNotEmpty()) item {
-                Text("Add ons · Discovered links")
+            item {
+                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    listOf("All","IPTV","Add ons").forEach { option ->
+                        FilterChip(selected=sourceFilter==option,onClick={sourceFilter=option},label={Text(option)})
+                    }
+                    listOf("Provider order","Quality","File size").forEach { option ->
+                        FilterChip(selected=sort==option,onClick={sort=option},label={Text(option)})
+                    }
+                }
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     streamFilters.forEach { option ->
                         FilterChip(selected=filter==option,onClick={filter=option},label={Text(option)})
                     }
                 }
-                if(filteredStreams.isEmpty()) Text("No Add ons links match this filter")
+                if(filtered.isEmpty() && immediate.isNotEmpty()) Text("No sources match these filters")
             }
-            items(filteredStreams) { stream ->
-                TvCommand({ start(stream.item,old?.pos,true) }) {
-                    Text(stream.label+" · Advertised · "+stream.advertised,maxLines=5)
+            items(filtered) { item ->
+                TvCommand({ start(item,old?.pos,true) }) {
+                    Text((if(item.type=="addon") "Add ons · " else "IPTV · ")+qualityText(item),maxLines=5)
                 }
             }
             item {

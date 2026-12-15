@@ -9,8 +9,8 @@ android {
         // Each CI run and rerun has a distinct, increasing Android version code.
         val run = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
         val attempt = System.getenv("GITHUB_RUN_ATTEMPT")?.toIntOrNull() ?: 1
-        versionCode = if (run != null) 100000 + run * 1000 + attempt else 101
-        versionName = "0.21.53"
+        versionCode = if (run != null) 100000 + run * 1000 + attempt else 102
+        versionName = "0.21.54"
     }
     buildFeatures { compose = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
