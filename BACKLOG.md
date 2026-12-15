@@ -243,3 +243,5 @@ Aim for a premium entertainment experience inspired by UHF, Netflix and Apple TV
 - [x] Implemented manual Dropbox PKCE, local refresh protection, encrypted category backup, selective restore, quota preflight, cleanup and inactive WireGuard import. See CHANGELOG.md. Release and device acceptance tracked separately.
 - [ ] Verify signed update on phone and Fire TV Cube Gen 3, live OAuth/revocation, quota and interrupted transfers, VPN handover, group isolation, playback and remote navigation. No new hardware results or confirmed regressions.
 - [ ] Later phases remain gated. No background sync, pairing, cloning or conflict resolution in this update.
+
+[Signed build 338-2](https://github.com/Thirks1982/ThirksIPTV/releases/tag/build-338-2) · 0.21.43 · Android versionCode 438002 · c157169. [CI](https://github.com/Thirks1982/ThirksIPTV/actions/runs/49514575877) compiled, verified signing and published after a Maven 429 on attempt 1. Focused JVM tests passed 10/10. Device and live Dropbox checks pending.
