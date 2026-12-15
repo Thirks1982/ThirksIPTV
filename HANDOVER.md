@@ -10,3 +10,7 @@ Suggested first Codex prompt:
 > Read the repository planning documents and audit Phase 1 against current code and tests. Report shipped/partial/missing features, regressions, and a small first release plan. Follow approved defaults and preserve existing behaviour. Do not start later phases without my testing feedback. Include build number and update-only checklist for each actual release.
 
 Dropbox public app key was supplied in planning; obtain from owner-approved configuration before implementation; redirect registration pending. Do not embed secrets. Windscribe supported third-party login API not verified; manual WireGuard import remains the practical route. Exact buffer values and release numbering are to be decided after audit.
+
+## Approved visual design supplement
+
+Read [DESIGN.md](DESIGN.md) before UI or related feature work. It records the subsequent owner-approved design and interaction requirements. Existing decision defaults and phase order remain authoritative; conceptual artwork is not implementation evidence.
