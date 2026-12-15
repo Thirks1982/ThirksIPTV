@@ -53,8 +53,10 @@ internal class BackupData(private val ctx:Context) {
         }
         if(Part.TEAMS in parts) rows.add(Entry(Part.TEAMS,"sports","teams",teamNames()))
         if(Part.VPN in parts) {
-            try { rows.addAll(Profiles.export(ctx)) }
-            catch(e:Exception) { throw CloudFailure("Backup failed while reading WireGuard profiles. No backup uploaded.") }
+            val profiles=try { Profiles.export(ctx) }
+            catch(e:Exception) { throw CloudFailure("WireGuard: 0 exported, at least 1 failed. No backup uploaded.") }
+            if(profiles.isEmpty()) throw CloudFailure("WireGuard: 0 exported. No saved VPN profiles on this device. No backup uploaded.")
+            rows.addAll(profiles)
         }
         val keys=schema.keys + prefs("groups").all.keys.map { "groups" to it }
         for((store,key) in keys) {
@@ -78,7 +80,8 @@ internal class BackupData(private val ctx:Context) {
             rows.add(Entry(part,store,key,safe))
         }
         if(rows.isEmpty()) throw CloudFailure("No selected data to back up.\n"+categorySummary(parts,emptyMap(),skipped,"session credentials"))
-        validate(Archive(rows)) to categorySummary(parts,counts(rows),skipped,"session credentials")
+        validate(Archive(rows)) to (categorySummary(parts-Part.VPN,counts(rows),skipped,"session credentials") +
+            (if(Part.VPN in parts) "\nWireGuard: "+rows.count { it.part==Part.VPN }+" exported, 0 skipped, 0 failed" else ""))
     }
 
     fun validate(archive:Archive):Archive {
@@ -189,10 +192,12 @@ internal class BackupData(private val ctx:Context) {
         } catch(e:RollbackFailure) {
             throw CloudFailure("Restore failed in "+(processing?.title ?: "selected data")+". Rollback incomplete. Check local settings.")
         } catch(e:Exception) {
-            throw CloudFailure("Restore failed in "+(processing?.title ?: "selected data")+". Changes were rolled back.")
+            throw CloudFailure("Restore failed in "+(processing?.title ?: "selected data")+". Changes were rolled back."+(if(processing==Part.VPN) " WireGuard: 0 restored, 1 failed." else ""))
         }
         if(Part.VPN in parts && rows.count { it.part==Part.VPN }>(skipped[Part.VPN] ?: 0)) Profiles.refresh()
         val restored=counts(rows).mapValues { (part,count) -> count-(skipped[part] ?: 0) }
-        categorySummary(parts,restored,skipped,"already present")
+        categorySummary(parts-Part.VPN,restored,skipped,"already present") +
+            (if(Part.VPN in parts) "\nWireGuard: "+restored.getValue(Part.VPN)+" restored, "+
+                (skipped[Part.VPN] ?: 0)+" skipped (already present), 0 failed" else "")
     }
 }

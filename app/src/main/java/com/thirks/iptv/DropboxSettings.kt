@@ -175,14 +175,14 @@ internal fun DropboxSettings() {
             val pass=password
             val parts=backup
             password=""
-            backup=backup-Part.VPN
             task {
                 val (captured,summary)=data.capture(parts)
                 val bytes=Backup.seal(captured,pass)
                 data.validate(Backup.open(bytes,pass))
                 publish(bytes,pass)
+                backup=backup-Part.VPN
                 listing=inventory()
-                "Verified backup\n"+summary
+                "Verified backup\n"+summary+(if(Part.VPN !in parts) "\nWireGuard: 0 exported · sharing off" else "")
             }
         },enabled=password.length>=12 && password.isNotBlank() && backup.isNotEmpty() && info!=null) { Text("Backup Now") }
         Text("Selective Restore · Enter your passphrase above, then choose a backup to validate.")
@@ -215,7 +215,7 @@ internal fun DropboxSettings() {
                 task {
                     val summary=data.restore(archive,parts)
                     preview=null
-                    "Restore complete\n"+summary+(if(Part.VPN in parts) "\nFind imported profiles in Settings → VPN. Connect manually." else "")
+                    "Restore complete\n"+summary+(if(Part.VPN in parts) "\nFind imported profiles in Settings → VPN. Connect manually." else "\nWireGuard: 0 restored · category not selected")
                 }
             }) { Text("Confirm and restore") }})
     }

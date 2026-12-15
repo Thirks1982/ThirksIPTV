@@ -27,10 +27,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.KeyStore
 import java.util.UUID
-import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 internal data class Location(val id: String, val label: String)
 
@@ -104,10 +102,7 @@ internal object Profiles {
             require(bytes.size in 1..limit && label.isNotBlank() && '\u0000' !in label)
             validate(bytes)
             val item = Location(id, label.trim())
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, key(true))
-            cipher.updateAAD(item.id.toByteArray())
-            val encrypted = cipher.iv + cipher.doFinal(item.label.toByteArray() + byteArrayOf(0) + bytes)
+            val encrypted = ProfileCipher.seal(key(true),id,item.label,bytes)
             val target = file(ctx, item.id)
             val output = target.startWrite()
             try {
@@ -122,17 +117,7 @@ internal object Profiles {
 
     private fun <T> read(ctx: Context, id: String, block: (String,ByteArray) -> T): T {
         val encrypted = file(ctx,id).readFully()
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128,encrypted,0,12))
-        cipher.updateAAD(id.toByteArray())
-        val plain = cipher.doFinal(encrypted,12,encrypted.size-12)
-        try {
-            val split = plain.indexOf(0.toByte())
-            require(split > 0)
-            val data = plain.copyOfRange(split+1,plain.size)
-            try { return block(String(plain,0,split,Charsets.UTF_8),data) }
-            finally { data.fill(0) }
-        } finally { plain.fill(0) }
+        return ProfileCipher.open(key(false),id,encrypted,block)
     }
 
     fun load(ctx: Context,id: String) = read(ctx,id) { _, data -> validate(data) }

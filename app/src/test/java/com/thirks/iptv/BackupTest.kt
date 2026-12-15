@@ -9,6 +9,36 @@ class BackupTest {
         Entry(Part.VPN,"wg","dummy",listOf("dummy"))))
     private val bytes by lazy { Backup.seal(archive,password) }
 
+    @Test fun wireGuardCrossDeviceReencryptsPersistedProfiles() {
+        val generator=javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }
+        val source=generator.generateKey()
+        val destination=generator.generateKey()
+        val configs=listOf("synthetic configuration one","synthetic configuration two")
+        val entries=configs.mapIndexed { index, config ->
+            val id=java.util.UUID.randomUUID().toString()
+            val sealed=ProfileCipher.seal(source,id,"Location "+index,config.toByteArray())
+            ProfileCipher.open(source,id,sealed) { name, bytes ->
+                Entry(Part.VPN,"wg",id,listOf(name,java.util.Base64.getEncoder().encodeToString(bytes)))
+            }
+        }
+        val uploaded=Backup.seal(Archive(entries),password)
+        val restored=Backup.open(uploaded,password).select(setOf(Part.VPN))
+        assertEquals(configs.size,restored.size)
+        val file=java.io.File.createTempFile("wg-test",null)
+        try {
+            restored.forEachIndexed { index, row ->
+                val localId=java.util.UUID.randomUUID().toString()
+                val bytes=java.util.Base64.getDecoder().decode(row.values.last())
+                file.writeBytes(ProfileCipher.seal(destination,localId,row.values.first(),bytes))
+                assertTrue(runCatching { ProfileCipher.open(source,localId,file.readBytes()) { _,_-> } }.isFailure)
+                ProfileCipher.open(destination,localId,file.readBytes()) { name, data ->
+                    assertEquals("Location "+index,name)
+                    assertEquals(configs[index],String(data,Charsets.UTF_8))
+                }
+            }
+        } finally { file.delete() }
+    }
+
     @Test fun embeddedSessionCredentials() {
         assertTrue(sessionBearing("https://example.invalid/?access_token=example"))
         assertTrue(sessionBearing("https://example.invalid/%3Frefresh_token%3Dexample"))

@@ -34,3 +34,7 @@ Owner confirmed Android backup on 0.21.43 and reported inaccessible one-time cod
 ## 0.21.45 · Dropbox restore reporting
 
 Backup and restore show category counts, filtered values and duplicate WireGuard profiles. Select All covers ordinary categories while WireGuard retains its explicit switch. Restore checks imported WireGuard bytes against encrypted local storage and refreshes the VPN lists. Existing profiles remain inactive unless selected by the user. Destination-device acceptance pending.
+
+## 0.21.46 · WireGuard backup retry
+
+Keep WireGuard selected after upload failure, block empty opted-in exports and show explicit VPN counts. The cross-device regression uses the production encryption format and separate device keys. Fire TV acceptance remains pending.
