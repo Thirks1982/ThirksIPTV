@@ -308,3 +308,7 @@ The 0.21.50 preflight could block a local transfer on a delayed aggregate provid
 Disable manual and automatic media probes, including saved opt-ins. Persist actual IPTV and Add ons quality, starts and errors per source. Hold Back to save progress, stop and close the task through normal VPN lifecycle handling. Short Back and Menu retain their roles.
 
 33 focused JVM checks passed. API 28 ART loaded the affected DEX classes. Check rapid channel changes, movie to Live TV, Retry, Back hold and relaunch with the owner's provider. Phase 4 remains paused.
+
+## 0.21.53 · Owner-requested playback rollback
+
+Use the direct 0.21.48 start and retry path again. Stop and clear old media, cancel playback client requests and keep VPN policy checks. Remove playback waits, account polling, the tracked loader wrapper and new stream scoring and outcome recording from active playback. Retain manual account diagnostics, legacy movie quality labels, remembered title choices, long-press Back and the Android 9 layout fix. Media probing stays disabled. Restore the earlier cache targets. Provider-side release and actual switch latency require owner testing.

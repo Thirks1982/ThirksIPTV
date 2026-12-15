@@ -32,7 +32,7 @@ internal object DeviceMemory {
         manager.getMemoryInfo(info)
         val enabled=ctx.applicationInfo.flags and ApplicationInfo.FLAG_LARGE_HEAP != 0
         classes="Normal ${manager.memoryClass} · Large ${manager.largeMemoryClass} MiB · largeHeap $enabled · Low RAM ${manager.isLowRamDevice}"
-        budget=cacheBudget(max,manager.isLowRamDevice,info.totalMem/MIB)
+        budget=CacheBudget((max/10).coerceIn(16,32),48,128,3,300)
         sample()
     }
     fun sample():Long {

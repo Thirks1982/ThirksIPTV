@@ -142,5 +142,4 @@ internal object MovieQuality {
         SettingsChip(r.hideUnknown,{MovieQuality.change(r.copy(hideUnknown=!r.hideUnknown))}) { Text("Hide unknown") }
     }
     Text("Uses title labels, provider details and measured streams. Select 1080p+ to hide 720p and lower.")
-    ScanningSettings()
 }

@@ -167,32 +167,17 @@ internal fun UnifiedDetails(
     }
     val streams=(discovered+listOfNotNull(rememberedLink?.let { StreamChoice(it,"Previous link") })).distinctBy { it.item.url }
     val immediate=(local+streams.map { it.item }).distinctBy { it.url }
-    val scan=if(MovieProbe.enabled) scanSources(immediate,idle,agent,selected) else null
     val showChooser=immediate.size>1
-    val variants=remember(immediate,SourceQuality.revision,streams,MovieQuality.revision) {
-        immediate.map { item ->
-            val observed=SourceQuality.read(item)
-            val stream=streams.firstOrNull { it.item==item }
-            val listed=if(stream==null) MovieQuality.summary(item,true) else stream.label+" "+stream.advertised
-            val q=if(observed.description.isBlank()) observed.copy(
-                lines=MovieQuality.titleLines(listed),description=listed.trim()) else observed
-            Variant(item,q)
-        }
-    }
-    val recommended=recommend(variants,SourceQuality.mode,preferred,false)
     LaunchedEffect(details,details.alternatives,details.loaded,showChooser,idle) {
         if(details.alternatives && idle && (details.loaded || showChooser)) {
             chooser=showChooser || canFind
             details.alternatives=false
         }
     }
-    val filteredStreams=remember(streams,filter,variants) {
-        streams.filter { stream ->
-            val quality=variants.firstOrNull { it.item.url==stream.item.url }?.quality
-            streamMatches(filter,stream.label+" "+stream.advertised+" "+quality?.description.orEmpty())
-        }
+    val filteredStreams=remember(streams,filter) {
+        streams.filter { streamMatches(filter,it.label+" "+it.advertised) }
     }
-    val best=recommended?.item
+    val best=immediate.firstOrNull { playbackKey(it)==preferred } ?: immediate.firstOrNull()
     var rememberChoice by remember { mutableStateOf(false) }
     fun start(item:Channel,pos:Long?,explicit:Boolean=false) {
         val save=explicit && rememberChoice
@@ -242,33 +227,19 @@ internal fun UnifiedDetails(
             }
             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 if(old!=null) {
-                    val resume=variants.firstOrNull { v -> v.quality.supported!=false &&
-                        v.item.url==old.item.url }?.item
-                        ?: old.item.takeIf { results==null && it.type=="addon" && reusableLink(it.url) && variants.none { v -> v.item.url==it.url && v.quality.supported==false } } ?: best
+                    val resume=immediate.firstOrNull { it.url==old.item.url } ?: best
                     if(resume!=null) {
-                        val quality=remember(resume,SourceQuality.revision) { SourceQuality.read(resume) }
                         RemoteButton({ start(resume,old.pos) }) {
-                            Text("Resume · "+fmtTime(old.pos)+if(quality.verified && quality.lines>0) " · "+MovieQuality.display(quality.lines) else "")
+                            Text("Resume · "+fmtTime(old.pos))
                         }
                     }
                 }
-                if(best!=null) RemoteButton({ start(best,0L) }) { Text("Watch now"+recommended.quality.lines.takeIf { it>0 }?.let { " · "+MovieQuality.display(it) }.orEmpty()) }
-                if(best==null && immediate.size==1) RemoteButton({ start(immediate.single(),0L) }) { Text("Play manually") }
+                if(best!=null) RemoteButton({ start(best,0L) }) { Text("Watch now") }
                 if(showChooser) RemoteButton({ chooser=true }) { Text("Choose source") }
                 if(canFind) RemoteButton({ find() }) { Text("Find streams") }
                 RemoteButton({ where=true }) { Text("Where to Watch") }
-                if(scan!=null && immediate.isNotEmpty()) TvCommand({scan.cancelled=false; scan.recheck++},enabled=!scan.busy) { Text("Recheck stream quality") }
             }
             if(finding || !details.loaded && immediate.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if(scan!=null && scan.busy && scan.total>0) {
-                LinearProgressIndicator(progress={scan.checked.toFloat()/scan.total},modifier=Modifier.fillMaxWidth())
-                Text("Checking ${scan.current} · ${scan.checked} of ${scan.total} · ${scan.skipped} skipped or unverified",maxLines=1)
-                TvCommand({ scan.cancelled=true; MovieProbe.stop() }) { Text("Cancel check") }
-            } else if(scan!=null && scan.status.isNotBlank()) Text("${scan.status} · ${scan.checked} of ${scan.total}")
-            if(scan?.busy!=true && immediate.isNotEmpty() && recommended==null && !showChooser )
-                Text("No source meets the current playback preference")
-            if(recommended!=null) Text("${immediate.size} links · Best known · "+
-                (if(best?.type=="addon") "Add ons" else "IPTV")+" · "+recommended.quality.label(),maxLines=2)
             if(details.series) Text("Episodes",style=MaterialTheme.typography.titleMedium)
             if(!details.loaded) Text("Loading details…")
             if(details.failures>0) Text(if(details.series && episodeNumbers.isEmpty()) "Episode retrieval failed" else "Some source details are unavailable")
@@ -325,8 +296,7 @@ internal fun UnifiedDetails(
             item { FilterChip(selected=rememberChoice,onClick={rememberChoice=!rememberChoice},label={Text("Remember after successful playback")}) }
             if(local.isNotEmpty()) item { Text("IPTV · Available links") }
             items(local) { item ->
-                val q=variants.firstOrNull { it.item.url==item.url }?.quality
-                TvCommand({ start(item,old?.pos,true) },enabled=true) { Text(item.name+" · "+q?.label().orEmpty()) }
+                TvCommand({ start(item,old?.pos,true) },enabled=true) { Text(item.name+" · "+MovieQuality.summary(item,true)) }
             }
             if(streams.isNotEmpty()) item {
                 Text("Add ons · Discovered links")
@@ -339,8 +309,7 @@ internal fun UnifiedDetails(
             }
             items(filteredStreams) { stream ->
                 TvCommand({ start(stream.item,old?.pos,true) }) {
-                    val q=variants.firstOrNull { it.item.url==stream.item.url }?.quality
-                    Text(stream.label+" · Advertised · "+stream.advertised+if(q!=null && q.detected>0) " · "+q.label() else "",maxLines=5)
+                    Text(stream.label+" · Advertised · "+stream.advertised,maxLines=5)
                 }
             }
             item {
