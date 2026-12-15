@@ -29,6 +29,8 @@ Android compilation and 16 targeted tests passed. Signed build 343-1 (443001) pu
 
 ## 0.21.50 · Phase 4A/4B stabilisation
 
+[Signed release 345-1](https://github.com/Thirks1982/ThirksIPTV/releases/tag/build-345-1) · versionCode 445001 · e62182f. [CI](https://github.com/Thirks1982/ThirksIPTV/actions/runs/49631712563) passed. Downloaded package com.thirks.iptv verified with apksigner. Signing certificate matches 0.21.49. APK SHA-256 `21ca60fa4c5227078e7150f8763bf05ea52077ebdf7b0dbdfcc968af3cb82020`.
+
 - [x] Disable automatic probes by default, coordinate player and probe release, separate status failure from a confirmed full account and add stage diagnostics.
 - [x] Prepare canonical groups at startup, retain original links and metadata, consolidate episodes, share stream filters and isolate catalogue maintenance.
 - [x] 52 focused JVM tests passed across 11 suites, including 8 stability tests. No device or live provider execution.
