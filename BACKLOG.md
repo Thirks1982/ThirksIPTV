@@ -249,3 +249,5 @@ Aim for a premium entertainment experience inspired by UHF, Netflix and Apple TV
 ## 0.21.44 · Fire TV Dropbox code entry
 
 Owner confirmed Android backup on 0.21.43 and reported inaccessible one-time code entry on Fire TV. The TV sign-in pane now focuses Enter one-time code alongside the QR, opens the existing masked system editor on Select and focuses Finish connecting after entry. Mobile retains its original field. Verify remote focus, Select, Cancel, Save and successful linking on Fire TV. Device checks pending.
+
+[Signed APK 439001](https://github.com/Thirks1982/ThirksIPTV/releases/tag/build-339-1) published by [run 339](https://github.com/Thirks1982/ThirksIPTV/actions/runs/49522046742). Compile, signing and publication passed. Source comparison verified unchanged editor body and OAuth submission.
