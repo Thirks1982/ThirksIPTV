@@ -9,3 +9,7 @@
 - UI: Dark glass, high contrast focus, TV remote and touch accessibility, TV shows and Add ons terminology; Favourites within Live TV. Keep external app launch distinct from verified progress.
 - Cloud: authenticated encryption, Keystore, PKCE, explicit pairing, selective restore/rollback, local diagnostics, no secrets in pairing codes. See decision register for scope and retention.
 - Do not implement deferred items without approval. Ask only for material unresolved choices; report assumptions. No application work is authorised by the documentation-only handover itself.
+
+## Approved visual design supplement
+
+Read [DESIGN.md](DESIGN.md) before UI or related feature work. It records the subsequent owner-approved design and interaction requirements. Existing decision defaults and phase order remain authoritative; conceptual artwork is not implementation evidence.
