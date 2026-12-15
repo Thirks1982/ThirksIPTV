@@ -20,6 +20,8 @@ Android compilation and 16 targeted tests passed. Signed build 343-1 (443001) pu
 
 ## 0.21.49 · Catalogue and playback quality corrections
 
+[Signed release 344-1](https://github.com/Thirks1982/ThirksIPTV/releases/tag/build-344-1) · versionCode 444001 · fd20006. [CI](https://github.com/Thirks1982/ThirksIPTV/actions/runs/49622134134) passed. Downloaded APK signature verified and certificate matched 0.21.48.
+
 - [x] Add persistent automatic catalogue refresh and source progress, on-demand search, conservative undated matching, metadata fallback and episode consolidation.
 - [x] Add sequential details scans, source quality cache, playback evidence, global ranking and explicit preferences. Remove the browsing scan.
 - [x] Android compilation and 24 focused tests passed, including synthetic Fire TV cases and coroutine cancellation and cleanup.
