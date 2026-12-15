@@ -4,6 +4,11 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
@@ -76,13 +81,12 @@ internal fun DropboxSettings() {
             RemoteButton(onClick={ consent=Consent() }) { Text("Connect Dropbox") }
         } else {
             Text("Scan with your phone or open Dropbox here. Sign in at www.dropbox.com and enter the one-time code below. Only use a code you requested.")
-            Image(remember(request) { qr(request.url).asImageBitmap() },"Dropbox authorisation",Modifier.size(218.dp))
-            TvCommand(onClick={
+            val image=remember(request) { qr(request.url).asImageBitmap() }
+            val openBrowser:()->Unit={
                 runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(request.url))) }
                     .onFailure { message="Use the QR code on your phone." }
-            }) { Text("Open Dropbox in browser") }
-            ProviderField(code,{code=it},"One-time code",password=true)
-            RemoteButton(onClick={
+            }
+            val finish:()->Unit={
                 val entered=code
                 code=""
                 task {
@@ -91,8 +95,34 @@ internal fun DropboxSettings() {
                     listing=inventory()
                     "Connected"
                 }
-            }) { Text("Finish connecting") }
-            TvCommand(onClick={ consent=null; code="" }) { Text("Cancel") }
+            }
+            val cancel:()->Unit={ consent=null; code="" }
+            if(isTelevision(ctx)) {
+                val enterFocus=remember(request) { FocusRequester() }
+                val finishFocus=remember(request) { FocusRequester() }
+                val enterCode:()->Unit={
+                    showTvEditor(ctx,code,"One-time code",password=true,uri=false) { code=it }
+                }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    Image(image,"Dropbox authorisation",Modifier.size(218.dp))
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        RemoteButton(modifier=Modifier.focusRequester(enterFocus),onClick=enterCode) { Text(if(code.isBlank()) "Enter one-time code" else "Edit one-time code") }
+                        RemoteButton(modifier=Modifier.focusRequester(finishFocus),onClick=if(code.isBlank()) enterCode else finish) { Text("Finish connecting") }
+                        TvCommand(onClick=openBrowser) { Text("Open Dropbox in browser") }
+                        TvCommand(onClick=cancel) { Text("Cancel") }
+                    }
+                }
+                // Connect leaves composition when the QR appears. Keep focus in the TV pane.
+                LaunchedEffect(request,code) {
+                    if(code.isBlank()) enterFocus.requestFocus() else finishFocus.requestFocus()
+                }
+            } else {
+                Image(image,"Dropbox authorisation",Modifier.size(218.dp))
+                TvCommand(onClick=openBrowser) { Text("Open Dropbox in browser") }
+                ProviderField(code,{code=it},"One-time code",password=true)
+                RemoteButton(onClick=finish) { Text("Finish connecting") }
+                TvCommand(onClick=cancel) { Text("Cancel") }
+            }
         }
         return
     }

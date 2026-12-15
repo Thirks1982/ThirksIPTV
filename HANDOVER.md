@@ -26,3 +26,7 @@ Validate the update on both devices per TEST_PLAN.md Dropbox and relevant VPN/pl
 Focused JUnit run before CI passed 10/10 on the JVM, covering PBKDF, authenticated round trip, selection and WireGuard opt-in, session URL filtering, wrong passphrase, corruption, retention, quota, interruption and rollback order. No live API or device tests.
 
 [Signed build 338-2](https://github.com/Thirks1982/ThirksIPTV/releases/tag/build-338-2) · 0.21.43 · Android versionCode 438002 · c157169. [CI](https://github.com/Thirks1982/ThirksIPTV/actions/runs/49514575877) compiled, verified signing and published after a Maven 429 on attempt 1. Focused JVM tests passed 10/10. Device and live Dropbox checks pending.
+
+## 0.21.44 · Fire TV Dropbox code entry
+
+Owner confirmed Android backup on 0.21.43 and reported inaccessible one-time code entry on Fire TV. The TV sign-in pane now focuses Enter one-time code alongside the QR, opens the existing masked system editor on Select and focuses Finish connecting after entry. Mobile retains its original field. Verify remote focus, Select, Cancel, Save and successful linking on Fire TV. Device checks pending.

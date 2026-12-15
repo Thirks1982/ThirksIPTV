@@ -49,35 +49,7 @@ fun ProviderField(value: String, onChange: (String) -> Unit, label: String,
     var focused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     androidx.compose.material3.OutlinedButton(
         onClick = {
-            val editor = android.widget.EditText(context).apply {
-                setSingleLine(true)
-                inputType = android.text.InputType.TYPE_CLASS_TEXT or when {
-                    password -> android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-                    uri -> android.text.InputType.TYPE_TEXT_VARIATION_URI
-                    else -> android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                }
-                setText(value)
-                setSelection(text.length)
-                imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
-            }
-            val dialog = android.app.AlertDialog.Builder(context)
-                .setTitle(label).setView(editor)
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Save") { _, _ -> onChange(editor.text.toString()) }
-                .create()
-            editor.setOnEditorActionListener { _, action, _ ->
-                if (action == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
-                    onChange(editor.text.toString()); dialog.dismiss(); true
-                } else false
-            }
-            dialog.setOnShowListener {
-                editor.requestFocus()
-                dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-                editor.post {
-                    (context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(editor, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
-                }
-            }
-            dialog.show()
+            showTvEditor(context, value, label, password, uri, onChange)
         },
         modifier = modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
         contentPadding=if(compact) PaddingValues(horizontal=10.dp,vertical=3.dp) else androidx.compose.material3.ButtonDefaults.ContentPadding,
@@ -103,4 +75,37 @@ fun isTelevision(context: android.content.Context): Boolean {
     val mode = context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK
     return mode == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
         pm.hasSystemFeature("android.software.leanback") || pm.hasSystemFeature("amazon.hardware.fire_tv")
+}
+
+internal fun showTvEditor(context: android.content.Context, value: String, label: String,
+                          password: Boolean, uri: Boolean, onChange: (String) -> Unit) {
+    val editor = android.widget.EditText(context).apply {
+        setSingleLine(true)
+        inputType = android.text.InputType.TYPE_CLASS_TEXT or when {
+            password -> android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            uri -> android.text.InputType.TYPE_TEXT_VARIATION_URI
+            else -> android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        setText(value)
+        setSelection(text.length)
+        imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+    }
+    val dialog = android.app.AlertDialog.Builder(context)
+        .setTitle(label).setView(editor)
+        .setNegativeButton("Cancel", null)
+        .setPositiveButton("Save") { _, _ -> onChange(editor.text.toString()) }
+        .create()
+    editor.setOnEditorActionListener { _, action, _ ->
+        if (action == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+            onChange(editor.text.toString()); dialog.dismiss(); true
+        } else false
+    }
+    dialog.setOnShowListener {
+        editor.requestFocus()
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        editor.post {
+            (context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(editor, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+    dialog.show()
 }
