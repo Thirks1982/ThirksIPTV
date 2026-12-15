@@ -4,6 +4,8 @@ The owner-approved [DECISIONS.md](DECISIONS.md) contains D001–D104 and final d
 
 ## 0.21.47 · Phase 4A
 
+[Signed build 342-1](https://github.com/Thirks1982/ThirksIPTV/releases/tag/build-342-1) · versionCode 442001 · 668df5b. [CI](https://github.com/Thirks1982/ThirksIPTV/actions/runs/49597349366) passed. Downloaded APK signature and version verified.
+
 - [x] Unified Movies and TV shows browse grids, All / IPTV / Add ons filters, matching, cached pages and independent retry. Android compilation and 12 targeted Gradle tests passed for catalogue logic, Continue Watching, Home playback and transport.
 - [ ] Verify signed upgrade, real provider matching, source failures, large-library performance, remote focus, playback and history on both devices. No device regression assessment yet.
 - [ ] Await feedback before Phase 4B. Keep outstanding VPN and Dropbox work parked.
