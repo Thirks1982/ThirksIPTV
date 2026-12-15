@@ -237,3 +237,9 @@ Aim for a premium entertainment experience inspired by UHF, Netflix and Apple TV
 - Preserve existing user settings, playlists, favourites and viewing history.
 - Never commit provider credentials, API keys or signing secrets.
 - Keep changes focused and avoid unnecessary rewrites.
+
+## Owner priority exception · 0.21.43
+
+- [x] Implemented manual Dropbox PKCE, local refresh protection, encrypted category backup, selective restore, quota preflight, cleanup and inactive WireGuard import. See CHANGELOG.md. Release and device acceptance tracked separately.
+- [ ] Verify signed update on phone and Fire TV Cube Gen 3, live OAuth/revocation, quota and interrupted transfers, VPN handover, group isolation, playback and remote navigation. No new hardware results or confirmed regressions.
+- [ ] Later phases remain gated. No background sync, pairing, cloning or conflict resolution in this update.

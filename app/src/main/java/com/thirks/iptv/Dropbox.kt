@@ -1,0 +1,143 @@
+package com.thirks.iptv
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.AtomicFile
+import android.util.Base64
+import com.google.gson.Gson
+import com.google.gson.JsonObject
+import java.io.File
+import java.net.URL
+import java.net.URLEncoder
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+private const val KEY="z2xp284jngs9avh"
+private const val API="https://api.dropboxapi.com/"
+private const val CONTENT="https://content.dropboxapi.com/2/files/"
+private val json=Gson()
+private fun encode(bytes:ByteArray)=Base64.encodeToString(bytes,Base64.NO_WRAP or Base64.URL_SAFE or Base64.NO_PADDING)
+private fun parse(bytes:ByteArray)=json.fromJson(String(bytes,Charsets.UTF_8),JsonObject::class.java)
+
+internal class Consent {
+    val verifier=encode(ByteArray(48).also(SecureRandom()::nextBytes))
+    private val challenge=encode(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray()))
+    // Dropbox displays the single-use code when redirect_uri is omitted.
+    val url="https://www.dropbox.com/oauth2/authorize?client_id=$KEY&response_type=code&token_access_type=offline"+
+        "&code_challenge_method=S256&code_challenge=$challenge"+
+        "&scope=account_info.read%20files.metadata.read%20files.content.read%20files.content.write"
+}
+
+internal class CloudFailure(val safe:String):Exception()
+
+internal class Dropbox(ctx:Context):BackupStorage {
+    private val alias="thirks.dropbox.v1"
+    private val token=AtomicFile(File(ctx.noBackupFilesDir,alias))
+    val linked get()=token.baseFile.exists()
+    private var access:String?=null
+
+    private fun key(create:Boolean):SecretKey {
+        val store=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(alias,null) as? SecretKey)?.let { return it }
+        require(create)
+        val spec=KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256).build()
+        return KeyGenerator.getInstance("AES","AndroidKeyStore").apply { init(spec) }.generateKey()
+    }
+    private fun refresh():String {
+        val bytes=token.readFully()
+        val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE,key(false),GCMParameterSpec(128,bytes,0,12))
+        return String(cipher.doFinal(bytes,12,bytes.size-12),Charsets.UTF_8)
+    }
+    private fun exchange(fields:Map<String,String>):JsonObject {
+        val body=(fields+("client_id" to KEY)).entries.joinToString("&") { it.key+"="+URLEncoder.encode(it.value,"UTF-8") }
+        return parse(post(API+"oauth2/token",body.toByteArray(),"application/x-www-form-urlencoded",auth=false))
+    }
+    fun connect(consent:Consent,code:String) {
+        val reply=exchange(mapOf("grant_type" to "authorization_code","code_verifier" to consent.verifier,"code" to code.trim()))
+        val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE,key(true))
+        val encrypted=cipher.iv+cipher.doFinal(reply["refresh_token"].asString.toByteArray())
+        val stream=token.startWrite()
+        try { stream.write(encrypted); token.finishWrite(stream) }
+        catch(e:Exception) { token.failWrite(stream); throw e }
+        access=reply["access_token"].asString
+    }
+    fun disconnect():Boolean {
+        val revoked=runCatching { rpc("auth/token/revoke",null) }.isSuccess
+        token.delete()
+        access=null
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias) }
+        check(!linked)
+        return revoked
+    }
+    private fun post(url:String,body:ByteArray,type:String,arg:String?=null,auth:Boolean=true,max:Int=2_000_000):ByteArray {
+        if(auth && access==null) access=exchange(mapOf("grant_type" to "refresh_token","refresh_token" to refresh()))["access_token"].asString
+        val c=MetadataRoutes.open(URL(url))
+        try {
+            c.instanceFollowRedirects=false
+            c.useCaches=false
+            c.requestMethod="POST"
+            c.connectTimeout=12000
+            c.readTimeout=30000
+            c.doOutput=true
+            c.setFixedLengthStreamingMode(body.size)
+            if(auth) c.setRequestProperty("Authorization","Bearer "+access)
+            c.setRequestProperty("Content-Type",type)
+            if(arg!=null) c.setRequestProperty("Dropbox-API-Arg",arg)
+            c.outputStream.use { it.write(body) }
+            when(c.responseCode) {
+                200 -> return c.inputStream.limited(max)
+                400,401 -> throw CloudFailure("Dropbox rejected the request. Check permissions or reconnect.")
+                409 -> throw CloudFailure("Backup changed or unavailable. Refresh and retry.")
+                507 -> throw CloudFailure("Dropbox is full. Upload paused.")
+                else -> throw CloudFailure("Dropbox unavailable. Refresh before retrying.")
+            }
+        } finally { c.disconnect() }
+    }
+    private fun rpc(path:String,args:Any?)=post(API+"2/"+path,json.toJson(args).toByteArray(),"application/json")
+    private fun snapshot(obj:JsonObject)=Snapshot(obj["path_lower"].asString,obj["rev"].asString,obj["size"].asLong,obj["server_modified"].asString)
+    override fun inventory():Inventory {
+        val space=parse(rpc("users/get_space_usage",null))
+        val allocation=space["allocation"].asJsonObject
+        val files=mutableListOf<Snapshot>()
+        var bytes=0L
+        var page=parse(rpc("files/list_folder",mapOf("path" to "","recursive" to true,"limit" to 200)))
+        val pattern=Regex("/thirks-v1-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.tip")
+        while(true) {
+            for(item in page["entries"].asJsonArray) {
+                val obj=item.asJsonObject
+                if(obj[".tag"].asString!="file") continue
+                bytes+=obj["size"].asLong
+                if(pattern.matches(obj["path_lower"].asString)) files.add(snapshot(obj))
+            }
+            if(!page["has_more"].asBoolean) break
+            page=parse(rpc("files/list_folder/continue",mapOf("cursor" to page["cursor"].asString)))
+        }
+        return Inventory(files.sortedByDescending { it.date },allocation["used"]?.asLong ?: space["used"].asLong,
+            allocation["allocated"]?.asLong ?: 0,bytes)
+    }
+    override fun upload(bytes:ByteArray):Snapshot {
+        val path="/thirks-v1-"+UUID.randomUUID()+".tip"
+        val arg=json.toJson(mapOf("path" to path,"mode" to "add","strict_conflict" to true))
+        return snapshot(parse(post(CONTENT+"upload",bytes,"application/octet-stream",arg)))
+    }
+    override fun download(file:Snapshot):ByteArray {
+        require(file.size in 53..9_000_000)
+        val arg=json.toJson(mapOf("path" to file.path,"rev" to file.rev))
+        return post(CONTENT+"download",byteArrayOf(),"application/octet-stream",arg,max=file.size.toInt())
+            .also { check(it.size.toLong()==file.size) }
+    }
+    override fun delete(file:Snapshot) {
+        rpc("files/delete_v2",mapOf("path" to file.path,"parent_rev" to file.rev))
+    }
+}

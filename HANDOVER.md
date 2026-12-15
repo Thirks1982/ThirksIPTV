@@ -14,3 +14,13 @@ Dropbox public app key was supplied in planning; obtain from owner-approved conf
 ## Approved visual design supplement
 
 Read [DESIGN.md](DESIGN.md) before UI or related feature work. It records the subsequent owner-approved design and interaction requirements. Existing decision defaults and phase order remain authoritative; conceptual artwork is not implementation evidence.
+
+## 0.21.43 · Dropbox priority exception
+
+Base e3ba04b, local code 91. CI derives versionCode from run number and attempt. Use the signed main workflow only. Dropbox App Folder uses the supplied public key and manual no-redirect offline PKCE. The QR contains the public authorisation URL only. Check account_info.read, files.metadata.read, files.content.read and files.content.write.
+
+Storage is an allowlist over the existing single provider, source-hashed group preferences, library, Add ons, API keys, followed teams, Home and theme settings. WireGuard is separate and off by default. No catalogue, EPG or OAuth state in archives. Gzip JSON is bounded to 8 MB before compression. Version THIRKS01 uses PBKDF2-HMAC-SHA256 (600,000 iterations) and AES-256-GCM. Keep the same passphrase for automatic pruning. Unrecognised files count towards space but are never removed. Only perform one upload at a time across devices.
+
+Validate the update on both devices per TEST_PLAN.md Dropbox and relevant VPN/playback rows. Verify existing login, favourites and VPN selection survive upgrade. Stop source auto-connect and disconnect before selecting a restored profile. Refresh the provider after account changes. Reopen for cached UI state. Restore handles reported write failures with reverse-order undo in memory. Process death during local apply is not covered. No live Dropbox or physical-device results yet. Await owner feedback.
+
+Focused JUnit run before CI passed 10/10 on the JVM, covering PBKDF, authenticated round trip, selection and WireGuard opt-in, session URL filtering, wrong passphrase, corruption, retention, quota, interruption and rollback order. No live API or device tests.

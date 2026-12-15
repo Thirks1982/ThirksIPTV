@@ -97,6 +97,23 @@ object Store {
             throw e
         }
     }
+    @Synchronized internal fun restoreAccount(login:Xtream?, playlist:String) {
+        check(catalogue!=null)
+        val previous=state
+        val changed=previous.xtream!=login || previous.playlistUrl!=playlist
+        if(!changed) return
+        try {
+            state=previous.copy(xtream=login,playlistUrl=playlist,channels=emptyList())
+            if(login==null) check(account.edit().remove("xtream").commit())
+            save()
+        } catch(e:Exception) {
+            state=previous
+            if(previous.xtream==null) check(account.edit().remove("xtream").commit())
+            save()
+            throw e
+        }
+    }
+
     fun client() = state.xtream?.takeIf { it.host.isNotBlank() }?.let { XtreamClient(it) }
 
     @Synchronized fun importPlaylist(url: String) {

@@ -23,7 +23,8 @@ internal object MetadataRoutes {
     private const val ESPN="site.api.espn.com"
     private const val FOOTBALL="v3.football.api-sports.io"
     private const val TMDB="api.themoviedb.org"
-    val services=linkedMapOf(ESPN to "ESPN", FOOTBALL to "API-Football", TMDB to "TMDB metadata")
+    private val dropbox=setOf("api.dropboxapi.com","content.dropboxapi.com")
+    val services=linkedMapOf(ESPN to "ESPN", FOOTBALL to "API-Football", TMDB to "TMDB metadata") + dropbox.associateWith { "Dropbox · "+it.substringBefore('.') }
     private data class Path(val vpn:Network,val direct:Network,val generation:Long,val links:Int)
     private val generation=java.util.concurrent.atomic.AtomicLong()
     @Volatile private var verified:Path?=null
@@ -63,9 +64,9 @@ internal object MetadataRoutes {
         verified=null
     }
     private fun prefs(ctx:Context)=ctx.getSharedPreferences("metadata_routes",0)
-    fun enabled(ctx:Context,host:String)=prefs(ctx).getBoolean(host,false)
+    fun enabled(ctx:Context,host:String)=prefs(ctx).getBoolean(host,host in dropbox)
     fun preferAll(ctx:Context) {
-        prefs(ctx).edit().putBoolean(ESPN,true).putBoolean(FOOTBALL,true).putBoolean(TMDB,true).apply()
+        prefs(ctx).edit().putBoolean(ESPN,true).putBoolean(FOOTBALL,true).putBoolean(TMDB,true).putBoolean("api.dropboxapi.com",true).putBoolean("content.dropboxapi.com",true).apply()
     }
     fun toggle(ctx:Context,host:String,on:Boolean) {
         require(host in services)
@@ -141,6 +142,7 @@ internal object MetadataRoutes {
     }
 
     private fun test(ctx:Context,p:Path,host:String,net:Network):String {
+        if(host in dropbox) return "Checked on Dropbox requests only"
         val key=when(host) {
             FOOTBALL -> FootballData.prefs(ctx).getString("key","").orEmpty().trim()
             TMDB -> Ratings.tmdbKey.trim()
@@ -229,7 +231,7 @@ internal object MetadataRoutes {
     // Called by the foreground WireGuard monitor. No sports or TMDB calls here.
     suspend fun checkChanges() {
         val ctx=app ?: return
-        if(running || services.keys.none { enabled(ctx,it) }) return
+        if(running || services.keys.none { enabled(ctx,it) && (it !in dropbox || Dropbox(ctx).linked) }) return
         val p=withContext(Dispatchers.IO) { path() }
         if(running) return
         if(p==null) {

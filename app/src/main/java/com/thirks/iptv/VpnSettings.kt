@@ -32,9 +32,9 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-private data class Location(val id: String, val label: String)
+internal data class Location(val id: String, val label: String)
 
-private object Profiles {
+internal object Profiles {
     private const val alias = "thirks.wg.v1"
     private const val limit = 65536
 
@@ -54,7 +54,7 @@ private object Profiles {
         return AtomicFile(File(ctx.noBackupFilesDir, "wg-$id"))
     }
 
-    private fun validate(data: ByteArray): Config {
+    fun validate(data: ByteArray): Config {
         val config = Config.parse(data.inputStream())
         val peer = config.peers.single()
         val iface = config.getInterface()
@@ -82,9 +82,20 @@ private object Profiles {
             }
             out.toByteArray()
         }
-        try {
+        return try { install(ctx,UUID.randomUUID().toString(),label,bytes) }
+        finally { bytes.fill(0) }
+    }
+
+    fun export(ctx:Context) = list(ctx).map { item ->
+        read(ctx,item.id) { name,data ->
+            Entry(Part.VPN,"wg",item.id,listOf(name,android.util.Base64.encodeToString(data,2)))
+        }
+    }
+
+    fun install(ctx:Context,id:String,label:String,bytes:ByteArray):Location {
+            require(bytes.size in 1..limit && label.isNotBlank() && '\u0000' !in label)
             validate(bytes)
-            val item = Location(UUID.randomUUID().toString(), label.trim())
+            val item = Location(id, label.trim())
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key(true))
             cipher.updateAAD(item.id.toByteArray())
@@ -99,7 +110,6 @@ private object Profiles {
                 throw e
             }
             return item
-        } finally { bytes.fill(0) }
     }
 
     private fun <T> read(ctx: Context, id: String, block: (String,ByteArray) -> T): T {
@@ -214,7 +224,7 @@ internal fun VpnSettings() {
     LaunchedEffect(Unit) {
         items = withContext(Dispatchers.IO) { Profiles.list(app) }
         if (selected == null) selected = items.firstOrNull { it.id==VpnGuard.profile }?.id ?: items.firstOrNull()?.id
-        if(VpnGuard.profile.isBlank() && items.size==1) VpnGuard.select(items.first().id)
+        // Restored locations must never become defaults just by opening Settings.
     }
 
 

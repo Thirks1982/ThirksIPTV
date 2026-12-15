@@ -1,0 +1,74 @@
+package com.thirks.iptv
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class BackupTest {
+    private val password="test only example"
+    private val archive=Archive(listOf(Entry(Part.FAV,"favourites","names",listOf("one")),
+        Entry(Part.VPN,"wg","dummy",listOf("dummy"))))
+    private val bytes by lazy { Backup.seal(archive,password) }
+
+    @Test fun embeddedSessionCredentials() {
+        assertTrue(sessionBearing("https://example.invalid/?access_token=example"))
+        assertTrue(sessionBearing("https://example.invalid/%3Frefresh_token%3Dexample"))
+        assertTrue(sessionBearing("""{"url":"https://example.invalid/?token\u003dexample"}"""))
+        assertFalse(sessionBearing("https://example.invalid/manifest.json"))
+    }
+    @Test fun knownPbkdfVector() {
+        val hex=Backup.derive("password","salt".toByteArray(),2).joinToString("") { "%02x".format(it) }
+        assertEquals("ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43",hex)
+    }
+    @Test fun roundTripAndRandomSalt() {
+        assertFalse(bytes.contentEquals(Backup.seal(archive,password)))
+        assertEquals("one",Backup.open(bytes,password).entries.first().values.single())
+    }
+    @Test fun selectiveAndVpnOptIn() {
+        assertEquals(Part.FAV,archive.select(setOf(Part.FAV)).single().part)
+        assertEquals(Part.VPN,archive.select(setOf(Part.VPN)).single().part)
+        assertTrue(runCatching { archive.select(setOf(Part.UI)) }.isFailure)
+    }
+    @Test fun wrongPassword() { assertTrue(runCatching { Backup.open(bytes,"wrong") }.isFailure) }
+    @Test fun damagedAndTruncated() {
+        val copy=bytes.clone()
+        copy[40]=copy[40].inc()
+        assertTrue(runCatching { Backup.open(copy,password) }.isFailure)
+        assertTrue(runCatching { Backup.open(bytes.dropLast(7).toByteArray(),password) }.isFailure)
+    }
+    private fun list(n:Int,size:Long=100L)=Inventory((1..n).map { Snapshot("$it","rev",size,"") },0,100000000,n*size)
+    @Test fun retention() {
+        assertEquals("10",list(10).cleanup(100).single().path)
+        assertEquals(listOf("5","4"),list(5,10000000).cleanup(11000000).map { it.path })
+        assertTrue(runCatching { list(1,49000000).cleanup(2000000) }.isFailure)
+    }
+    @Test fun allowance() {
+        fun quota(n:Long)=Inventory(emptyList(),n,100,0)
+        assertTrue(quota(79).warning.isEmpty())
+        assertTrue(quota(80).warning.contains("warning"))
+        assertTrue(quota(90).warning.contains("Cleanup"))
+        assertTrue(quota(95).warning.contains("paused"))
+        assertTrue(runCatching { quota(100).cleanup(1) }.isFailure)
+    }
+    @Test fun interruptedUploadKeepsGoodCopy() {
+        val deleted=mutableListOf<String>()
+        val remote=object:BackupStorage {
+            override fun inventory()=list(10)
+            override fun download(file:Snapshot)=bytes
+            override fun upload(bytes:ByteArray):Snapshot=throw java.io.IOException()
+            override fun delete(file:Snapshot) { deleted.add(file.path) }
+        }
+        assertTrue(runCatching { remote.publish(bytes,password) }.exceptionOrNull() is java.io.IOException)
+        assertEquals(listOf("10"),deleted)
+    }
+    @Test fun rollbackInReverseOrder() {
+        val values=mutableListOf<Int>()
+        assertTrue(runCatching {
+            rollbackOnFailure {
+                add { values.add(1) }
+                add { values.add(2) }
+                error("interrupted")
+            }
+        }.isFailure)
+        assertEquals(listOf(2,1),values)
+    }
+}

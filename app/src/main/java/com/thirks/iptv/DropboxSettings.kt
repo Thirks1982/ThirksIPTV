@@ -1,0 +1,182 @@
+package com.thirks.iptv
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val cloudLock=Any()
+private fun qr(url:String):Bitmap {
+    val matrix=QRCodeWriter().encode(url,BarcodeFormat.QR_CODE,600,600)
+    val pixels=IntArray(600*600) { if(matrix[it%600,it/600]) android.graphics.Color.BLACK else android.graphics.Color.WHITE }
+    return Bitmap.createBitmap(pixels,600,600,Bitmap.Config.ARGB_8888)
+}
+
+@Composable
+internal fun DropboxSettings() {
+    val ctx=LocalContext.current
+    val scope=rememberCoroutineScope()
+    val data=remember { BackupData(ctx.applicationContext) }
+    var linked by remember { mutableStateOf(Dropbox(ctx).linked) }
+    var listing by remember { mutableStateOf<Inventory?>(null) }
+    var consent by remember { mutableStateOf<Consent?>(null) }
+    var code by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    var backup by remember { mutableStateOf(Part.values().toSet()-Part.VPN) }
+    var preview by remember { mutableStateOf<Archive?>(null) }
+    var selected by remember { mutableStateOf(emptySet<Part>()) }
+    var confirm by remember { mutableStateOf(false) }
+    var date by remember { mutableStateOf("") }
+
+    fun task(action:Dropbox.()->String) {
+        if(busy) return
+        busy=true
+        message="Working…"
+        scope.launch {
+            try {
+                message=withContext(Dispatchers.IO) {
+                    synchronized(cloudLock) { Dropbox(ctx.applicationContext).action() }
+                }
+            } catch(e:CloudFailure) { message=e.safe }
+            catch(e:RollbackFailure) { message="Rollback incomplete. Check local storage and settings before continuing." }
+            catch(e:Exception) { message="Could not finish. Check connection, storage, backup and passphrase. Refresh before retrying." }
+            finally {
+                linked=Dropbox(ctx).linked
+                busy=false
+            }
+        }
+    }
+    fun refresh()=task {
+        listing=inventory()
+        "Connected"
+    }
+    LaunchedEffect(Unit) { if(linked) refresh() }
+    Text((if(linked) "Dropbox linked" else "Disconnected")+" · AES-256-GCM · Manual only")
+    if(message.isNotEmpty()) Text(message,color=Theme.accent)
+    if(busy) return
+    if(!linked) {
+        val request=consent
+        if(request==null) {
+            RemoteButton(onClick={ consent=Consent() }) { Text("Connect Dropbox") }
+        } else {
+            Text("Scan with your phone or open Dropbox here. Sign in at www.dropbox.com and enter the one-time code below. Only use a code you requested.")
+            Image(remember(request) { qr(request.url).asImageBitmap() },"Dropbox authorisation",Modifier.size(218.dp))
+            TvCommand(onClick={
+                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(request.url))) }
+                    .onFailure { message="Use the QR code on your phone." }
+            }) { Text("Open Dropbox in browser") }
+            ProviderField(code,{code=it},"One-time code",password=true)
+            RemoteButton(onClick={
+                val entered=code
+                code=""
+                task {
+                    connect(request,entered)
+                    consent=null
+                    listing=inventory()
+                    "Connected"
+                }
+            }) { Text("Finish connecting") }
+            TvCommand(onClick={ consent=null; code="" }) { Text("Cancel") }
+        }
+        return
+    }
+
+    val info=listing
+    if(info!=null) {
+        Text("Last backup · "+(info.files.firstOrNull()?.date ?: "None"))
+        Text("%.2f / 50 MB · %d / 10 backups · Automatic cleanup".format(info.appBytes/1e6,info.files.size))
+        Text("Dropbox %.2f / %.2f GB · %d%%  %s".format(info.used/1e9,info.allocated/1e9,info.percent,info.warning))
+    }
+    TvCommand(onClick={ refresh() }) { Text("Refresh storage and backups") }
+    TvCommand(onClick={
+        task {
+            val revoked=disconnect()
+            listing=null
+            preview=null
+            password=""
+            backup=backup-Part.VPN
+            if(revoked) "Disconnected. Backups and restored data retained."
+            else "Disconnected locally. Revoke access in Dropbox Connected apps."
+        }
+    }) { Text("Disconnect") }
+    val archive=preview
+    if(archive==null) {
+        ProviderField(password,{password=it},"Backup passphrase · 12+ characters",password=true)
+        Text("Keep it safe. It cannot be recovered. Use the same passphrase for cleanup.")
+        Text("Backup selection · Saved values only · Token-bearing links skipped")
+    } else Text("Selective Restore · "+date)
+    val choices=if(archive==null) backup else selected
+    val available=archive?.entries?.map { it.part }?.toSet() ?: Part.values().toSet()
+    Part.values().filter { it in available }.forEach { part ->
+        TvCommand(onClick={
+            val next=if(part in choices) choices-part else choices+part
+            if(archive==null) backup=next else selected=next
+        },modifier=Modifier.fillMaxWidth()) {
+            Text((if(part in choices) "✓  " else "○  ")+part.title)
+        }
+    }
+    if(Part.VPN in choices) Text("Includes private keys. Disconnect the source VPN and disable its auto-connect before handover. Use separate identities for simultaneous connections.")
+    if(archive==null) {
+        TvCommand(onClick={
+            val pass=password
+            val parts=backup
+            password=""
+            backup=backup-Part.VPN
+            task {
+                val captured=data.capture(parts)
+                val bytes=Backup.seal(captured,pass)
+                data.validate(Backup.open(bytes,pass))
+                publish(bytes,pass)
+                listing=inventory()
+                "Verified backup · "+captured.entries.map { it.part.title }.distinct().joinToString()
+            }
+        },enabled=password.length>=12 && password.isNotBlank() && backup.isNotEmpty() && info!=null) { Text("Backup Now") }
+        Text("Selective Restore · Enter your passphrase above, then choose a backup to validate.")
+        info?.files?.forEach { file ->
+            TvCommand(onClick={
+                val pass=password
+                password=""
+                task {
+                    val decoded=data.validate(Backup.open(download(file),pass))
+                    selected=emptySet()
+                    date=file.date
+                    preview=decoded
+                    "Backup validated · Select categories below"
+                }
+            },enabled=password.length>=12) { Text(file.date+" · "+file.size/1000+" KB") }
+        }
+    } else {
+        TvCommand(onClick={confirm=true},enabled=selected.isNotEmpty()) { Text("Review restore") }
+        TvCommand(onClick={preview=null; message=""}) { Text("Cancel restore") }
+        if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Confirm restore")},
+            text={Text("Replace saved values for "+selected.joinToString { it.title }+"? Missing settings are kept."+
+                (if(Part.ACCOUNT in selected) " A changed account clears the old catalogue. Refresh it after restore." else "")+
+                (if(Part.VPN in selected) " VPN profiles are added inactive. Confirm the source VPN is disconnected and will stay off." else ""))},
+            dismissButton={TvCommand(onClick={confirm=false}) { Text("Cancel") }},
+            confirmButton={RemoteButton(onClick={
+                confirm=false
+                val parts=selected
+                task {
+                    data.restore(archive,parts)
+                    preview=null
+                    "Restored. Reopen the app for all changes. Select VPN locations manually in Settings → VPN."
+                }
+            }) { Text("Confirm and restore") }})
+    }
+}
