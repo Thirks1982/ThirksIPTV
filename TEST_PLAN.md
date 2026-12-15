@@ -1,0 +1,19 @@
+# Testing and release acceptance
+
+Use Fire TV Cube Gen 3 and Android mobile (including rotation/foldable), Android TV/API 23 compatibility where available. Record version/build, device, player, format, network/VPN, pass/fail/not tested, redacted evidence. Do not mark untested as passed. Supply update-only checklist plus relevant regression tests. Owner feedback gates next major phase.
+
+| Area | Acceptance checks |
+|---|---|
+| Playback/focus | Remote focus stays on selected item; back restores scroll; search keyboard does not reopen; mini/full and Close/Resume work; HLS live, original VOD, Native alternative; black screen/audio-only detection; bounded retry releases old connection; buffer graph and actual badges; rotation preserves stream. |
+| VPN | Consent, invalid profile, two locations, launch/exit, PiP/recording, drop/reconnect, stale handshake, revoke, network switch, session override and Strict Require; controlled playback endpoints for DNS/IPv4/IPv6/redirect/retry isolation on both players. Direct routes verified using same uncached echo service and family, stable default=VPN before/after and direct differs; inconclusive otherwise. Test ESPN HTTP separately; no automatic API diagnostics. |
+| Dropbox | OAuth PKCE/phone setup, encrypted backup and selective restore, wrong passphrase, revoked access, interruption, conflicts, rollback, duplicate groups, new groups, offline queue, latest viewing event, 10 backups/50 MB cap, quota thresholds, last good backup, unlink, pairing expiry/replay, optional VPN handover. |
+| Unified content | Same title across IPTV/add-ons grouped without false matches; exact episode identity; manual correction; Watch now/Resume/Find streams/Where to Watch; cast and guest stars; hidden standalone menu; preserve history and filters. |
+| Channels | Regional/+1/language feeds remain separate; merge/unmerge reversible; EPG/favourites/history migrate; actual quality vs label, unknown visible, fallback and manual switch, single active connection, local performance not synced. |
+| UI | High contrast all themes, 5s carousel pauses on navigation, floating menu, guide, mini player, searchable settings, fullscreen trailers, mobile/tablet/foldable/PiP, low memory and cold start. |
+| Football | ESPN browsing zero API-Football requests; More info cached, HT/FT only for actively viewed previously enriched match, no background polling, quota 80/95, ambiguous match fallback, incidents/lineups/stats, spoiler-free and channel mapping. |
+| Discovery | Dedup search, watchlist/history, Next Up, release vs availability, countdown cancel, recommendations available, cross-device sync. |
+| Deep links | Installed UK apps only; movie and episode 3 exact target vs series/search/home fallback; no browser. Prime Video built-in detection and Prime Channels for Paramount+/Apple TV/HBO Max where available. Test Netflix, Disney+, Prime, NOW/HBO, Paramount+, Apple TV, BBC iPlayer (Gladiator), ITVX (Pitch Perfect 3), Channel 4 (Home Alone 2: Lost in New York); verify current availability before tests. |
+| Companion | Authenticated pairing, expiry/replay/cancel, app-only controls, confirmed transfer, old stream released, failed transfer recovery. |
+| Recording/enhancements | Permission, connection allowance, local storage/full disk, VPN protection, recording survives appropriate backgrounding; reminders, sleep timer, subtitle compatibility, audio preference, reliable skip metadata, catch-up. |
+
+Before release: run relevant unit/integration/build checks, preserve existing settings through upgrade, verify update detection, document untested hardware and security limitations. No build for documentation-only changes.
