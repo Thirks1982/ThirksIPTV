@@ -1,0 +1,12 @@
+# Codex handover — 15 December 2026
+
+Repository: Thirks1982/ThirksIPTV, main. Pre-documentation head b2f299f12e40e7e65ca4ba07bac8ef00286865d1. Existing BACKLOG.md identifies current release 0.21.42; this is repository documentation, not a fresh APK verification. Planning completed with 104 decision references and 11 ordered phases; five features deferred. No app code changes or builds in this handover.
+
+Read AGENTS.md, DECISIONS.md, ROADMAP.md, BACKLOG.md and TEST_PLAN.md. Start Phase 1 only when asked. Audit actual code, current branch/build and existing tests; reconcile partial implementations before proposing changes. Immediate historical verification: split routing/playback rules on Fire TV and Android mobile; manual WireGuard confirmed 0.21.38; IPv4 direct route tests on mobile 0.21.41, IPv6 unverified. Preserve this evidence and do not infer all playback is protected.
+
+Known issues to reproduce: remote focus jumps to left pane, search keyboard steals focus, black screen with audio on some channels, Native diagnostics gaps, mobile rotation, deep link candidate button failures, Sports Centre competition/incident/lineup gaps. Some may already be fixed; audit before editing. Provider single connection and Fire TV Cube Gen 3 are key constraints. Existing backlog includes more historical findings.
+
+Suggested first Codex prompt:
+> Read the repository planning documents and audit Phase 1 against current code and tests. Report shipped/partial/missing features, regressions, and a small first release plan. Follow approved defaults and preserve existing behaviour. Do not start later phases without my testing feedback. Include build number and update-only checklist for each actual release.
+
+Dropbox public app key was supplied in planning; obtain from owner-approved configuration before implementation; redirect registration pending. Do not embed secrets. Windscribe supported third-party login API not verified; manual WireGuard import remains the practical route. Exact buffer values and release numbering are to be decided after audit.
