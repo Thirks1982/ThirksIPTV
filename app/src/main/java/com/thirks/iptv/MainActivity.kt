@@ -290,6 +290,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var streamInfo by remember { mutableStateOf("") }
     var avBadges by remember { mutableStateOf<List<String>>(emptyList()) }
     var category by remember { mutableStateOf<String?>(null) }; var more by remember { mutableStateOf(false) }
+    val liveQuality = remember { LiveQuality(ctx) }
     var tab by remember { mutableStateOf(if(openSettings) "Settings" else "Home") }; var tick by remember { mutableStateOf(0) }
     var status by remember { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }
     var homeMatch by remember { mutableStateOf<SportEvent?>(null) }
@@ -387,12 +388,21 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var wantsPlay by remember { mutableStateOf(player.playWhenReady) }
     var playbackState by remember { mutableStateOf(player.playbackState) }
     var timedOut by remember { mutableStateOf(false) }
+    fun liveRows(rows: List<Channel> = Store.visible("live"), byGroup: Boolean = false): List<Channel> =
+        rows.distinctBy { (if (byGroup) it.group else "") to liveQuality.key(it) }
+    fun eligible(c: Channel) = liveQuality.variants(c, Store.visible("live"))
+    fun liveGuide(c: Channel): List<Prog> =
+        eligible(c).firstNotNullOfOrNull { Epg.forChannel(it).takeIf(List<Prog>::isNotEmpty) } ?: Epg.forChannel(c)
+    fun liveNow(c: Channel, time: Long = System.currentTimeMillis()) =
+        liveGuide(c).firstOrNull { it.start <= time && time < it.stop }
+
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int) { if (!(engine=="native")) wantsPlay=playWhenReady }
             override fun onPlaybackStateChanged(state: Int) { if(engine=="native") return; playbackState = state; if (state == Player.STATE_READY) { CrashDiagnostics.mediaStage="ExoPlayer ready"; lastPlaybackDiagnostic = "Player ready" } }
             override fun onPlayerError(error: PlaybackException) {
                 if(engine=="native") return
+                liveQuality.finish(failed = true)
                 val http = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
                 lastPlaybackDiagnostic = error.errorCodeName + (http?.let { " (HTTP ${it.responseCode})" } ?: "")
                 val headers = http?.headerFields?.keys?.filterNotNull()?.map { it.lowercase() }?.filter { it in listOf("location","server","via","content-type","www-authenticate") }?.joinToString(", ").orEmpty()
@@ -415,6 +425,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var locations by remember { mutableStateOf(false) }
     var directAllowed by remember { mutableStateOf(false) }
     fun holdForVpn(wait:VpnWait) {
+        liveQuality.finish()
         okClient.dispatcher.cancelAll()
         native.stop()
         player.stop()
@@ -439,12 +450,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
         try {
         native.stop(); player.stop(); player.clearMediaItems()
+        StreamStats.reset()
+        liveQuality.start(c)
         val start = if (c.type=="live") 0L else position ?: Library.resumeFrom(c)
         resumedFrom=start
         if(engine=="native") {
             requestDiagnostic="Android Native | ${c.type}"; playbackState=Player.STATE_BUFFERING; wantsPlay=autoplay
             val onState:(Int,Boolean)->Unit={ state,active -> playbackState=state; wantsPlay=active }
-            val onError:(String)->Unit={ message -> playbackError=message; lastPlaybackDiagnostic=message }
+            val onError:(String)->Unit={ message -> liveQuality.finish(failed = true); playbackError=message; lastPlaybackDiagnostic=message }
             native.open(url,streamAgent,silentTest,audioLanguage,start,autoplay,onState,onError)
             return
         }
@@ -456,7 +469,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         val item=MediaItem.fromUri(url)
         val sourceFactory=DefaultMediaSourceFactory(ctx).setDataSourceFactory(if(cacheEnabled && c.type!="live") PlayerMemory.cachedFactory(ctx,upstream) else upstream)
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(audioLanguage.ifBlank { null }).setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,silentTest).build(); player.setMediaSource(sourceFactory.createMediaSource(item), start); player.prepare(); player.playWhenReady = autoplay
-        } catch (e: Exception) { CrashDiagnostics.record("Playback setup", e); playbackError = "Playback setup failed (${e.javaClass.simpleName})." }
+        } catch (e: Exception) { CrashDiagnostics.record("Playback setup", e); liveQuality.finish(failed = true); playbackError = "Playback setup failed (${e.javaClass.simpleName})." }
     }
     fun switchEngine(next:String, reason:String?=null) {
         if(reason==null) {
@@ -588,7 +601,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
     }
     LaunchedEffect(player, playing, engine) {
-        streamInfo = ""; avBadges=emptyList(); StreamStats.reset()
+        streamInfo = ""; avBadges=emptyList()
         var savedFormat=""
         while (playing != null) {
             if(nativeActive) {
@@ -606,6 +619,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 }
                 streamInfo=native.diagnostics()
                 avBadges=native.badges()
+                liveQuality.sample(native.isPlaying, playbackState == Player.STATE_BUFFERING,
+                    native.detectedHeight(), avBadges.joinToString(" · "), null)
                 delay(1000)
                 continue
             }
@@ -623,6 +638,16 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             avBadges=if(player.playbackState==Player.STATE_READY) StreamStats.badges(player) else emptyList()
             val title=playing
             val video=player.videoFormat
+            if (title?.type == "live") {
+                val audio = player.currentTracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
+                    .flatMap { group -> (0 until group.length).mapNotNull { group.getTrackFormat(it).sampleMimeType } }.distinct()
+                val details = avBadges + listOfNotNull(video?.height?.takeIf { it > 0 }?.let { "${video.width}×$it" },
+                    video?.frameRate?.takeIf { it > 0 }?.let { "$it fps" },
+                    video?.bitrate?.takeIf { it > 0 }?.let { "%.1f Mbps".format(it / 1e6) }) + audio
+                liveQuality.sample(player.isPlaying, wantsPlay && playbackState == Player.STATE_BUFFERING,
+                    video?.height ?: 0, details.joinToString(" · "), StreamStats.droppedFrames())
+            }
+
             if(title!=null && title.type=="movie" && video!=null && video.width>0 && video.height>0 && avBadges.isNotEmpty()) {
                 val signature=avBadges.joinToString()
                 if(signature!=savedFormat) {
@@ -638,12 +663,13 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var liveChan by remember { mutableStateOf<Channel?>(null) }
     fun resetLiveNav() { /* Keep browsing selection when returning from playback. */ }
     fun savePosNow() { val c = playing; if (c != null && c.type != "live" && transport.duration > 0) try { Library.savePos(c, transport.currentPosition, transport.duration) } catch (e: Exception) { CrashDiagnostics.record("Save playback position", e) } }
-    fun stopPlayback() { vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); okClient.dispatcher.cancelAll(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; engine=preferredEngine; fallbackReason=null; full=false; playbackError=""; timedOut=false; resetLiveNav() }
+    fun stopPlayback() { liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); okClient.dispatcher.cancelAll(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; engine=preferredEngine; fallbackReason=null; full=false; playbackError=""; timedOut=false; resetLiveNav() }
     val latestStop by rememberUpdatedState(newValue = { stopPlayback() })
     DisposableEffect(player, owner) {
         StreamStats.attach(player)
         owner?.stopPlayback = { latestStop() }
         onDispose {
+            liveQuality.finish()
             owner?.stopPlayback=null
             activeView[0]?.let { detachView(it) }
             okClient.dispatcher.cancelAll()
@@ -676,7 +702,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             }
         }
     }
-    fun play(c: Channel, startOver:Boolean=false, position:Long?=null) { if(c.url.isNotBlank()) { homeMatch=null; if(c.type=="live" && playing?.url==c.url && playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; onSuccessfulSource=null; savePosNow(); player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).build(); PlayerOptions.setSpeed(player, 1f); engine=preferredEngine; fallbackReason=null; allowRecovery=true; vpnWait=null; directAllowed=false; playing=c; playbackState=Player.STATE_IDLE; retryPlayback(position ?: if(startOver) 0L else null); Library.addRecent(c); if(c.type!="live") full=true } }
+    fun play(requested: Channel, startOver:Boolean=false, position:Long?=null, exact:Boolean=false) {
+        val visible = if(requested.type=="live") Store.visible("live") else emptyList()
+        val c = if(!exact && visible.any { it.url == requested.url }) liveQuality.preferred(requested, eligible(requested)) else requested
+        if(c.url.isNotBlank()) { homeMatch=null; if(c.type=="live" && playing?.url==c.url && playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; onSuccessfulSource=null; savePosNow(); player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).build(); PlayerOptions.setSpeed(player, 1f); engine=preferredEngine; fallbackReason=null; allowRecovery=true; vpnWait=null; directAllowed=false; playing=c; playbackState=Player.STATE_IDLE; retryPlayback(position ?: if(startOver) 0L else null); Library.addRecent(c); if(c.type!="live") full=true } }
     fun suspendStream(c:Channel,location:String?=null) {
         val pos=if(c.type=="live") 0L else transport.currentPosition.takeIf { it>0 } ?: resumedFrom
         savePosNow()
@@ -739,7 +768,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             }) { Text("Retry") }},
             dismissButton={TextButton(onClick={stopPlayback()}) { Text("Stop playback") }})
     }
-    fun step(d: Int) { val c = playing ?: return; if (c.type != "live") return; val l = Store.visible("live"); val i = l.indexOfFirst { it.streamId == c.streamId }; if (i >= 0) play(l[(i + d + l.size) % l.size]) }
+    fun step(d: Int) { val c = playing ?: return; if (c.type != "live") return; val l = liveRows(); val i = l.indexOfFirst { liveQuality.key(it) == liveQuality.key(c) }; if (i >= 0) play(l[(i + d + l.size) % l.size]) }
     LaunchedEffect(playing?.streamId) { val c = playing; if (c != null && c.type == "live" && Epg.now(c) == null) { if (withContext(Dispatchers.IO) { Epg.fetchShort(c) }) tick++ } }
     fun work(block: () -> Unit) { if(!busy) scope.launch { busy=true; status="Working..."; try { withContext(Dispatchers.IO) { block() }; status=Store.status; tick++ } catch(e: Exception) { status="Request failed. Check your source and connection." } finally { tick++; busy=false } } }
     LaunchedEffect(Unit) {
@@ -897,6 +926,72 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     LaunchedEffect(Store.state.xtream, busy) { val x = Store.state.xtream; if (x != null && x.host.isNotBlank() && !busy) acct = withContext(Dispatchers.IO) { runCatching { Account.fetch(x) }.getOrNull() } ?: acct }
     val tabs=Theme.visibleMenu
     val prefs=remember { ctx.getSharedPreferences("favourites",0) }; var fav by remember { mutableStateOf(prefs.getStringSet("names",emptySet()).orEmpty().toSet()) }
+    val legacyFavouriteKeys = remember(tick, fav) {
+        if (fav.isEmpty()) emptySet() else Store.state.channels.asSequence()
+            .filter { it.type == "live" && it.name in fav }.map(liveQuality::key).toSet()
+    }
+    fun isLiveFavourite(c: Channel) = liveQuality.favourite(c, liveQuality.key(c) in legacyFavouriteKeys)
+    fun toggleLiveFavourite(c: Channel) {
+        liveQuality.setFavourite(c, !isLiveFavourite(c))
+        tick++
+    }
+    var qualityOpen by remember { mutableStateOf(false) }
+    var mergeTarget by remember { mutableStateOf(false) }
+    var mergeQuery by remember { mutableStateOf("") }
+    LaunchedEffect(playing?.type) { if (playing?.type != "live") qualityOpen = false }
+    @Composable fun LivePlayerCommands(c: Channel) {
+        TvCommand(onClick = { qualityOpen = true; mergeTarget = false }) { Text("Quality") }
+        FilterChip(selected = isLiveFavourite(c), onClick = { toggleLiveFavourite(c) },
+            label = { Text(if (isLiveFavourite(c)) "★ Favourite" else "☆ Favourite") })
+    }
+    playing?.takeIf { qualityOpen && it.type == "live" }?.let { current ->
+        val rows = Store.visible("live")
+        val options = eligible(current).sortedByDescending { liveQuality.result(it)?.height?.takeIf { h -> h > 0 } ?: LiveIdentity.advertisedHeight(it) }
+        androidx.compose.ui.window.Dialog(onDismissRequest = { qualityOpen = false }) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 480.dp).glass(RoundedCornerShape(16.dp), tint = Theme.panel.copy(alpha = 1f)).padding(12.dp)) {
+                Text(if (mergeTarget) "Merge with channel" else "Channel quality", style = MaterialTheme.typography.titleLarge)
+                if (mergeTarget) ProviderField(mergeQuery, { mergeQuery = it }, "Search channels")
+                LazyColumn(Modifier.weight(1f, fill = false)) {
+                    if (mergeTarget) {
+                        items(rows.asSequence().filter { liveQuality.key(it) != liveQuality.key(current) && it.name.contains(mergeQuery, true) }
+                            .distinctBy(liveQuality::key).take(40).toList()) { target ->
+                            PaneItem(false, {
+                                val favourite = isLiveFavourite(current) || isLiveFavourite(target)
+                                liveQuality.merge(current, target)
+                                if (favourite) liveQuality.setFavourite(target, true)
+                                tick++
+                                mergeTarget = false
+                            }) { Text(target.name + " · " + target.group) }
+                        }
+                    } else {
+                        items(options) { candidate ->
+                            val learned = liveQuality.result(candidate)
+                            val advertised = LiveIdentity.labels(candidate).joinToString(" · ")
+                            PaneItem(candidate.url == current.url, {
+                                liveQuality.prefer(candidate); qualityOpen = false; play(candidate, exact = true)
+                            }) {
+                                Column {
+                                    Text(candidate.name)
+                                    if (!learned?.format.isNullOrBlank()) Text("Verified · ${learned?.format}")
+                                    if (advertised.isNotBlank()) Text("Advertised · $advertised")
+                                    if (learned?.format.isNullOrBlank()) Text(if (learned == null) "Untested" else "No verified format · ${learned.outcome}")
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!mergeTarget && liveQuality.enabled) {
+                    TextButton(onClick = { mergeQuery = ""; mergeTarget = true }) { Text("Merge with another channel") }
+                    TextButton(onClick = { val favourite = isLiveFavourite(current); liveQuality.separate(current); if (favourite) liveQuality.setFavourite(current, true); tick++ }) { Text("Unmerge this source") }
+                    TextButton(onClick = { liveQuality.reset(current); tick++ }) { Text("Use automatic matching for this source") }
+                }
+                TextButton(onClick = { liveQuality.enabled = !liveQuality.enabled; tick++; mergeTarget = false }) {
+                    Text(if (liveQuality.enabled) "Disable merging" else "Enable merging")
+                }
+                TextButton(onClick = { qualityOpen = false }) { Text("Done") }
+            }
+        }
+    }
     var showContinue by remember { mutableStateOf(prefs.getBoolean("showContinue", true)) }
     val activity = ctx as? android.app.Activity
     DisposableEffect(full, activity) {
@@ -1006,13 +1101,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 }
                 if ((!compactPlayer || showOptions) && resumedFrom > 30_000L && playing?.type != "live") Text("Resumed from ${fmtTime(resumedFrom)}", color=Color(0xFF9FB4CA),style=MaterialTheme.typography.labelSmall)
                 PlaybackStatus()
-                playing?.let { c -> if(c.type=="live") Text("Now: ${Epg.now(c)?.title ?: "No guide data"}  |  Next: ${Epg.next(c)?.title ?: "-"}",style=if(compactPlayer) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyLarge,maxLines=if(compactPlayer) 1 else 2,overflow=TextOverflow.Ellipsis) }
+                playing?.let { c -> if(c.type=="live") Text("Now: ${liveNow(c)?.title ?: "No guide data"}  |  Next: ${Epg.next(c)?.title ?: "-"}",style=if(compactPlayer) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyLarge,maxLines=if(compactPlayer) 1 else 2,overflow=TextOverflow.Ellipsis) }
                 if(!compactPlayer || playing?.type!="live") SeekBar(transport, seekableNow, playing?.type=="live", seekFocus, { barFocused = it }, { interaction++ }, Modifier.fillMaxWidth())
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement=Arrangement.spacedBy(if(compactPlayer) 5.dp else 8.dp)) {
                     if(playing?.type=="live") { MediaCommand(onClick={step(-1);interaction++}){Text("Previous")}; MediaCommand(onClick={step(1);interaction++}){Text("Next")} }
                     MediaCommand(onClick={togglePlayback();interaction++}, modifier=Modifier.focusRequester(exitFocus)){Icon(if(wantsPlay) Icons.Filled.Pause else Icons.Filled.PlayArrow,contentDescription=null,modifier=Modifier.size(20.dp));Spacer(Modifier.width(5.dp));Text(if(wantsPlay) "Pause" else "Play")}
                     if (seekableNow) { MediaCommand(onClick={seekNote=PlayerControls.seekBy(transport,-PlayerControls.SKIP_MS);interaction++}){Text("−10s")}; MediaCommand(onClick={seekNote=PlayerControls.seekBy(transport,PlayerControls.SKIP_MS);interaction++}){Text("+10s")} }
                     MediaCommand(onClick={locations=true;interaction++}){Text("VPN · "+(VpnGuard.currentName ?: "Location"))}
+                    playing?.takeIf { it.type == "live" }?.let { LivePlayerCommands(it) }
                     MediaCommand(onClick={showTracks=true;interaction++}){Text("Audio / CC")}
                     MediaCommand(onClick={PlayerOptions.cycleAspect();if(!nativeActive) activeView[0]?.let{PlayerOptions.applyAspect(it)};interaction++}){Text("Aspect: ${PlayerOptions.aspect.label}")}
                     MediaCommand(onClick={showDiagnostics=!showDiagnostics;interaction++}){Text(if(showDiagnostics) "Hide AV info" else "AV info")}
@@ -1041,7 +1137,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
     }
     if(full) { FullScreenPlayer(); return }
-    BoxWithConstraints(Modifier.fillMaxSize().glassBackdrop().onPreviewKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && playing != null) { full = !full; true } else if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && isTelevision(ctx)) { more=!more;true } else if (full && playing?.type == "live" && e.type == KeyEventType.KeyDown && e.key in listOf(Key.DirectionUp, Key.DirectionDown, Key.ChannelUp, Key.ChannelDown)) { step(if (e.key == Key.DirectionUp || e.key == Key.ChannelDown) -1 else 1); true } else false }) {
+    BoxWithConstraints(Modifier.fillMaxSize().glassBackdrop().onPreviewKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && playing != null) { full = !full; true } else if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && isTelevision(ctx)) { more=!more;true } else false }) {
         val tvLayout=isTelevision(ctx)
         val wide=tvLayout || maxWidth>=720.dp
         @Composable fun LiveSwitch() { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { FilterChip(selected=liveRecent,onClick={liveRecent=true},label={Text("Continue Watching")}); FilterChip(selected=!guideMode && !liveRecent,onClick={liveRecent=false;guideMode=false},label={Text("Channels")}); FilterChip(selected=guideMode && !liveRecent,onClick={liveRecent=false;guideMode=true},label={Text("Guide")}) } }
@@ -1127,6 +1223,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             if(c.type=="live") RemoteButton(onClick={step(-1)}) { Text("‹ Ch") }
                             RemoteButton(onClick={togglePlayback()}) { Text(if(wantsPlay) "Pause" else "Play") }
                             if(c.type=="live") RemoteButton(onClick={step(1)}) { Text("Ch ›") }
+                            if (c.type == "live") LivePlayerCommands(c)
                             RemoteButton(onClick={playbackMenu=true}) { Text("Options") }
                             RemoteButton(onClick={locations=true}) { Text("VPN location") }
                             RemoteButton(onClick={showTracks=true}) { Text("Audio / CC") }
@@ -1135,7 +1232,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             RemoteButton(onClick={stopPlayback()}) { Text("Close") }
                         }
                         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                            TextButton(onClick={fav=if(c.name in fav) fav-c.name else fav+c.name; prefs.edit().putStringSet("names",fav).apply()}) { Text(if(c.name in fav) "★ Favourite" else "☆ Favourite") }
+                            if(c.type!="live") TextButton(onClick={fav=if(c.name in fav) fav-c.name else fav+c.name; prefs.edit().putStringSet("names",fav).apply()}) { Text(if(c.name in fav) "★ Favourite" else "☆ Favourite") }
                             if(c.type=="movie"||c.type=="episode") { val w=if(c.type=="episode") openItem else c; if(w!=null) TextButton(onClick={Library.toggleWatch(w);watch=Library.watch()}) { Text(if(Library.inWatch(watch,w)) "✓ Watchlist" else "＋ Watchlist") } }
                             TextButton(onClick={diagnostics=!diagnostics}) { Text(if(diagnostics) "Hide diagnostics" else "Diagnostics") }
                         }
@@ -1145,9 +1242,9 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             if(!fireTv) TextButton(onClick={val report=if(nativeActive) native.diagnostics() else StreamStats.report(ctx,player,streamInfo); (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("AV diagnostics",report))}) { Text("Copy AV diagnostics") }
                         }
                         if(c.type=="live") {
-                            Text("Now: ${Epg.now(c)?.title ?: "No guide data"}",color=Color.White,maxLines=2,overflow=TextOverflow.Ellipsis)
-                            Epg.now(c)?.let { n -> LinearProgressIndicator(progress={((System.currentTimeMillis()-n.start).toFloat()/(n.stop-n.start).coerceAtLeast(1L)).coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth()) }
-                            Text("Next: ${Epg.next(c)?.title ?: "—"}",color=muted,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            Text("Now: ${liveNow(c)?.title ?: "No guide data"}",color=Color.White,maxLines=2,overflow=TextOverflow.Ellipsis)
+                            liveNow(c)?.let { n -> LinearProgressIndicator(progress={((System.currentTimeMillis()-n.start).toFloat()/(n.stop-n.start).coerceAtLeast(1L)).coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth()) }
+                            Text("Next: ${liveGuide(c).firstOrNull { it.start > System.currentTimeMillis() }?.title ?: "—"}",color=muted,maxLines=1,overflow=TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -1376,10 +1473,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         cats.forEach { g -> FilterChip(selected=category==g,onClick={category=g},label={Text(g.ifBlank{"Uncategorised"})}) }
                     }
                 }
-                GuideScreen(remember(tick,category,fav){Store.visible("live").let{l->if(category==null) l else if(category=="★") l.filter{it.name in fav} else l.filter{it.group==category}}},tick,busy,{work{Store.refreshEpg()}},{if(playing!=it) play(it); full=true},
+                GuideScreen(remember(tick,category,fav){val rows = Store.visible("live"); liveRows(when(category) {
+                    null -> rows
+                    "★" -> rows.filter(::isLiveFavourite)
+                    else -> rows.filter { it.group == category }
+                })},tick,busy,{work{Store.refreshEpg()}},{if(playing!=it) play(it); full=true},
                     tv=tvLayout,playing=playing?.takeIf{it.type=="live"},onPreview={c->if(playing==c) full=true else play(c)},onStopPreview={stopPlayback()},
                     preview={mod->if(playing?.type=="live") VideoSurface(mod) else Box(mod,contentAlignment=Alignment.Center){Text("OK to preview",style=MaterialTheme.typography.labelMedium,color=muted)}},
-                    groupCommand={TvCommand(onClick={showGroups=true}){Text("Groups: "+when(category){null->"All";"★"->"Favourites";else->category.orEmpty().ifBlank{"Uncategorised"}},maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.widthIn(max=180.dp))}},favourites=fav,onFavourite={c->fav=if(c.name in fav) fav-c.name else fav+c.name;prefs.edit().putStringSet("names",fav).apply()},onManageGroups={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"})
+                    groupCommand={TvCommand(onClick={showGroups=true}){Text("Groups: "+when(category){null->"All";"★"->"Favourites";else->category.orEmpty().ifBlank{"Uncategorised"}},maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.widthIn(max=180.dp))}},isFavourite=::isLiveFavourite,onFavourite=::toggleLiveFavourite,programmes=::liveGuide,previewCommands={ playing?.takeIf { it.type == "live" }?.let { LivePlayerCommands(it) } },onManageGroups={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"})
             }
 
             @Composable fun ColumnScope.GroupsPane() {
@@ -1434,7 +1535,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             }
 
             @Composable fun ColumnScope.HomePane() {
-                HomeScreen(Store.state.channels.size, acct?.get("Expires"), remember(tick,playing,movieState.byId,seriesState.byId){Library.recent().filter{!Store.hideChannelPlaceholders() || !Store.isChannelPlaceholder(it)}.distinctBy { libraryGroup(it) ?: watchTitleKey(it) }}, if (!showContinue) emptyList() else remember(tick,playing,Library.progressRevision.intValue,movieState.byId,seriesState.byId){
+                HomeScreen(Store.state.channels.size, acct?.get("Expires"), remember(tick,playing,movieState.byId,seriesState.byId){Library.recent().filter{!Store.hideChannelPlaceholders() || !Store.isChannelPlaceholder(it)}.mapNotNull { c -> if(c.type=="live") eligible(c).firstOrNull()?.let { liveQuality.preferred(it, eligible(it)) } else c }.distinctBy { if(it.type=="live") liveQuality.key(it) else libraryGroup(it) ?: watchTitleKey(it) }}, if (!showContinue) emptyList() else remember(tick,playing,Library.progressRevision.intValue,movieState.byId,seriesState.byId){
                     Library.progress().filter { it.showOnHome() }.sortedByDescending { it.ts }.distinctBy { libraryGroup(it.item) ?: watchTitleKey(it.item) }
                 }, remember(watch,movieState.byId,seriesState.byId) {
                     watch.distinctBy { libraryGroup(it) ?: Library.id(it) }.map { c ->
@@ -1487,7 +1588,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         { if(artworkBrowse) browseSelection=it })
                     if(status=="Could not load episodes") Text(status)
                 } else {
-                val list=remember(tab,tick,episodes,query,fav) { (episodes ?: when(tab) { "Sports Centre"->Store.visible("live").filter { Regex("sport|football|soccer|cricket|rugby|tennis|f1|racing|espn",RegexOption.IGNORE_CASE).containsMatchIn(it.group+" "+it.name) }; "Favourites"->Store.state.channels.filter{it.name in fav}; "Catch-up"->Store.visible("live").filter{it.archiveDays>0}; else->Store.visible("live") }).filter{it.name.contains(query,true)} }
+                val list=remember(tab,tick,episodes,query,fav) { (episodes ?: when(tab) { "Sports Centre"->Store.visible("live").filter { Regex("sport|football|soccer|cricket|rugby|tennis|f1|racing|espn",RegexOption.IGNORE_CASE).containsMatchIn(it.group+" "+it.name) }; "Favourites"->liveRows(Store.visible("live").filter(::isLiveFavourite)) + Store.state.channels.filter { it.type != "live" && it.name in fav }; "Catch-up"->Store.visible("live").filter{it.archiveDays>0}; else->Store.visible("live") }).filter{it.name.contains(query,true)} }
                 if(tab=="Live TV") LiveSwitch()
                 if(tab=="Sports Centre") SportsSwitch()
                 if(tab=="Live TV" && episodes==null) OutlinedButton(onClick={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"}) { Text("⚙  Manage groups") }
@@ -1546,7 +1647,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     }
                 }
                 var seasonFilter by remember(episodes) { mutableStateOf<String?>(null) }
-                val shown=if(episodes!=null) list.filter { seasonFilter==null || it.name.startsWith("S${seasonFilter}E") } else if(category=="★") list.filter{it.name in fav} else if(category==null || category !in categories) list else list.filter{it.group==category}
+                val shown=if(episodes!=null) list.filter { seasonFilter==null || it.name.startsWith("S${seasonFilter}E") } else if(category=="★") list.filter{if(it.type=="live") isLiveFavourite(it) else it.name in fav} else if(category==null || category !in categories) list else list.filter{it.group==category}
 
                 if (episodes != null) {
                     LaunchedEffect(openItem) { episodeList.scrollToItem(0) }
@@ -1570,7 +1671,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) { Text(c.name,fontWeight=FontWeight.Bold,color=Color.White); if(c.plot.isNotBlank()) Text(c.plot,color=muted,maxLines=2,overflow=TextOverflow.Ellipsis) }
                         }
-                    } else Tile(c.name + if(tab=="Live TV") "  |  ${Epg.now(c)?.title ?: "No guide data"}" else "") { open(c) }
+                    } else Tile(c.name + if(tab=="Live TV") "  |  ${liveNow(c)?.title ?: "No guide data"}" else "") { open(c) }
                 } }
                 if(episodes==null && shown.isEmpty()) Text(if(category=="new") "No provider addition dates available. Sync your provider in Settings." else "No matching content. Check group visibility or sync your provider in Settings.",color=muted)
                 if(tab=="Catch-up") playing?.let { c -> if(c.archiveDays>0) { val past=Epg.forChannel(c).filter{it.stop<System.currentTimeMillis()}.takeLast(20); LazyColumn(Modifier.heightIn(max=160.dp)) {items(past){g->Tile(SimpleDateFormat("EEE HH:mm",Locale.UK).format(g.start)+"  "+g.title){Store.client()?.let{play(c.copy(url=it.catchupUrl(c.streamId,g.start,(g.stop-g.start)/60000)))}}}} } }; Text(status) }
@@ -1605,18 +1706,20 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     "LiveRecent" -> {
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { TvCommand(onClick={liveRecent=false;guideMode=false}){Text("Channels")}; TvCommand(onClick={liveRecent=false;guideMode=true}){Text("Guide")} }
                         Text("Continue Watching",style=MaterialTheme.typography.titleLarge)
-                        val recent=remember(tick,playing){val visible=Store.visible("live").associateBy{Library.id(it)}; Library.recent().filter{it.type=="live"}.mapNotNull{visible[Library.id(it)]}.distinctBy{Library.id(it)}}
+                        val recent=remember(tick,playing){val visible=Store.visible("live").groupBy(liveQuality::key); Library.recent().filter{it.type=="live"}.mapNotNull{ old -> visible[liveQuality.key(old)]?.let { liveQuality.preferred(it.first(), it) } }.distinctBy(liveQuality::key)}
                         if(recent.isEmpty()) Text("Recently watched live channels appear here.",color=muted)
                         LazyColumn(Modifier.weight(1f)) { items(recent){c->PaneItem(playing==c,{play(c);full=true}){Row(verticalAlignment=Alignment.CenterVertically){ChannelLogo(c,Modifier.size(40.dp));Spacer(Modifier.width(8.dp));Text(c.name)}}} }
                     }
                     "LiveGuide" -> LiveGuidePane()
                     "Manage Groups" -> GroupsPane()
-                    "LivePanes" -> LiveBrowser(remember(tick){Store.visible("live")}, fav, wide, liveGrp, {liveGrp=it}, liveChan, {liveChan=it}, { if (playing != it) play(it); full=true },
+                    "LivePanes" -> LiveBrowser(remember(tick){liveRows(byGroup=true)}, ::isLiveFavourite, tick, wide, liveGrp, {liveGrp=it}, liveChan, {liveChan=it}, { if (playing != it) play(it); full=true },
                         { c, g -> Store.client()?.let { x -> play(c.copy(url=x.catchupUrl(c.streamId,g.start,(g.stop-g.start)/60000))); full=true } },
-                        { c -> fav = if(c.name in fav) fav-c.name else fav+c.name; prefs.edit().putStringSet("names",fav).apply() },
+                        ::toggleLiveFavourite,
                         { c -> if(playing != c) play(c) },
                         { stopPlayback() }, wantsPlay, { togglePlayback() },
-                        { mod -> if(playing?.type=="live") VideoSurface(mod) else Box(mod, contentAlignment=Alignment.Center) { Text("Select a channel to watch",color=muted) } }) {
+                        { mod -> if(playing?.type=="live") VideoSurface(mod) else Box(mod, contentAlignment=Alignment.Center) { Text("Select a channel to watch",color=muted) } },
+                        channelKey=liveQuality::key, programmes=::liveGuide,
+                        previewCommands={ playing?.takeIf { it.type == "live" }?.let { LivePlayerCommands(it) } }) {
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) { LiveSwitch(); OutlinedButton(onClick={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"}) { Text("⚙  Manage groups") } } }
                     "Catch-up" -> CatchUpScreen(remember(tick){Store.visible("live")}) { play(it) }
                     "Home" -> HomePane()
@@ -1820,6 +1923,7 @@ private class NativePlayback(private val context: android.content.Context): Play
         videoRatio=w.toFloat()/h
         resolution=when { w>=3840 && h>=1600->"4K"; w>=1920 && h>=800->"1080p"; w>=1280 && h>=540->"720p"; else->"${w}×$h" }
     }
+    fun detectedHeight(): Int = runCatching { media?.videoHeight ?: 0 }.getOrDefault(0)
     fun badges():List<String> = buildList {
         resolution?.let { add(it) }
         videoMime?.let { add(when(it) { "video/hevc"->"HEVC"; "video/avc"->"H.264"; else->it }) }

@@ -35,6 +35,7 @@ object StreamStats {
         player.removeAnalyticsListener(analytics)
         player.clearVideoFrameMetadataListener(metadata)
     }
+    fun droppedFrames(): Int = dropped
     fun reset() { dropped = 0; measured = 0f; frames.set(0); lastTick = 0L; videoDecoder = ""; audioDecoder = "" }
 
     private fun name(m: String?): String? = when (m) {

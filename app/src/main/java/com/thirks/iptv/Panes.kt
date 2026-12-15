@@ -63,10 +63,10 @@ private val blue: Color get() = Theme.accent
  * Phones step through these one at a time. Big screens show all three side by side.
  * Programmes that already aired play from the provider's archive when the channel has one, so no separate catch-up screen is needed.
  */
-@Composable fun LiveBrowser(channels: List<Channel>, fav: Set<String>, wide: Boolean,
+@Composable fun LiveBrowser(channels: List<Channel>, isFavourite: (Channel) -> Boolean, revision: Int, wide: Boolean,
                             grp: String?, setGrp: (String?) -> Unit, chan: Channel?, setChan: (Channel?) -> Unit,
                             onOpen: (Channel) -> Unit, onCatchUp: (Channel, Prog) -> Unit,
-                            onFav: (Channel) -> Unit, onPreview: (Channel) -> Unit, onClosePreview: () -> Unit, previewPlaying: Boolean, onTogglePreview: () -> Unit, preview: @Composable (Modifier) -> Unit, top: @Composable () -> Unit) {
+                            onFav: (Channel) -> Unit, onPreview: (Channel) -> Unit, onClosePreview: () -> Unit, previewPlaying: Boolean, onTogglePreview: () -> Unit, preview: @Composable (Modifier) -> Unit, channelKey: (Channel) -> String, programmes: (Channel) -> List<Prog>, previewCommands: @Composable RowScope.() -> Unit, top: @Composable () -> Unit) {
     val tv=isTelevision(LocalContext.current)
     // grp: null = not chosen yet, "*" = all, "★" = favourites. Hoisted to MainActivity so exiting full-screen playback can reset it to Groups.
     var q by rememberSaveable { mutableStateOf("") }
@@ -76,13 +76,14 @@ private val blue: Color get() = Theme.accent
     val groups = remember(channels) { val present = channels.map { it.group }.toSet(); Store.allGroups("live").filter { it in present } }
     val counts = remember(channels) { channels.groupingBy { it.group }.eachCount() }
     val effective = if (wide) (grp ?: "*") else grp
-    val list = remember(channels, effective, q, fav, rev) {
-        if (q.isNotBlank()) channels.filter { it.name.contains(q, true) }
-        else when (effective) { null -> emptyList(); "*" -> channels; "★" -> channels.filter { it.name in fav }; else -> channels.filter { it.group == effective } }
+    val list = remember(channels, effective, q, revision, rev) {
+        if (q.isNotBlank()) channels.filter { it.name.contains(q, true) }.distinctBy(channelKey)
+        else when (effective) { null -> emptyList(); "*" -> channels.distinctBy(channelKey); "★" -> channels.filter { isFavourite(it) }.distinctBy(channelKey); else -> channels.filter { it.group == effective } }
     }
+    fun nowFor(c: Channel) = System.currentTimeMillis().let { now -> programmes(c).firstOrNull { it.start <= now && now < it.stop } }
     val title = when (effective) { "*" -> "All channels"; "★" -> "Favourites"; null -> ""; else -> (effective ?: "").ifBlank { "Uncategorised" } }
     BackHandler(enabled = !wide && (chan != null || grp != null || q.isNotBlank())) { if (chan != null) setChan(null) else { setGrp(null); q = "" } }
-    LaunchedEffect(chan) { val c = chan; if (c != null && Epg.now(c) == null && withContext(Dispatchers.IO) { Epg.fetchShort(c) }) rev++ }
+    LaunchedEffect(chan) { val c = chan; if (c != null && nowFor(c) == null && withContext(Dispatchers.IO) { Epg.fetchShort(c) }) rev++ }
 
     val selectedFocus = remember { FocusRequester() }
     val channelState = rememberLazyListState()
@@ -107,7 +108,7 @@ private val blue: Color get() = Theme.accent
                     ChannelLogo(c,Modifier.size(if(tv) Theme.tvLogoSize.dp else 40.dp)); Spacer(Modifier.width(if(tv) 6.dp else 8.dp))
                     Column(Modifier.weight(1f)) {
                         Text(c.name, color = Color.White, fontWeight = if(tv) FontWeight.Medium else FontWeight.SemiBold, style=MaterialTheme.typography.bodyLarge,maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        val nowP = Epg.now(c)
+                        val nowP = nowFor(c)
                         if (nowP == null) Text("No guide data", color = muted, style = MaterialTheme.typography.labelSmall)
                         else {
                             Text("${hm.format(nowP.start)}–${hm.format(nowP.stop)}  ${nowP.title}", color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
@@ -121,7 +122,7 @@ private val blue: Color get() = Theme.accent
         }
     }
     @Composable fun GuidePane(c: Channel, mod: Modifier) {
-        val now = System.currentTimeMillis(); val progs = Epg.forChannel(c)
+        val now = System.currentTimeMillis(); val progs = programmes(c)
         val nowP = progs.firstOrNull { it.start <= now && now < it.stop }
         val later = progs.filter { it.start >= now }.take(10)
         val earlier = if (c.archiveDays > 0) progs.filter { it.stop <= now && it.start > now - 24 * 3600000L }.takeLast(10).reversed() else emptyList()
@@ -135,7 +136,7 @@ private val blue: Color get() = Theme.accent
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { onOpen(c) }) { Text("▶ Watch full screen") }
-                    OutlinedButton(onClick = { onFav(c) }) { Text(if (c.name in fav) "★ Favourite" else "☆ Favourite") }
+                    OutlinedButton(onClick = { onFav(c) }) { Text(if (isFavourite(c)) "★ Favourite" else "☆ Favourite") }
                 }
             }
             if (nowP == null && later.isEmpty()) item { Text("No guide data for this channel yet. Refresh the guide under Live TV > Guide.", color = muted) }
@@ -180,19 +181,20 @@ private val blue: Color get() = Theme.accent
                 Column(Modifier.weight(if(tv) 1.35f else 1.65f).fillMaxHeight(),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                     if(tv) Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).clip(RoundedCornerShape(10.dp)).background(Color(0xAA000000))) { preview(Modifier.matchParentSize()) }
                     else preview(Modifier.weight(1f).fillMaxWidth())
+                    Row(Modifier.horizontalScroll(rememberScrollState()), content = previewCommands)
                     chan?.let { c ->
                         Text(c.name, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Epg.now(c)?.let { g ->
+                        nowFor(c)?.let { g ->
                             Text(g.title, color = blue, fontWeight = FontWeight.SemiBold)
                             if (g.desc.isNotBlank()) Text(g.desc, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)) { RemoteButton(onClick={onOpen(c)}) { Text("Full screen") }; RemoteButton(onClick=onTogglePreview) { Text(if(previewPlaying) "Pause" else "Play") }; RemoteButton(onClick=onClosePreview) { Text("Close") } }; TextButton(onClick={onFav(c)}) { Text(if(c.name in fav) "★ Favourite" else "☆ Favourite") }
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)) { RemoteButton(onClick={onOpen(c)}) { Text("Full screen") }; RemoteButton(onClick=onTogglePreview) { Text(if(previewPlaying) "Pause" else "Play") }; RemoteButton(onClick=onClosePreview) { Text("Close") } }; TextButton(onClick={onFav(c)}) { Text(if(isFavourite(c)) "★ Favourite" else "☆ Favourite") }
                     }
                 }
             }
             if(!tv || Theme.tvDensity=="Large") chan?.let { c ->
                 Text("NOW & NEXT · ${c.name}", color = blue, style = MaterialTheme.typography.labelMedium)
-                val upcoming = Epg.forChannel(c).filter { it.stop > System.currentTimeMillis() }.take(6)
+                val upcoming = programmes(c).filter { it.stop > System.currentTimeMillis() }.take(6)
                 if (upcoming.isEmpty()) Text("No guide data", color = muted)
                 else LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(upcoming) { g ->

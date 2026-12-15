@@ -1,5 +1,11 @@
 # ThirksIPTV
 
+## 0.22.0 · Live TV channel quality
+
+- Merge Live TV quality variants across visible groups with reversible manual overrides.
+- Choose a preferred source or toggle a shared favourite from fullscreen and mini players.
+- Persist detected quality and playback outcomes from normal viewing. Advanced fallback and Dropbox integration remain deferred.
+
 ## 0.21.43 · Dropbox milestone 1
 
 - Settings → Dropbox Sync & Backup adds manual encrypted backups and validated, category-by-category restore. Use the same passphrase on both devices. Store it separately.

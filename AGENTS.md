@@ -1,9 +1,14 @@
 # Codex development instructions
 
-- Read DECISIONS.md, ROADMAP.md, BACKLOG.md, TEST_PLAN.md and HANDOVER.md before editing. Latest owner-approved decisions override historical backlog conflicts; preserve historical evidence. Do not treat approval as shipped or tested.
-- Work in approved phase order, audit existing code and dependencies first; report any necessary earlier dependency. Small focused releases, no unnecessary rewrites or separate preview APKs. Preserve settings, accounts, favourites, history and compatibility (API 23, Fire TV/Android TV/mobile).
-- For actual app releases increment version, validate, use existing GitHub Actions signing/publication; publishing authorised by historical workflow, but obtain owner testing feedback before next major phase. Documentation-only commits must not trigger builds; no workflow dispatch for docs.
-- Give build number, changelog, APK/release link when available, and update-specific pass/fail/not-tested checklist. Never claim tests not run. Record release, evidence, gaps and regressions in backlog. Stop and report blockers.
+## Default development workflow
+
+- Inspect the files relevant to the request. Consult DECISIONS.md and other project docs when the change touches their scope. Implement only the requested changes and preserve documented decisions and compatibility.
+- Run `bash scripts/environment.sh` when local tools need provisioning. Use `bash scripts/check.sh` for essential app compilation when CI will not already compile the same revision. Skip extended testing unless explicitly requested or essential for the change. The owner performs functional device testing.
+- For an approved app release, update the version and use the existing **Build ThirksIPTV APK** workflow on main. The push already starts the signed release build. Use manual dispatch only when a new run is needed. Keep documentation-only changes out of builds.
+- Use the Actions summary or `bash scripts/report.sh STATUS` to report the version, build number, changed files, build status, and APK URL when available. State any testing gaps and stop after successful publication.
+
+## Project constraints
+
 - Security: never commit/log provider credentials, tokens, API keys, signing secrets, private keys, authenticated URLs or raw IPs. Redact diagnostics. Respect provider permissions, single-connection allowance, Android VPN consent/lockdown; no silent VPN bypass. Release old stream before retries/transfer. Do not disconnect another app's VPN.
 - ExoPlayer/HLS live default, original VOD format, Android Native alternative, no VLC. Preserve SurfaceView preference and optional TextureView. No artificial saturation changes. Verify actual quality rather than infer from labels.
 - UI: Dark glass, high contrast focus, TV remote and touch accessibility, TV shows and Add ons terminology; Favourites within Live TV. Keep external app launch distinct from verified progress.

@@ -30,19 +30,17 @@ Combine visible IPTV and configured Add ons catalogues in Movies and TV shows. M
 
 References D092–D096, D078–D079. Includes on-demand catalogue search, normalization fixes, movie and episode source selection, resume and installed services. Device acceptance gates further development.
 
-**Current milestone** · Phase 4A/4B corrections and intelligent playback selection. Verify automatic indexing, title and episode consolidation, single-connection probing and source selection on devices before Phase 4C.
+Phase 4A/4B follow-up remains in the backlog while Phase 5A–C takes priority.
 
-## Phase 4C and 4D — People, history and watchlist (gated)
+## Phase 5A–C — Live TV channel merging, quality and playback learning
 
-Phase 4C covers cast biographies, directors and filmographies. Phase 4D covers comprehensive viewing history and watchlist changes.
+Phase 5A–C is the current priority. Merge eligible Live TV quality variants while retaining original sources and group memberships. Share favourites, recent history, preferred source and quality options across groups. Learn stream characteristics during normal playback, without probing.
 
-Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
+The owner performs Fire TV and Android device testing. Advanced automatic fallback and Dropbox integration remain deferred to Phase 5D/E.
 
-## Phase 5 — Duplicate channel merging and intelligent quality selection
+## Phase 4C and 4D — People, history and watchlist (deferred)
 
-References: D097–D104. Persistent quality per variant, conservative reversible merging, EPG/history migration, quality selector and bounded fallback.
-
-Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
+Keep the remaining Phase 4 refinements in the backlog. Phase 4C covers cast biographies, directors and filmographies. Phase 4D covers comprehensive viewing history and watchlist changes.
 
 ## Phase 6 — Dark glass UI and navigation improvements
 
@@ -82,9 +80,9 @@ Exit: targeted automated checks where feasible, update-only device checklist, ow
 
 Deferred: D073 multiview, D082 profiles, D083 parental controls, D084 Trakt, D089 local media. See [DECISIONS.md](DECISIONS.md) for defaults and [BACKLOG.md](BACKLOG.md) for historical implementation evidence.
 
-## 0.21.50 · Current gate
+## 0.21.50 · Phase 4 acceptance backlog
 
-Phase 4A/4B stabilisation awaits Fire TV and Android mobile feedback. Keep automatic probing off by default. Check the single-connection handoff and catalogue consistency in TEST_PLAN.md before considering Phase 4C. Live channel merging, further VPN and Dropbox work remain parked.
+Phase 4A/4B stabilisation awaits Fire TV and Android mobile feedback. Keep automatic probing off by default. Check the single-connection handoff and catalogue consistency in TEST_PLAN.md before considering Phase 4C. Further VPN and Dropbox work remain parked.
 
 ## 0.21.51 · Hotfix acceptance
 

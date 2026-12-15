@@ -19,6 +19,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-java@v4
         with:
@@ -42,8 +44,13 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Compile ThirksIPTV
-        run: gradle --no-daemon :app:assembleDebug --stacktrace
+      - name: Check ThirksIPTV compilation
+        if: github.ref != 'refs/heads/main'
+        run: bash scripts/check.sh
+
+      - name: Build ThirksIPTV for signing
+        if: github.ref == 'refs/heads/main'
+        run: bash scripts/release.sh
 
       - name: Sign APK
         if: github.ref == 'refs/heads/main'
@@ -75,6 +82,7 @@ jobs:
           path: release/ThirksIPTV.apk
 
       - name: Publish GitHub Release
+        id: publish
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -90,3 +98,18 @@ jobs:
             --title "ThirksIPTV v$VERSION (code $CODE)" \
             --notes "$NOTES" \
             --latest
+          {
+            echo "version=$VERSION"
+            echo "code=$CODE"
+            echo "apk_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG/ThirksIPTV.apk"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Report build
+        if: always()
+        env:
+          BUILD_STATUS: ${{ job.status }}
+          BASE_COMMIT: ${{ github.event.before }}
+          APK_URL: ${{ steps.publish.outputs.apk_url }}
+          VERSION: ${{ steps.publish.outputs.version }}
+          VERSION_CODE: ${{ steps.publish.outputs.code }}
+        run: bash scripts/report.sh "$BUILD_STATUS" "$APK_URL" "$BASE_COMMIT" "$VERSION" "$VERSION_CODE" >> "$GITHUB_STEP_SUMMARY"

@@ -23,7 +23,8 @@ import kotlinx.coroutines.delay
 @Composable fun GuideScreen(channels:List<Channel>,revision:Int,busy:Boolean,refresh:()->Unit,play:(Channel)->Unit,
     tv:Boolean=false,playing:Channel?=null,onPreview:(Channel)->Unit=play,onStopPreview:()->Unit={},
     preview:@Composable (Modifier)->Unit={ mod -> Box(mod,contentAlignment=Alignment.Center){Text("Press OK to watch")} },
-    groupCommand:@Composable ()->Unit={},favourites:Set<String> = emptySet(),onFavourite:(Channel)->Unit={},onManageGroups:()->Unit={}
+    groupCommand:@Composable ()->Unit={},isFavourite:(Channel)->Boolean = { false },onFavourite:(Channel)->Unit={},onManageGroups:()->Unit={},
+    programmes:(Channel)->List<Prog> = { Epg.forChannel(it) }, previewCommands:@Composable RowScope.()->Unit = {}
 ){
     var query by remember{mutableStateOf("")}
     var offset by remember{mutableStateOf(0)}
@@ -34,11 +35,12 @@ import kotlinx.coroutines.delay
     val fmt=remember{SimpleDateFormat("HH:mm",Locale.UK)}
     val date=remember{SimpleDateFormat("EEE d MMM HH:mm",Locale.UK)}
     val matched=remember(channels,revision,Epg.updated){Epg.matched(channels)}
+    fun nowFor(c: Channel, time: Long) = programmes(c).firstOrNull { it.start <= time && time < it.stop }
     val visible=remember(channels,query){channels.filter{it.name.contains(query,true)}}
     var selected by remember{mutableStateOf<Pair<Channel,Prog>?>(null)}
     var highlighted by remember(channels,start,query){mutableStateOf<Pair<Channel,Prog?>?>(null)}
     var searchOpen by remember{mutableStateOf(false)}
-    val fallback=remember(visible,now,revision,Epg.updated,tv){if(tv) visible.firstOrNull()?.let{it to Epg.now(it,now)} else null}
+    val fallback=remember(visible,now,revision,Epg.updated,tv){if(tv) visible.firstOrNull()?.let{it to nowFor(it,now)} else null}
     val active=if(tv) highlighted ?: fallback else null
     var optionsOpen by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(if(tv) 3.dp else 5.dp)){
@@ -53,6 +55,7 @@ import kotlinx.coroutines.delay
                 }
                 Column(Modifier.fillMaxWidth(0.27f).widthIn(max=260.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).clip(RoundedCornerShape(8.dp)).background(Color(0xCC000000))) { preview(Modifier.matchParentSize()) }
+                    Row(Modifier.horizontalScroll(rememberScrollState()), content = previewCommands)
                     Text(playing?.name ?: "OK to preview",color=Color.LightGray,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
             }
@@ -99,16 +102,16 @@ import kotlinx.coroutines.delay
                     items(visible){c->
                         Row(verticalAlignment=Alignment.CenterVertically){
                             var channelFocus by remember(c){mutableStateOf(false)}
-                            Row(Modifier.width(nameWidth).height(rowHeight).onFocusChanged{channelFocus=it.isFocused;if(tv && it.isFocused) highlighted=c to Epg.now(c,now)}.glass(RoundedCornerShape(6.dp),channelFocus).clickable{if(tv) onPreview(c) else play(c)}.padding(if(tv) 3.dp else 5.dp),verticalAlignment=Alignment.CenterVertically){
+                            Row(Modifier.width(nameWidth).height(rowHeight).onFocusChanged{channelFocus=it.isFocused;if(tv && it.isFocused) highlighted=c to nowFor(c,now)}.glass(RoundedCornerShape(6.dp),channelFocus).clickable{if(tv) onPreview(c) else play(c)}.padding(if(tv) 3.dp else 5.dp),verticalAlignment=Alignment.CenterVertically){
                                 ChannelLogo(c,Modifier.size(if(tv) (rowHeight-8.dp).coerceIn(20.dp,Theme.tvLogoSize.dp) else 40.dp))
                                 Spacer(Modifier.width(5.dp))
-                                Text((if(tv && c.name in favourites) "★ " else "")+c.name,maxLines=if(tv) 2 else 3,overflow=TextOverflow.Ellipsis,style=if(tv) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelSmall,modifier=Modifier.weight(1f))
+                                Text((if(tv && isFavourite(c)) "★ " else "")+c.name,maxLines=if(tv) 2 else 3,overflow=TextOverflow.Ellipsis,style=if(tv) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelSmall,modifier=Modifier.weight(1f))
                             }
                             Row(Modifier.horizontalScroll(scroll)){
                                 Box(Modifier.width(timeline).height(rowHeight).background(Theme.base.copy(alpha=0.50f))){
-                                    val programmes=remember(c,revision,start,Epg.updated){Epg.forChannel(c).filter{it.stop>start && it.start<end}}
-                                    if(programmes.isEmpty())Text("No programme data",Modifier.padding(8.dp),style=MaterialTheme.typography.labelSmall,color=Color.LightGray)
-                                    programmes.forEach{p->
+                                    val timeline=remember(c,revision,start,Epg.updated){programmes(c).filter{it.stop>start && it.start<end}}
+                                    if(timeline.isEmpty())Text("No programme data",Modifier.padding(8.dp),style=MaterialTheme.typography.labelSmall,color=Color.LightGray)
+                                    timeline.forEach{p->
                                         val x=unit*((maxOf(p.start,start)-start)/1800000f)
                                         val w=unit*((minOf(p.stop,end)-maxOf(p.start,start))/1800000f)
                                         var focused by remember(c,p){mutableStateOf(false)}
@@ -127,7 +130,7 @@ import kotlinx.coroutines.delay
         }
     }
     if(optionsOpen) AlertDialog(onDismissRequest={optionsOpen=false},containerColor=Theme.panel.copy(alpha=1f),title={Text("Live TV options")},text={Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
-        active?.first?.let { c -> Tile(if(c.name in favourites) "Remove from favourites" else "Add to favourites") { onFavourite(c);optionsOpen=false } }
+        active?.first?.let { c -> Tile(if(isFavourite(c)) "Remove from favourites" else "Add to favourites") { onFavourite(c);optionsOpen=false } }
         Tile("Previous day") {offset=(offset-24).coerceAtLeast(-72);optionsOpen=false}
         Tile("Next day") {offset=(offset+24).coerceAtMost(48);optionsOpen=false}
         Tile(if(busy) "EPG refreshing…" else "Refresh EPG") {if(!busy)refresh();optionsOpen=false}
