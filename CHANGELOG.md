@@ -1,5 +1,9 @@
 # ThirksIPTV
 
+## 0.22.1 · Match Live TV quality variants by name
+
+Known provider prefixes, repeated country prefixes, and trailing quality labels now normalize across groups. Distinct time-shifted and regional feeds remain separate.
+
 ## 0.22.0 · Live TV channel quality
 
 - Merge Live TV quality variants across visible groups with reversible manual overrides.
