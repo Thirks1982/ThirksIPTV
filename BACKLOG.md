@@ -2,12 +2,18 @@
 
 The owner-approved [DECISIONS.md](DECISIONS.md) contains D001–D104 and final defaults. [ROADMAP.md](ROADMAP.md) is the authoritative priority order. [AGENTS.md](AGENTS.md), [TEST_PLAN.md](TEST_PLAN.md) and [HANDOVER.md](HANDOVER.md) govern implementation and acceptance. The original backlog follows intact as historical evidence; newer approved decisions supersede conflicting defaults, priorities and proposed release numbers. Checked historical items are implementation claims from prior documentation, not fresh verification.
 
+## 0.21.47 · Phase 4A
+
+- [x] Unified Movies and TV shows browse grids, All / IPTV / Add ons filters, matching, cached pages and independent retry. Android compilation and 12 targeted Gradle tests passed for catalogue logic, Continue Watching, Home playback and transport.
+- [ ] Verify signed upgrade, real provider matching, source failures, large-library performance, remote focus, playback and history on both devices. No device regression assessment yet.
+- [ ] Await feedback before Phase 4B. Keep outstanding VPN and Dropbox work parked.
+
 ## Active phase backlog (audit before implementation)
 
 - [ ] Phase 1: bugs, focus, playback stability and diagnostics (D044–D054, D057–D058, D067, D086).
-- [ ] Phase 2: VPN protection, routing, recovery and final defaults (D025–D036).
-- [ ] Phase 3: Dropbox encrypted backup/restore, devices, cloning, sync and retention (D001–D011).
-- [ ] Phase 4: unified Movies/TV shows/Add ons, cast bios, source selection (D091–D096, D078–D079).
+- [ ] Phase 2 (parked): VPN protection, routing, recovery and final defaults (D025–D036).
+- [ ] Phase 3 (parked): Dropbox encrypted backup/restore, devices, cloning, sync and retention (D001–D011).
+- [ ] Phase 4B and later: details, cast bios, source selection (D091–D096, D078–D079).
 - [ ] Phase 5: reversible duplicate channel merging, quality tracking/selection/fallback (D097–D104).
 - [ ] Phase 6: Dark glass UI, navigation, guide, mobile/foldable/PiP (D050, D055–D068).
 - [ ] Phase 7: Hybrid Football, on-demand enrichment, sports overlay (D012–D024, D074).

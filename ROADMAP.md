@@ -8,19 +8,25 @@ References: D044–D054, D057–D058, D067, D086. Audit latest release; reproduc
 
 Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
 
-## Phase 2 — VPN protection, split tunnelling and recovery
+## Phase 2 (parked) — VPN protection, split tunnelling and recovery
 
 References: D025–D036. Verify existing WireGuard and routing before extending; implement final defaults, session override and strict mode, direct Dropbox/trailer routing safely.
 
 Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
 
-## Phase 3 — Dropbox backup, sync and device management
+## Phase 3 (parked) — Dropbox backup, sync and device management
 
 References: D001–D011. Manual encrypted backup/selective restore first, then device pairing/cloning, automatic sync, retention and optional VPN sharing. No automatic sync until restore passes.
 
 Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
 
-## Phase 4 — Unified Movies, TV shows and Add ons, including cast bios
+## Phase 4A — Unified catalogues and matching (current)
+
+Owner priority update supersedes the original sequence. Keep current Dropbox and VPN behaviour. Retain all outstanding requirements in the backlog.
+
+Combine visible IPTV and configured Add ons catalogues in Movies and TV shows. Match conservatively, retain every underlying source and use the existing detail and playback paths. Stop for Fire TV and Android mobile feedback.
+
+## Phase 4B and later — Details, source selection and people (gated)
 
 References: D091–D096, D078–D079. Canonical content/episode identity, source selection, cast bios, unified details and catalogues; migrate existing history without loss.
 

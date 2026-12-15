@@ -17,3 +17,7 @@ Use Fire TV Cube Gen 3 and Android mobile (including rotation/foldable), Android
 | Recording/enhancements | Permission, connection allowance, local storage/full disk, VPN protection, recording survives appropriate backgrounding; reminders, sleep timer, subtitle compatibility, audio preference, reliable skip metadata, catch-up. |
 
 Before release: run relevant unit/integration/build checks, preserve existing settings through upgrade, verify update detection, document untested hardware and security limitations. No build for documentation-only changes.
+
+## Phase 4A update only
+
+On Fire TV Cube Gen 3 and Android mobile, update in place and compare saved groups, favourites, watchlist, Continue Watching and history. Refresh IPTV. Check All, IPTV and Add ons for the same movie and show, remakes, missing years, hidden and reordered groups. Open each source, play and resume a movie and episode 3. Check Back, remote focus and touch. Load multiple pages, repeat a page, disconnect one source, retry and confirm other results remain usable. Check large lists and memory after repeated returns. Record Pass, Fail or Not tested per device.

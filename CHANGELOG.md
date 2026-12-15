@@ -21,3 +21,9 @@ Backup and restore show category counts, filtered values and duplicate WireGuard
 ## 0.21.46 · WireGuard backup retry
 
 Keep WireGuard selected after upload failure, block empty opted-in exports and show explicit VPN counts. The cross-device regression uses the production encryption format and separate device keys. Fire TV acceptance remains pending.
+
+## 0.21.47 · Unified catalogues
+
+- Browse IPTV and configured Add ons together in Movies and TV shows, or filter by source.
+- Group matching titles and share missing artwork and metadata. Keep original playback and episode IDs.
+- Load additional catalogues and pages on demand. Retry individual failures while browsing other sources.

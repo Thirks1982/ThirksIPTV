@@ -44,11 +44,15 @@ class XtreamClient(private val x: Xtream) {
         return api("get_vod_streams").asJsonArray.map { val o = it.asJsonObject
             val ext = o.s("container_extension").ifEmpty { "mp4" }
             Channel(o.s("name"), StreamUrl.build(x, "movie", o.s("stream_id"), ext), c[o.s("category_id")] ?: "",
-                o.s("stream_icon"), type = "movie", streamId = o.s("stream_id"), rating = o.s("rating"), addedAt = o.s("added").toLongOrNull() ?: 0L) } }
+                o.s("stream_icon"), type = "movie", streamId = o.s("stream_id"), rating = o.s("rating"), addedAt = o.s("added").toLongOrNull() ?: 0L,
+                imdbId=o.s("imdb_id").ifBlank { o.s("imdb") }, tmdbId=o.s("tmdb_id").ifBlank { o.s("tmdb") },
+                releaseYear=o.s("year").ifBlank { o.s("releaseDate") }.ifBlank { o.s("release_date") }.take(4)) } }
     fun series(): List<Channel> { val c = cats("get_series_categories")
         return api("get_series").asJsonArray.map { val o = it.asJsonObject
             Channel(o.s("name"), "", c[o.s("category_id")] ?: "", o.s("cover"), type = "series",
-                plot = o.s("plot"), rating = o.s("rating"), seriesId = o.s("series_id"), addedAt = o.s("added").toLongOrNull() ?: 0L) } }
+                plot = o.s("plot"), rating = o.s("rating"), seriesId = o.s("series_id"), addedAt = o.s("added").toLongOrNull() ?: 0L,
+                imdbId=o.s("imdb_id").ifBlank { o.s("imdb") }, tmdbId=o.s("tmdb_id").ifBlank { o.s("tmdb") },
+                releaseYear=o.s("year").ifBlank { o.s("releaseDate") }.ifBlank { o.s("release_date") }.take(4)) } }
     fun movieInfo(id: String, includeQuality:Boolean=false): Map<String,String> {
         val root = api("get_vod_info", "&vod_id=${enc(id)}").asJsonObject
         val info = root.get("info")?.takeIf { it.isJsonObject }?.asJsonObject ?: JsonObject()

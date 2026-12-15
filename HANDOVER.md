@@ -38,3 +38,9 @@ Backup and restore show category counts, filtered values and duplicate WireGuard
 ## 0.21.46 · WireGuard backup retry
 
 Keep WireGuard selected after upload failure, block empty opted-in exports and show explicit VPN counts. The cross-device regression uses the production encryption format and separate device keys. Fire TV acceptance remains pending.
+
+## 0.21.47 · Phase 4A
+
+Dropbox and VPN parked by owner. Stop for device feedback before Phase 4B. CatalogueGrid reads visible provider lists and configured browseable manifests in batches of three. It starts one page each from up to two providers. Use More Add ons, provider groups and Load more for further pages. Search filters loaded titles. Existing manifest and page caches are reused. Refresh IPTV once to populate new optional external ID and year fields on old installations.
+
+Catalogue.kt retains original listings in memory. All opens the first eligible IPTV listing when available. Filter to Add ons or a specific group for its original details and episodes. Conflicting IDs or years and insufficient evidence may leave separate cards. History and playback keys are unchanged. No migration.

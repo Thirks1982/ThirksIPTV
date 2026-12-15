@@ -15,7 +15,7 @@ data class StCat(val addonUrl: String, val addon: String, val type: String, val 
 data class StVideo(val id: String, val title: String, val season: Int, val episode: Int)
 data class StMeta(val id: String, val type: String, val name: String, val poster: String = "", val background: String = "",
                   val description: String = "", val rating: String = "", val year: String = "", val genres: String = "",
-                  val videos: List<StVideo> = emptyList(), val trailer: String = "")
+                  val videos: List<StVideo> = emptyList(), val trailer: String = "", val imdbId:String = "", val tmdbId:String = "")
 data class StSource(val addon: String, val name: String, val detail: String, val url: String, val playable: Boolean, val note: String)
 
 /** Stremio add-on client. Reuses Addons for storage and the hardened HTTPS-only fetch (no redirects, 200 only). */
@@ -151,7 +151,8 @@ object Stremio {
         return StMeta(id, Addons.str(o, "type"), Addons.str(o, "name"), Addons.str(o, "poster"), Addons.str(o, "background"), Addons.str(o, "description"),
             Addons.str(o, "imdbRating"), Addons.str(o, "releaseInfo").ifBlank { Addons.str(o, "year") }, strs(o, "genres").joinToString(", "), vids,
             Addons.rows(o, "trailers").firstOrNull { Addons.str(it, "type").equals("Trailer", true) }?.let { Addons.str(it, "source") }.orEmpty()
-                .ifBlank { Addons.rows(o, "trailerStreams").firstOrNull()?.let { Addons.str(it, "ytId") }.orEmpty() })
+                .ifBlank { Addons.rows(o, "trailerStreams").firstOrNull()?.let { Addons.str(it, "ytId") }.orEmpty() },
+            Addons.str(o,"imdb_id").ifBlank { id.removePrefix("imdb:") }, Addons.str(o,"tmdb_id").ifBlank { if(id.startsWith("tmdb:")) id.substringAfter(":") else "" })
     }
     data class Browse(val titles:List<StMeta>,val offset:Int,val ended:Boolean,val time:Long=android.os.SystemClock.elapsedRealtime())
     private val browse=object:LinkedHashMap<String,Browse>(16,0.75f,true){
