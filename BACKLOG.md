@@ -1,3 +1,25 @@
+# ThirksIPTV — Approved backlog baseline (15 December 2026)
+
+The owner-approved [DECISIONS.md](DECISIONS.md) contains D001–D104 and final defaults. [ROADMAP.md](ROADMAP.md) is the authoritative priority order. [AGENTS.md](AGENTS.md), [TEST_PLAN.md](TEST_PLAN.md) and [HANDOVER.md](HANDOVER.md) govern implementation and acceptance. The original backlog follows intact as historical evidence; newer approved decisions supersede conflicting defaults, priorities and proposed release numbers. Checked historical items are implementation claims from prior documentation, not fresh verification.
+
+## Active phase backlog (audit before implementation)
+
+- [ ] Phase 1: bugs, focus, playback stability and diagnostics (D044–D054, D057–D058, D067, D086).
+- [ ] Phase 2: VPN protection, routing, recovery and final defaults (D025–D036).
+- [ ] Phase 3: Dropbox encrypted backup/restore, devices, cloning, sync and retention (D001–D011).
+- [ ] Phase 4: unified Movies/TV shows/Add ons, cast bios, source selection (D091–D096, D078–D079).
+- [ ] Phase 5: reversible duplicate channel merging, quality tracking/selection/fallback (D097–D104).
+- [ ] Phase 6: Dark glass UI, navigation, guide, mobile/foldable/PiP (D050, D055–D068).
+- [ ] Phase 7: Hybrid Football, on-demand enrichment, sports overlay (D012–D024, D074).
+- [ ] Phase 8: universal search, watchlist, Next Up, recommendations, collections (D069–D072, D077–D079).
+- [ ] Phase 9: installed streaming service deep links (D037–D043).
+- [ ] Phase 10: phone companion and confirmed playback transfer (D075–D076).
+- [ ] Phase 11: recording, catch-up, reminders, sleep timer, subtitles, audio preferences, skip intro/credits (D080–D081, D085–D088, D090).
+
+Deferred: D073, D082–D084, D089. D020 periodic enhanced football polling is superseded. All active items need audit and owner acceptance; do not infer that unchecked means entirely absent.
+
+## Historical backlog (preserved verbatim)
+
 # ThirksIPTV — Development backlog
 
 **Current release** 0.21.42 · [Thirks1982/ThirksIPTV](https://github.com/Thirks1982/ThirksIPTV) · Fire TV, Android TV and Android mobile
