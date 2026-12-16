@@ -1,5 +1,9 @@
 # ThirksIPTV
 
+## 0.22.2 · Live TV list quality details
+
+Hold Select on a channel, or touch and hold, to compare advertised and confirmed quality for its sources. The list summarizes the default source and displays a warning if its latest attempt failed within 24 hours. Opening quality details leaves playback untouched.
+
 ## 0.22.1 · Match Live TV quality variants by name
 
 Known provider prefixes, repeated country prefixes, and trailing quality labels now normalize across groups. Distinct time-shifted and regional feeds remain separate.

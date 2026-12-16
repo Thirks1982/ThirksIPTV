@@ -1719,6 +1719,11 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         { stopPlayback() }, wantsPlay, { togglePlayback() },
                         { mod -> if(playing?.type=="live") VideoSurface(mod) else Box(mod, contentAlignment=Alignment.Center) { Text("Select a channel to watch",color=muted) } },
                         channelKey=liveQuality::key, programmes=::liveGuide,
+                        qualitySources={ channel ->
+                            val options = eligible(channel)
+                            val preferred = liveQuality.preferred(channel, options)
+                            listOf(preferred) + options.filterNot { it == preferred }
+                        }, qualityResult=liveQuality::result,
                         previewCommands={ playing?.takeIf { it.type == "live" }?.let { LivePlayerCommands(it) } }) {
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) { LiveSwitch(); OutlinedButton(onClick={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"}) { Text("⚙  Manage groups") } } }
                     "Catch-up" -> CatchUpScreen(remember(tick){Store.visible("live")}) { play(it) }

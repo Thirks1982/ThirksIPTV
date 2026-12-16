@@ -19,6 +19,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.focus.FocusRequester
@@ -49,12 +51,12 @@ private val blue: Color get() = Theme.accent
 }
 
 /** One selectable row in a list pane. Glass, with a bright focus ring for the remote. */
-@Composable fun PaneItem(selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+@Composable fun PaneItem(selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, onHold: (() -> Unit)? = null, content: @Composable RowScope.() -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val tv=isTelevision(LocalContext.current)
     Row(modifier.fillMaxWidth().padding(vertical = if(tv) 1.dp else 2.dp).onFocusChanged { focused = it.isFocused }
         .then(if(focused || selected) Modifier.glass(RoundedCornerShape(14.dp),focused,if(selected) Theme.accent.copy(alpha=0.14f) else Color.Transparent) else Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0x08FFFFFF)))
-        .clickable(onClick = onClick).padding(horizontal = if(tv) 8.dp else 12.dp, vertical = if(tv) Theme.tvRowPadding.dp else 10.dp),
+        .then(if (onHold == null) Modifier.clickable(onClick = onClick) else Modifier.selectWithHold(onClick, "Channel quality", onHold)).padding(horizontal = if(tv) 8.dp else 12.dp, vertical = if(tv) Theme.tvRowPadding.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically, content = content)
 }
 
@@ -63,10 +65,12 @@ private val blue: Color get() = Theme.accent
  * Phones step through these one at a time. Big screens show all three side by side.
  * Programmes that already aired play from the provider's archive when the channel has one, so no separate catch-up screen is needed.
  */
-@Composable fun LiveBrowser(channels: List<Channel>, isFavourite: (Channel) -> Boolean, revision: Int, wide: Boolean,
+@Composable internal fun LiveBrowser(channels: List<Channel>, isFavourite: (Channel) -> Boolean, revision: Int, wide: Boolean,
                             grp: String?, setGrp: (String?) -> Unit, chan: Channel?, setChan: (Channel?) -> Unit,
                             onOpen: (Channel) -> Unit, onCatchUp: (Channel, Prog) -> Unit,
-                            onFav: (Channel) -> Unit, onPreview: (Channel) -> Unit, onClosePreview: () -> Unit, previewPlaying: Boolean, onTogglePreview: () -> Unit, preview: @Composable (Modifier) -> Unit, channelKey: (Channel) -> String, programmes: (Channel) -> List<Prog>, previewCommands: @Composable RowScope.() -> Unit, top: @Composable () -> Unit) {
+                            onFav: (Channel) -> Unit, onPreview: (Channel) -> Unit, onClosePreview: () -> Unit, previewPlaying: Boolean, onTogglePreview: () -> Unit, preview: @Composable (Modifier) -> Unit, channelKey: (Channel) -> String, programmes: (Channel) -> List<Prog>,
+                            qualitySources: (Channel) -> List<Channel>, qualityResult: (Channel) -> LiveQuality.Result?,
+                            previewCommands: @Composable RowScope.() -> Unit, top: @Composable () -> Unit) {
     val tv=isTelevision(LocalContext.current)
     // grp: null = not chosen yet, "*" = all, "★" = favourites. Hoisted to MainActivity so exiting full-screen playback can reset it to Groups.
     var q by rememberSaveable { mutableStateOf("") }
@@ -100,14 +104,54 @@ private val blue: Color get() = Theme.accent
             }
         }
     }
+    var qualityChannel by remember { mutableStateOf<Channel?>(null) }
+    qualityChannel?.let { channel ->
+        val sources = qualitySources(channel)
+        AlertDialog(
+            onDismissRequest = { qualityChannel = null },
+            title = { Text("Channel quality") },
+            text = {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    item { Text(channel.name, fontWeight = FontWeight.Bold) }
+                    items(sources) { source ->
+                        val result = qualityResult(source)
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(source.name, fontWeight = FontWeight.Medium)
+                            if (source == sources.first()) Text("Default playback source", color = muted)
+                            Text("Advertised · " + LiveIdentity.labels(source).joinToString(" · ").ifBlank { "No quality label" })
+                            Text("Confirmed · " + when {
+                                result == null -> "Untested"
+                                result.format.isBlank() -> "No format confirmed"
+                                else -> result.format
+                            })
+                            if (result.hasRecentFailure()) Text("! Last playback attempt failed within 24 hours")
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { qualityChannel = null }) { Text("Done") } }
+        )
+    }
     @Composable fun ChannelList(mod: Modifier) {
         LazyColumn(mod, state = channelState) {
             if (list.isEmpty()) item { Text(if (effective == "★") "No favourite channels yet. Open a channel and tap Favourite." else "No channels here. Check group visibility in Manage groups.", color = muted) }
             items(list) { c ->
-                PaneItem(chan == c, { if (wide && chan == c) onOpen(c) else { setChan(c); if (wide) onPreview(c) } }, if (wide && c == chan) Modifier.focusRequester(selectedFocus) else Modifier) {
+                val sources = qualitySources(c)
+                val preferred = sources.firstOrNull()
+                val result = preferred?.let(qualityResult)
+                PaneItem(chan == c, { if (wide && chan == c) onOpen(c) else { setChan(c); if (wide) onPreview(c) } },
+                    if (wide && c == chan) Modifier.focusRequester(selectedFocus) else Modifier,
+                    onHold = { qualityChannel = c }) {
                     ChannelLogo(c,Modifier.size(if(tv) Theme.tvLogoSize.dp else 40.dp)); Spacer(Modifier.width(if(tv) 6.dp else 8.dp))
                     Column(Modifier.weight(1f)) {
                         Text(c.name, color = Color.White, fontWeight = if(tv) FontWeight.Medium else FontWeight.SemiBold, style=MaterialTheme.typography.bodyLarge,maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        val resolution = result?.height?.takeIf { it > 0 }?.let { "$it lines confirmed" }
+                            ?: preferred?.let { LiveIdentity.labels(it).joinToString(" ").takeIf(String::isNotBlank) }
+                                ?.let { "$it advertised" }
+                            ?: if (result == null) "Untested" else "Resolution unconfirmed"
+                        Text("$resolution · ${sources.size} ${if (sources.size == 1) "source" else "sources"}",
+                            color = muted, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val nowP = nowFor(c)
                         if (nowP == null) Text("No guide data", color = muted, style = MaterialTheme.typography.labelSmall)
                         else {
@@ -116,6 +160,9 @@ private val blue: Color get() = Theme.accent
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).height(3.dp), color = blue, trackColor = Color(0x22FFFFFF))
                         }
                     }
+                    if (result.hasRecentFailure()) Text("!", Modifier.padding(horizontal = 6.dp).semantics {
+                        contentDescription = "Recent playback failure on the default source"
+                    }, color = Color(0xFFFFB490), fontWeight = FontWeight.Bold)
                     if (c.archiveDays > 0) Text("⟲ ${c.archiveDays}d", color = blue, style = MaterialTheme.typography.labelSmall)
                 }
             }
@@ -281,23 +328,26 @@ private val blue: Color get() = Theme.accent
             }
         }, confirmButton={TextButton(onClick={menu=false}) { Text("Cancel") }}
     )
-    // Compose 1.7 handles pointer holds, but TV centre keys otherwise dispatch a click on release.
-    // Decide on release so the same key-up cannot also select the first dialog action.
-    return onPreviewKeyEvent { event ->
-        val key=event.nativeKeyEvent
-        when(key.keyCode) {
-            android.view.KeyEvent.KEYCODE_DPAD_CENTER,android.view.KeyEvent.KEYCODE_ENTER,
-            android.view.KeyEvent.KEYCODE_NUMPAD_ENTER,android.view.KeyEvent.KEYCODE_BUTTON_A -> {
-                if(key.action==android.view.KeyEvent.ACTION_UP && !key.isCanceled) {
-                    if(key.eventTime-key.downTime>=android.view.ViewConfiguration.getLongPressTimeout()) menu=true
+    return selectWithHold(open, "More options", { menu = true })
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun Modifier.selectWithHold(open: () -> Unit, holdLabel: String, hold: () -> Unit): Modifier =
+    onPreviewKeyEvent { event ->
+        // Resolve on release so the key cannot also activate an action in the dialog.
+        val key = event.nativeKeyEvent
+        when (key.keyCode) {
+            android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER,
+            android.view.KeyEvent.KEYCODE_NUMPAD_ENTER, android.view.KeyEvent.KEYCODE_BUTTON_A -> {
+                if (key.action == android.view.KeyEvent.ACTION_UP && !key.isCanceled) {
+                    if (key.eventTime - key.downTime >= android.view.ViewConfiguration.getLongPressTimeout()) hold()
                     else open()
                 }
                 true
             }
             else -> false
         }
-    }.combinedClickable(onClick=open,onLongClickLabel="More options",onLongClick={menu=true})
-}
+    }.combinedClickable(onClick = open, onLongClickLabel = holdLabel, onLongClick = hold)
 
 @Composable private fun CardRow(list: List<Channel>, poster: Boolean, width: Int, action: (Channel) -> Unit, focus: (Channel) -> Unit) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(list) { c -> Box(Modifier.width(width.dp)) { MediaCard(c, poster, onFocused = focus, home=true) { action(c) } } } }

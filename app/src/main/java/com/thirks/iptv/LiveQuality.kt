@@ -190,9 +190,14 @@ internal class LiveQuality(context: Context) {
         var dropped: Int? = null
     }
     private var attempt: Attempt? = null
-    fun result(c: Channel): Result? = runCatching {
-        gson.fromJson(prefs.getString("result:${LiveIdentity.source(c)}", null), Result::class.java)
+    private val results = androidx.compose.runtime.mutableStateMapOf<String, Result>()
+    private fun storedResult(id: String): Result? = runCatching {
+        gson.fromJson(prefs.getString("result:$id", null), Result::class.java)
     }.getOrNull()
+    fun result(c: Channel): Result? {
+        val id = source(c)
+        return results[id] ?: storedResult(id)
+    }
 
     fun start(c: Channel) {
         finish()
@@ -219,6 +224,7 @@ internal class LiveQuality(context: Context) {
         val result = Result(a.height.takeIf { it > 0 } ?: previous?.height ?: 0,
             a.format.ifBlank { previous?.format.orEmpty() }, a.startup, a.buffered, a.dropped, outcome, System.currentTimeMillis())
         prefs.edit().putString(key, gson.toJson(result)).apply()
+        results[a.id] = result
     }
     fun finish(failed: Boolean = false) {
         val a = attempt ?: return
@@ -226,3 +232,6 @@ internal class LiveQuality(context: Context) {
         if (failed || a.startup != null) save(a, if (failed) "Failed" else "Played")
     }
 }
+
+internal fun LiveQuality.Result?.hasRecentFailure(now: Long = System.currentTimeMillis()): Boolean =
+    this != null && outcome == "Failed" && now - observedAt in 0 until 24 * 60 * 60 * 1000L
