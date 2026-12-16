@@ -426,6 +426,8 @@ internal object VpnGuard {
         !manualStop && lastHandshake>0 && System.currentTimeMillis()-lastHandshake in 0L..180000L &&
         route!=null && route==network()
 
+    internal fun verifiedNetwork(): android.net.Network? = route?.takeIf { ready() }
+
     fun canProbe() = !switching && (policy("movie")=="Optional" || ready())
 
     fun reset() {

@@ -370,6 +370,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     val exoTransport = remember(player) { ExoTransport(player) }
     val transport:PlaybackTransport = if (nativeActive) native else exoTransport
     var playbackError by remember { mutableStateOf("") }
+    var playbackForbidden by remember { mutableStateOf(false) }
     var lastPlaybackDiagnostic by remember { mutableStateOf("Not tested this session") }
     var connectionReport by remember { mutableStateOf("") }
     var providerReport by remember { mutableStateOf("") }
@@ -409,7 +410,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 val trace = redirectTrace.joinToString(" > ")
                 val details = requestDiagnostic + " | Headers: " + headers.ifBlank { "none" } + " | Trace: " + trace.ifBlank { "not available" }
                 requestDiagnostic = details
-                playbackError = error.errorCodeName + (http?.let { " (HTTP ${it.responseCode})" } ?: "") + if (http?.responseCode == 403) " — Provider refused access. Check VPN, account and active connections." else if(http?.responseCode == 404) " — Stream unavailable. Refresh the catalogue." else if(http?.responseCode == 401) " — Provider authentication required." else if(http?.responseCode == 511) " — Network authentication required. Check VPN and provider access." else ""
+                playbackForbidden = http?.responseCode == 403
+                playbackError = when (http?.responseCode) {
+                    403 -> "The server refused this stream (HTTP 403)."
+                    404 -> "$lastPlaybackDiagnostic — Stream unavailable. Refresh the catalogue."
+                    401 -> "$lastPlaybackDiagnostic — Provider authentication required."
+                    511 -> "$lastPlaybackDiagnostic — Network authentication required. Check VPN and provider access."
+                    else -> lastPlaybackDiagnostic
+                }
             }
         }
         player.addListener(listener)
@@ -431,6 +439,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         player.stop()
         player.clearMediaItems()
         playbackState=Player.STATE_IDLE
+        playbackForbidden=false
         playbackError="Waiting for VPN"
         vpnWait=wait
     }
@@ -444,6 +453,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             return
         }
         okClient.dispatcher.cancelAll()
+        playbackForbidden = false
         playbackError = ""; timedOut = false; providerReport=""; providerCheckId++
         val url = try { StreamUrl.resolve(c, Store.state.xtream, liveFormat) } catch (_: Exception) {
             playbackError = "Invalid stream address. Refresh the catalogue and retry."; return
@@ -597,7 +607,21 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 playbackState == Player.STATE_IDLE -> Text("Player idle. Select Retry to reconnect.")
                 playbackState == Player.STATE_ENDED -> Text("Playback ended.")
             }
-            if (playbackError.isNotEmpty() || timedOut || playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED || recoveryNotice.startsWith("Automatic recovery limit")) RemoteButton(onClick={autoRetries=0;recoveryNotice="";retryPlayback(transport.currentPosition.takeIf { transport.duration>0 })}) { Text("Retry") }
+            if (playbackError.isNotEmpty() || timedOut || playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED || recoveryNotice.startsWith("Automatic recovery limit")) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RemoteButton(onClick = {
+                        autoRetries = 0
+                        recoveryNotice = ""
+                        retryPlayback(transport.currentPosition.takeIf { transport.duration > 0 })
+                    }) { Text("Retry") }
+                    if (playbackForbidden) {
+                        val streamUrl = player.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
+                        Store.state.xtream?.takeIf { StreamUrl.matchesAccount(streamUrl, it) }?.let { account ->
+                            CheckProviderConnections(account, requiresVpn = VpnGuard.policy(playing?.type.orEmpty()) != "Optional")
+                        }
+                    }
+                }
+            }
         }
     }
     LaunchedEffect(player, playing, engine) {
@@ -663,7 +687,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var liveChan by remember { mutableStateOf<Channel?>(null) }
     fun resetLiveNav() { /* Keep browsing selection when returning from playback. */ }
     fun savePosNow() { val c = playing; if (c != null && c.type != "live" && transport.duration > 0) try { Library.savePos(c, transport.currentPosition, transport.duration) } catch (e: Exception) { CrashDiagnostics.record("Save playback position", e) } }
-    fun stopPlayback() { liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); okClient.dispatcher.cancelAll(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; engine=preferredEngine; fallbackReason=null; full=false; playbackError=""; timedOut=false; resetLiveNav() }
+    fun stopPlayback() { liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); okClient.dispatcher.cancelAll(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; engine=preferredEngine; fallbackReason=null; full=false; playbackForbidden=false; playbackError=""; timedOut=false; resetLiveNav() }
     val latestStop by rememberUpdatedState(newValue = { stopPlayback() })
     DisposableEffect(player, owner) {
         StreamStats.attach(player)
@@ -1360,6 +1384,9 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     if(connectionReport.isNotBlank()) {
                         Text(connectionReport, color=muted)
                         SettingsButton(onClick={ val clipboard=ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager; clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Connection diagnostics",connectionReport)) }) { Text("Copy safe diagnostic report") }
+                    }
+                    Store.state.xtream?.let { account ->
+                        CheckProviderConnections(account, requiresVpn = VpnGuard.policy("live") != "Optional")
                     }
                     Text("Provider status and IP history",color=blue)
                     Text("Public IP lookup uses api.ipify.org; history stays on this device.",color=muted)

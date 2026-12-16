@@ -14,6 +14,13 @@ object StreamUrl {
         require(uri.scheme in setOf("http", "https") && uri.host != null && uri.rawQuery == null && uri.rawFragment == null && uri.userInfo == null)
         return "$base/$kind/${segment(account.user)}/${segment(account.pass)}/$id.$extension"
     }
+    internal fun matchesAccount(url: String, account: Xtream): Boolean {
+        val base = account.host.trim().trimEnd('/')
+        val credentials = "${segment(account.user)}/${segment(account.pass)}"
+        return listOf("live", "movie", "series").any { url.startsWith("$base/$it/$credentials/") } ||
+            url.startsWith("$base/timeshift/${account.user}/${account.pass}/")
+    }
+
     fun canChangeFormat(channel:Channel?, account:Xtream?):Boolean {
         if(channel?.type!="live" || account==null || channel.streamId.isBlank()) return false
         return runCatching { resolve(channel,account,"m3u8") != resolve(channel,account,"ts") }.getOrDefault(false)

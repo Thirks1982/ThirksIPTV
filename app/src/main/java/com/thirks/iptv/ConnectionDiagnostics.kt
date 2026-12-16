@@ -18,7 +18,7 @@ object ConnectionDiagnostics {
         else -> "Unexpected response or local error"
     }
     fun run(entered: Xtream, saved: Xtream?, lastPlayback: String): String {
-        val lines = mutableListOf("ThirksIPTV 0.6.7 connection diagnostics")
+        val lines = mutableListOf("ThirksIPTV connection diagnostics")
         fun yes(v: Boolean) = if (v) "Yes" else "No"
         lines += "Username present: ${yes(entered.user.isNotEmpty())}"
         lines += "Password present: ${yes(entered.pass.isNotEmpty())}"
