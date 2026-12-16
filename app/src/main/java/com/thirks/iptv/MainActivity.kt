@@ -345,13 +345,19 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     // Audio recovery starts on SurfaceView but can still be compared with TextureView.
     var recoveryTexture by remember(fallbackReason) { mutableStateOf<Boolean?>(null) }
     val useTexture=if(fallbackReason==null) textureMode else recoveryTexture ?: false
+    // Fire TV workaround: hand the running decoder to SurfaceView after its first frame.
+    var surfaceGeneration by remember(player) { mutableIntStateOf(0) }
+    var pendingPrepare by remember(player) { mutableStateOf<(() -> Unit)?>(null) }
+    var startingOnTexture by remember(player) { mutableStateOf(false) }
+    val renderTexture = useTexture || startingOnTexture
     fun changeSurface(texture:Boolean) {
+        startingOnTexture = false
         if(fallbackReason!=null) recoveryTexture=texture
         textureMode=texture
         cachePrefs.edit().putBoolean("texture",texture).apply()
     }
     fun newPlayerView(context: android.content.Context): PlayerView =
-        if (useTexture) android.view.LayoutInflater.from(context).inflate(R.layout.player_texture,null) as PlayerView else PlayerView(context)
+        if (renderTexture) android.view.LayoutInflater.from(context).inflate(R.layout.player_texture,null) as PlayerView else PlayerView(context)
     val activeView = remember(player) { arrayOfNulls<PlayerView>(1) }
     fun attachView(view: PlayerView) {
         if (activeView[0] !== view || view.player !== player) {
@@ -400,6 +406,12 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                if (startingOnTexture && pendingPrepare == null &&
+                    activeView[0]?.videoSurfaceView is android.view.TextureView) {
+                    startingOnTexture = false
+                }
+            }
             override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int) { if (!(engine=="native")) wantsPlay=playWhenReady }
             override fun onPlaybackStateChanged(state: Int) { if(engine=="native") return; playbackState = state; if (state == Player.STATE_READY) { CrashDiagnostics.mediaStage="ExoPlayer ready"; lastPlaybackDiagnostic = "Player ready" } }
             override fun onPlayerError(error: PlaybackException) {
@@ -433,11 +445,9 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var vpnWait by remember { mutableStateOf<VpnWait?>(null) }
     var locations by remember { mutableStateOf(false) }
     var directAllowed by remember { mutableStateOf(false) }
-    // A new Fire TV source needs its own output before decoder configuration.
-    var surfaceGeneration by remember(player) { mutableIntStateOf(0) }
-    var pendingPrepare by remember(player) { mutableStateOf<(() -> Unit)?>(null) }
     fun holdForVpn(wait:VpnWait) {
         pendingPrepare = null
+        startingOnTexture = false
         liveQuality.finish()
         okClient.dispatcher.cancelAll()
         native.stop()
@@ -487,7 +497,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(audioLanguage.ifBlank { null }).setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,silentTest).build()
         player.setMediaSource(sourceFactory.createMediaSource(item), start)
         player.playWhenReady = autoplay
-        if (fireTv && !textureMode) {
+        startingOnTexture = fireTv && !textureMode
+        if (startingOnTexture) {
             surfaceGeneration++
             pendingPrepare = {
                 if (needsVpn && !VpnGuard.ready()) holdForVpn(VpnWait(c,position,autoplay))
@@ -523,7 +534,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     @Composable fun VideoSurface(mod:Modifier,controller:Boolean=false,aspect:Boolean=false) {
         Box(mod) {
         if(nativeActive) NativeVideo(native)
-        else key(player, useTexture, surfaceGeneration) {
+        else key(player, renderTexture, surfaceGeneration) {
             val generation = surfaceGeneration
             AndroidView(factory = { context ->
                 newPlayerView(context).apply {
@@ -532,25 +543,11 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         isFocusable = false
                         descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
                     }
-                    val view = this
-                    val output = videoSurfaceView as? android.view.SurfaceView
-                    if (fireTv && output != null) {
-                        output.holder.addCallback(object : android.view.SurfaceHolder.Callback {
-                            override fun surfaceCreated(holder: android.view.SurfaceHolder) = Unit
-                            override fun surfaceDestroyed(holder: android.view.SurfaceHolder) = Unit
-                            override fun surfaceChanged(holder: android.view.SurfaceHolder, format: Int, width: Int, height: Int) {
-                                if (width > 0 && height > 0 && holder.surface.isValid)
-                                    prepareOnOutput(view, generation)
-                            }
-                        })
-                    }
                 }
             }, modifier = Modifier.fillMaxSize(), update = {
                 attachView(it)
                 if (aspect) PlayerOptions.applyAspect(it)
-                val holder = (it.videoSurfaceView as? android.view.SurfaceView)?.holder
-                if (useTexture || (holder != null && holder.surface.isValid && !holder.surfaceFrame.isEmpty))
-                    prepareOnOutput(it, generation)
+                prepareOnOutput(it, generation)
             }, onRelease = { detachView(it) })
         }
         playing?.let { channel ->
@@ -658,7 +655,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var liveChan by remember { mutableStateOf<Channel?>(null) }
     fun resetLiveNav() { /* Keep browsing selection when returning from playback. */ }
     fun savePosNow() { val c = playing; if (c != null && c.type != "live" && transport.duration > 0) try { Library.savePos(c, transport.currentPosition, transport.duration) } catch (e: Exception) { CrashDiagnostics.record("Save playback position", e) } }
-    fun stopPlayback() { pendingPrepare=null; liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); okClient.dispatcher.cancelAll(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; engine=preferredEngine; fallbackReason=null; full=false; playbackForbidden=false; playbackError=""; timedOut=false; resetLiveNav() }
+    fun stopPlayback() { startingOnTexture=false; pendingPrepare=null; liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); okClient.dispatcher.cancelAll(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; engine=preferredEngine; fallbackReason=null; full=false; playbackForbidden=false; playbackError=""; timedOut=false; resetLiveNav() }
     val latestStop by rememberUpdatedState(newValue = { stopPlayback() })
     DisposableEffect(player, owner) {
         StreamStats.attach(player)

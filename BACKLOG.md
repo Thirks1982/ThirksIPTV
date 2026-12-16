@@ -2,6 +2,10 @@
 
 The owner-approved [DECISIONS.md](DECISIONS.md) contains D001–D104 and final defaults. [ROADMAP.md](ROADMAP.md) is the authoritative priority order. [AGENTS.md](AGENTS.md), [TEST_PLAN.md](TEST_PLAN.md) and [HANDOVER.md](HANDOVER.md) govern implementation and acceptance. The original backlog follows intact as historical evidence; newer approved decisions supersede conflicting defaults, priorities and proposed release numbers. Checked historical items are implementation claims from prior documentation, not fresh verification.
 
+## Fire TV playback follow-up
+
+- [ ] Investigate direct SurfaceView decoder startup on Fire TV Cube Gen 3. Build 358 still produced audio without video on new channels and videos. Compare MediaCodec initialisation modes and verify repeated starts, HDR and Dolby Vision before retiring the temporary TextureView first-frame handoff.
+
 ## 0.21.47 · Phase 4A
 
 [Signed build 342-1](https://github.com/Thirks1982/ThirksIPTV/releases/tag/build-342-1) · versionCode 442001 · 668df5b. [CI](https://github.com/Thirks1982/ThirksIPTV/actions/runs/49597349366) passed. Downloaded APK signature and version verified.
