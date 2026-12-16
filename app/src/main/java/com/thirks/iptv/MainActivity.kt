@@ -433,7 +433,11 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var vpnWait by remember { mutableStateOf<VpnWait?>(null) }
     var locations by remember { mutableStateOf(false) }
     var directAllowed by remember { mutableStateOf(false) }
+    // A new Fire TV source needs its own output before decoder configuration.
+    var surfaceGeneration by remember(player) { mutableIntStateOf(0) }
+    var pendingPrepare by remember(player) { mutableStateOf<(() -> Unit)?>(null) }
     fun holdForVpn(wait:VpnWait) {
+        pendingPrepare = null
         liveQuality.finish()
         okClient.dispatcher.cancelAll()
         native.stop()
@@ -456,21 +460,12 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         okClient.dispatcher.cancelAll()
         playbackForbidden = false
         playbackError = ""; timedOut = false; providerReport=""; providerCheckId++
+        pendingPrepare = null
         val url = try { StreamUrl.resolve(c, Store.state.xtream, liveFormat) } catch (_: Exception) {
             playbackError = "Invalid stream address. Refresh the catalogue and retry."; return
         }
         try {
         native.stop(); player.stop(); player.clearMediaItems()
-        // Rebind the existing SurfaceView after the previous stream is stopped.
-        // This refreshes the video output without opening a second connection.
-        if (c.type == "live" && !useTexture) {
-            activeView[0]?.let { view ->
-                if (view.player === player) {
-                    view.player = null
-                    view.player = player
-                }
-            }
-        }
         StreamStats.reset()
         liveQuality.start(c)
         val start = if (c.type=="live") 0L else position ?: Library.resumeFrom(c)
@@ -489,7 +484,16 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         val upstream: androidx.media3.datasource.DataSource.Factory = if(networkClient=="okhttp") androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(okClient).setUserAgent(streamAgent.trim().ifBlank { null }) else http
         val item=MediaItem.fromUri(url)
         val sourceFactory=DefaultMediaSourceFactory(ctx).setDataSourceFactory(if(cacheEnabled && c.type!="live") PlayerMemory.cachedFactory(ctx,upstream) else upstream)
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(audioLanguage.ifBlank { null }).setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,silentTest).build(); player.setMediaSource(sourceFactory.createMediaSource(item), start); player.prepare(); player.playWhenReady = autoplay
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(audioLanguage.ifBlank { null }).setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,silentTest).build()
+        player.setMediaSource(sourceFactory.createMediaSource(item), start)
+        player.playWhenReady = autoplay
+        if (fireTv && !textureMode) {
+            surfaceGeneration++
+            pendingPrepare = {
+                if (needsVpn && !VpnGuard.ready()) holdForVpn(VpnWait(c,position,autoplay))
+                else player.prepare()
+            }
+        } else player.prepare()
         } catch (e: Exception) { CrashDiagnostics.record("Playback setup", e); liveQuality.finish(failed = true); playbackError = "Playback setup failed (${e.javaClass.simpleName})." }
     }
     val canChangeFormat=playing?.type=="live" && StreamUrl.canChangeFormat(playing,Store.state.xtream)
@@ -504,10 +508,51 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     val bufferLabel=if(standardBuffer) "Standard Media3" else "Custom"
     val formatLabel=when(liveFormat) {"m3u8"->"HLS";"ts"->"MPEG-TS";else->"Original"}
     fun togglePlayback() = PlayerControls.togglePlay(transport)
+    fun prepareOnOutput(view: PlayerView, generation: Int) {
+        if (generation != surfaceGeneration || activeView[0] !== view || view.player !== player) return
+        val prepare = pendingPrepare ?: return
+        pendingPrepare = null
+        try {
+            prepare()
+        } catch (e: Exception) {
+            CrashDiagnostics.record("Playback setup", e)
+            liveQuality.finish(failed = true)
+            playbackError = "Playback setup failed (${e.javaClass.simpleName})."
+        }
+    }
     @Composable fun VideoSurface(mod:Modifier,controller:Boolean=false,aspect:Boolean=false) {
         Box(mod) {
         if(nativeActive) NativeVideo(native)
-        else key(player,useTexture) { AndroidView(factory={newPlayerView(it).apply { useController=controller; if(!controller) { isFocusable=false; descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS } }},modifier=Modifier.fillMaxSize(),update={attachView(it);if(aspect) PlayerOptions.applyAspect(it)},onRelease={detachView(it)}) }
+        else key(player, useTexture, surfaceGeneration) {
+            val generation = surfaceGeneration
+            AndroidView(factory = { context ->
+                newPlayerView(context).apply {
+                    useController = controller
+                    if (!controller) {
+                        isFocusable = false
+                        descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                    }
+                    val view = this
+                    val output = videoSurfaceView as? android.view.SurfaceView
+                    if (fireTv && output != null) {
+                        output.holder.addCallback(object : android.view.SurfaceHolder.Callback {
+                            override fun surfaceCreated(holder: android.view.SurfaceHolder) = Unit
+                            override fun surfaceDestroyed(holder: android.view.SurfaceHolder) = Unit
+                            override fun surfaceChanged(holder: android.view.SurfaceHolder, format: Int, width: Int, height: Int) {
+                                if (width > 0 && height > 0 && holder.surface.isValid)
+                                    prepareOnOutput(view, generation)
+                            }
+                        })
+                    }
+                }
+            }, modifier = Modifier.fillMaxSize(), update = {
+                attachView(it)
+                if (aspect) PlayerOptions.applyAspect(it)
+                val holder = (it.videoSurfaceView as? android.view.SurfaceView)?.holder
+                if (useTexture || (holder != null && holder.surface.isValid && !holder.surfaceFrame.isEmpty))
+                    prepareOnOutput(it, generation)
+            }, onRelease = { detachView(it) })
+        }
         playing?.let { channel ->
             PlaybackClock(channel,transport,full,if(nativeActive) 1f else PlayerOptions.speed,
                 Modifier.align(Alignment.TopEnd).padding(if(full) 18.dp else 6.dp))
@@ -613,13 +658,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var liveChan by remember { mutableStateOf<Channel?>(null) }
     fun resetLiveNav() { /* Keep browsing selection when returning from playback. */ }
     fun savePosNow() { val c = playing; if (c != null && c.type != "live" && transport.duration > 0) try { Library.savePos(c, transport.currentPosition, transport.duration) } catch (e: Exception) { CrashDiagnostics.record("Save playback position", e) } }
-    fun stopPlayback() { liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); okClient.dispatcher.cancelAll(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; engine=preferredEngine; fallbackReason=null; full=false; playbackForbidden=false; playbackError=""; timedOut=false; resetLiveNav() }
+    fun stopPlayback() { pendingPrepare=null; liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); okClient.dispatcher.cancelAll(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; engine=preferredEngine; fallbackReason=null; full=false; playbackForbidden=false; playbackError=""; timedOut=false; resetLiveNav() }
     val latestStop by rememberUpdatedState(newValue = { stopPlayback() })
     DisposableEffect(player, owner) {
         StreamStats.attach(player)
         owner?.stopPlayback = { latestStop() }
         onDispose {
             liveQuality.finish()
+            pendingPrepare = null
             owner?.stopPlayback=null
             activeView[0]?.let { detachView(it) }
             okClient.dispatcher.cancelAll()
