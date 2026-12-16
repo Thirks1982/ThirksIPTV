@@ -320,14 +320,20 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             }.build()
     }
     var streamAgent by remember { mutableStateOf(cachePrefs.getString("stream_agent","") ?: "") }
-    var liveFormat by remember { mutableStateOf(if(cachePrefs.getBoolean("hls_default_migrated",false)) cachePrefs.getString("live_format","m3u8") ?: "m3u8" else "m3u8") }
+    var liveFormat by remember { mutableStateOf(if(cachePrefs.getBoolean("exo_only_migrated",false)) cachePrefs.getString("live_format","m3u8") ?: "m3u8" else "m3u8") }
     LaunchedEffect(Unit) { if(!cachePrefs.getBoolean("hls_default_migrated",false)) cachePrefs.edit().putString("live_format","m3u8").putBoolean("hls_default_migrated",true).apply() }
     var requestDiagnostic by remember { mutableStateOf("") }
-    var textureMode by remember { mutableStateOf(cachePrefs.getBoolean("texture",false)) }
+    val playerMigrated = cachePrefs.getBoolean("exo_only_migrated", false)
+    var textureMode by remember { mutableStateOf(playerMigrated && cachePrefs.getBoolean("texture", false)) }
+    LaunchedEffect(Unit) {
+        if (!playerMigrated) cachePrefs.edit().putString("live_engine", "exo")
+            .putBoolean("texture", false).putBoolean("standard_buffer", true)
+            .putString("live_format", "m3u8").putBoolean("exo_only_migrated", true).apply()
+    }
     var audioLanguage by remember { mutableStateOf(cachePrefs.getString("audio_language","en") ?: "en") }
     val fireTv=remember(ctx) { ctx.packageManager.hasSystemFeature("amazon.hardware.fire_tv") || android.os.Build.MODEL.startsWith("AFT",true) }
     var silentTest by remember { mutableStateOf(cachePrefs.getBoolean("silent_test",false)) }
-    var standardBuffer by remember { mutableStateOf(cachePrefs.getBoolean("standard_buffer",true)) }
+    var standardBuffer by remember { mutableStateOf(true) }
     var pendingBufferChange by remember { mutableStateOf<BufferChange?>(null) }
     val player=remember(standardBuffer) {
         val load = if (standardBuffer) DefaultLoadControl.Builder().build() else PlayerMemory.loadControl(ctx)
@@ -357,14 +363,9 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         if (activeView[0] === view) activeView[0] = null
         view.player = null
     }
-    var engine by remember { mutableStateOf(if(cachePrefs.getBoolean("vlc_removed_migrated",false)) cachePrefs.getString("live_engine","exo").takeIf{it=="native"} ?: "exo" else "exo") }
-    LaunchedEffect(Unit) { if(!cachePrefs.getBoolean("vlc_removed_migrated",false)) cachePrefs.edit().putString("live_engine","exo").putBoolean("vlc_removed_migrated",true).apply() }
-    var preferredEngine by remember { mutableStateOf(engine) }
-    val engineLabel=when {
-        engine=="native" -> "Android Native"
-        fallbackReason!=null -> "ExoPlayer · This title"
-        else -> "ExoPlayer"
-    }
+    var engine by remember { mutableStateOf("exo") }
+    var preferredEngine by remember { mutableStateOf("exo") }
+    val engineLabel = "ExoPlayer"
     val native = remember { NativePlayback(ctx) }
     val nativeActive = engine=="native"
     val exoTransport = remember(player) { ExoTransport(player) }
@@ -481,21 +482,6 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(audioLanguage.ifBlank { null }).setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,silentTest).build(); player.setMediaSource(sourceFactory.createMediaSource(item), start); player.prepare(); player.playWhenReady = autoplay
         } catch (e: Exception) { CrashDiagnostics.record("Playback setup", e); liveQuality.finish(failed = true); playbackError = "Playback setup failed (${e.javaClass.simpleName})." }
     }
-    fun switchEngine(next:String, reason:String?=null) {
-        if(reason==null) {
-            preferredEngine=next
-            cachePrefs.edit().putString("live_engine",next).apply()
-            allowRecovery=fallbackReason==null && allowRecovery
-        }
-        val previous=fallbackReason
-        fallbackReason=reason
-        if(engine==next && previous==reason) return
-        val position = if(reason!=null && native.stalled()) resumedFrom else transport.currentPosition.takeIf { it>=0 && (transport.duration>0 || reason!=null) }
-        val resume = wantsPlay || playbackError.isNotBlank() || timedOut
-        engine=next
-        if(playing!=null) retryPlayback(position,resume)
-    }
-    fun cycleEngine() { val choices=listOf("exo","native"); switchEngine(choices[(choices.indexOf(engine)+1)%choices.size]) }
     val canChangeFormat=playing?.type=="live" && StreamUrl.canChangeFormat(playing,Store.state.xtream)
     fun changeFormat(format:String) {
         if(format==liveFormat) return
@@ -504,17 +490,6 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         if(canChangeFormat) retryPlayback(autoplay=wantsPlay || timedOut || playbackError.isNotBlank())
     }
     fun cycleFormat() = changeFormat(when(liveFormat) { "m3u8" -> "ts"; "ts" -> "auto"; else -> "m3u8" })
-    fun changeBuffer(standard:Boolean) {
-        if(standardBuffer==standard || pendingBufferChange!=null) return
-        val current=playing
-        if(current!=null && !nativeActive) {
-            pendingBufferChange=BufferChange(current,player.currentPosition.coerceAtLeast(0L),
-                player.playWhenReady || timedOut || playbackError.isNotBlank(),
-                player.trackSelectionParameters,player.playbackParameters)
-        }
-        standardBuffer=standard
-        cachePrefs.edit().putBoolean("standard_buffer",standard).apply()
-    }
     val surfaceLabel=if(nativeActive || !useTexture) "SurfaceView" else "TextureView"
     val bufferLabel=if(standardBuffer) "Standard Media3" else "Custom"
     val formatLabel=when(liveFormat) {"m3u8"->"HLS";"ts"->"MPEG-TS";else->"Original"}
@@ -531,65 +506,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     }
     var autoRetries by remember { mutableStateOf(0) }
     LaunchedEffect(playing?.url) { autoRetries = 0 }
-    var autoRecovery by remember { mutableStateOf(cachePrefs.getBoolean("auto_recovery",true)) }
-    var recoveryHistory by remember { mutableStateOf(cachePrefs.getString("recovery_history","").orEmpty()) }
     var recoveryNotice by remember { mutableStateOf("") }
-    LaunchedEffect(player, playing, autoRecovery, engine) {
-        recoveryNotice=""
-        if(playing?.type!="live" || !autoRecovery || engine!="exo") return@LaunchedEffect
-        var lastState=-1
-        var stateSince=android.os.SystemClock.elapsedRealtime()
-        var lastPosition=player.currentPosition
-        var lastAdvance=stateSince
-        var stableSince=stateSince
-        while(true) {
-            delay(1000)
-            val now=android.os.SystemClock.elapsedRealtime()
-            val state=player.playbackState
-            val position=player.currentPosition
-            if(state!=lastState) { lastState=state;stateSince=now;lastAdvance=now;stableSince=now }
-            if(!player.playWhenReady || playbackError.isNotEmpty()) {
-                stateSince=now;lastAdvance=now;stableSince=now;lastPosition=position
-                continue
-            }
-            if(position!=lastPosition) { lastPosition=position;lastAdvance=now }
-            if(state!=Player.STATE_READY || !player.isPlaying || now-lastAdvance>3000) stableSince=now
-            if(state==Player.STATE_READY && player.isPlaying && now-stableSince>=60000) autoRetries=0
-            val reason=when {
-                state==Player.STATE_ENDED && now-stateSince>=2000 -> "Live stream ended"
-                state==Player.STATE_BUFFERING && now-stateSince>=15000 -> "Buffering timeout"
-                state==Player.STATE_READY && player.isPlaying && now-lastAdvance>=15000 -> "Playback position stalled"
-                else -> ""
-            }
-            if(reason.isNotEmpty() && autoRetries<3) {
-                autoRetries++
-                recoveryNotice="Reconnecting live TV ("+autoRetries+"/3)…"
-                val stamp=java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z",java.util.Locale.UK).format(java.util.Date())
-                val entry=stamp+" | "+reason+" | Attempt "+autoRetries+"/3"
-                recoveryHistory=(listOf(entry)+recoveryHistory.lines().filter{it.isNotBlank()}).take(30).joinToString("\n")
-                cachePrefs.edit().putString("recovery_history",recoveryHistory).apply()
-                retryPlayback()
-                lastState=-1;stateSince=now;lastAdvance=now;stableSince=now;lastPosition=player.currentPosition
-            } else if(state==Player.STATE_READY && player.isPlaying && now-lastAdvance<3000) recoveryNotice=""
-            else if(autoRetries>=3 && reason.isNotEmpty()) recoveryNotice="Automatic recovery limit reached. Select Retry."
-        }
-    }
-    LaunchedEffect(player, playing, playbackState, autoRetries, playbackError) {
-        val c = playing ?: return@LaunchedEffect
-        if (c.type != "live" && playbackState == Player.STATE_BUFFERING && playbackError.isEmpty() && autoRetries < 2) {
-            delay(25000)
-            if (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING) {
-                autoRetries++
-                retryPlayback(player.currentPosition)
-            }
-        }
-    }
     var showTracks by remember(playing,engine,full) { mutableStateOf(false) }
-    val trackMenuOpen by rememberUpdatedState(showTracks)
     if(showTracks) {
-        if(nativeActive) NativeTrackPicker(native.tracks,native::select,
-            { showTracks=false; switchEngine("exo",if(playing?.type=="live") null else "Manual audio recovery") },{ showTracks=false })
-        else TrackPicker(player) { showTracks=false }
+        TrackPicker(player) { showTracks=false }
     }
     val failedStreamUrl = player.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
     val failedAccount = Store.state.xtream?.takeIf { playbackForbidden && StreamUrl.matchesAccount(failedStreamUrl, it) }
@@ -644,26 +564,6 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         streamInfo = ""; avBadges=emptyList()
         var savedFormat=""
         while (playing != null) {
-            if(nativeActive) {
-                native.checkLateAudio()
-                if(playing?.type in listOf("movie","episode") && audioFallback && allowRecovery && !silentTest &&
-                    !trackMenuOpen && playbackError.isEmpty() && wantsPlay && native.stalled()) {
-                    switchEngine("exo","Native startup stalled")
-                    return@LaunchedEffect
-                }
-                val reason=native.fallbackReason(playing?.type=="live")
-                if(reason!=null && audioFallback && allowRecovery && !silentTest && !trackMenuOpen &&
-                    playbackError.isEmpty() && playbackState==Player.STATE_READY && native.isPlaying) {
-                    switchEngine("exo",reason)
-                    return@LaunchedEffect
-                }
-                streamInfo=native.diagnostics()
-                avBadges=native.badges()
-                liveQuality.sample(native.isPlaying, playbackState == Player.STATE_BUFFERING,
-                    native.detectedHeight(), avBadges.joinToString(" · "), null)
-                delay(1000)
-                continue
-            }
             streamInfo = try { StreamStats.describe(player) } catch (e: Exception) { CrashDiagnostics.record("Stream statistics", e); "Stream statistics unavailable"; }
             fallbackReason?.let { reason ->
                 val audio=player.currentTracks.groups.filter { it.type==androidx.media3.common.C.TRACK_TYPE_AUDIO }
@@ -873,24 +773,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         AlertDialog(onDismissRequest={playbackMenu=false},title={Text("Playback options")},
             text={Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                RemoteButton(onClick={cycleEngine()},modifier=Modifier.fillMaxWidth().focusRequester(resumeFocus)) {
-                    Text("Engine: $engineLabel")
+                RemoteButton(onClick={changeSurface(!useTexture)},modifier=Modifier.fillMaxWidth().focusRequester(resumeFocus)) {
+                    Text("Video: $surfaceLabel")
                 }
                 RemoteButton(onClick={playbackMenu=false; locations=true}) { Text("VPN location") }
-                if(nativeActive) {
-                    Text("Android Native uses SurfaceView and manages its own buffer. Switch to ExoPlayer to change these.",color=muted)
-                } else {
-                    RemoteButton(onClick={changeSurface(!useTexture)},modifier=Modifier.fillMaxWidth()) {
-                        Text("Video: $surfaceLabel")
-                    }
-                    RemoteButton(onClick={changeBuffer(!standardBuffer)},modifier=Modifier.fillMaxWidth()) {
-                        Text("Buffer: $bufferLabel")
-                    }
-                }
                 if(canChangeFormat) RemoteButton(onClick={cycleFormat()},modifier=Modifier.fillMaxWidth()) {
                     Text("Live format: $formatLabel")
                 } else if(playing?.type=="live") Text("This source supplies a fixed live format.",color=muted)
-                Text("Changes are saved. Changing engine, buffer or live format reconnects playback.",
+                Text("Changes are saved. Changing live format reconnects playback.",
                     style=MaterialTheme.typography.bodySmall,color=muted)
             }},
             dismissButton={TextButton(onClick={playbackMenu=false;stopPlayback()}) { Text("Close player") }},
@@ -1155,10 +1045,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     MediaCommand(onClick={stopPlayback()}){Text("Close")}
                 }
                 if(showOptions) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    MediaCommand(onClick={cycleEngine();interaction++}){Text("Engine: $engineLabel")}
                     if(!nativeActive) {
                         MediaCommand(onClick={changeSurface(!useTexture);interaction++}) { Text(surfaceLabel) }
-                        MediaCommand(onClick={changeBuffer(!standardBuffer);interaction++}) { Text("Buffer: $bufferLabel") }
                     }
                     if(canChangeFormat) MediaCommand(onClick={cycleFormat();interaction++}){Text("Format: $formatLabel")}
 
@@ -1331,17 +1219,6 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     Text("Prefers the selected language when a matching audio track is available. You can still choose a different track during playback.",color=muted)
                     QualitySettings()
                     Text("Playback compatibility", style=MaterialTheme.typography.titleLarge, color=blue)
-                    Text("Playback engine",color=muted)
-                     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("exo" to "ExoPlayer","native" to "Android Native").forEach{(id,label)->SettingsChip(preferredEngine==id,{switchEngine(id)}){Text(label)}} }
-                     Row(verticalAlignment=Alignment.CenterVertically) {
-                         Text("Recover Native audio or stalled startup with ExoPlayer",Modifier.weight(1f))
-                         Switch(checked=audioFallback,onCheckedChange={
-                             audioFallback=it
-                             cachePrefs.edit().putBoolean("native_audio_fallback",it).apply()
-                         })
-                     }
-                     Text("On-demand only, including 12 seconds without startup progress. Recovery reopens the current title using SurfaceView and keeps your saved player.",color=muted)
-                     Text("Native audio and captions depend on device and stream support.",color=muted)
                      Text("Network client",color=muted)
                     Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                         listOf("standard" to "Standard","okhttp" to "OkHttp").forEach { (id,label) -> SettingsChip(networkClient==id,{networkClient=id;cachePrefs.edit().putString("network_client",id).apply()}) { Text(label) } }
@@ -1361,13 +1238,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     }
                     Text("Changing format reconnects the current Xtream channel. HLS and the Default user-agent are recommended for normal playback.",color=muted)
                     Row(verticalAlignment=Alignment.CenterVertically) { Text("Alternate video surface (TextureView)"); Switch(checked=useTexture,onCheckedChange={changeSurface(it)}) }
-                    Row(verticalAlignment=Alignment.CenterVertically) { Text("Automatic live TV recovery"); Switch(checked=autoRecovery,onCheckedChange={autoRecovery=it;cachePrefs.edit().putBoolean("auto_recovery",it).apply()}) }
-                    Text("Live recovery history",color=blue)
-                    Text(recoveryHistory.ifBlank{"No recovery attempts yet."},color=muted)
-                    SettingsButton(onClick={recoveryHistory="";cachePrefs.edit().remove("recovery_history").apply()}) { Text("Clear recovery history") }
-                    Row(verticalAlignment=Alignment.CenterVertically) { Text("Standard Media3 buffering"); Switch(checked=standardBuffer,onCheckedChange={changeBuffer(it)}) }
                     Row(verticalAlignment=Alignment.CenterVertically) { Text("Video-only diagnostic (no audio)"); Switch(checked=silentTest,onCheckedChange={silentTest=it; cachePrefs.edit().putBoolean("silent_test",it).apply()}) }
-                    Text("ExoPlayer with SurfaceView is recommended. Try TextureView for display problems. HDR source detection does not confirm HDR display output. Surface changes apply immediately to ExoPlayer. Buffer changes reconnect ExoPlayer. Video-only applies to next stream.",color=muted)
+                    Text("ExoPlayer with SurfaceView is recommended. Try TextureView for display problems. HDR source detection does not confirm HDR display output. Surface changes apply immediately to ExoPlayer. Video-only applies to next stream.",color=muted)
                     Text("Memory & storage", style=MaterialTheme.typography.titleLarge, color=blue)
                     Text(PlayerMemory.describe())
                     Text(DeviceMemory.describe())
