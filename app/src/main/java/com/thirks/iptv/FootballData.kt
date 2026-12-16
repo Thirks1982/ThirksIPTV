@@ -147,7 +147,7 @@ internal object FootballData {
             phase, slug, teams.child("home").field("logo"), teams.child("away").field("logo"),
             venue = f.child("venue").field("name"), scorers = o.rows("events").filter {
                 it.field("type") == "Goal" && it.field("detail") != "Missed Penalty"
-            }.map { incident(it) })
+            }.map { incident(it) }, leagueBadge = o.child("league").field("logo"))
     }
 
     private fun incident(item: JsonObject): String {
@@ -234,7 +234,7 @@ internal object FootballData {
             return null
         }
         val format = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
-        val from = format.format(Date(now - 14 * 86400000L))
+        val from = format.format(Date(now - 30 * 86400000L))
         val to = format.format(Date(now + 21 * 86400000L))
         val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
         val season = cal.get(Calendar.YEAR) - if (cal.get(Calendar.MONTH) < Calendar.JULY) 1 else 0

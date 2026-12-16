@@ -919,8 +919,6 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     }
     var guideMode by remember { mutableStateOf(isTelevision(ctx)) }
     var liveRecent by remember { mutableStateOf(true) }
-    var fixtureTeam by remember { mutableStateOf<String?>(null) }
-    var sportsMode by remember { mutableStateOf("events") }  // events | tables | channels
     var watch by remember { mutableStateOf(Library.watch()) }
     var acct by remember { mutableStateOf<Map<String, String>?>(null) }
     LaunchedEffect(Store.state.xtream, busy) { val x = Store.state.xtream; if (x != null && x.host.isNotBlank() && !busy) acct = withContext(Dispatchers.IO) { runCatching { Account.fetch(x) }.getOrNull() } ?: acct }
@@ -1141,7 +1139,6 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         val tvLayout=isTelevision(ctx)
         val wide=tvLayout || maxWidth>=720.dp
         @Composable fun LiveSwitch() { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { FilterChip(selected=liveRecent,onClick={liveRecent=true},label={Text("Continue Watching")}); FilterChip(selected=!guideMode && !liveRecent,onClick={liveRecent=false;guideMode=false},label={Text("Channels")}); FilterChip(selected=guideMode && !liveRecent,onClick={liveRecent=false;guideMode=true},label={Text("Guide")}) } }
-        @Composable fun SportsSwitch() { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { FilterChip(selected=sportsMode=="events",onClick={sportsMode="events"},label={Text("Events")}); FilterChip(selected=sportsMode=="fixtures",onClick={fixtureTeam=null;sportsMode="fixtures"},label={Text("Fixtures")}); FilterChip(selected=sportsMode=="tables",onClick={sportsMode="tables"},label={Text("Tables")}); FilterChip(selected=sportsMode=="channels",onClick={sportsMode="channels"},label={Text("Channels")}) } }
         fun select(t:String) { catalogue.detail=null; catalogues[t]?.detail=null; returnHomeFromCatalogue=false; homeMatch=null; detailTrail.clear(); pendingSeries=null; if(t=="Live TV") liveRecent=true; homeDetailOrigin=false; resumeEpisode=null; movieDetails=null; tab=t; episodes=null; query=""; category=null; more=false }
         val artworkBrowse=embedded==null && tvLayout && tab in listOf("Movies","Series") && movieDetails==null && episodes==null
         var browseSelection by remember(tab,category,query,episodes) { mutableStateOf<Channel?>(null) }
@@ -1578,7 +1575,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 val recent=remember(tick,playing){Library.recent()}
                 if(tab=="Home" && recent.isNotEmpty()) { Text("Recently watched",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold); androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(recent) { c -> Box(Modifier.width(150.dp)) { MediaCard(c,c.type!="live") { if(c.type=="movie") movieDetails=c else play(c) } } } } }
                 if(tab=="Home" && watch.isNotEmpty()) { Text("Watchlist",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold); androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(watch) { c -> Box(Modifier.width(120.dp)) { MediaCard(c,true) { select(if(c.type=="series") "Series" else "Movies"); category="＋" } } } } } }
-                Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { if(tab!="Home" && !(tvLayout && tab in listOf("Movies","Series"))) Text(navLabel(tab), style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold); Spacer(Modifier.weight(1f)); IconButton(onClick={searchOpen=!searchOpen; if(!searchOpen) query=""}) { Icon(if(searchOpen) Icons.Filled.Close else Icons.Filled.Search, contentDescription=if(searchOpen) "Close search" else "Search", tint=blue) }; if(tab in listOf("Movies","Series") && episodes==null) IconButton(onClick={groupType=if(tab=="Movies") "movie" else "series";groupQuery="";groupReturn=tab;tab="Manage Groups"}) { Icon(Icons.Filled.Settings,contentDescription="Manage groups",tint=blue) } }; if(tab=="Sports Centre") Text("LIVE SPORTS  /  Channel discovery",color=blue)
+                Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { if(tab!="Home" && !(tvLayout && tab in listOf("Movies","Series"))) Text(navLabel(tab), style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold); Spacer(Modifier.weight(1f)); IconButton(onClick={searchOpen=!searchOpen; if(!searchOpen) query=""}) { Icon(if(searchOpen) Icons.Filled.Close else Icons.Filled.Search, contentDescription=if(searchOpen) "Close search" else "Search", tint=blue) }; if(tab in listOf("Movies","Series") && episodes==null) IconButton(onClick={groupType=if(tab=="Movies") "movie" else "series";groupQuery="";groupReturn=tab;tab="Manage Groups"}) { Icon(Icons.Filled.Settings,contentDescription="Manage groups",tint=blue) } }
                 if(searchOpen) ProviderField(query,{query=it},"Search channels and titles")
                 fun open(c:Channel) { if(c.type=="movie" || c.type=="episode") movieDetails=c else if(c.type=="series") scope.launch { resumeEpisode=null;openItem=c; try { episodes=withContext(Dispatchers.IO){Store.client()?.episodes(c.seriesId).orEmpty()} } catch(e:Exception){status="Could not load episodes"} } else play(c) }
                 if(episodes==null && (tab=="Movies" || tab=="Series")) {
@@ -1588,9 +1585,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         { if(artworkBrowse) browseSelection=it })
                     if(status=="Could not load episodes") Text(status)
                 } else {
-                val list=remember(tab,tick,episodes,query,fav) { (episodes ?: when(tab) { "Sports Centre"->Store.visible("live").filter { Regex("sport|football|soccer|cricket|rugby|tennis|f1|racing|espn",RegexOption.IGNORE_CASE).containsMatchIn(it.group+" "+it.name) }; "Favourites"->liveRows(Store.visible("live").filter(::isLiveFavourite)) + Store.state.channels.filter { it.type != "live" && it.name in fav }; "Catch-up"->Store.visible("live").filter{it.archiveDays>0}; else->Store.visible("live") }).filter{it.name.contains(query,true)} }
+                val list=remember(tab,tick,episodes,query,fav) { (episodes ?: when(tab) { "Favourites"->liveRows(Store.visible("live").filter(::isLiveFavourite)) + Store.state.channels.filter { it.type != "live" && it.name in fav }; "Catch-up"->Store.visible("live").filter{it.archiveDays>0}; else->Store.visible("live") }).filter{it.name.contains(query,true)} }
                 if(tab=="Live TV") LiveSwitch()
-                if(tab=="Sports Centre") SportsSwitch()
                 if(tab=="Live TV" && episodes==null) OutlinedButton(onClick={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"}) { Text("⚙  Manage groups") }
                 val episodeList = androidx.compose.foundation.lazy.rememberLazyListState()
                 val seasonsFocus = remember { FocusRequester() }
@@ -1638,7 +1634,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         { id, name -> trailerKey = id to name }, ::openRelated)
                 }
                 val categories=remember(list,tick){ val present=list.map{it.group}.toSet(); Store.allGroups("live").filter{it in present} }
-                if(episodes==null && tab in listOf("Live TV","Sports Centre")) {
+                if(episodes==null && tab=="Live TV") {
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
 
                         FilterChip(selected=category==null,onClick={category=null},label={Text("All")})
@@ -1652,7 +1648,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 if (episodes != null) {
                     LaunchedEffect(openItem) { episodeList.scrollToItem(0) }
                 } else Text("${shown.size} results",color=muted,style=MaterialTheme.typography.labelSmall)
-                if(tab=="Sports Centre" || tab=="Home") {
+                if(tab=="Home") {
 
                     LazyVerticalGrid(columns=GridCells.Adaptive(155.dp),modifier=Modifier.weight(1f),contentPadding=PaddingValues(vertical=6.dp)) { items(shown){c->MediaCard(c,false){open(c)}} }
                 } else LazyColumn(Modifier.weight(1f), state = episodeList) {
@@ -1681,7 +1677,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 if (match!=null && tab=="Home" && playing?.type=="live" && movieDetails==null) {
                     MiniMatchPane(match,remember(tick){Store.visible("live")},::playHomeMatch) { homeMatch=null }
                 } else
-                when(if(embedded!=null) "CatalogueDetails" else if(movieDetails!=null) "MovieDetails" else if(tab=="Live TV" && liveRecent) "LiveRecent" else if(tab=="Live TV" && guideMode) "LiveGuide" else if(tab=="Sports Centre" && sportsMode=="events") "SportsEvents" else if(tab=="Sports Centre" && sportsMode=="fixtures") "SportsFixtures" else if(tab=="Sports Centre" && sportsMode=="tables") "SportsTables" else if(tab=="Live TV") "LivePanes" else tab) {
+                when(if(embedded!=null) "CatalogueDetails" else if(movieDetails!=null) "MovieDetails" else if(tab=="Live TV" && liveRecent) "LiveRecent" else if(tab=="Live TV" && guideMode) "LiveGuide" else if(tab=="Live TV") "LivePanes" else tab) {
                     "CatalogueDetails" -> embedded?.let { details ->
                         UnifiedDetails(details,playing==null && trailerKey==null && !full,streamAgent,close={
                             catalogue.detail=null
@@ -1700,9 +1696,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         key(movie) { MovieDetailsScreen(movie, ::closeDetails, { play(movie); full=true }, { watch = Library.watch() }, { k -> trailerKey = k to movie.name }, onArtworkChanged={detailArt=it},openTitle=::openRelated, playVideo={id,name -> trailerKey=id to name}, canInspect=canInspect, agent=streamAgent, onStartOver={play(movie,true);full=true}) }
                     }
                     "Settings" -> appSettings()
-                    "SportsEvents" -> SportsScreen(remember(tick){Store.visible("live")},{play(it)},{SportsSwitch()})
-                    "SportsTables" -> Column { SportsSwitch(); TablesScreen { team -> fixtureTeam=team; sportsMode="fixtures" } }
-                    "SportsFixtures" -> Column { SportsSwitch(); FixturesScreen(fixtureTeam,{fixtureTeam=it},remember(tick){Store.visible("live")},{play(it)}) }
+                    "Sports Centre" -> SportsCentre(remember(tick) { Store.visible("live") }) { play(it) }
                     "LiveRecent" -> {
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { TvCommand(onClick={liveRecent=false;guideMode=false}){Text("Channels")}; TvCommand(onClick={liveRecent=false;guideMode=true}){Text("Guide")} }
                         Text("Continue Watching",style=MaterialTheme.typography.titleLarge)
