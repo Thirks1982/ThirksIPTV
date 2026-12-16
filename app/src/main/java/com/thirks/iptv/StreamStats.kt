@@ -12,7 +12,7 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Real stream metadata. FPS is measured from rendered frames, with the stream's reported value shown alongside. */
+/** Stream metadata and video frames scheduled by Media3, with the reported frame rate alongside. */
 object StreamStats {
     private val frames = AtomicInteger()
     @Volatile private var dropped = 0
@@ -55,8 +55,8 @@ object StreamStats {
         if (v != null && v.width > 0 && v.height > 0) parts += "${v.width}×${v.height}"
         val reported = v?.frameRate?.takeIf { it > 0f }
         when {
-            measured >= 1f && reported != null -> parts += "%.3f fps measured (%.0f reported)".format(measured, reported)
-            measured >= 1f -> parts += "%.3f fps measured".format(measured)
+            measured >= 1f && reported != null -> parts += "%.3f fps scheduled (%.0f reported)".format(measured, reported)
+            measured >= 1f -> parts += "%.3f fps scheduled".format(measured)
             reported != null -> parts += "%.3f fps reported".format(reported)
         }
         v?.let {
@@ -66,7 +66,7 @@ object StreamStats {
         }
         a?.let { parts += listOfNotNull(name(it.sampleMimeType), when (it.channelCount) { 6 -> "5.1"; 2 -> "2.0"; 1 -> "mono"; in 3..Int.MAX_VALUE -> "${it.channelCount}ch"; else -> null }).joinToString(" ") }
         parts += "$dropped dropped"
-        parts += "%.1f scheduled fps".format(measured)
+        if (measured < 1f) parts += "%.1f scheduled fps".format(measured)
         parts += when(player.playbackState) { androidx.media3.common.Player.STATE_BUFFERING -> "BUFFERING"; androidx.media3.common.Player.STATE_READY -> "READY"; androidx.media3.common.Player.STATE_ENDED -> "ENDED"; else -> "IDLE" }
         if (videoDecoder.isNotBlank()) parts += "Video: $videoDecoder"
         if (audioDecoder.isNotBlank()) parts += "Audio: $audioDecoder"

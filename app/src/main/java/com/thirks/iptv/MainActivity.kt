@@ -461,6 +461,16 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
         try {
         native.stop(); player.stop(); player.clearMediaItems()
+        // Rebind the existing SurfaceView after the previous stream is stopped.
+        // This refreshes the video output without opening a second connection.
+        if (c.type == "live" && !useTexture) {
+            activeView[0]?.let { view ->
+                if (view.player === player) {
+                    view.player = null
+                    view.player = player
+                }
+            }
+        }
         StreamStats.reset()
         liveQuality.start(c)
         val start = if (c.type=="live") 0L else position ?: Library.resumeFrom(c)
