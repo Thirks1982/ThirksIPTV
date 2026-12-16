@@ -591,6 +591,22 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             { showTracks=false; switchEngine("exo",if(playing?.type=="live") null else "Manual audio recovery") },{ showTracks=false })
         else TrackPicker(player) { showTracks=false }
     }
+    val failedStreamUrl = player.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
+    val failedAccount = Store.state.xtream?.takeIf { playbackForbidden && StreamUrl.matchesAccount(failedStreamUrl, it) }
+    var connectionRevision by remember { mutableIntStateOf(0) }
+    var playbackConnectionReport by remember { mutableStateOf("") }
+    LaunchedEffect(playbackForbidden, failedAccount, playing, connectionRevision) {
+        playbackConnectionReport = ""
+        val account = failedAccount ?: return@LaunchedEffect
+        playbackConnectionReport = "Checking account connections…"
+        val requiresVpn = VpnGuard.policy(playing?.type.orEmpty()) != "Optional"
+        val network = if (requiresVpn) VpnGuard.verifiedNetwork() else null
+        playbackConnectionReport = if (requiresVpn && network == null) {
+            "Connect to a verified VPN, then refresh the account check."
+        } else {
+            withContext(Dispatchers.IO) { ProviderStatus.check(account, network) }
+        }
+    }
     @Composable fun PlaybackStatus() {
         if (playing != null) {
             if(nativeActive && native.muted) RemoteButton(onClick={
@@ -607,6 +623,9 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 playbackState == Player.STATE_IDLE -> Text("Player idle. Select Retry to reconnect.")
                 playbackState == Player.STATE_ENDED -> Text("Playback ended.")
             }
+            if (playbackForbidden && playbackConnectionReport.isNotBlank()) {
+                Text(playbackConnectionReport, color = muted, style = MaterialTheme.typography.labelMedium)
+            }
             if (playbackError.isNotEmpty() || timedOut || playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED || recoveryNotice.startsWith("Automatic recovery limit")) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     RemoteButton(onClick = {
@@ -614,11 +633,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         recoveryNotice = ""
                         retryPlayback(transport.currentPosition.takeIf { transport.duration > 0 })
                     }) { Text("Retry") }
-                    if (playbackForbidden) {
-                        val streamUrl = player.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
-                        Store.state.xtream?.takeIf { StreamUrl.matchesAccount(streamUrl, it) }?.let { account ->
-                            CheckProviderConnections(account, requiresVpn = VpnGuard.policy(playing?.type.orEmpty()) != "Optional")
-                        }
+                    if (failedAccount != null) {
+                        RemoteButton(onClick = { connectionRevision++ }) { Text("Refresh connections") }
                     }
                 }
             }

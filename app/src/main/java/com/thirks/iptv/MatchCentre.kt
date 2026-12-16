@@ -158,6 +158,58 @@ private fun Modifier.drawPitch() = drawBehind {
 }
 
 @Composable
+internal fun MatchOverview(centre: MatchCentreData?, fallback: List<String>) {
+    val squads = centre?.squads.orEmpty()
+    val stats = centre?.stats.orEmpty()
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { Text("Line-ups", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+        if (squads.size >= 2 && squads.take(2).all { it.starters.isNotEmpty() && it.starters.all { player -> player.row > 0 } }) {
+            item {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xff174c42)).padding(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        squads.take(2).forEach { team -> Text(team.name + " · " + team.formation, fontWeight = FontWeight.Bold) }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        squads.take(2).forEachIndexed { index, squad ->
+                            val lines = squad.starters.groupBy { it.row }.toSortedMap()
+                            val ordered = if (index == 0) lines.values.toList() else lines.values.reversed()
+                            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                ordered.forEach { line ->
+                                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        line.sortedBy { it.column }.forEach { player ->
+                                            Text(player.number, fontWeight = FontWeight.Bold)
+                                            Text(player.name, style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Spacer(Modifier.height(6.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (fallback.isNotEmpty()) {
+            items(fallback) { Text(it) }
+        } else {
+            item { Text("Line-ups are not available for this match.") }
+        }
+        if (squads.isNotEmpty()) {
+            squads.forEach { squad ->
+                if (squad.bench.isNotEmpty()) {
+                    item { Text("${squad.name} substitutes", fontWeight = FontWeight.SemiBold) }
+                    items(squad.bench) { player -> Text("${player.number}  ${player.name}") }
+                }
+            }
+        }
+        item { Text("Match statistics", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+        if (stats.isEmpty()) item { Text("Statistics are not available for this match.") }
+        else items(stats) { ComparisonRow(it) }
+    }
+}
+
+@Composable
 internal fun CentreSection(centre:MatchCentreData, event:SportEvent, section:String, revision:Int, openPlayers:()->Unit) {
     val ctx = LocalContext.current
     var selected by remember(event.id) { mutableStateOf<SquadMember?>(null) }

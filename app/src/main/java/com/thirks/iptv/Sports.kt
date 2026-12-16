@@ -106,6 +106,7 @@ object Sports {
     private val centreCacheLock = Any()
     private var centreCacheLoaded = false
     private var centreAttempt = 0L
+    private var lastCentreSelection: Set<String>? = null
     private const val day = 86400000L
     private const val resultWindow = 30 * day
     private lateinit var teamsFile: File
@@ -302,10 +303,14 @@ object Sports {
         val saved = cachedCentre(ctx)
         val now = System.currentTimeMillis()
         val interval = FootballData.interval(ctx)
-        if (!force && (now - updated < interval || now - centreAttempt < interval)) return saved
+        val chosen = ctx.getSharedPreferences("home_football", 0).getStringSet("competitions", emptySet()).orEmpty().toSet()
+        val changed = lastCentreSelection != null && lastCentreSelection != chosen
+        lastCentreSelection = chosen
+        if (!force && !changed && (now - updated < interval || now - centreAttempt < interval)) return saved
         centreAttempt = now
 
-        val refreshed = homeLeagues.keys.map { slug ->
+        val targets = chosen.ifEmpty { homeLeagues.keys }.filter { it.matches(Regex("[a-zA-Z0-9._-]+")) }
+        val refreshed = targets.map { slug ->
             val (rows, complete) = runCatching { scheduleWindow(ctx, slug, now, force, history = true) }
                 .getOrDefault(emptyList<SportEvent>() to false)
             // Keep confirmed scores if a provider omits them or a request only partially succeeds.
@@ -390,10 +395,58 @@ object Sports {
     }
     val fixtureCompetitions = linkedMapOf("eng.1" to "Premier League","eng.3" to "League One","eng.2" to "Championship","uefa.champions" to "Champions League","uefa.europa" to "Europa League")
     val homeLeagues = espnLeagues + mapOf("esp.1" to "La Liga", "ger.1" to "Bundesliga", "sco.1" to "Scottish Premiership")
+    @Volatile var catalogue: Map<String, String> = homeLeagues
+        private set
+    private var catalogueLoaded = false
+
+    @Synchronized fun loadCatalogue(ctx: Context, force: Boolean = false): Map<String, String> {
+        val file = File(ctx.filesDir, "espn_competitions.json")
+        if (!catalogueLoaded) {
+            val cached = runCatching {
+                val root = JsonParser.parseString(file.readText()).asJsonObject
+                root.entrySet().associate { it.key to it.value.asString }
+            }.getOrDefault(emptyMap())
+            catalogue = homeLeagues + cached
+            catalogueLoaded = true
+        }
+        if (!force && file.exists() && System.currentTimeMillis() - file.lastModified() < 7 * day) return catalogue
+        val loaded = runCatching {
+            val root = fetchJson("https://sports.core.api.espn.com/v2/sports/soccer/leagues?limit=500")
+            val count = root.s("count").toIntOrNull() ?: error("Missing competition count")
+            val pages = root.s("pageCount").toIntOrNull() ?: error("Missing page count")
+            val items = (1..pages).flatMap { page ->
+                (if (page == 1) root else fetchJson("https://sports.core.api.espn.com/v2/sports/soccer/leagues?limit=500&page=$page")).list("items")
+            }
+            val slugs = items.map { it.s("\$ref").substringBefore('?').substringAfterLast('/') }
+                .filter { it.matches(Regex("[a-zA-Z0-9._-]+")) }.distinct()
+            check(slugs.size == count)
+            slugs.associateWith { slug ->
+                catalogue[slug] ?: slug.replace('.', ' ').replace('_', ' ').uppercase(Locale.UK)
+            }
+        }.getOrNull() ?: return catalogue
+        catalogue = homeLeagues + loaded
+        runCatching { file.writeText(gson.toJson(catalogue)) }
+        return catalogue
+    }
+
+    @Synchronized fun competitionName(ctx: Context, slug: String): String {
+        val preferences = ctx.getSharedPreferences("espn_competition_names", 0)
+        preferences.getString(slug, null)?.let { return it }
+        val name = runCatching {
+            val item = fetchJson("https://sports.core.api.espn.com/v2/sports/soccer/leagues/$slug?lang=en&region=us")
+            item.s("name").ifBlank { item.s("displayName") }
+        }.getOrDefault("")
+        if (name.isNotBlank()) {
+            preferences.edit().putString(slug, name).apply()
+            catalogue = catalogue + (slug to name)
+        }
+        return name.ifBlank { catalogue[slug] ?: slug }
+    }
+
     private val archivedScores = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<SportEvent>>>()
     private val homeCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<SportEvent>>>()
     private fun secondary(slug: String, start: Long, end: Long): List<SportEvent> {
-            val league = homeLeagues.getValue(slug)
+            val league = catalogue[slug] ?: slug
             val backupId = leagueIds[league] ?: mapOf("esp.1" to "4335", "ger.1" to "4331",
                 "sco.1" to "4330", "uefa.champions" to "4480", "uefa.europa" to "4481",
                 "eng.fa" to "4482", "eng.league_cup" to "4570")[slug]
@@ -429,17 +482,17 @@ object Sports {
         return overlayLive(live, fixtures.filter { it.start >= now - 3 * 3600000L }) to complete
     }
 
-    private val scheduleLocks = homeLeagues.keys.associateWith { Any() }
+    private val scheduleLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
     private fun scheduleWindow(
         ctx: Context, slug: String, now: Long, force: Boolean, history: Boolean = false
     ): Pair<List<SportEvent>, Boolean> =
-        synchronized(scheduleLocks.getValue(slug)) { fetchSchedule(ctx, slug, now, force, history) }
+        synchronized(scheduleLocks.computeIfAbsent(slug) { Any() }) { fetchSchedule(ctx, slug, now, force, history) }
 
     private fun fetchSchedule(
         ctx: Context, slug: String, now: Long, force: Boolean, history: Boolean
     ): Pair<List<SportEvent>, Boolean> {
-        val league = homeLeagues.getValue(slug)
+        val league = catalogue[slug] ?: slug
         val fallback = FootballData.fallback(ctx)
         if (FootballData.usesApi(ctx)) {
             val api = FootballData.schedule(ctx,slug,force)
@@ -691,7 +744,24 @@ object Sports {
             }
             if(names.isEmpty()) emptyList() else listOf(title)+names
         }
-        return MatchDetails(result, incidents, lineups, phase, state?.s("shortDetail"), comp?.let { goals(it) })
+        val sides = root.obj("boxscore")?.list("teams").orEmpty()
+        fun teamStats(side: String): Map<String, Pair<String, String>> {
+            val competitor = comp?.list("competitors")?.firstOrNull { it.s("homeAway") == side }
+            val id = competitor?.obj("team")?.s("id").orEmpty()
+            val team = sides.firstOrNull { it.obj("team")?.s("id") == id }
+            return team?.list("statistics").orEmpty().mapNotNull { stat ->
+                val key = stat.s("name").ifBlank { stat.s("label") }
+                if (key.isBlank()) null else key to (stat.s("label").ifBlank { key } to stat.s("displayValue"))
+            }.toMap()
+        }
+        val homeStats = teamStats("home")
+        val awayStats = teamStats("away")
+        val comparisons = (homeStats.keys + awayStats.keys).distinct().map { key ->
+            Comparison(homeStats[key]?.first ?: awayStats[key]?.first ?: key,
+                homeStats[key]?.second.orEmpty(), awayStats[key]?.second.orEmpty())
+        }
+        val centre = if (comparisons.isEmpty()) null else MatchCentreData(emptyList(), comparisons, emptyList(), "")
+        return MatchDetails(result, incidents, lineups, phase, state?.s("shortDetail"), comp?.let { goals(it) }, centre = centre)
     }
     fun liveMatch(ctx: Context, event: SportEvent, force: Boolean): Pair<SportEvent, MatchDetails?> {
         val e = event.matchId?.let { event.copy(id=it,matchId=null) } ?: event
@@ -788,7 +858,7 @@ object Sports {
         val incidents = first?.incidents.orEmpty().ifEmpty { second?.incidents.orEmpty() }
         val lineups = first?.lineups.orEmpty().ifEmpty { second?.lineups.orEmpty() }
         val result = MatchDetails(first?.score.orEmpty().ifBlank { second?.score.orEmpty() }.ifBlank { old?.score.orEmpty() },
-            incidents.ifEmpty { old?.incidents.orEmpty() }, lineups.ifEmpty { old?.lineups.orEmpty() }, first?.phase ?: second?.phase, first?.status ?: second?.status, first?.goals ?: second?.goals)
+            incidents.ifEmpty { old?.incidents.orEmpty() }, lineups.ifEmpty { old?.lineups.orEmpty() }, first?.phase ?: second?.phase, first?.status ?: second?.status, first?.goals ?: second?.goals, centre = first?.centre ?: second?.centre ?: old?.centre)
         val incomplete = incidents.isEmpty() || lineups.isEmpty()
         log("Parsed · $id", "${incidents.size} incidents · ${lineups.size} line-up rows" +
             if (incomplete && old != null) " · retained available saved data" else "", incomplete)
@@ -1311,11 +1381,13 @@ fun TablesScreen(onTeam:(String)->Unit = {}) {
                     TextButton(onClick=close){Text("Close")}
                 }
                 if (stale) Text("Update failed · Showing the last available match details",color=Color(0xffffd477))
-                val tabs = listOf("Incidents","Line-ups") + if (centre!=null) listOf("Statistics","Players") else emptyList()
+                val tabs = listOf("Incidents","Line-ups & stats") + if (centre?.reports?.isNotEmpty() == true) listOf("Players") else emptyList()
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     tabs.forEach { name -> FilterChip(selected=section==name,onClick={section=name},label={Text(name)}) }
                 }
-                if (centre!=null && section!="Incidents" && (section!="Line-ups" || centre.squads.isNotEmpty())) {
+                if (section == "Line-ups & stats") {
+                    MatchOverview(centre, details?.lineups.orEmpty())
+                } else if (centre!=null && section=="Players") {
                     CentreSection(centre,current,section,revision) { section="Players" }
                 } else {
                     val list=if(section=="Line-ups") details?.lineups.orEmpty() else details?.incidents ?: current.scorers.orEmpty()

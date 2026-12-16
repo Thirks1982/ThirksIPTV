@@ -102,14 +102,16 @@ private fun MatchHero(e: SportEvent, now: Long, find: () -> Unit, details: () ->
 internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Unit, layout:HomeLayout, wide:Boolean) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("home_football", 0) }
-    val schedules = Sports.homeLeagues.filterKeys(layout::includes)
+    var catalogue by remember { mutableStateOf(Sports.catalogue) }
+    LaunchedEffect(Unit) { catalogue = withContext(Dispatchers.IO) { Sports.loadCatalogue(ctx) } }
+    val schedules = catalogue.filterKeys { layout.includes(it) && (layout.competitions.isNotEmpty() || it in Sports.homeLeagues) }
     val ufc = mapOf("ufc" to "UFC")
     val options = if (FootballData.usesApi(ctx)) mapOf("live" to "Live now") + ufc + schedules else schedules + ufc
     if (options.isEmpty()) {
         Text("Select a scheduled competition in Customise Home or enable API-Football for live games.")
         return
     }
-    var slug by remember { mutableStateOf(prefs.getString("league", null)?.takeIf { it == "mine" || it in options } ?: options.keys.first()) }
+    var slug by remember(options) { mutableStateOf(prefs.getString("league", null)?.takeIf { it == "mine" || it in options } ?: options.keys.first()) }
     var teams by remember { mutableStateOf(Sports.myTeams) }
     var editing by remember { mutableStateOf(false) }
     var centre by remember { mutableStateOf<SportEvent?>(null) }
@@ -281,10 +283,13 @@ internal fun CustomiseHome(layout:HomeLayout, close:()->Unit, save:(HomeLayout)-
     val prefs = remember { ctx.getSharedPreferences("home_football",0) }
     var position by remember { mutableStateOf(layout.position) }
     var selected by remember { mutableStateOf(layout.competitions) }
-    val choices = remember {
+    var catalogue by remember { mutableStateOf(Sports.catalogue) }
+    LaunchedEffect(Unit) { catalogue = withContext(Dispatchers.IO) { Sports.loadCatalogue(ctx) } }
+    var search by remember { mutableStateOf("") }
+    val choices = remember(catalogue) {
         val seen = prefs.all.filterKeys { it.startsWith("seen:") }
             .mapKeys { it.key.removePrefix("seen:") }.mapValues { it.value.toString() }
-        Sports.homeLeagues + (seen - Sports.homeLeagues.keys).toList().sortedBy { it.second }.toMap()
+        catalogue + (seen - catalogue.keys).toList().sortedBy { it.second }.toMap()
     }
     AlertDialog(onDismissRequest=close, title={ Text("Customise Home") }, text={
         androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max=430.dp),
@@ -295,10 +300,13 @@ internal fun CustomiseHome(layout:HomeLayout, close:()->Unit, save:(HomeLayout)-
             }
             if (position!="Hidden") {
                 item { Text("Football competitions",color=Theme.accent,fontWeight=FontWeight.Bold) }
-                item { Text("Choose leagues for Home. Sports Centre still shows all competitions. More leagues appear as they go live.",
+                item { Text("Selections apply to Home and Sports Centre.",
                     style=MaterialTheme.typography.bodySmall) }
                 item { SettingsChip(selected.isEmpty(),{selected=emptySet()}) { Text("All competitions") } }
-                items(choices.toList(),key={it.first}) { (id,label) ->
+                item { OutlinedTextField(search, { search = it }, label = { Text("Search competitions") }, singleLine = true) }
+                items(choices.toList().filter { it.first.contains(search,true) || it.second.contains(search,true) },key={it.first}) { (id,initialLabel) ->
+                    var label by remember(id, initialLabel) { mutableStateOf(initialLabel) }
+                    LaunchedEffect(id) { if (id !in Sports.homeLeagues && !id.startsWith("api-")) label = withContext(Dispatchers.IO) { Sports.competitionName(ctx,id) } }
                     SettingsChip(id in selected,{
                         selected=if (id in selected) selected-id else selected+id
                     }) { Text(label) }

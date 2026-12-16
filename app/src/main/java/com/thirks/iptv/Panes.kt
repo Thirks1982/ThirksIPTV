@@ -557,6 +557,14 @@ private object HomeCache {
         SideEffect { onHomeArt(candidates.filter { it.startsWith("http") }.distinct()) }
     }
     var layout by remember { mutableStateOf(HomeLayout.load(context)) }
+    DisposableEffect(context) {
+        val prefs = context.getSharedPreferences("home_football", 0)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "competitions") layout = HomeLayout.load(context)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     var customise by remember { mutableStateOf(false) }
     if (customise) CustomiseHome(layout,{ customise=false }) {
         layout=it

@@ -65,7 +65,20 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
     val ctx = LocalContext.current
     val preferences = remember(ctx) { ctx.getSharedPreferences("sports_ui", 0) }
     var section by rememberSaveable { mutableStateOf(SportsSection.MyTeams) }
-    var competition by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectionPrefs = remember(ctx) { ctx.getSharedPreferences("home_football", 0) }
+    var selected by remember { mutableStateOf(selectionPrefs.getStringSet("competitions", emptySet()).orEmpty().toSet()) }
+    var catalogue by remember { mutableStateOf(Sports.catalogue) }
+    var search by rememberSaveable { mutableStateOf("") }
+    DisposableEffect(selectionPrefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+            if (key == "competitions") selected = prefs.getStringSet(key, emptySet()).orEmpty().toSet()
+        }
+        selectionPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { selectionPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    LaunchedEffect(Unit) {
+        catalogue = withContext(Dispatchers.IO) { Sports.loadCatalogue(ctx) }
+    }
     var team by rememberSaveable { mutableStateOf<String?>(null) }
     var hideScores by rememberSaveable { mutableStateOf(preferences.getBoolean("hideScores", false)) }
     var favourites by remember { mutableStateOf(Sports.myTeams) }
@@ -85,7 +98,7 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
             (favourites + listOfNotNull(team)).distinct().flatMap { Sports.cachedFixtures(ctx, it) }
         }
     }
-    LaunchedEffect(revision) {
+    LaunchedEffect(revision, selected) {
         val (saved, teams) = withContext(Dispatchers.IO) {
             Sports.loadTeams(ctx)
             Sports.cachedCentre(ctx) to Sports.myTeams
@@ -111,20 +124,19 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
     val events = remember(rows, teamRows, now) {
         Sports.dedupeFixtures(rows + teamRows).filter { it.start >= now - 30 * 86400000L }
     }
-    val competitions = remember(events) {
+    val competitions = remember(events, catalogue) {
         val supplied = events.filter { it.league.isNotBlank() && it.competitionKey().isNotBlank() }
             .groupBy { it.competitionKey() }
-        (Sports.homeLeagues.map { (key, name) ->
+        (catalogue.map { (key, name) ->
             CentreCompetition(key, name, supplied[key]?.firstNotNullOfOrNull { it.leagueBadge })
-        } + supplied.filterKeys { it !in Sports.homeLeagues }.map { (key, matches) ->
+        } + supplied.filterKeys { it !in catalogue }.map { (key, matches) ->
             CentreCompetition(key, matches.first().league, matches.firstNotNullOfOrNull { it.leagueBadge })
         }).sortedBy { it.name }
     }
-    val chosenLeague = competitions.firstOrNull { it.key == competition }
     val selectedTeam = team
-    val shown = remember(events, competition, section, selectedTeam, favourites) {
+    val shown = remember(events, selected, section, selectedTeam, favourites) {
         events.filter { match ->
-            (competition == null || match.competitionKey() == competition) &&
+            (selected.isEmpty() || match.competitionKey() in selected) &&
                 when {
                     section == SportsSection.MyTeams && selectedTeam == null -> favourites.any { Sports.forTeam(match, it) }
                     selectedTeam != null && (section == SportsSection.MyTeams || section == SportsSection.Fixtures) -> Sports.forTeam(match, selectedTeam)
@@ -163,7 +175,7 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            CentreControl(chosenLeague?.name ?: "All competitions", selected = chosenLeague != null) { showFilters = true }
+            CentreControl(if (selected.isEmpty()) "All competitions" else "${selected.size} competitions", selected = selected.isNotEmpty()) { showFilters = true }
             if (section == SportsSection.MyTeams) CentreControl("Edit teams") { manageTeams = true }
             if (section == SportsSection.Competitions) CentreControl("League tables") { showTables = true }
             if (section == SportsSection.Fixtures && team != null) CentreControl("Clear team filter") { team = null }
@@ -196,13 +208,7 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
                     }
                 }
             }
-            if (section == SportsSection.Competitions && competition == null) {
-                items(competitions, key = { "competition:${it.key}" }) { league ->
-                    CentreControl(league.name, modifier = Modifier.fillMaxWidth(), badge = league.badge) {
-                        competition = league.key
-                    }
-                }
-            } else {
+            run {
                 val liveMatches = shown.filter { it.centreStatus(now) == MatchStatus.Live }
                 val fixtures = shown.filter { it.centreStatus(now) == MatchStatus.Upcoming }
                 val results = shown.filter { it.centreStatus(now) == MatchStatus.Final }.asReversed()
@@ -239,15 +245,21 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
                 }
                 LazyColumn(Modifier.heightIn(max = 280.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     item {
-                        CentreControl("All competitions", Modifier.fillMaxWidth(), competition == null) {
-                            competition = null
-                            showFilters = false
+                        CentreControl("All competitions", Modifier.fillMaxWidth(), selected.isEmpty()) {
+                            selectionPrefs.edit().putStringSet("competitions", emptySet()).apply()
                         }
                     }
-                    items(competitions, key = { it.key }) { league ->
-                        CentreControl(league.name, Modifier.fillMaxWidth(), competition == league.key, badge = league.badge) {
-                            competition = league.key
-                            showFilters = false
+                    item {
+                        OutlinedTextField(search, { search = it }, label = { Text("Search competitions") }, singleLine = true)
+                    }
+                    items(competitions.filter { it.name.contains(search, true) || it.key.contains(search, true) }, key = { it.key }) { league ->
+                        var label by remember(league.key, league.name) { mutableStateOf(league.name) }
+                        LaunchedEffect(league.key) {
+                            if (league.key !in Sports.homeLeagues) label = withContext(Dispatchers.IO) { Sports.competitionName(ctx, league.key) }
+                        }
+                        CentreControl(label, Modifier.fillMaxWidth(), league.key in selected, badge = league.badge) {
+                            val next = if (league.key in selected) selected - league.key else selected + league.key
+                            selectionPrefs.edit().putStringSet("competitions", next).apply()
                         }
                     }
                 }
@@ -268,7 +280,6 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
                 CentreControl("Back to Competitions") { showTables = false }
                 TablesScreen { club ->
                     team = club
-                    competition = null
                     section = SportsSection.Fixtures
                     showTables = false
                 }
