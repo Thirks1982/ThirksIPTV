@@ -51,3 +51,6 @@ Phase 7F: when suitable official UFC event artwork is missing or fails to decode
 
 ### Match details Design A — artwork refinement (owner-approved)
 Use verified team banners where available in the cinematic scoreboard header, otherwise team crests on adaptive club-coloured backgrounds, then initials. Keep score, clock and names legible with restrained overlays; reuse cached artwork. This refinement applies to match details in 7D.1, not a new lineup design requirement.
+
+## Owner-approved lineup design — Hybrid (17 December 2026)
+7D.1: large cinematic horizontal pitch, opposing teams with keepers at opposite ends, verified formations (label estimates), team-coloured player outlines, names, available ratings and substitutes beneath. 7D.2: cached player portraits and interactive player preview beside pitch on widescreen or below on mobile; focus updates preview from cached data only, OK/tap opens reusable full player profile. Missing portraits use silhouettes; unavailable ratings/stats remain unknown. Preserve remote focus/scroll on return, readable layouts, spoiler-free rules and explicit on-demand enrichment; no per-focus network calls or new polling.
