@@ -69,6 +69,7 @@ private fun FighterImage(url: String?, size: Int) {
 }
 
 @Composable
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 internal fun UfcFightDetails(event: SportEvent, find: () -> Unit, close: () -> Unit) {
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize().padding(12.dp), color = Color(0xFF17191D),
