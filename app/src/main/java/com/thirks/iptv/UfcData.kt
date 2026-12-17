@@ -35,7 +35,8 @@ internal object UfcData {
                 val first = pair.child("first")
                 val second = pair.child("second")
                 UfcBout(first.field("name"), second.field("name"), first.field("logo"), second.field("logo"),
-                    cardGroup(fight.field("card"), fight.field("segment"), fight.field("type")),
+                    cardGroup(fight.field("card"), fight.field("segment"), fight.field("type"))
+                        ?: "Main card".takeIf { fight.field("is_main") == "true" },
                     fight.field("category"), fight.child("status").field("long"))
             }
             SportEvent(id="mma:"+main.field("id"), home=a.field("name").ifBlank { "TBC" },
@@ -123,10 +124,12 @@ internal object UfcData {
                 if (fighters.size != 2 || fighters.any { it.field("displayName").isBlank() }) return@mapNotNull null
                 fun photo(athlete: JsonObject) = athlete.child("headshot").field("href").ifBlank { athlete.field("headshot") }
                 val type = fight.child("type")
+                val group = cardGroup(type.field("text"), type.field("abbreviation"), fight.field("cardSegment"))
+                val division = fight.field("weightClass").ifBlank { fight.child("weightClass").field("text") }
+                    .ifBlank { type.field("abbreviation").takeIf { group == null }.orEmpty() }
                 UfcBout(fighters[0].field("displayName"), fighters[1].field("displayName"),
                     photo(fighters[0]), photo(fighters[1]),
-                    cardGroup(type.field("text"), type.field("abbreviation"), fight.field("cardSegment")),
-                    fight.field("weightClass").ifBlank { fight.child("weightClass").field("text") },
+                    group, division,
                     fight.child("status").child("type").field("shortDetail"))
             }
             val names=name.substringAfter(": ","").split(Regex("(?i) +vs?\\.? +"),limit=2)
