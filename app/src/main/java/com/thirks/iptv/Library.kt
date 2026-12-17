@@ -59,6 +59,19 @@ object Library {
         p.edit().putString("progress", gson.toJson(updated)).apply()
         progressRevision.intValue++
     }
+    fun hiddenRecentLive(): Set<String> = p.getStringSet("hiddenRecentLive", emptySet()).orEmpty()
+
+    fun hideRecentLive(key: String) {
+        p.edit().putStringSet("hiddenRecentLive", hiddenRecentLive() + key).apply()
+    }
+
+    fun showRecentLive(key: String): Boolean {
+        val hidden = hiddenRecentLive()
+        if (key !in hidden) return false
+        p.edit().putStringSet("hiddenRecentLive", hidden - key).apply()
+        return true
+    }
+
     fun addRecent(c: Channel) {
         if (!::p.isInitialized || c.url.isBlank()) return
         if (c.type != "live") hideFromContinue(c, false)

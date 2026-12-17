@@ -4,6 +4,9 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,7 +27,9 @@ import kotlinx.coroutines.delay
     tv:Boolean=false,playing:Channel?=null,onPreview:(Channel)->Unit=play,onStopPreview:()->Unit={},
     preview:@Composable (Modifier)->Unit={ mod -> Box(mod,contentAlignment=Alignment.Center){Text("Press OK to watch")} },
     groupCommand:@Composable ()->Unit={},isFavourite:(Channel)->Boolean = { false },onFavourite:(Channel)->Unit={},onManageGroups:()->Unit={},
-    programmes:(Channel)->List<Prog> = { Epg.forChannel(it) }, previewCommands:@Composable RowScope.()->Unit = {}
+    programmes:(Channel)->List<Prog> = { Epg.forChannel(it) }, previewCommands:@Composable RowScope.()->Unit = {},
+    onChannelActions: (Channel) -> Unit = {}, channelKey: (Channel) -> String = LiveIdentity::source,
+    guideTarget: String? = null, onGuideTargetReached: () -> Unit = {}
 ){
     var query by remember{mutableStateOf("")}
     var offset by remember{mutableStateOf(0)}
@@ -36,7 +41,23 @@ import kotlinx.coroutines.delay
     val date=remember{SimpleDateFormat("EEE d MMM HH:mm",Locale.UK)}
     val matched=remember(channels,revision,Epg.updated){Epg.matched(channels)}
     fun nowFor(c: Channel, time: Long) = programmes(c).firstOrNull { it.start <= time && time < it.stop }
-    val visible=remember(channels,query){channels.filter{it.name.contains(query,true)}}
+    val visible=remember(channels,query){channels.filter{it.name.contains(query,true) || LiveIdentity.displayName(it).contains(query,true)}}
+    val listState = rememberLazyListState()
+    val targetFocus = remember { FocusRequester() }
+    LaunchedEffect(guideTarget) {
+        if (guideTarget != null) {
+            offset = 0
+            query = ""
+            val index = channels.indexOfFirst { channelKey(it) == guideTarget }
+            if (index >= 0) {
+                withFrameNanos { }
+                listState.scrollToItem(index)
+                withFrameNanos { }
+                runCatching { targetFocus.requestFocus() }
+            }
+            onGuideTargetReached()
+        }
+    }
     var selected by remember{mutableStateOf<Pair<Channel,Prog>?>(null)}
     var highlighted by remember(channels,start,query){mutableStateOf<Pair<Channel,Prog?>?>(null)}
     var searchOpen by remember{mutableStateOf(false)}
@@ -48,15 +69,15 @@ import kotlinx.coroutines.delay
             Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(12.dp)).padding(8.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                     val c=active?.first; val p=active?.second
-                    Text(p?.title ?: c?.name ?: "TV Guide",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
-                    if(c!=null) Text(c.name+if(p!=null) " · ${fmt.format(p.start)} – ${fmt.format(p.stop)}" else "",color=Theme.accent,style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(p?.title ?: c?.let(LiveIdentity::displayName) ?: "TV Guide",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    if(c!=null) Text(LiveIdentity.displayName(c)+if(p!=null) " · ${fmt.format(p.start)} – ${fmt.format(p.stop)}" else "",color=Theme.accent,style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
                     if(p!=null && now in p.start until p.stop) LinearProgressIndicator(progress={((now-p.start).toFloat()/(p.stop-p.start).coerceAtLeast(1L)).coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth(0.8f).height(2.dp),color=Theme.accent)
                     Text(p?.desc?.takeIf{it.isNotBlank()} ?: if(c!=null) "No programme description" else "Select a channel",style=MaterialTheme.typography.bodySmall,color=Color.LightGray,maxLines=2,overflow=TextOverflow.Ellipsis)
                 }
                 Column(Modifier.fillMaxWidth(0.27f).widthIn(max=260.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).clip(RoundedCornerShape(8.dp)).background(Color(0xCC000000))) { preview(Modifier.matchParentSize()) }
                     Row(Modifier.horizontalScroll(rememberScrollState()), content = previewCommands)
-                    Text(playing?.name ?: "OK to preview",color=Color.LightGray,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(playing?.let(LiveIdentity::displayName) ?: "OK to preview",color=Color.LightGray,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
             }
         } else Row(verticalAlignment=Alignment.CenterVertically){
@@ -82,7 +103,7 @@ import kotlinx.coroutines.delay
             Button(onClick=refresh,enabled=!busy){Text(if(busy)"Refreshing…" else "Refresh EPG")}
             }
         }
-        if(tv) Text("${date.format(start)} · $matched / ${channels.size} matched · OK preview / full screen",style=MaterialTheme.typography.labelSmall,color=Color.LightGray,maxLines=1)
+        if(tv) Text("${date.format(start)} · $matched / ${channels.size} matched · OK to watch · Hold for options",style=MaterialTheme.typography.labelSmall,color=Color.LightGray,maxLines=1)
         else Text("$matched / ${channels.size} channels matched · ${if(Epg.updated>0) "Updated "+date.format(Epg.updated) else Epg.status}",style=MaterialTheme.typography.labelSmall,color=Color.LightGray)
         if(!tv || searchOpen) ProviderField(query,{query=it},"Find channel",compact=tv)
         if(matched==0)Text("No matching guide data. Refresh EPG to check your provider.",color=Theme.accent)
@@ -98,14 +119,14 @@ import kotlinx.coroutines.delay
                     Text("CHANNEL",Modifier.width(nameWidth).padding(6.dp),color=Theme.accent,style=MaterialTheme.typography.labelSmall)
                     Row(Modifier.horizontalScroll(scroll)){repeat(6){Text(fmt.format(start+it*1800000L),Modifier.width(unit).padding(6.dp),color=Theme.accent)}}
                 }
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(if(tv) 2.dp else 3.dp)){
-                    items(visible){c->
+                LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=listState,verticalArrangement=Arrangement.spacedBy(if(tv) 2.dp else 3.dp)){
+                    items(visible, key=channelKey){c->
                         Row(verticalAlignment=Alignment.CenterVertically){
                             var channelFocus by remember(c){mutableStateOf(false)}
-                            Row(Modifier.width(nameWidth).height(rowHeight).onFocusChanged{channelFocus=it.isFocused;if(tv && it.isFocused) highlighted=c to nowFor(c,now)}.glass(RoundedCornerShape(6.dp),channelFocus).clickable{if(tv) onPreview(c) else play(c)}.padding(if(tv) 3.dp else 5.dp),verticalAlignment=Alignment.CenterVertically){
+                            Row(Modifier.width(nameWidth).height(rowHeight).then(if (guideTarget == channelKey(c)) Modifier.focusRequester(targetFocus) else Modifier).onFocusChanged{channelFocus=it.isFocused;if(tv && it.isFocused) highlighted=c to nowFor(c,now)}.glass(RoundedCornerShape(6.dp),channelFocus).selectWithHold({ if(tv) onPreview(c) else play(c) }, "Channel options", { onChannelActions(c) }).padding(if(tv) 3.dp else 5.dp),verticalAlignment=Alignment.CenterVertically){
                                 ChannelLogo(c,Modifier.size(if(tv) (rowHeight-8.dp).coerceIn(20.dp,Theme.tvLogoSize.dp) else 40.dp))
                                 Spacer(Modifier.width(5.dp))
-                                Text((if(tv && isFavourite(c)) "★ " else "")+c.name,maxLines=if(tv) 2 else 3,overflow=TextOverflow.Ellipsis,style=if(tv) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelSmall,modifier=Modifier.weight(1f))
+                                Text((if(tv && isFavourite(c)) "★ " else "")+LiveIdentity.displayName(c),maxLines=if(tv) 2 else 3,overflow=TextOverflow.Ellipsis,style=if(tv) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelSmall,modifier=Modifier.weight(1f))
                             }
                             Row(Modifier.horizontalScroll(scroll)){
                                 Box(Modifier.width(timeline).height(rowHeight).background(Theme.base.copy(alpha=0.50f))){
@@ -115,7 +136,7 @@ import kotlinx.coroutines.delay
                                         val x=unit*((maxOf(p.start,start)-start)/1800000f)
                                         val w=unit*((minOf(p.stop,end)-maxOf(p.start,start))/1800000f)
                                         var focused by remember(c,p){mutableStateOf(false)}
-                                        Column(Modifier.offset(x=x).width(w).fillMaxHeight().clipToBounds().padding(1.dp).onFocusChanged{focused=it.isFocused;if(tv && it.isFocused) highlighted=c to p}.glass(RoundedCornerShape(5.dp),focused,if(now in p.start until p.stop) Theme.accent.copy(alpha=0.16f) else Color.Transparent).clickable{if(tv && now in p.start until p.stop) onPreview(c) else selected=c to p}.padding(if(tv) 3.dp else 5.dp)){
+                                        Column(Modifier.offset(x=x).width(w).fillMaxHeight().clipToBounds().padding(1.dp).onFocusChanged{focused=it.isFocused;if(tv && it.isFocused) highlighted=c to p}.glass(RoundedCornerShape(5.dp),focused,if(now in p.start until p.stop) Theme.accent.copy(alpha=0.16f) else Color.Transparent).selectWithHold({ if(tv && now in p.start until p.stop) onPreview(c) else selected=c to p }, "Channel options", { onChannelActions(c) }).padding(if(tv) 3.dp else 5.dp)){
                                             if(w>=36.dp) Text(p.title,maxLines=if(tv) 1 else 2,overflow=TextOverflow.Ellipsis,style=if(tv) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelSmall,fontWeight=if(focused) FontWeight.Medium else FontWeight.Normal)
                                             if(w>=100.dp && (!tv || Theme.tvDensity=="Large")) Text("${fmt.format(p.start)} – ${fmt.format(p.stop)}",maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,color=Theme.accent)
                                         }
@@ -136,5 +157,5 @@ import kotlinx.coroutines.delay
         Tile(if(busy) "EPG refreshing…" else "Refresh EPG") {if(!busy)refresh();optionsOpen=false}
         Tile("Manage groups") {optionsOpen=false;onManageGroups()}
     }},confirmButton={TextButton(onClick={optionsOpen=false}){Text("Close")}})
-    selected?.let{(c,p)->AlertDialog(onDismissRequest={selected=null},containerColor=Theme.panel.copy(alpha=1f),title={Text(p.title)},text={Text("${c.name}\n${date.format(p.start)} – ${fmt.format(p.stop)}\n\n${p.desc.ifBlank{"No description available"}}")},confirmButton={TextButton(onClick={selected=null;play(c)}){Text("Watch channel")}},dismissButton={TextButton(onClick={selected=null}){Text("Close")}})}
+    selected?.let{(c,p)->AlertDialog(onDismissRequest={selected=null},containerColor=Theme.panel.copy(alpha=1f),title={Text(p.title)},text={Text("${LiveIdentity.displayName(c)}\n${date.format(p.start)} – ${fmt.format(p.stop)}\n\n${p.desc.ifBlank{"No description available"}}")},confirmButton={TextButton(onClick={selected=null;play(c)}){Text("Watch channel")}},dismissButton={TextButton(onClick={selected=null}){Text("Close")}})}
 }

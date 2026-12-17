@@ -45,7 +45,7 @@ private val blue: Color get() = Theme.accent
 @Composable fun ChannelLogo(c:Channel, modifier:Modifier=Modifier) {
     var loaded by remember(c.logo) { mutableStateOf(false) }
     Box(modifier.clip(RoundedCornerShape(10.dp)).background(Theme.panel.copy(alpha=0.62f)),contentAlignment=Alignment.Center) {
-        if(!loaded) Text(c.name.trim().split(" ").filter{it.isNotBlank()}.take(2).joinToString(""){it.take(1)}.uppercase(Locale.ROOT),color=Theme.accent,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelMedium)
+        if(!loaded) Text(LiveIdentity.displayName(c).trim().split(" ").filter{it.isNotBlank()}.take(2).joinToString(""){it.take(1)}.uppercase(Locale.ROOT),color=Theme.accent,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelMedium)
         if(c.logo.startsWith("http")) AsyncImage(model=c.logo,contentDescription=null,modifier=Modifier.fillMaxSize().padding(3.dp),contentScale=ContentScale.Fit,onSuccess={loaded=true},onError={loaded=false})
     }
 }
@@ -56,7 +56,7 @@ private val blue: Color get() = Theme.accent
     val tv=isTelevision(LocalContext.current)
     Row(modifier.fillMaxWidth().padding(vertical = if(tv) 1.dp else 2.dp).onFocusChanged { focused = it.isFocused }
         .then(if(focused || selected) Modifier.glass(RoundedCornerShape(14.dp),focused,if(selected) Theme.accent.copy(alpha=0.14f) else Color.Transparent) else Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0x08FFFFFF)))
-        .then(if (onHold == null) Modifier.clickable(onClick = onClick) else Modifier.selectWithHold(onClick, "Channel quality", onHold)).padding(horizontal = if(tv) 8.dp else 12.dp, vertical = if(tv) Theme.tvRowPadding.dp else 10.dp),
+        .then(if (onHold == null) Modifier.clickable(onClick = onClick) else Modifier.selectWithHold(onClick, "Channel options", onHold)).padding(horizontal = if(tv) 8.dp else 12.dp, vertical = if(tv) Theme.tvRowPadding.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically, content = content)
 }
 
@@ -68,30 +68,39 @@ private val blue: Color get() = Theme.accent
 @Composable internal fun LiveBrowser(channels: List<Channel>, isFavourite: (Channel) -> Boolean, revision: Int, wide: Boolean,
                             grp: String?, setGrp: (String?) -> Unit, chan: Channel?, setChan: (Channel?) -> Unit,
                             onOpen: (Channel) -> Unit, onCatchUp: (Channel, Prog) -> Unit,
-                            onFav: (Channel) -> Unit, onPreview: (Channel) -> Unit, onClosePreview: () -> Unit, previewPlaying: Boolean, onTogglePreview: () -> Unit, preview: @Composable (Modifier) -> Unit, channelKey: (Channel) -> String, programmes: (Channel) -> List<Prog>,
-                            qualitySources: (Channel) -> List<Channel>, qualityResult: (Channel) -> LiveQuality.Result?,
+                            onFav: (Channel) -> Unit, onChannelSelect: (Channel) -> Unit, onChannelActions: (Channel) -> Unit, onClosePreview: () -> Unit, previewPlaying: Boolean, onTogglePreview: () -> Unit, preview: @Composable (Modifier) -> Unit, channelKey: (Channel) -> String, programmes: (Channel) -> List<Prog>,
+                            qualitySources: (Channel) -> List<Channel>, qualityResult: (Channel) -> LiveQuality.Result?, isPlayingSource: (Channel) -> Boolean,
+                            returnFocus: String?, onFocusRestored: () -> Unit,
                             previewCommands: @Composable RowScope.() -> Unit, top: @Composable () -> Unit) {
     val tv=isTelevision(LocalContext.current)
     // grp: null = not chosen yet, "*" = all, "★" = favourites. Hoisted to MainActivity so exiting full-screen playback can reset it to Groups.
     var q by rememberSaveable { mutableStateOf("") }
-    var rev by remember { mutableStateOf(0) }
     val hm = remember { SimpleDateFormat("HH:mm", Locale.UK) }
     val dm = remember { SimpleDateFormat("EEE HH:mm", Locale.UK) }
     val groups = remember(channels) { val present = channels.map { it.group }.toSet(); Store.allGroups("live").filter { it in present } }
     val counts = remember(channels) { channels.groupingBy { it.group }.eachCount() }
     val effective = if (wide) (grp ?: "*") else grp
-    val list = remember(channels, effective, q, revision, rev) {
-        if (q.isNotBlank()) channels.filter { it.name.contains(q, true) }.distinctBy(channelKey)
+    val list = remember(channels, effective, q, revision) {
+        if (q.isNotBlank()) channels.filter { it.name.contains(q, true) || LiveIdentity.displayName(it).contains(q, true) }.distinctBy(channelKey)
         else when (effective) { null -> emptyList(); "*" -> channels.distinctBy(channelKey); "★" -> channels.filter { isFavourite(it) }.distinctBy(channelKey); else -> channels.filter { it.group == effective } }
     }
     fun nowFor(c: Channel) = System.currentTimeMillis().let { now -> programmes(c).firstOrNull { it.start <= now && now < it.stop } }
     val title = when (effective) { "*" -> "All channels"; "★" -> "Favourites"; null -> ""; else -> (effective ?: "").ifBlank { "Uncategorised" } }
     BackHandler(enabled = !wide && (chan != null || grp != null || q.isNotBlank())) { if (chan != null) setChan(null) else { setGrp(null); q = "" } }
-    LaunchedEffect(chan) { val c = chan; if (c != null && nowFor(c) == null && withContext(Dispatchers.IO) { Epg.fetchShort(c) }) rev++ }
-
     val selectedFocus = remember { FocusRequester() }
     val channelState = rememberLazyListState()
-    LaunchedEffect(wide) { if (wide && chan != null) { val index = list.indexOf(chan); if (index >= 0) { channelState.scrollToItem(index); withFrameNanos { }; runCatching { selectedFocus.requestFocus() } } } }
+    val focusedKey = returnFocus ?: chan?.let(channelKey)?.takeIf { wide }
+    LaunchedEffect(wide, returnFocus) {
+        if (focusedKey != null) {
+            val index = list.indexOfFirst { channelKey(it) == focusedKey }
+            if (index >= 0) {
+                channelState.scrollToItem(index)
+                withFrameNanos { }
+                runCatching { selectedFocus.requestFocus() }
+            }
+        }
+        if (returnFocus != null) onFocusRestored()
+    }
     @Composable fun GroupList(mod: Modifier) {
         LazyColumn(mod) {
             item { PaneItem(effective == "*", { setGrp("*"); setChan(null) }, Modifier) { Text("All channels", Modifier.weight(1f), color = Color.White); Text("${channels.size}", color = muted, style = MaterialTheme.typography.labelSmall) } }
@@ -104,52 +113,21 @@ private val blue: Color get() = Theme.accent
             }
         }
     }
-    var qualityChannel by remember { mutableStateOf<Channel?>(null) }
-    qualityChannel?.let { channel ->
-        val sources = qualitySources(channel)
-        AlertDialog(
-            onDismissRequest = { qualityChannel = null },
-            title = { Text("Channel quality") },
-            text = {
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    item { Text(channel.name, fontWeight = FontWeight.Bold) }
-                    items(sources) { source ->
-                        val result = qualityResult(source)
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(source.name, fontWeight = FontWeight.Medium)
-                            if (source == sources.first()) Text("Default playback source", color = muted)
-                            Text("Advertised · " + LiveIdentity.labels(source).joinToString(" · ").ifBlank { "No quality label" })
-                            Text("Confirmed · " + when {
-                                result == null -> "Untested"
-                                result.format.isBlank() -> "No format confirmed"
-                                else -> result.format
-                            })
-                            if (result.hasRecentFailure()) Text("! Last playback attempt failed within 24 hours")
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { qualityChannel = null }) { Text("Done") } }
-        )
-    }
     @Composable fun ChannelList(mod: Modifier) {
         LazyColumn(mod, state = channelState) {
             if (list.isEmpty()) item { Text(if (effective == "★") "No favourite channels yet. Open a channel and tap Favourite." else "No channels here. Check group visibility in Manage groups.", color = muted) }
-            items(list) { c ->
+            items(list, key = channelKey) { c ->
                 val sources = qualitySources(c)
                 val preferred = sources.firstOrNull()
                 val result = preferred?.let(qualityResult)
-                PaneItem(chan == c, { if (wide && chan == c) onOpen(c) else { setChan(c); if (wide) onPreview(c) } },
-                    if (wide && c == chan) Modifier.focusRequester(selectedFocus) else Modifier,
-                    onHold = { qualityChannel = c }) {
+                PaneItem(chan?.let(channelKey) == channelKey(c), { onChannelSelect(c) },
+                    if (focusedKey == channelKey(c)) Modifier.focusRequester(selectedFocus) else Modifier,
+                    onHold = { onChannelActions(c) }) {
                     ChannelLogo(c,Modifier.size(if(tv) Theme.tvLogoSize.dp else 40.dp)); Spacer(Modifier.width(if(tv) 6.dp else 8.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(c.name, color = Color.White, fontWeight = if(tv) FontWeight.Medium else FontWeight.SemiBold, style=MaterialTheme.typography.bodyLarge,maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        val resolution = result?.height?.takeIf { it > 0 }?.let { "$it lines confirmed" }
-                            ?: preferred?.let { LiveIdentity.labels(it).joinToString(" ").takeIf(String::isNotBlank) }
-                                ?.let { "$it advertised" }
-                            ?: if (result == null) "Untested" else "Resolution unconfirmed"
+                        Text(LiveIdentity.displayName(c), color = Color.White, fontWeight = if(tv) FontWeight.Medium else FontWeight.SemiBold, style=MaterialTheme.typography.bodyLarge,maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        val resolution = preferred?.let { liveQualityLabel(it, result, isPlayingSource(it)) }
+                            ?: "Quality unknown"
                         Text("$resolution · ${sources.size} ${if (sources.size == 1) "source" else "sources"}",
                             color = muted, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val nowP = nowFor(c)
@@ -177,7 +155,7 @@ private val blue: Color get() = Theme.accent
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     ChannelLogo(c,Modifier.size(48.dp)); Spacer(Modifier.width(8.dp))
-                    Column { Text(c.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White); Text(c.group.ifBlank { "Uncategorised" }, color = muted, style = MaterialTheme.typography.labelSmall) }
+                    Column { Text(LiveIdentity.displayName(c), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White); Text(c.group.ifBlank { "Uncategorised" }, color = muted, style = MaterialTheme.typography.labelSmall) }
                 }
             }
             item {
@@ -230,7 +208,7 @@ private val blue: Color get() = Theme.accent
                     else preview(Modifier.weight(1f).fillMaxWidth())
                     Row(Modifier.horizontalScroll(rememberScrollState()), content = previewCommands)
                     chan?.let { c ->
-                        Text(c.name, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(LiveIdentity.displayName(c), color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         nowFor(c)?.let { g ->
                             Text(g.title, color = blue, fontWeight = FontWeight.SemiBold)
                             if (g.desc.isNotBlank()) Text(g.desc, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -240,7 +218,7 @@ private val blue: Color get() = Theme.accent
                 }
             }
             if(!tv || Theme.tvDensity=="Large") chan?.let { c ->
-                Text("NOW & NEXT · ${c.name}", color = blue, style = MaterialTheme.typography.labelMedium)
+                Text("NOW & NEXT · ${LiveIdentity.displayName(c)}", color = blue, style = MaterialTheme.typography.labelMedium)
                 val upcoming = programmes(c).filter { it.stop > System.currentTimeMillis() }.take(6)
                 if (upcoming.isEmpty()) Text("No guide data", color = muted)
                 else LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -285,7 +263,7 @@ private val blue: Color get() = Theme.accent
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             LazyColumn(Modifier.weight(1f).fillMaxHeight()) {
                 items(arch) { c -> PaneItem(sel?.streamId == c.streamId, { sel = c }) {
-                    Text(c.name, Modifier.weight(1f), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(LiveIdentity.displayName(c), Modifier.weight(1f), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("${c.archiveDays}d", color = blue, style = MaterialTheme.typography.labelSmall) } }
             }
             LazyColumn(Modifier.weight(1f).fillMaxHeight()) {
@@ -332,7 +310,7 @@ private val blue: Color get() = Theme.accent
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun Modifier.selectWithHold(open: () -> Unit, holdLabel: String, hold: () -> Unit): Modifier =
+internal fun Modifier.selectWithHold(open: () -> Unit, holdLabel: String, hold: () -> Unit): Modifier =
     onPreviewKeyEvent { event ->
         // Resolve on release so the key cannot also activate an action in the dialog.
         val key = event.nativeKeyEvent

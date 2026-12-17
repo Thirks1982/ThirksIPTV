@@ -2,6 +2,8 @@ package com.thirks.iptv
 
 import android.content.Context
 import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import com.google.gson.Gson
 import java.security.MessageDigest
 import java.util.Locale
@@ -41,6 +43,39 @@ internal object LiveIdentity {
     private val providerTags = setOf("vip", "now")
     private val timeshift = Regex("""\s*\+\s*1(?![\p{L}\p{N}])""")
     private fun compatible(value: String) = Normalizer.normalize(value, Normalizer.Form.NFKC)
+    private val displayQuality = Regex(quality.pattern.replace("RAW|", "RAW|DOLBY VISION|"))
+    private val displaySeparator = Regex("""[\s\[\]()|:_-]+$""")
+    private val displayPrefix = Regex("""^([\p{L}\p{N}]+)\s*[:|]\s*""")
+
+    fun displayName(c: Channel): String {
+        if (c.type != "live") return c.name
+        var name = compatible(c.name).trim()
+        val qualifiers = linkedMapOf<String, String>()
+        while (true) {
+            val match = displayPrefix.find(name) ?: break
+            val tag = match.groupValues[1].lowercase(Locale.ROOT)
+            when {
+                tag in providerTags || displayQuality.matches(tag) -> Unit
+                region.matches(tag) -> territoryAlias(tag).let { qualifiers[it] = it.uppercase(Locale.ROOT) }
+                language.matches(tag) -> qualifiers[tag] = tag.replaceFirstChar(Char::uppercase)
+                else -> break
+            }
+            name = name.substring(match.range.last + 1)
+        }
+        val shift = timeshift.findAll(name).lastOrNull()?.takeIf { it.range.last == name.lastIndex }
+        if (shift != null) name = name.substring(0, shift.range.first)
+        while (true) {
+            val trimmed = name.replace(displaySeparator, "")
+            val suffix = displayQuality.findAll(trimmed).lastOrNull()
+            if (suffix == null || suffix.range.last != trimmed.lastIndex) break
+            name = trimmed.substring(0, suffix.range.first).replace(displaySeparator, "")
+        }
+        if (shift != null) name += " +1"
+        name = name.replace(timeshift, " +1").trim()
+        if (name.isBlank()) return c.name
+        return if (qualifiers.isEmpty()) name else "$name (${qualifiers.values.joinToString(", ")})"
+    }
+
     private fun territoryAlias(value: String) = when (value) {
         "gb" -> "uk"
         "usa" -> "us"
@@ -155,15 +190,53 @@ internal class LiveQuality(context: Context) {
         }
         return index[key(c)].orEmpty()
     }
-    fun preferred(c: Channel, options: List<Channel>): Channel {
+    fun manualPreference(c: Channel, options: List<Channel>): Channel? {
         val identity = key(c)
         val preferred = prefs.getString("preferred:$identity", null)
         val previous = if (preferred == null) legacyAliases[identity].orEmpty()
             .mapNotNull { prefs.getString("preferred:$it", null) }.toSet() else emptySet()
-        return options.firstOrNull { source(it) == preferred || source(it) in previous } ?: options.firstOrNull() ?: c
+        return options.firstOrNull { source(it) == preferred || source(it) in previous }
     }
+
+    fun preferred(c: Channel, options: List<Channel>): Channel =
+        manualPreference(c, options) ?: ranked(options).firstOrNull() ?: c
+
+    private val observedFps = Regex("""(\d+(?:\.\d+)?) fps""")
+
+    fun ranked(options: List<Channel>): List<Channel> {
+        val now = System.currentTimeMillis()
+        val evidence = options.associateWith(::result)
+        return options.sortedWith(compareBy<Channel> { evidence[it].hasRecentFailure(now) }
+            .thenByDescending { candidate ->
+                val result = evidence[candidate]
+                val resolution = when (result?.height ?: 0) {
+                    in 2000..Int.MAX_VALUE -> 4
+                    in 1000..1999 -> 3
+                    in 700..999 -> 2
+                    in 1..699 -> 1
+                    else -> 0
+                }
+                val startupPenalty = (result?.startupMs ?: 0L).coerceIn(0L, 8000L) / 2000.0
+                val bufferPenalty = (result?.bufferingMs ?: 0L).coerceIn(0L, 8000L) / 1000.0
+                val framePenalty = (result?.dropped ?: 0).coerceIn(0, 120) / 60.0
+                2 * resolution + (if (result?.outcome == "Played") 2 else 0) -
+                    startupPenalty - bufferPenalty - framePenalty
+            }.thenByDescending { evidence[it]?.height ?: 0 }
+            .thenByDescending { candidate ->
+                evidence[candidate]?.format?.let { format ->
+                    val fps = observedFps.find(format)?.groupValues?.get(1)?.toFloatOrNull()
+                    fps ?: 0f
+                } ?: 0f
+            }.thenByDescending { LiveIdentity.advertisedHeight(it) })
+    }
+
     fun prefer(c: Channel) {
-        prefs.edit().putString("preferred:${key(c)}", LiveIdentity.source(c)).apply()
+        prefs.edit().putString("preferred:${key(c)}", source(c)).apply()
+    }
+
+    fun useAutomatic(c: Channel) {
+        // An explicit choice also supersedes any preference stored under a legacy key.
+        prefs.edit().putString("preferred:${key(c)}", "automatic").apply()
     }
 
     fun favourite(c: Channel, legacy: Boolean): Boolean {
@@ -190,6 +263,20 @@ internal class LiveQuality(context: Context) {
         var dropped: Int? = null
     }
     private var attempt: Attempt? = null
+    private var playingSource by androidx.compose.runtime.mutableStateOf<String?>(null)
+
+    fun rendered() {
+        playingSource = attempt?.id
+    }
+
+    fun sameSource(a: Channel, b: Channel) = source(a) == source(b)
+
+    fun isPlayingSource(c: Channel) = playingSource != null && playingSource == source(c)
+    fun hasCurrentFormat(c: Channel): Boolean {
+        val cached = result(c)
+        return isPlayingSource(c) && cached != null &&
+            attempt?.format?.takeIf(String::isNotBlank) == cached.format
+    }
     private val results = androidx.compose.runtime.mutableStateMapOf<String, Result>()
     private fun storedResult(id: String): Result? = runCatching {
         gson.fromJson(prefs.getString("result:$id", null), Result::class.java)
@@ -227,6 +314,7 @@ internal class LiveQuality(context: Context) {
         results[a.id] = result
     }
     fun finish(failed: Boolean = false) {
+        playingSource = null
         val a = attempt ?: return
         attempt = null
         if (failed || a.startup != null) save(a, if (failed) "Failed" else "Played")
@@ -235,3 +323,11 @@ internal class LiveQuality(context: Context) {
 
 internal fun LiveQuality.Result?.hasRecentFailure(now: Long = System.currentTimeMillis()): Boolean =
     this != null && outcome == "Failed" && now - observedAt in 0 until 24 * 60 * 60 * 1000L
+
+internal fun liveQualityLabel(c: Channel, result: LiveQuality.Result?, current: Boolean): String {
+    val verified = result?.format?.takeIf(String::isNotBlank)
+        ?: result?.height?.takeIf { it > 0 }?.let { "$it lines" }
+    if (verified != null) return "${if (current) "Verified" else "Last observed"} · $verified"
+    val advertised = LiveIdentity.labels(c).joinToString(" · ")
+    return if (advertised.isBlank()) "Quality unknown" else "Advertised · $advertised"
+}
