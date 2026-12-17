@@ -332,6 +332,34 @@ object Sports {
     @Volatile var incompleteCompetitions: Set<String> = emptySet()
         private set
 
+    // Older ESPN snapshots contain fight names but predate the competitor ID fix.
+    // Repair just these cards before the football schedule refresh can block them.
+    fun needsUfcArtwork(rows: List<SportEvent>) = rows.any { card ->
+        card.id.startsWith("ufc-espn:") && card.title.contains(" vs", true) &&
+            card.fights.orEmpty().none { !it.firstImage.isNullOrBlank() || !it.secondImage.isNullOrBlank() }
+    }
+
+    @Synchronized
+    fun repairUfcArtwork(ctx: Context): List<SportEvent> {
+        val saved = cachedCentre(ctx)
+        if (!needsUfcArtwork(saved)) return saved
+        val fresh = runCatching { UfcData.upcoming(ctx, false) }.getOrNull().orEmpty().associateBy { it.id }
+        val repaired = saved.map { old ->
+            val card = fresh[old.id]
+            if (card == null || card.fights.orEmpty().none { !it.firstImage.isNullOrBlank() || !it.secondImage.isNullOrBlank() }) old
+            else card.copy(eventArtwork = card.eventArtwork?.takeIf { it.isNotBlank() } ?: old.eventArtwork)
+        }
+        if (repaired != saved) {
+            events = repaired
+            runCatching {
+                val file = centreFile(ctx)
+                writeSportsCache(file, gson.toJson(repaired), 8 * 1024 * 1024)
+                file.setLastModified(updated)
+            }
+        }
+        return events
+    }
+
     fun refresh(ctx: Context, force: Boolean): List<SportEvent> =
         refresh(ctx, force, System.currentTimeMillis())
 

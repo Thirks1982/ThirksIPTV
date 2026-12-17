@@ -129,6 +129,9 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
     }
     LaunchedEffect(layout.competitions, retry) {
         rows = withContext(Dispatchers.IO) { Sports.cachedCentre(ctx) }
+        if (Sports.needsUfcArtwork(rows)) {
+            rows = withContext(Dispatchers.IO) { Sports.repairUfcArtwork(ctx) }
+        }
         var force = retry > 0
         while (true) {
             loading = true
@@ -226,7 +229,7 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
     }
     centre?.let { event ->
         val find = { centre = null; picked = event }
-        if (event.kind == "ufc") UfcFightDetails(event, find) { centre = null }
+        if (event.kind == "ufc") UfcFightDetails(rows.firstOrNull { it.id == event.id } ?: event, find) { centre = null }
         else MatchDetailsDialog(event, find) { centre = null }
     }
     picked?.let { event -> FixtureChannels(event, live, { selectedId=null; play(event,it) }) { picked = null } }

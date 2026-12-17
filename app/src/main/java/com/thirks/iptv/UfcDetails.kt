@@ -56,8 +56,8 @@ internal fun UfcArtwork(event: SportEvent, compact: Boolean = false) {
             (matches(bout.first, event.home) && matches(bout.second, event.away)) ||
                 (matches(bout.first, event.away) && matches(bout.second, event.home))
         }
-        val first = main?.firstImage ?: event.homeBadge.takeUnless { event.id.startsWith("ufc-espn:") }
-        val second = main?.secondImage ?: event.awayBadge.takeUnless { event.id.startsWith("ufc-espn:") }
+        val first = main?.firstImage?.takeIf { it.isNotBlank() } ?: event.homeBadge
+        val second = main?.secondImage?.takeIf { it.isNotBlank() } ?: event.awayBadge
         if (!first.isNullOrBlank() || !second.isNullOrBlank()) {
             val size = if (compact) 68 else 94
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {

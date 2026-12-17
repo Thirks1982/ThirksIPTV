@@ -108,6 +108,9 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
         }
         rows = saved
         favourites = teams
+        if (Sports.needsUfcArtwork(rows)) {
+            rows = withContext(Dispatchers.IO) { Sports.repairUfcArtwork(ctx) }
+        }
         var force = revision > 0
         while (true) {
             refreshing = true
@@ -305,7 +308,8 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
             }
         }
     }
-    picked?.let { match ->
+    picked?.let { original ->
+        val match = if (original.kind == "ufc") rows.firstOrNull { it.id == original.id } ?: original else original
         if (findChannels) {
             FixtureChannels(match, live, play) {
                 findChannels = false

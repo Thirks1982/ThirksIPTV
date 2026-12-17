@@ -452,6 +452,9 @@ Implemented for 0.23.7. Device acceptance is pending.
 
 ### 7B — Visual redesign
 
+- [x] 0.23.12 · Refresh older ESPN UFC snapshots missing fighter URLs before football updates. Show refreshed records in open fight details and log URL coverage.
+- [ ] Check image rendering on an upgraded device with the existing cache.
+
 - [x] 0.23.11 · Read ESPN competitor IDs for fighter photos. Home and Sports Centre share poster display with a main-event photo fallback. Verified CDN responses for 12 named headliners.
 - [ ] Verify new artwork after UFC refresh on device.
 

@@ -35,12 +35,16 @@ class UfcDataTest {
         val root=JsonParser.parseString("""{"events":[
             {"id":"1","date":"2027-01-16T22:00Z","name":"UFC Fight Night: Rodriguez vs. Garcia",
              "status":{"type":{"state":"pre"}},"competitions":[{"type":{"abbreviation":"Featherweight"},
-             "competitors":[{"athlete":{"displayName":"Steve Garcia"}},{"athlete":{"displayName":"Yair Rodriguez"}}]}]},
+             "competitors":[{"id":"3023804","athlete":{"displayName":"Steve Garcia"}},{"id":"3155420","athlete":{"displayName":"Yair Rodriguez"}}]}]},
             {"id":"2","date":"2026-12-12T22:00Z","name":"UFC 300","status":{"type":{"state":"post"}}}
         ]}""").asJsonObject
         val card=UfcData.espnCards(root).single()
         assertEquals("Rodriguez",card.home)
         assertEquals("Garcia",card.away)
+        assertTrue(card.fights!!.single().firstImage!!.endsWith("/3023804.png"))
+        assertTrue(card.fights!!.single().secondImage!!.endsWith("/3155420.png"))
+        assertFalse(Sports.needsUfcArtwork(listOf(card)))
+        assertTrue(Sports.needsUfcArtwork(listOf(card.copy(fights = null))))
         assertTrue(card.bouts!!.single().contains("Featherweight"))
     }
 }

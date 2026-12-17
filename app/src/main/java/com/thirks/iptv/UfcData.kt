@@ -212,7 +212,10 @@ internal object UfcData {
                     return@runCatching null
                 }
                 c.inputStream.bufferedReader().use { espnCards(JsonParser.parseReader(it).asJsonObject) }.also {
-                    FixtureLog.add(FixtureTrace("API-MMA","ESPN · GET $path","${it.size} UFC cards",false))
+                    val bouts = it.flatMap { card -> card.fights.orEmpty() }
+                    val photos = bouts.sumOf { bout -> listOf(bout.firstImage, bout.secondImage).count { url -> !url.isNullOrBlank() } }
+                    FixtureLog.add(FixtureTrace("API-MMA","ESPN · GET $path",
+                        "${it.size} UFC cards · $photos/${bouts.size * 2} fighter image URLs", false))
                 }
             } finally { c.disconnect() }
         }.onFailure { FixtureLog.add(FixtureTrace("API-MMA","ESPN · GET $path",FixtureLog.failure(it),true)) }.getOrNull()
