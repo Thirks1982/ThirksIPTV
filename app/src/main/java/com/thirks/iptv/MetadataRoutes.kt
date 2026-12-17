@@ -119,6 +119,7 @@ internal object MetadataRoutes {
 
     // Only metadata call sites use this entry point. No process-wide network change.
     fun open(url:URL):HttpURLConnection {
+        HomeDiagnostics.request()
         val ctx=app
         val p=verified
         if(ctx!=null && p!=null && url.protocol=="https" && url.userInfo==null &&

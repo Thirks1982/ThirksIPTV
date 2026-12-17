@@ -504,11 +504,17 @@ Use compact widescreen dark glass presentation and responsive mobile layout. Pre
 ## Owner-approved Cinematic Home refinements — 17 December 2026
 
 ### 6A — Performance and caching
-- [ ] Instant Home loading from persistent caches; cold cache shows appropriate loading state.
-- [ ] Deduplicate API requests and refresh only stale data; reuse existing shared sports cache.
-- [ ] Optimise artwork loading, memory and off-screen rendering.
-- [ ] Pause carousel during navigation and suspend unnecessary Home background work when hidden.
-- [ ] Lightweight Home performance diagnostics: loading time, cache hits, request counts and memory; no secrets.
+
+Implemented for 0.23.15. Owner device acceptance is pending.
+
+- [x] Render cached library, trending matches, sports and artwork as each local cache is ready. Show loading on a cold catalogue or fixture cache.
+- [x] Refresh stale or missing metadata. Share sports and EPG caches, coalesce artwork work and back off after unsuccessful lookups.
+- [x] Use size-aware Coil requests and the existing disk cache. Cap widescreen Home background requests at 1280 × 720. Keep rows lazy and artwork metadata bounded.
+- [x] Pause carousel while navigating, scrolling or viewing dialogs. Stop scheduling Home refresh work when hidden.
+- [x] Record elapsed time to first Home content, cache hits, metadata request counts and Java heap at load in Settings → Diagnostics.
+- [ ] Compare cold and warm Home on Fire TV Cube Gen 3 using the same library and sports selections. Record first content time, remote response during scroll, request counts on return and heap at load. Check carousel pause, fixtures and upgrade playback.
+
+Audit baseline on 0.23.14: cached trending matches waited behind the refresh path, uncached first entry could request two pages per media type, and featured and Continue Watching could request the same provider backdrop separately. A 1280 × 720 target has 56% fewer pixels than a 1920 × 1080 target. Actual latency, frame pacing and heap measurements require an Android device.
 
 ### 6B — Design and navigation
 - [ ] Refine cinematic dark glass layout and background transitions.

@@ -360,11 +360,11 @@ object Sports {
         return events
     }
 
-    fun refresh(ctx: Context, force: Boolean): List<SportEvent> =
-        refresh(ctx, force, System.currentTimeMillis())
+    fun refresh(ctx: Context, force: Boolean, isActive: () -> Boolean = { true }): List<SportEvent> =
+        refresh(ctx, force, System.currentTimeMillis(), isActive)
 
     @Synchronized
-    private fun refresh(ctx: Context, force: Boolean, requestedAt: Long): List<SportEvent> {
+    private fun refresh(ctx: Context, force: Boolean, requestedAt: Long, isActive: () -> Boolean): List<SportEvent> {
         val saved = cachedCentre(ctx)
         ensureTeamsLoaded(ctx)
         val now = System.currentTimeMillis()
@@ -372,14 +372,17 @@ object Sports {
         val chosen = ctx.getSharedPreferences("home_football", 0).getStringSet("competitions", emptySet()).orEmpty().toSet()
         val selectionState = ctx.getSharedPreferences("sports_cache", 0)
         val changed = (lastCentreSelection ?: selectionState.getStringSet("selection", null)) != chosen
-        lastCentreSelection = chosen
+        if (!isActive()) return saved
         if (!changed && (requestedAt <= centreAttempt ||
-                (!force && (now - updated < interval || now - centreAttempt < interval)))) return saved
-        centreAttempt = now
+                (!force && (now - updated < interval || now - centreAttempt < interval)))) {
+            HomeDiagnostics.trackedHit()
+            return saved
+        }
 
         val targets = chosen.ifEmpty { homeLeagues.keys }.filter { it.matches(Regex("[a-zA-Z0-9._-]+")) }
         val failures = mutableSetOf<String>()
-        val refreshed = targets.map { slug ->
+        val refreshed = targets.flatMap { slug ->
+            if (!isActive()) return saved
             val (rows, complete) = runCatching { scheduleWindow(ctx, slug, now, force, history = true) }
                 .getOrDefault(emptyList<SportEvent>() to false)
             if (!complete) failures += slug
@@ -387,12 +390,17 @@ object Sports {
             val old = saved.filter { it.leagueSlug == slug }
             val retained = if (complete) old.filter { it.phase == "post" || it.liveStatus == "FT" } else old
             dedupeFixtures(rows + retained)
-        }.flatten()
+        }
         val teamMatches = myTeams.take(32).filterNot { team -> refreshed.any { forTeam(it, team) } }
-            .flatMap { teamFixtures(ctx, it, force) }
+            .flatMap {
+                if (!isActive()) return saved
+                teamFixtures(ctx, it, force)
+            }
+        if (!isActive()) return saved
         val ufc = runCatching { UfcData.upcoming(ctx, force) }.getOrNull()
         if (ufc == null) failures += "ufc"
         incompleteCompetitions = failures
+        lastCentreSelection = chosen
         centreAttempt = System.currentTimeMillis()
         val active = dedupeFixtures(refreshed + teamMatches + (ufc ?: saved.filter { it.kind == "ufc" }))
         val next = (active + saved.filter { it.leagueSlug !in targets && it.kind != "ufc" })
@@ -464,7 +472,7 @@ object Sports {
     private var catalogueLoaded = false
     private var catalogueAttempt = 0L
 
-    @Synchronized fun loadCatalogue(ctx: Context, force: Boolean = false): Map<String, String> {
+    @Synchronized fun cachedCatalogue(ctx: Context): Map<String, String> {
         val file = File(ctx.filesDir, "espn_competitions.json")
         if (!catalogueLoaded) {
             val cached = runCatching {
@@ -475,6 +483,12 @@ object Sports {
             catalogue = homeLeagues + cached.mapValues { (slug, name) -> knownNames.getString(slug, name) ?: name }
             catalogueLoaded = true
         }
+        return catalogue
+    }
+
+    @Synchronized fun loadCatalogue(ctx: Context, force: Boolean = false): Map<String, String> {
+        cachedCatalogue(ctx)
+        val file = File(ctx.filesDir, "espn_competitions.json")
         if (!force && file.exists() && System.currentTimeMillis() - file.lastModified() < 7 * day) return catalogue
         val now = System.currentTimeMillis()
         if (!force && now - catalogueAttempt < 300000L) return catalogue

@@ -148,9 +148,10 @@ object Store {
         }
     }
 
-    fun refreshEpg() {
+    fun refreshEpg(onlyIfStale:Boolean=false) {
         val c=client() ?: run { status="Connect an Xtream account first"; return }
-        Epg.load(c,state.channels.filter{it.type=="live"});status=Epg.status
+        Epg.load(c,state.channels.filter{it.type=="live"},onlyIfStale)
+        if (!onlyIfStale) status=Epg.status
     }
     private fun key(type: String): String {
         val source = state.xtream?.let { it.host.trim().trimEnd('/') + "|" + it.user } ?: state.playlistUrl

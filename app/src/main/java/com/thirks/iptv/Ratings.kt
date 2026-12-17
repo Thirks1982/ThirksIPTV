@@ -61,13 +61,25 @@ object Ratings {
 
     data class TrendingTitle(val title:String,val year:String,val backdrop:String,val id:Int)
     private fun parseTrending(json: String): List<TrendingTitle> = runCatching { gson.fromJson(json, Array<TrendingTitle>::class.java).toList() }.getOrDefault(emptyList())
+    private fun trendingCache(series: Boolean) = if (series) "trending_week_tv" else "trending_week_movie"
+    internal fun cachedTrending(series: Boolean): List<TrendingTitle> {
+        if (tmdbKey.isBlank()) return emptyList()
+        return p.getString(trendingCache(series), null)?.let {
+            HomeDiagnostics.hit()
+            parseTrending(it)
+        }.orEmpty()
+    }
+    private val trendingAttempts = LongArray(2)
     @Synchronized fun trending(series:Boolean): List<TrendingTitle> {
         val key=tmdbKey
         if(key.isBlank()) return emptyList()
         val kind=if(series) "tv" else "movie"
-        val cache="trending_week_$kind"
+        val cache=trendingCache(series)
         val old=parseTrending(p.getString(cache,"[]").orEmpty())
-        if(System.currentTimeMillis()-p.getLong(cache+"_time",0L)<12L*60*60*1000) return old
+        val now = System.currentTimeMillis()
+        val slot = if (series) 1 else 0
+        if (!stale(p.getLong(cache+"_time", 0L), now, 12 * 60 * 60_000L) ||
+            !stale(trendingAttempts[slot], now, 5 * 60_000L)) return old
         return runCatching {
             val fresh=(1..2).flatMap { page ->
                 get("https://api.themoviedb.org/3/trending/$kind/week?api_key=${enc(key)}&language=en-GB&page=$page")
@@ -79,7 +91,10 @@ object Ratings {
             }.distinctBy { it.id }
             p.edit().putString(cache,gson.toJson(fresh)).putLong(cache+"_time",System.currentTimeMillis()).apply()
             fresh
-        }.getOrDefault(old)
+        }.getOrElse {
+            trendingAttempts[slot] = System.currentTimeMillis()
+            old
+        }
     }
     private fun imageUrl(path:String):String = if(path.startsWith("/")) "https://image.tmdb.org/t/p/w780$path" else ""
     private fun normalized(title:String):String = java.text.Normalizer.normalize(title,java.text.Normalizer.Form.NFKD).lowercase(java.util.Locale.ROOT).replace(Regex("[^a-z0-9]"),"")

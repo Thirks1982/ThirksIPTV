@@ -116,6 +116,7 @@ internal object UfcData {
 
     private fun request(path:String,key:String):JsonObject? {
         fun report(message:String,failed:Boolean) = FixtureLog.add(FixtureTrace("API-MMA","GET $path",message,failed))
+        HomeDiagnostics.request()
         val connection=URL("https://v1.mma.api-sports.io/$path").openConnection() as HttpURLConnection
         return try {
             connection.instanceFollowRedirects=false

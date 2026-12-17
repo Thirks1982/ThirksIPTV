@@ -16,6 +16,7 @@ class XtreamClient(private val x: Xtream) {
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
     private val auth get() = "username=${enc(x.user)}&password=${enc(x.pass)}"
     fun open(path: String): InputStream {
+        HomeDiagnostics.request()
         val c = URL("$base/$path").openConnection() as HttpURLConnection
         c.connectTimeout = 15000; c.readTimeout = 60000; c.setRequestProperty("User-Agent", "ThirksIPTV/0.2")
         return c.inputStream

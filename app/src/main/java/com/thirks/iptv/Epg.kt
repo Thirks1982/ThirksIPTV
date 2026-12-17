@@ -146,7 +146,21 @@ object Epg {
             rememberShort(c.streamId,list); list.isNotEmpty()
         } catch(e:Exception){ rememberShort(c.streamId,emptyList()); false }  // error text omitted: it can contain credentials
     }
-    @Synchronized fun load(c:XtreamClient,channels:List<Channel>) {
+    private const val refreshInterval = 6 * 60 * 60_000L
+    private val automaticAttempt = java.util.concurrent.atomic.AtomicLong()
+
+    fun claimAutomaticRefresh(): Boolean {
+        val now = System.currentTimeMillis()
+        val last = automaticAttempt.get()
+        return stale(updated, now, refreshInterval) && stale(last, now, 15 * 60_000L) &&
+            automaticAttempt.compareAndSet(last, now)
+    }
+
+    @Synchronized fun load(c:XtreamClient,channels:List<Channel>,onlyIfStale:Boolean=false) {
+        if (onlyIfStale && !stale(updated, System.currentTimeMillis(), refreshInterval)) {
+            HomeDiagnostics.trackedHit()
+            return
+        }
         val wanted=channels.map{norm(it.tvgId)}.filter{it.isNotBlank()}.toSet()
         val names=channels.groupBy{norm(it.name)}.filterValues{it.size==1}
         val aliases=HashMap<String,String>()

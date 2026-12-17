@@ -18,7 +18,8 @@ internal class CatalogueState {
     var selected by mutableStateOf<StCat?>(null)
     var detail by mutableStateOf<TitleDetails?>(null)
     var knownGroups by mutableStateOf<List<TitleGroup>>(emptyList())
-    var homeRows by mutableStateOf<List<Channel>>(emptyList())
+    var groupsLoaded by mutableStateOf(false)
+    var homeRows by mutableStateOf<List<Channel>?>(null)
     var byId by mutableStateOf<Map<String,TitleGroup>>(emptyMap())
     var mappingRevision by mutableIntStateOf(0)
     val grid=LazyGridState()
@@ -267,9 +268,12 @@ private val groupingLock=kotlinx.coroutines.sync.Mutex()
             } finally { groupingLock.unlock() }
         }
         state.knownGroups=groups
+        state.groupsLoaded=true
     }
     val groups=state.knownGroups
-    LaunchedEffect(groups,visible) {
+    val groupsLoaded=state.groupsLoaded
+    LaunchedEffect(groups,visible,groupsLoaded) {
+        if (!groupsLoaded) return@LaunchedEffect
         val (ids,home)=withContext(Dispatchers.Default) {
             val allowed=if(visible===provider) null else visible.mapTo(HashSet()) { it.url }
             val ids=HashMap<String,TitleGroup>()

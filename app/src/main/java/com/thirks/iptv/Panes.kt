@@ -331,7 +331,7 @@ internal fun Modifier.selectWithHold(open: () -> Unit, holdLabel: String, hold: 
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(list) { c -> Box(Modifier.width(width.dp)) { MediaCard(c, poster, onFocused = focus, home=true) { action(c) } } } }
 }
 
-@Composable private fun ContinueRow(list: List<WatchProgress>, series:List<Channel>, wide:Boolean, action: (Channel) -> Unit, focus: (Channel) -> Unit) {
+@Composable private fun ContinueRow(list: List<WatchProgress>, series:List<Channel>, wide:Boolean, active:Boolean, action: (Channel) -> Unit, focus: (Channel) -> Unit) {
     val ctx=androidx.compose.ui.platform.LocalContext.current
     val parents=remember(list,series) { val ids=list.mapNotNull{it.item.seriesId.takeIf{v->v.isNotBlank()}}.toSet();series.filter{it.seriesId in ids}.associateBy{it.seriesId} }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -340,25 +340,24 @@ internal fun Modifier.selectWithHold(open: () -> Unit, holdLabel: String, hold: 
             var focused by remember { mutableStateOf(false) }
             Column(Modifier.width(if(wide) 244.dp else 208.dp).padding(if(wide) 5.dp else 3.dp).onFocusChanged { focused=it.isFocused }.focusLift(wide && focused).then(if(wide && !focused) Modifier.clip(RoundedCornerShape(14.dp)) else Modifier.glass(RoundedCornerShape(14.dp),focused)).homeActions(w.item,continuing=true) { action(w.item) }.padding(if(wide) 2.dp else 5.dp)) {
                 val parent=parents[w.item.seriesId]
-                val artKey="resume:"+w.item.type+":"+w.item.url
-                var art by remember(artKey) { mutableStateOf(HomeCache.artwork[artKey].orEmpty()) }
-                LaunchedEffect(artKey,parent) {
-                    if(artKey !in HomeCache.artwork) {
-                        art=withContext(Dispatchers.IO) { runCatching {
-                            when {
-                                w.item.type=="movie" -> Store.client()?.movieInfo(w.item.streamId)?.get("backdrop").orEmpty().ifBlank { Ratings.backdrop(w.item.name) }
-                                parent!=null -> Ratings.backdrop(parent.name,true)
-                                w.item.type=="addon" && w.item.streamId.startsWith("movie:") -> Ratings.backdrop(w.item.name)
-                                w.item.type=="addon" && w.item.streamId.startsWith("series:") -> Ratings.backdrop(w.item.name.substringBefore(" S"),true)
-                                else -> ""
-                            }
-                        }.getOrDefault("") }
-                        if(art.isNotBlank()) HomeCache.artwork[artKey]=art
-                    }
+                val source = Store.state.xtream
+                val key = remember(w.item, source, parent, Ratings.tmdbKey) {
+                    "backdrop:" + homeArtKey(w.item) + if (parent == null) "" else ":${parent.name}"
                 }
+                val art = rememberHomeArt(key, active) {
+                    Ratings.CinematicArt(backdrop = when {
+                        w.item.type=="movie" -> homeMovieBackdrop(w.item, source).ifBlank { Ratings.backdrop(w.item.name) }
+                        parent!=null -> Ratings.backdrop(parent.name,true)
+                        w.item.type=="addon" && w.item.streamId.startsWith("movie:") -> Ratings.backdrop(w.item.name)
+                        w.item.type=="addon" && w.item.streamId.startsWith("series:") -> Ratings.backdrop(w.item.name.substringBefore(" S"),true)
+                        else -> ""
+                    })
+                }.backdrop
+                val url = art.ifBlank { w.item.logo.ifBlank { parent?.logo.orEmpty() } }
+                val image = remember(ctx, url) { homeImageRequest(ctx, url, 180, backdropWidth = 780).build() }
                 if(wide) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).clip(RoundedCornerShape(10.dp)).background(Theme.base)) {
-                        AsyncImage(model=coil.request.ImageRequest.Builder(ctx).data(art.ifBlank { w.item.logo.ifBlank { parent?.logo.orEmpty() } }).crossfade(180).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop)
+                        AsyncImage(model=image,contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop)
                         Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent,Color(0x30000000),Color(0xEB000000)))))
                         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                             Text(cleanPosterTitle(w.item.name),color=Color.White,maxLines=2,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.SemiBold,style=MaterialTheme.typography.bodyMedium)
@@ -368,7 +367,7 @@ internal fun Modifier.selectWithHold(open: () -> Unit, holdLabel: String, hold: 
                     }
                 } else {
                 Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).clip(RoundedCornerShape(10.dp)).background(Theme.base), contentAlignment=Alignment.Center) {
-                    AsyncImage(model=coil.request.ImageRequest.Builder(ctx).data(art.ifBlank { w.item.logo.ifBlank { parent?.logo.orEmpty() } }).crossfade(180).build(),contentDescription=null,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+                    AsyncImage(model=image,contentDescription=null,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
                 }
                 Text(cleanPosterTitle(w.item.name),modifier=Modifier.padding(top=6.dp),color=Color.White,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.SemiBold)
                 LinearProgressIndicator(progress = { (w.pos.toFloat() / w.dur.coerceAtLeast(1L)).coerceIn(0f, 1f) },
@@ -386,63 +385,93 @@ private data class HomeContent(
     val movies:List<Pair<Channel,Ratings.TrendingTitle>> = emptyList(),
     val series:List<Pair<Channel,Ratings.TrendingTitle>> = emptyList(),
     val added:List<Channel> = emptyList(),
-    val featured:List<Triple<Channel,String,String>> = emptyList()
+    val featured:List<Triple<Channel,String,String>> = emptyList(),
+    val movieCards:List<Channel> = emptyList()
 )
-internal fun trimHomeCache()=HomeCache.trim()
+internal fun trimHomeCache() { HomeCache.trim(); trimHomeArtwork() }
 private object HomeCache {
-    fun trim() { movieSource=null; seriesSource=null; cached=null; artwork.clear() }
+    fun trim() { movieSource=null; seriesSource=null; cached=null }
     private var movieSource:java.lang.ref.WeakReference<List<Channel>>?=null
     private var seriesSource:java.lang.ref.WeakReference<List<Channel>>?=null
     private var cached:HomeContent?=null
-    private var updated=0L
-    val artwork=object:LinkedHashMap<String,String>(32,0.75f,true) {
-        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,String>?)=size>32
-    }
-    fun find(movies:List<Channel>,series:List<Channel>):HomeContent? =
-        cached?.takeIf { System.currentTimeMillis()-updated<30*60000L && movieSource?.get()==movies && seriesSource?.get()==series }
-    fun store(movies:List<Channel>,series:List<Channel>,content:HomeContent) {
-        movieSource=java.lang.ref.WeakReference(movies);seriesSource=java.lang.ref.WeakReference(series);cached=content;updated=System.currentTimeMillis()
+    private var metadataKey = ""
+    private var watchedMovies = emptySet<String>()
+    fun find(movies:List<Channel>,series:List<Channel>,key:String,watched:Set<String>):HomeContent? =
+        cached?.takeIf { metadataKey == key && watchedMovies == watched && movieSource?.get() === movies && seriesSource?.get() === series }
+    fun store(movies:List<Channel>,series:List<Channel>,key:String,watched:Set<String>,content:HomeContent) {
+        movieSource=java.lang.ref.WeakReference(movies)
+        seriesSource=java.lang.ref.WeakReference(series)
+        metadataKey=key
+        watchedMovies=watched
+        cached=content
     }
     fun build(movies:List<Channel>,trending:List<Pair<Channel,Ratings.TrendingTitle>>,series:List<Pair<Channel,Ratings.TrendingTitle>>,prepared:List<Channel>?=null):HomeContent {
         val added=prepared ?: movies.asSequence().filter { it.addedAt>0 }.sortedByDescending { it.addedAt }.distinctBy { Ratings.clean(it.name) }.take(30).toList()
         val fresh=added.take(4).map { Triple(it,"RECENTLY ADDED","") }
         val trend=trending.take(4).map { Triple(it.first,"TRENDING THIS WEEK",it.second.backdrop) }
         val featured=(trend+fresh).distinctBy { Ratings.clean(it.first.name) }.ifEmpty { movies.asSequence().filter { it.logo.startsWith("http") }.take(4).map { Triple(it,"FEATURED MOVIE","") }.toList() }
-        return HomeContent(trending,series,added,featured)
+        return HomeContent(trending,series,added,featured,movies.take(30))
     }
 }
-@Composable fun HomeScreen(count: Int, expiry: String?, recent: List<Channel>, cont: List<WatchProgress>, watch: List<Channel>, live: List<Channel>, libraryMovies: List<Channel>, series: List<Channel>,
-                           onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit, wide:Boolean=false, onHomeArt: (List<String>) -> Unit, onFixturePlay: (SportEvent,Channel) -> Unit) {
+@Composable fun HomeScreen(count: Int, recent: List<Channel>, cont: List<WatchProgress>, watch: List<Channel>, live: List<Channel>, libraryMovies: List<Channel>, series: List<Channel>,
+                           onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit, wide:Boolean=false, onHomeArt: (List<String>) -> Unit, onFixturePlay: (SportEvent,Channel) -> Unit, active: Boolean, navigationFocused: Boolean, catalogueLoading: Boolean) {
     val watched = Library.watchedMovies
-    val movies = key(libraryMovies,watched) {
-        val discoveries by produceState(if(watched.isEmpty()) libraryMovies else emptyList<Channel>()) {
-            if (watched.isNotEmpty()) value=withContext(Dispatchers.Default) {
-                libraryMovies.filterNot { Library.movieKey(it) in watched }
+    val unfinished = remember(cont,watched) { cont.filterNot { Library.isWatched(it.item) } }
+    val start = remember { android.os.SystemClock.elapsedRealtime() }
+    val tmdbKey = Ratings.tmdbKey
+    val metadataKey = remember(tmdbKey) { streamKey(tmdbKey) }
+    val cachedContent = remember(libraryMovies, series, metadataKey, watched, catalogueLoading) {
+        mutableStateOf(HomeCache.find(libraryMovies, series, metadataKey, watched))
+    }
+    LaunchedEffect(cachedContent, active) {
+        with(cachedContent) {
+            var eligible: List<Channel>? = null
+            suspend fun match(movieHits: List<Ratings.TrendingTitle>, seriesHits: List<Ratings.TrendingTitle>): HomeContent {
+                val added = value?.added
+                return withContext(Dispatchers.Default) {
+                    val movies = eligible ?: if (watched.isEmpty()) libraryMovies
+                        else libraryMovies.filterNot { Library.movieKey(it) in watched }
+                    eligible = movies
+                    HomeCache.build(movies, Ratings.matchTrending(movies, movieHits),
+                        Ratings.matchTrending(series, seriesHits), added)
+                }
+            }
+            val cached = withContext(Dispatchers.IO) {
+                Ratings.cachedTrending(false) to Ratings.cachedTrending(true)
+            }
+            if (value == null) value = match(cached.first, cached.second)
+            else HomeDiagnostics.hit()
+            value?.let { HomeCache.store(libraryMovies, series, metadataKey, watched, it) }
+            if (active && !catalogueLoading && (libraryMovies.isNotEmpty() || series.isNotEmpty())) {
+                val refreshed = withContext(Dispatchers.IO) {
+                    HomeDiagnostics.track {
+                        (if (libraryMovies.isEmpty()) cached.first else Ratings.trending(false)) to
+                            (if (series.isEmpty()) cached.second else Ratings.trending(true))
+                    }
+                }
+                if (refreshed != cached) {
+                    value = match(refreshed.first, refreshed.second).also {
+                        HomeCache.store(libraryMovies, series, metadataKey, watched, it)
+                    }
+                }
             }
         }
-        discoveries
     }
-    val unfinished = remember(cont,watched) { cont.filterNot { Library.isWatched(it.item) } }
-    val snapshot = key(movies,series) {
-    val content by produceState<HomeContent>(HomeCache.find(movies,series) ?: HomeContent(),movies,series) {
-        val cached=HomeCache.find(movies,series)
-        if(cached!=null) { value=cached;return@produceState }
-        // Render the local featured row before attempting network metadata.
-        val local=withContext(Dispatchers.Default) { HomeCache.build(movies,emptyList(),emptyList()) }
-        value=local
-        val hits=withContext(Dispatchers.IO) { Ratings.trending(false) to Ratings.trending(true) }
-        val result=withContext(Dispatchers.Default) {
-            HomeCache.build(movies,Ratings.matchTrending(movies,hits.first),Ratings.matchTrending(series,hits.second),local.added)
+    val snapshot = cachedContent.value
+    var measured by remember { mutableStateOf(false) }
+    val hasContent = snapshot?.featured?.isNotEmpty() == true || series.isNotEmpty() ||
+        recent.isNotEmpty() || unfinished.isNotEmpty() || watch.isNotEmpty()
+    LaunchedEffect(hasContent || !catalogueLoading && snapshot != null) {
+        if ((hasContent || !catalogueLoading && snapshot != null) && !measured) {
+            withFrameNanos { HomeDiagnostics.rendered(start) }
+            measured = true
         }
-        HomeCache.store(movies,series,result)
-        value=result
     }
-    content
-    }
-    val trendingMovies=snapshot.movies
-    val trendingSeries=snapshot.series
-    val added=snapshot.added
-    val featuredList=snapshot.featured
+    val content = snapshot ?: HomeContent()
+    val trendingMovies=content.movies
+    val trendingSeries=content.series
+    val added=content.added
+    val featuredList=content.featured
     var heroIndex by remember(featuredList) { mutableStateOf(0) }
     var rowSelection by remember { mutableStateOf<Channel?>(null) }
     val focusRow: (Channel) -> Unit = { item ->
@@ -456,39 +485,49 @@ private object HomeCache {
     var sportsFocused by remember { mutableStateOf(false) }
     val featuredScroll=rememberLazyListState()
     val scroll=rememberLazyListState()
-    LaunchedEffect(featuredList,heroFocused,sportsFocused,rowSelection,scroll.firstVisibleItemIndex,scroll.isScrollInProgress,wide) {
-        if(!sportsFocused && rowSelection == null && !heroFocused && scroll.firstVisibleItemIndex<=1 && !scroll.isScrollInProgress && featuredList.size>1) {
-            while(true) { kotlinx.coroutines.delay(5000); heroIndex=(heroIndex+1)%featuredList.size }
+    var customise by remember { mutableStateOf(false) }
+    val nearTop by remember { derivedStateOf { scroll.firstVisibleItemIndex <= 1 } }
+    val scrolling by remember { derivedStateOf { scroll.isScrollInProgress || featuredScroll.isScrollInProgress } }
+    var fixtureDialog by remember { mutableStateOf(false) }
+    val canRotate = active && !fixtureDialog && !navigationFocused && !customise && !sportsFocused &&
+        rowSelection == null && !heroFocused && nearTop && !scrolling
+    LaunchedEffect(featuredList, canRotate) {
+        if (canRotate && featuredList.size > 1) {
+            while (true) {
+                kotlinx.coroutines.delay(5000)
+                heroIndex = (heroIndex + 1) % featuredList.size
+            }
         }
     }
-    LaunchedEffect(heroIndex,wide,heroFocused) { if(wide && !heroFocused && featuredList.isNotEmpty() && featuredScroll.layoutInfo.visibleItemsInfo.none{it.index==heroIndex}) featuredScroll.animateScrollToItem(heroIndex) }
+    LaunchedEffect(heroIndex, wide, heroFocused, active, nearTop) {
+        if (active && nearTop && wide && !heroFocused && featuredList.isNotEmpty() &&
+            featuredScroll.layoutInfo.visibleItemsInfo.none { it.index == heroIndex }) {
+            featuredScroll.animateScrollToItem(heroIndex)
+        }
+    }
     val selected=featuredList.getOrNull(heroIndex)
     val featured=selected?.first
     val knownId=remember(featured,trendingMovies) { trendingMovies.firstOrNull{it.first==featured}?.second?.id }
-    var cinematic by remember(featured,knownId,wide) { mutableStateOf(Ratings.CinematicArt()) }
-    LaunchedEffect(featured,knownId,wide) {
-        if(wide && featured!=null) {
-            kotlinx.coroutines.delay(90)
-            cinematic=withContext(Dispatchers.IO) { Ratings.cinematic(featured.name,knownId=knownId) }
-        }
+    val heroActive = active && !fixtureDialog && !customise && nearTop && rowSelection == null
+    val source = Store.state.xtream
+    val featuredKey = remember(featured, metadataKey, source) { featured?.let(::homeArtKey) }
+    val cinematic = rememberHomeArt(featuredKey?.let { "cinematic:$it:$knownId" }, heroActive && wide) {
+        featured?.let { Ratings.cinematic(it.name, knownId=knownId) } ?: Ratings.CinematicArt()
     }
-    var backdrop by remember(featured) { mutableStateOf(selected?.third.orEmpty().ifBlank { featured?.let { HomeCache.artwork[it.url] }.orEmpty() }) }
-    LaunchedEffect(featured) {
-        if(featured!=null && backdrop.isBlank()) {
-            kotlinx.coroutines.delay(100)
-            backdrop=withContext(Dispatchers.IO) { runCatching { Store.client()?.movieInfo(featured.streamId)?.get("backdrop").orEmpty().ifBlank { Ratings.backdrop(featured.name) } }.getOrDefault("") }
-            if(backdrop.isNotBlank()) HomeCache.artwork[featured.url]=backdrop
-        }
+    val providerArt = rememberHomeArt(featuredKey?.let { "backdrop:$it" },
+        heroActive && selected?.third.isNullOrBlank()) {
+        Ratings.CinematicArt(backdrop = featured?.let { homeMovieBackdrop(it, source).ifBlank { Ratings.backdrop(it.name) } }.orEmpty())
     }
+    val backdrop = selected?.third.orEmpty().ifBlank { providerArt.backdrop }
     val tileArt=backdrop.ifBlank { cinematic.backdrop.ifBlank { featured?.logo.orEmpty() } }
     val heroArt=cinematic.backgroundFor(tileArt).ifBlank { backdrop }
     val context=androidx.compose.ui.platform.LocalContext.current
-    LaunchedEffect(featured,heroArt,Theme.mode) {
-        if(Theme.mode=="adaptive" && featured!=null) {
+    LaunchedEffect(featured,heroArt,Theme.mode,heroActive) {
+        if(heroActive && Theme.mode=="adaptive" && featured!=null) {
             val url=heroArt.ifBlank { featured.logo }
             if(url.startsWith("http")) {
                 val accent=withContext(Dispatchers.IO) { runCatching {
-                    val request=coil.request.ImageRequest.Builder(context).data(url).size(64).allowHardware(false).build()
+                    val request=homeImageRequest(context,url).size(64).allowHardware(false).memoryCachePolicy(coil.request.CachePolicy.DISABLED).build()
                     val drawable=(coil.Coil.imageLoader(context).execute(request) as? coil.request.SuccessResult)?.drawable as? android.graphics.drawable.BitmapDrawable
                     val bmp=drawable?.bitmap ?: return@runCatching null
                     var best=0f; var result: Color?=null
@@ -510,29 +549,27 @@ private object HomeCache {
     val hit=remember(row,trendingMovies,trendingSeries) {
         if(row==null) null else (trendingMovies+trendingSeries).firstOrNull { it.first==row }?.second
     }
-    val cacheKey=row?.let { "home:"+Library.id(it)+":"+it.name }
-    var rowArt by remember(cacheKey,hit) { mutableStateOf(HomeCache.artwork[cacheKey] ?: hit?.backdrop.orEmpty()) }
-    LaunchedEffect(row,hit) {
-        if(row==null || cacheKey==null || !wide || HomeCache.artwork.containsKey(cacheKey)) return@LaunchedEffect
-        kotlinx.coroutines.delay(100)
-        val result=withContext(Dispatchers.IO) {
-            val show=row.type=="series" || row.type=="episode" || row.streamId.startsWith("series:")
-            val art=Ratings.cinematic(row.name,show,hit?.id)
-            art.backgroundFor(hit?.backdrop.orEmpty()).ifBlank {
-                hit?.backdrop.orEmpty().ifBlank { Ratings.backdrop(row.name,show) }
-            }.ifBlank {
-                if(row.type=="movie") runCatching { Store.client()?.movieInfo(row.streamId)?.get("backdrop") }.getOrNull().orEmpty() else ""
-            }
-        }
-        if(result.isNotBlank()) {
-            rowArt=result
-            HomeCache.artwork[cacheKey]=result
-        }
+    val rowKey = remember(row, metadataKey, source) { row?.let(::homeArtKey) }
+    val rowActive = active && !fixtureDialog && wide && !customise && !scrolling && row != null
+    val show = row?.let { it.type=="series" || it.type=="episode" || it.streamId.startsWith("series:") } == true
+    val rowCinematic = rememberHomeArt(rowKey?.let { "cinematic:$it:${hit?.id}" }, rowActive) {
+        row?.let { Ratings.cinematic(it.name, show, hit?.id) } ?: Ratings.CinematicArt()
     }
+    val rowBackdrop = rememberHomeArt(rowKey?.let { "backdrop:$it" },
+        rowActive && rowCinematic.backdrop.isBlank() && hit?.backdrop.isNullOrBlank()) {
+        Ratings.CinematicArt(backdrop = row?.let {
+            if (it.type=="movie") homeMovieBackdrop(it, source).ifBlank { Ratings.backdrop(it.name) }
+            else Ratings.backdrop(it.name, show)
+        }.orEmpty())
+    }
+    val rowArt = rowCinematic.backgroundFor(hit?.backdrop.orEmpty()).ifBlank { rowBackdrop.backdrop }
     if(wide) {
         val candidates=if(row!=null) listOf(rowArt,hit?.backdrop.orEmpty(),row.logo)
             else listOf(heroArt,cinematic.backdrop,tileArt,featured?.logo.orEmpty())
-        SideEffect { onHomeArt(candidates.filter { it.startsWith("http") }.distinct()) }
+        val urls = remember(rowArt, hit, row, heroArt, cinematic.backdrop, tileArt, featured) {
+            candidates.filter { it.startsWith("http") }.distinct()
+        }
+        LaunchedEffect(urls, active) { if (active) onHomeArt(urls) }
     }
     var layout by remember { mutableStateOf(HomeLayout.load(context)) }
     DisposableEffect(context) {
@@ -543,7 +580,6 @@ private object HomeCache {
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    var customise by remember { mutableStateOf(false) }
     if (customise) CustomiseHome(layout,{ customise=false }) {
         layout=it
         scroll.requestScrollToItem(0)
@@ -556,16 +592,27 @@ private object HomeCache {
                 sportsFocused=it.hasFocus
                 if (it.hasFocus) rowSelection = null
             }.focusGroup()) {
-                HomeFootball(live, onFixturePlay, layout, wide)
+                HomeFootball(live, onFixturePlay, layout, wide, active && !customise) { fixtureDialog = it }
             }
         }
     }
+    val recentMovies = remember(recent) { recent.filter { it.type=="movie" || it.type=="addon" && it.streamId.startsWith("movie:") } }
+    val recentSeries = remember(recent, recentMovies) { recent.filter { it.type!="live" && it !in recentMovies } }
+    val recentLive = remember(recent) { recent.filter { it.type=="live" } }
+    val movieCards = content.movieCards
+    val seriesCards = remember(series) { series.take(30) }
+    val addedCards = remember(added) { added.take(20) }
+    val trendingMovieCards = remember(trendingMovies) { trendingMovies.map { it.first } }
+    val trendingSeriesCards = remember(trendingSeries) { trendingSeries.map { it.first } }
     LazyColumn(Modifier.fillMaxSize(), state=scroll, verticalArrangement = Arrangement.spacedBy(if(wide) 12.dp else 14.dp)) {
         if (layout.position=="Top") football()
-        item {
+        item("featured") {
             Column(Modifier.fillMaxWidth().onFocusChanged { heroFocused=it.hasFocus; if (it.hasFocus) rowSelection = null }.focusGroup().then(if(wide) Modifier.clip(RoundedCornerShape(22.dp)).padding(4.dp) else Modifier),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Box(Modifier.fillMaxWidth().heightIn(min=if(wide) 192.dp else 220.dp).then(if(wide) Modifier.clip(RoundedCornerShape(20.dp)) else Modifier.glass(RoundedCornerShape(20.dp)))) {
-                if(!wide && featured!=null) AsyncImage(model=coil.request.ImageRequest.Builder(context).data(heroArt.ifBlank { featured.logo }).crossfade(260).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=if(heroArt.isNotBlank()) ContentScale.Crop else ContentScale.Fit,alignment=Alignment.CenterEnd)
+                if(!wide && featured!=null) {
+                    val url = heroArt.ifBlank { featured.logo }
+                    AsyncImage(model=remember(context, url) { homeImageRequest(context, url, 260, backdropWidth = 780).build() },contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=if(heroArt.isNotBlank()) ContentScale.Crop else ContentScale.Fit,alignment=Alignment.CenterEnd)
+                }
                 if (!wide) Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Theme.base,Theme.base.copy(alpha=0.85f),Theme.base.copy(alpha=0.08f)))))
                 Column(Modifier.fillMaxWidth(if(wide) 0.60f else 0.72f).padding(horizontal=if(wide) 12.dp else 20.dp, vertical=if(wide) 4.dp else 20.dp),verticalArrangement=Arrangement.spacedBy(if(wide) 3.dp else 8.dp)) {
                     Text(if(featured!=null) selected?.second.orEmpty() else "YOUR ENTERTAINMENT CENTRE",color=if(wide) Color.White else blue,style=MaterialTheme.typography.labelSmall)
@@ -574,11 +621,14 @@ private object HomeCache {
                     if(wide && cinematic.logo.isNotBlank()) {
                         Box(Modifier.fillMaxWidth(0.84f).height(52.dp),contentAlignment=Alignment.CenterStart) {
                             if(!logoLoaded) Text(title,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold,color=Color.White,maxLines=2,overflow=TextOverflow.Ellipsis)
-                            AsyncImage(model=coil.request.ImageRequest.Builder(context).data(cinematic.logo).crossfade(180).build(),contentDescription=title,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Fit,alignment=Alignment.CenterStart,onSuccess={logoLoaded=true},onError={logoLoaded=false})
+                            AsyncImage(model=remember(context, cinematic.logo) { homeImageRequest(context, cinematic.logo, 180).build() },contentDescription=title,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Fit,alignment=Alignment.CenterStart,onSuccess={logoLoaded=true},onError={logoLoaded=false})
                         }
                     } else Text(title,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold,color=Color.White,maxLines=2,overflow=TextOverflow.Ellipsis)
                     val featureRating=featured?.rating?.takeIf { it.toDoubleOrNull()?.let { v -> v>0 } == true }.orEmpty()
-                    if(featured==null) Text("$count items in your library",color=muted,maxLines=1)
+                    if(featured==null) Text(
+                        if ((snapshot == null || catalogueLoading) && count > 0) "Loading library…" else "$count items in your library",
+                        color=muted,maxLines=1
+                    )
                     else if(featureRating.isNotBlank()) Text("★ $featureRating",color=Color(0xFFFFDC87),style=MaterialTheme.typography.labelLarge,maxLines=1)
                     val synopsis=cinematic.overview.ifBlank { featured?.plot.orEmpty() }
                     if(wide && synopsis.isNotBlank()) Text(synopsis,color=Color(0xFFDEE5EF),style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
@@ -606,7 +656,12 @@ private object HomeCache {
                             else -> Color(0x26FFFFFF)
                         }, shape)
                         .homeActions(tile.first) { heroIndex=i;onOpen(tile.first) }) {
-                        AsyncImage(model=tile.third.ifBlank { if(heroIndex==i) tileArt else HomeCache.artwork[tile.first.url].orEmpty().ifBlank { tile.first.logo } },contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop)
+                        val url = tile.third.ifBlank { if(heroIndex==i) tileArt else tile.first.logo }
+                        val width = with(androidx.compose.ui.platform.LocalDensity.current) { tileWidth.roundToPx() }
+                        val image = remember(context, url, width) {
+                            homeImageRequest(context, url, backdropWidth = if (width <= 300) 300 else 780).build()
+                        }
+                        AsyncImage(model=image,contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop)
                         Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent,Color(0xDD000000)))))
                         Text(cleanPosterTitle(tile.first.name),Modifier.align(Alignment.BottomStart).padding(10.dp),color=Color.White,style=MaterialTheme.typography.titleSmall,maxLines=2,fontWeight=FontWeight.SemiBold)
                     }
@@ -617,21 +672,18 @@ private object HomeCache {
             }
         }
         if (layout.position=="Below featured") football()
-        if (count == 0) item { Tile("Connect your IPTV source") { go("Settings") } }
-        if (unfinished.isNotEmpty()) item { Section("Continue watching") { ContinueRow(unfinished, series, wide, onOpen, focusRow) } }
+        if (count == 0) item("connect") { Tile("Connect your IPTV source") { go("Settings") } }
+        if (unfinished.isNotEmpty()) item("continue") { Section("Continue watching") { ContinueRow(unfinished, series, wide, active && !customise && !fixtureDialog && !scrolling, onOpen, focusRow) } }
         if (layout.position=="Below Continue watching") football()
-        val recentMovies=recent.filter{it.type=="movie" || (it.type=="addon" && it.streamId.startsWith("movie:"))}
-        val recentSeries=recent.filter{it.type!="live" && it !in recentMovies}
-        val recentLive=recent.filter{it.type=="live"}
-        if(recentMovies.isNotEmpty()) item { Section("Recently watched movies") { CardRow(recentMovies,true,if(wide) 160 else 130,onOpen, focusRow) } }
-        if(recentSeries.isNotEmpty()) item { Section("Recently watched TV shows & add-ons") { CardRow(recentSeries,true,if(wide) 160 else 130,onOpen, focusRow) } }
-        if(recentLive.isNotEmpty()) item { Section("Recently watched channels") { CardRow(recentLive,false,if(wide) 200 else 150,onPlay, focusRow) } }
-        if (watch.isNotEmpty()) item { Section("Watchlist") { CardRow(watch, true, 130, onOpen, focusRow) } }
-        if (trendingMovies.isNotEmpty()) item { Section("Trending movies") { CardRow(trendingMovies.map { it.first },true,130,onOpen, focusRow) } }
-        if (trendingSeries.isNotEmpty()) item { Section("Trending TV shows") { CardRow(trendingSeries.map { it.first },true,130,onOpen, focusRow) } }
-        if (added.isNotEmpty()) item { Section("Recently added") { CardRow(added.take(20),true,130,onOpen, focusRow) } }
-        if (movies.isNotEmpty()) item { Section("Movies") { CardRow(movies.take(30), true, 120, onOpen, focusRow) } }
-        if (series.isNotEmpty()) item { Section("TV shows") { CardRow(series.take(30), true, 120, onOpen, focusRow) } }
+        if(recentMovies.isNotEmpty()) item("recentMovies") { Section("Recently watched movies") { CardRow(recentMovies,true,if(wide) 160 else 130,onOpen, focusRow) } }
+        if(recentSeries.isNotEmpty()) item("recentSeries") { Section("Recently watched TV shows & add-ons") { CardRow(recentSeries,true,if(wide) 160 else 130,onOpen, focusRow) } }
+        if(recentLive.isNotEmpty()) item("recentLive") { Section("Recently watched channels") { CardRow(recentLive,false,if(wide) 200 else 150,onPlay, focusRow) } }
+        if (watch.isNotEmpty()) item("watchlist") { Section("Watchlist") { CardRow(watch, true, 130, onOpen, focusRow) } }
+        if (trendingMovies.isNotEmpty()) item("trendingMovies") { Section("Trending movies") { CardRow(trendingMovieCards,true,130,onOpen, focusRow) } }
+        if (trendingSeries.isNotEmpty()) item("trendingSeries") { Section("Trending TV shows") { CardRow(trendingSeriesCards,true,130,onOpen, focusRow) } }
+        if (added.isNotEmpty()) item("added") { Section("Recently added") { CardRow(addedCards,true,130,onOpen, focusRow) } }
+        if (movieCards.isNotEmpty()) item("movies") { Section("Movies") { CardRow(movieCards, true, 120, onOpen, focusRow) } }
+        if (series.isNotEmpty()) item("series") { Section("TV shows") { CardRow(seriesCards, true, 120, onOpen, focusRow) } }
         if (layout.position=="Bottom") football()
         item("customise") {
             Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {

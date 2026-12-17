@@ -773,10 +773,23 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     fun step(d: Int) { val c = playing ?: return; if (c.type != "live") return; val l = liveRows(); val i = l.indexOfFirst { liveQuality.key(it) == liveQuality.key(c) }; if (i >= 0) play(l[(i + d + l.size) % l.size]) }
     LaunchedEffect(playing?.streamId) { val c = playing; if (c != null && c.type == "live" && Epg.now(c) == null) { if (withContext(Dispatchers.IO) { Epg.fetchShort(c) }) tick++ } }
     fun work(block: () -> Unit) { if(!busy) scope.launch { busy=true; status="Working..."; try { withContext(Dispatchers.IO) { block() }; status=Store.status; tick++ } catch(e: Exception) { status="Request failed. Check your source and connection." } finally { tick++; busy=false } } }
-    LaunchedEffect(Unit) {
-        while(true) {
-            if(!busy && Store.client()!=null && System.currentTimeMillis()-Epg.updated>6*3600000L) work { Store.refreshEpg() }
-            delay(15*60000L)
+    val guideVisible = MovieProbe.foreground.value && !full &&
+        tab in setOf("Home", "Live TV", "Sports Centre", "Catch-up")
+    LaunchedEffect(guideVisible) {
+        if (!guideVisible) return@LaunchedEffect
+        while (true) {
+            delay(2000)
+            if (!busy && Store.client() != null && Epg.claimAutomaticRefresh()) {
+                val fromHome = tab == "Home"
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (fromHome) HomeDiagnostics.track { Store.refreshEpg(onlyIfStale = true) }
+                        else Store.refreshEpg(onlyIfStale = true)
+                    }
+                }
+                tick++
+            }
+            delay(15 * 60_000L)
         }
     }
     val catalogues=remember { mapOf("Movies" to CatalogueState(),"Series" to CatalogueState()) }
@@ -912,8 +925,13 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var guideMode by remember { mutableStateOf(isTelevision(ctx)) }
     var liveRecent by remember { mutableStateOf(true) }
     var watch by remember { mutableStateOf(Library.watch()) }
-    var acct by remember { mutableStateOf<Map<String, String>?>(null) }
-    LaunchedEffect(Store.state.xtream, busy) { val x = Store.state.xtream; if (x != null && x.host.isNotBlank() && !busy) acct = withContext(Dispatchers.IO) { runCatching { Account.fetch(x) }.getOrNull() } ?: acct }
+    val account = Store.state.xtream
+    var acct by remember(account) { mutableStateOf<Map<String, String>?>(null) }
+    LaunchedEffect(account, tab, busy) {
+        if (tab == "Settings" && account != null && account.host.isNotBlank() && !busy) {
+            acct = withContext(Dispatchers.IO) { runCatching { Account.fetch(account) }.getOrNull() } ?: acct
+        }
+    }
     val tabs=Theme.visibleMenu
     val prefs=remember { ctx.getSharedPreferences("favourites",0) }; var fav by remember { mutableStateOf(prefs.getStringSet("names",emptySet()).orEmpty().toSet()) }
     val legacyFavouriteKeys = remember(tick, fav) {
@@ -1257,39 +1275,22 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         var addonArt by remember(tab,movieDetails){mutableStateOf("")}
         var addonDetail by remember(tab,movieDetails){mutableStateOf(false)}
         val isDetail=embedded!=null || detailChannel!=null || (tab=="Add-ons" && addonDetail)
-        var homeArt by remember(tab) { mutableStateOf(emptyList<String>()) }
-        var artIndex by remember(homeArt) { mutableIntStateOf(0) }
-        var lastImage by remember(tab) { mutableStateOf<coil.memory.MemoryCache.Key?>(null) }
-        val showHomeArt = wide && tab == "Home" && !isDetail && !full
-        val screenArt=when { showHomeArt -> homeArt.getOrNull(artIndex).orEmpty(); detailChannel!=null -> detailArt.ifBlank{detailChannel.logo};embedded!=null || tab=="Add-ons" -> addonArt;artworkBrowse -> browseArt;else -> "" }
-        Box(Modifier.fillMaxSize()) {
-        if((tvLayout || showHomeArt) && screenArt.startsWith("http")) {
-            val image=remember(screenArt,showHomeArt) {
-                coil.request.ImageRequest.Builder(ctx).data(screenArt)
-                    .apply { if(showHomeArt) placeholderMemoryCacheKey(lastImage) }
-                    .crossfade(if(showHomeArt) 160 else 300).build()
-            }
-            AsyncImage(model=image,contentDescription=null,modifier=Modifier.matchParentSize(),
-                contentScale=ContentScale.Crop,alignment=if(showHomeArt) Alignment.CenterEnd else Alignment.TopCenter,
-                onSuccess={ if(showHomeArt) lastImage=it.result.memoryCacheKey },
-                onError={ if(showHomeArt && artIndex<homeArt.lastIndex) artIndex++ })
-            if (showHomeArt) {
-                Box(Modifier.matchParentSize()
-                    .background(Brush.horizontalGradient(
-                        0f to Color(0xE308101C), 0.36f to Color(0x9208101C), 0.72f to Color.Transparent))
-                    .background(Brush.verticalGradient(
-                        0f to Color(0x7507101D), 0.25f to Color.Transparent,
-                        0.53f to Color(0x3607101D), 0.83f to Color(0xDA07101D), 1f to Color(0xFA07101D))))
-            } else {
-            val shades=if(isDetail) listOf(0.44f,0.64f,0.86f) else listOf(0.72f,0.83f,0.95f)
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(shades.map{Theme.base.copy(alpha=it)})))
-            }
+        val homeArt = remember(tab) { mutableStateOf(emptyList<String>()) }
+        var headerFocused by remember { mutableStateOf(false) }
+        val homeActive = MovieProbe.foreground.value && tab == "Home" && !isDetail &&
+            !full && !more && trailerKey == null && homeMatch == null
+        val showHomeArt = wide && tab == "Home" && !isDetail && !full && homeMatch == null
+        val screenArt = when {
+            showHomeArt -> ""
+            detailChannel != null -> detailArt.ifBlank { detailChannel.logo }
+            embedded != null || tab == "Add-ons" -> addonArt
+            artworkBrowse -> browseArt
+            else -> ""
         }
+        Box(Modifier.fillMaxSize()) {
+            ScreenArtwork(homeArt, showHomeArt, homeActive, screenArt, tvLayout, isDetail)
         Column(Modifier.fillMaxSize().padding(12.dp)) {
             if(wide && !full) {
-                var clock by remember { mutableStateOf(SimpleDateFormat("HH:mm",Locale.UK).format(java.util.Date())) }
-                LaunchedEffect(Unit) { while(true) { clock=SimpleDateFormat("HH:mm",Locale.UK).format(java.util.Date()); delay(15000) } }
-                var headerFocused by remember { mutableStateOf(false) }
                 var headerIdle by remember(tab){mutableStateOf(false)}
                 LaunchedEffect(tab,headerFocused,more,Theme.fadeHeader) {
                     headerIdle=false
@@ -1300,7 +1301,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     TvCommand(onClick={more=true},modifier=Modifier.onFocusChanged{headerFocused=it.hasFocus}.graphicsLayer{alpha=headerAlpha}) { Icon(Icons.Filled.Menu,contentDescription="Open navigation",modifier=Modifier.size(19.dp)); Spacer(Modifier.width(8.dp)); Text(navLabel(tab)) }
                     Spacer(Modifier.weight(1f))
                     androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark),contentDescription="ThirksIPTV",modifier=Modifier.size(24.dp).graphicsLayer{alpha=headerAlpha})
-                    Spacer(Modifier.width(10.dp)); Text(clock,color=VpnGuard.indicator.tint,fontWeight=FontWeight.Medium,fontSize=if(tvLayout) Theme.clockSp else MaterialTheme.typography.titleMedium.fontSize)
+                    Spacer(Modifier.width(10.dp)); HeaderClock(tvLayout)
                 }
             }
             if(!full && !wide) { Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark), contentDescription="ThirksIPTV", modifier=Modifier.size(34.dp)); Spacer(Modifier.width(8.dp)); Text("ThirksIPTV", style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold, color=blue); Spacer(Modifier.weight(1f)); FilledTonalButton(onClick={select("Settings")}) { Text("Settings") } } }
@@ -1499,6 +1500,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     }
                     if(section=="Football data sources") FootballSettings()
                     if(section=="Diagnostics") {
+                        Text(HomeDiagnostics.describe())
                     Text("Diagnostics & testing",style=MaterialTheme.typography.titleLarge,color=blue)
                     var diagnostic by remember { mutableStateOf("Crash log") }
                     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Crash log","Fixture API","Streaming services","Network").forEach { name -> SettingsChip(selected=diagnostic==name,onClick={diagnostic=name},label={Text(name)}) } }
@@ -1619,7 +1621,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             }
 
             @Composable fun ColumnScope.HomePane() {
-                HomeScreen(Store.state.channels.size, acct?.get("Expires"), remember(tick,playing,movieState.byId,seriesState.byId){
+                HomeScreen(Store.state.channels.size, remember(tick,playing,movieState.byId,seriesState.byId){
                     Library.recent().filter { !Store.hideChannelPlaceholders() || !Store.isChannelPlaceholder(it) }
                         .mapNotNull { c -> if (c.type == "live") eligible(c).firstOrNull() else c }
                         .distinctBy { if(it.type=="live") liveQuality.key(it) else libraryGroup(it) ?: watchTitleKey(it) }
@@ -1629,7 +1631,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     watch.distinctBy { libraryGroup(it) ?: Library.id(it) }.map { c ->
                         libraryGroup(c)?.let { it.card(it.listings.first()) } ?: c
                     }
-                }, remember(tick){Store.visible("live")}, movieState.homeRows, seriesState.homeRows,
+                }, remember(tick){Store.visible("live")}, movieState.homeRows ?: movieCatalogue, seriesState.homeRows ?: visibleSeries,
                 { if (it.type == "live") selectLive(it, false) else play(it) },
                 { c ->
                     val series=c.type in listOf("series","episode") || c.group=="series" && c.type=="stremio" ||
@@ -1658,7 +1660,9 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         }
                     }
                 },
-                { select(it) },wide=wide,onHomeArt={ homeArt=it },onFixturePlay=::playHomeMatch)
+                { select(it) },wide=wide,onHomeArt={ homeArt.value=it },onFixturePlay=::playHomeMatch,
+                    active=homeActive, navigationFocused=wide && headerFocused,
+                    catalogueLoading=movieState.homeRows==null || seriesState.homeRows==null)
             }
 
             val browsePane: @Composable ColumnScope.() -> Unit = {
@@ -1838,6 +1842,56 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     }
 }
 
+
+@Composable
+private fun HeaderClock(tvLayout: Boolean) {
+    val formatter = remember { SimpleDateFormat("HH:mm", Locale.UK) }
+    var clock by remember { mutableStateOf(formatter.format(java.util.Date())) }
+    val foreground = MovieProbe.foreground.value
+    LaunchedEffect(foreground) {
+        if (!foreground) return@LaunchedEffect
+        while (true) {
+            clock = formatter.format(java.util.Date())
+            delay(15000)
+        }
+    }
+    Text(clock, color = VpnGuard.indicator.tint, fontWeight = FontWeight.Medium,
+        fontSize = if (tvLayout) Theme.clockSp else MaterialTheme.typography.titleMedium.fontSize)
+}
+
+@Composable
+private fun BoxScope.ScreenArtwork(
+    homeArtwork: androidx.compose.runtime.State<List<String>>, showHomeArt: Boolean, homeActive: Boolean,
+    detailArt: String, tvLayout: Boolean, isDetail: Boolean
+) {
+    val ctx = LocalContext.current
+    val homeArt = if (showHomeArt) homeArtwork.value else emptyList()
+    var artIndex by remember(homeArt) { mutableIntStateOf(0) }
+    var lastImage by remember(showHomeArt) { mutableStateOf<coil.memory.MemoryCache.Key?>(null) }
+    val screenArt = if (showHomeArt) homeArt.getOrNull(artIndex).orEmpty() else detailArt
+    if((tvLayout || showHomeArt) && screenArt.startsWith("http")) {
+        val image=remember(screenArt,showHomeArt) {
+            if (showHomeArt) homeImageRequest(ctx, screenArt, 160).size(1280, 720)
+                .placeholderMemoryCacheKey(lastImage).build()
+            else coil.request.ImageRequest.Builder(ctx).data(screenArt).crossfade(300).build()
+        }
+        AsyncImage(model=image,contentDescription=null,modifier=Modifier.matchParentSize(),
+            contentScale=ContentScale.Crop,alignment=if(showHomeArt) Alignment.CenterEnd else Alignment.TopCenter,
+            onSuccess={ if(showHomeArt) lastImage=it.result.memoryCacheKey },
+            onError={ if(showHomeArt && homeActive && artIndex<homeArt.lastIndex) artIndex++ })
+        if (showHomeArt) {
+            Box(Modifier.matchParentSize()
+                .background(Brush.horizontalGradient(
+                    0f to Color(0xE308101C), 0.36f to Color(0x9208101C), 0.72f to Color.Transparent))
+                .background(Brush.verticalGradient(
+                    0f to Color(0x7507101D), 0.25f to Color.Transparent,
+                    0.53f to Color(0x3607101D), 0.83f to Color(0xDA07101D), 1f to Color(0xFA07101D))))
+        } else {
+            val shades = if (isDetail) listOf(0.44f, 0.64f, 0.86f) else listOf(0.72f, 0.83f, 0.95f)
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(shades.map { Theme.base.copy(alpha = it) })))
+        }
+    }
+}
 
 // Keep the dialog branches outside the capture-heavy layout lambda. In 0.21.50
 // ART rejected a move from an undefined high register before DialogProperties.

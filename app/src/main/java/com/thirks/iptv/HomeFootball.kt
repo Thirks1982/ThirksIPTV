@@ -100,11 +100,18 @@ private fun MatchHero(e: SportEvent, now: Long, find: () -> Unit, details: () ->
 }
 
 @Composable
-internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Unit, layout:HomeLayout, wide:Boolean) {
+internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Unit, layout:HomeLayout, wide:Boolean, active:Boolean, onDialog: (Boolean) -> Unit) {
     val ctx = LocalContext.current
     var catalogue by remember { mutableStateOf(Sports.catalogue) }
-    LaunchedEffect(Unit) { catalogue = withContext(Dispatchers.IO) { Sports.loadCatalogue(ctx) } }
-    val schedules = catalogue.filterKeys { layout.includes(it) && (layout.competitions.isNotEmpty() || it in Sports.homeLeagues) }
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        catalogue = withContext(Dispatchers.IO) { Sports.cachedCatalogue(ctx) }
+        delay(250)
+        catalogue = withContext(Dispatchers.IO) { HomeDiagnostics.track { Sports.loadCatalogue(ctx) } }
+    }
+    val schedules = remember(catalogue, layout.competitions) {
+        catalogue.filterKeys { layout.includes(it) && (layout.competitions.isNotEmpty() || it in Sports.homeLeagues) }
+    }
     val options = mapOf("selected" to "Fixtures", "live" to "Live now", "ufc" to "UFC") + schedules
     var slug by remember(layout.competitions) {
         mutableStateOf("selected")
@@ -115,6 +122,13 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
     var picked by remember { mutableStateOf<SportEvent?>(null) }
     var selectedId by remember(slug) { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
+    var handledRetry by remember { mutableIntStateOf(0) }
+    val dialog = selectedId != null || picked != null || centre != null || editing
+    val dialogCallback by rememberUpdatedState(onDialog)
+    DisposableEffect(dialog) {
+        dialogCallback(dialog)
+        onDispose { dialogCallback(false) }
+    }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val mine = slug == "mine"
     var rows by remember { mutableStateOf(Sports.events) }
@@ -123,23 +137,30 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
     val leagues = schedules.keys + layout.competitions
     val failures = incomplete.filter { it == slug || (slug in setOf("selected", "mine", "live") && it in leagues) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
         teams = withContext(Dispatchers.IO) { Sports.loadTeams(ctx); Sports.myTeams }
-        while (true) { delay(30000); now = System.currentTimeMillis() }
+        while (true) { now = System.currentTimeMillis(); delay(30000) }
     }
-    LaunchedEffect(layout.competitions, retry) {
+    LaunchedEffect(layout.competitions, retry, active, dialog) {
+        if (!active || dialog) return@LaunchedEffect
         rows = withContext(Dispatchers.IO) { Sports.cachedCentre(ctx) }
-        if (Sports.needsUfcArtwork(rows)) {
-            rows = withContext(Dispatchers.IO) { Sports.repairUfcArtwork(ctx) }
+        if (Sports.updated > 0) HomeDiagnostics.hit()
+        incomplete = Sports.incompleteCompetitions
+        loading = rows.isEmpty()
+        delay(250)
+        if (withContext(Dispatchers.Default) { Sports.needsUfcArtwork(rows) }) {
+            rows = withContext(Dispatchers.IO) { HomeDiagnostics.track { Sports.repairUfcArtwork(ctx) } }
         }
-        var force = retry > 0
+        val force = retry != handledRetry
+        handledRetry = retry
+        if (force) loading = true
+        rows = withContext(Dispatchers.IO) { HomeDiagnostics.track { Sports.refresh(ctx, force) { isActive } } }
         while (true) {
-            loading = true
-            rows = withContext(Dispatchers.IO) { Sports.refresh(ctx, force) }
             incomplete = Sports.incompleteCompetitions
             loading = false
-            force = false
             delay(FootballData.interval(ctx))
+            rows = withContext(Dispatchers.IO) { HomeDiagnostics.track { Sports.refresh(ctx, false) { isActive } } }
         }
     }
     val all = remember(rows, leagues) {
