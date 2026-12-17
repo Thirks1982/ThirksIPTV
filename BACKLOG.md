@@ -452,6 +452,9 @@ Implemented for 0.23.7. Device acceptance is pending.
 
 ### 7B — Visual redesign
 
+- [x] 0.23.11 · Read ESPN competitor IDs for fighter photos. Home and Sports Centre share poster display with a main-event photo fallback. Verified CDN responses for 12 named headliners.
+- [ ] Verify new artwork after UFC refresh on device.
+
 - [x] 7B.1 · Merge duplicate UFC listings, show event posters on cards and fighter images inside details. Use ESPN line-ups for estimated formations when verified grids are unavailable.
 - [ ] Verify Rodríguez vs Garcia, artwork coverage and the Palace vs Manchester United formation on device.
 

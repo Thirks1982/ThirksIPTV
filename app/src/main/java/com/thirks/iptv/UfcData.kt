@@ -166,19 +166,25 @@ internal object UfcData {
                 state.field("name") in listOf("STATUS_CANCELED","STATUS_POSTPONED")) return@mapNotNull null
             val start=runCatching { format.parse(e.field("date"))?.time }.getOrNull() ?: return@mapNotNull null
             val fights = e.rows("competitions").asReversed().mapNotNull { fight ->
-                val fighters = fight.rows("competitors").map { it.child("athlete") }
+                val competitors = fight.rows("competitors")
+                val fighters = competitors.map { it.child("athlete") }
                 if (fighters.size != 2 || fighters.any { it.field("displayName").isBlank() }) return@mapNotNull null
-                fun photo(athlete: JsonObject): String = athlete.child("headshot").field("href")
-                    .ifBlank { athlete.field("headshot") }.ifBlank {
-                        val id = athlete.field("id").toLongOrNull()
-                        if (id == null) "" else "https://a.espncdn.com/i/headshots/mma/players/full/$id.png"
-                    }
+                fun photo(index: Int): String {
+                    val athlete = fighters[index]
+                    if (athlete.field("displayName").contains("TBA", true)) return ""
+                    return athlete.child("headshot").field("href")
+                        .ifBlank { athlete.field("headshot") }.ifBlank {
+                            val id = competitors[index].field("id").toLongOrNull()
+                                ?: athlete.field("id").toLongOrNull()
+                            if (id == null) "" else "https://a.espncdn.com/i/headshots/mma/players/full/$id.png"
+                        }
+                }
                 val type = fight.child("type")
                 val group = cardGroup(type.field("text"), type.field("abbreviation"), fight.field("cardSegment"))
                 val division = fight.field("weightClass").ifBlank { fight.child("weightClass").field("text") }
                     .ifBlank { type.field("abbreviation").takeIf { group == null }.orEmpty() }
                 UfcBout(fighters[0].field("displayName"), fighters[1].field("displayName"),
-                    photo(fighters[0]), photo(fighters[1]),
+                    photo(0), photo(1),
                     group, division,
                     fight.child("status").child("type").field("shortDetail"))
             }

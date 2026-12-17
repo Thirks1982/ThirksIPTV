@@ -176,7 +176,7 @@ object Sports {
         val names=event.title.substringAfter(": ",event.title).split(Regex("(?i) +vs?\\.? +"),limit=2)
         event.copy(home=event.home.ifBlank { names.first() },away=event.away.ifBlank { names.getOrNull(1) ?: "TBC" },
             league=event.title,leagueSlug="ufc",
-            eventArtwork=raw.s("strPoster").ifBlank { raw.s("strThumb") })
+            eventArtwork=listOf("strPoster", "strThumb", "strSquare", "strFanart", "strBanner").firstNotNullOfOrNull { key -> raw.s(key).takeIf { it.isNotBlank() } })
     }
 
     private fun parseTsdb(o: JsonObject, kind: String): SportEvent? {

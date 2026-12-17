@@ -190,7 +190,8 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
                                     .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color(0x26FFFFFF), shape)
                                     .clickable { selectedId = e.id }.padding(horizontal=8.dp,vertical=if(wide) 7.dp else 10.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Badges(e, if(wide) 38.dp else 46.dp)
+                                    if (e.kind == "ufc") UfcArtwork(e, compact = true)
+                                    else Badges(e, if(wide) 38.dp else 46.dp)
                                     Text(e.home + " v " + e.away, color = Color.White, style = MaterialTheme.typography.labelMedium,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(kickoff(e, now), color = if(e.phase=="in" && e.savedAt==null) Color(0xFF77FFBE) else Color(0xFFCFEAFF), style = MaterialTheme.typography.labelSmall, maxLines = 1)
