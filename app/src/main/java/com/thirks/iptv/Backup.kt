@@ -15,7 +15,11 @@ internal enum class Part(val title:String) {
     ACCOUNT("IPTV account and playlist"), GROUPS("Group order and visibility"),
     FAV("Live favourites"), WATCH("Watchlist"), HISTORY("Viewing history"),
     PROGRESS("Progress"), ADDONS("Add ons"), KEYS("API keys"),
-    TEAMS("Favourite teams"), UI("Appearance and Home"), VPN("Share WireGuard profiles")
+    TEAMS("Favourite teams"), UI("Appearance and Home"), VPN("Share WireGuard profiles"),
+    CHANNELS("Channel merging and preferred sources"), SPORTS("Sports preferences"), SERVICES("Streaming services");
+    companion object {
+        val manual=values().toSet()-setOf(CHANNELS,SPORTS,SERVICES)
+    }
 }
 
 internal class Entry(val part:Part, val store:String, val key:String, val values:List<String>)
@@ -96,7 +100,7 @@ internal object Backup {
 }
 
 internal data class Snapshot(val path:String,val rev:String,val size:Long,val date:String)
-internal class Inventory(val files:List<Snapshot>,val used:Long,val allocated:Long,val appBytes:Long) {
+internal class Inventory(val files:List<Snapshot>,val used:Long,val allocated:Long,val appBytes:Long,val sync:Snapshot?=null) {
     val percent get()=if(allocated>0) (used*100.0/allocated).toInt() else 0
     val warning get()=when {
         allocated<=0 -> "Allowance unavailable · uploads paused"

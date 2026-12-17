@@ -20,6 +20,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 private const val KEY="z2xp284jngs9avh"
+private const val SYNC_PATH="/thirks-sync-v1.tip"
 private const val API="https://api.dropboxapi.com/"
 private const val CONTENT="https://content.dropboxapi.com/2/files/"
 private val json=Gson()
@@ -35,9 +36,10 @@ internal class Consent {
         "&scope=account_info.read%20files.metadata.read%20files.content.read%20files.content.write"
 }
 
+internal class SyncConflict:Exception()
 internal class CloudFailure(val safe:String):Exception()
 
-private fun deviceKey(alias:String,create:Boolean):SecretKey {
+internal fun deviceKey(alias:String,create:Boolean):SecretKey {
     val store=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     (store.getKey(alias,null) as? SecretKey)?.let { return it }
     require(create)
@@ -133,7 +135,7 @@ internal class Dropbox(ctx:Context):BackupStorage {
             when(c.responseCode) {
                 200 -> return c.inputStream.limited(max)
                 400,401 -> throw CloudFailure("Dropbox rejected the request. Check permissions or reconnect.")
-                409 -> throw CloudFailure("Backup changed or unavailable. Refresh and retry.")
+                409 -> if(arg?.contains(SYNC_PATH)==true) throw SyncConflict() else throw CloudFailure("Backup changed or unavailable. Refresh and retry.")
                 507 -> throw CloudFailure("Dropbox is full. Upload paused.")
                 else -> throw CloudFailure("Dropbox unavailable. Refresh before retrying.")
             }
@@ -145,6 +147,7 @@ internal class Dropbox(ctx:Context):BackupStorage {
         val space=parse(rpc("users/get_space_usage",null))
         val allocation=space["allocation"].asJsonObject
         val files=mutableListOf<Snapshot>()
+        var sync:Snapshot?=null
         var bytes=0L
         var page=parse(rpc("files/list_folder",mapOf("path" to "","recursive" to true,"limit" to 200)))
         val pattern=Regex("/thirks-v1-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.tip")
@@ -153,13 +156,21 @@ internal class Dropbox(ctx:Context):BackupStorage {
                 val obj=item.asJsonObject
                 if(obj[".tag"].asString!="file") continue
                 bytes+=obj["size"].asLong
+                if(obj["path_lower"].asString==SYNC_PATH) sync=snapshot(obj)
                 if(pattern.matches(obj["path_lower"].asString)) files.add(snapshot(obj))
             }
             if(!page["has_more"].asBoolean) break
             page=parse(rpc("files/list_folder/continue",mapOf("cursor" to page["cursor"].asString)))
         }
         return Inventory(files.sortedByDescending { it.date },allocation["used"]?.asLong ?: space["used"].asLong,
-            allocation["allocated"]?.asLong ?: 0,bytes)
+            allocation["allocated"]?.asLong ?: 0,bytes,sync)
+    }
+    fun writeSync(bytes:ByteArray,previous:Snapshot?):Snapshot {
+        val mode:Any=if(previous==null) "add" else mapOf(".tag" to "update","update" to previous.rev)
+        val arg=json.toJson(mapOf("path" to SYNC_PATH,"mode" to mode,"strict_conflict" to true,"autorename" to false))
+        val result=snapshot(parse(post(CONTENT+"upload",bytes,"application/octet-stream",arg)))
+        check(result.path==SYNC_PATH && download(result).contentEquals(bytes))
+        return result
     }
     override fun upload(bytes:ByteArray):Snapshot {
         val path="/thirks-v1-"+UUID.randomUUID()+".tip"

@@ -36,6 +36,7 @@ internal object Profiles {
     private val changes=kotlinx.coroutines.flow.MutableStateFlow(0)
     val revision:kotlinx.coroutines.flow.StateFlow<Int> = changes
     fun refresh() { changes.value++ }
+    fun canRemove(id:String)=id!=VpnGuard.profile && id!=VpnSession.active?.id && !VpnSession.busy
     fun verify(ctx:Context,id:String,label:String,expected:ByteArray) {
         read(ctx,id) { _,data -> check(data.contentEquals(expected)); validate(data) }
         check(list(ctx).any { it.id==id && it.label==label })
@@ -88,7 +89,7 @@ internal object Profiles {
             }
             out.toByteArray()
         }
-        return try { install(ctx,UUID.randomUUID().toString(),label,bytes) }
+        return try { install(ctx,UUID.randomUUID().toString(),label,bytes).also { CloudSync.changed(Part.VPN) } }
         finally { bytes.fill(0) }
     }
 
@@ -309,7 +310,7 @@ internal fun VpnSettings() {
                     editing=true
                     scope.launch {
                         try {
-                            withContext(Dispatchers.IO) { Profiles.delete(app,chosen.id) }
+                            withContext(Dispatchers.IO) { Profiles.delete(app,chosen.id); CloudSync.changed(Part.VPN) }
                             items=items.filterNot { it.id==chosen.id }
                             if(VpnGuard.profile==chosen.id) VpnGuard.select("")
                             selected=items.firstOrNull()?.id

@@ -137,6 +137,7 @@ object Sports {
         val cleaned = teams.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         myTeams = cleaned
         runCatching { teamsFile.writeText(gson.toJson(myTeams)) }
+        CloudSync.changed(Part.TEAMS)
     }
 
     fun toggleTeam(ctx: Context, team: String) {

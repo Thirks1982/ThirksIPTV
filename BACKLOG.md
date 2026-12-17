@@ -568,16 +568,22 @@ Phase 3A is now the next Dropbox implementation priority, superseding the parked
 
 - [ ] Owner to test on two devices before 3B. Check restart and signed update, change/forget and key loss, live Dropbox revocation and interruption, profile opt-out, repeat restore and inactive profile names in VPN settings while a local tunnel stays connected. Avoid simultaneous use of a shared identity.
 
-### Later stages (not authorised for implementation yet)
+### Original plan (3B authorised below, 3C deferred)
 3B: automatic two-way sync, selective categories including WireGuard by default, launch/change-triggered sync, best-effort exit sync, offline queue, conflict protection, lightweight playback-safe scheduling and manual Sync now. 3C: device names, last sync status, unlink and selective settings transfer. Keep manual recovery independent. Do not sync device-specific playback measurements or VPN connection state.
 
 Audit current Dropbox and encrypted storage code first. Essential compilation checks, one signed APK, owner cross-device testing before 3B. No unrelated playback or VPN routing changes.
 
 ## Owner-authorised Phase 3B — Automatic Dropbox synchronisation (17 December 2026)
-- [ ] Verify Phase 3A saved passphrase and encrypted restore prerequisites before enabling automatic sync; owner device acceptance not yet confirmed in this conversation.
-- [ ] Two-way encrypted sync on launch, debounced settings/progress changes and best-effort exit; manual Sync now, status and last successful sync.
-- [ ] Default sync categories: IPTV accounts/playlists, Add ons/API settings, favourites/channel merging preferences, watchlist/progress, Home/appearance, sports preferences, streaming preferences and WireGuard profiles; allow category opt-out.
-- [ ] Use revision-aware conflict handling and deletion markers; preserve intentional resets and newer edits, avoid stale snapshot overwrites, use conditional Dropbox writes and safe retry/reconciliation. Persist offline pending changes.
-- [ ] Reuse saved passphrase and existing encrypted format where compatible; keep manual backups, retention, rollback and recovery independent. Never sync OAuth tokens, local keys, diagnostics, device-specific playback measurements/settings or VPN connection state. Imported WireGuard profiles remain inactive; preserve existing active profile and warn against simultaneous shared identity use.
-- [ ] Bound requests, coalesce changes, avoid overlapping jobs and heavy work during playback; preserve direct Dropbox routing and playback behaviour. Handle revoked access, wrong passphrase, conflicts and interrupted transfers without destructive changes.
-- [ ] Essential focused sync/conflict checks, one signed APK, owner cross-device testing. Device management UI remains Phase 3C.
+- [x] Verify Phase 3A saved passphrase encryption and encrypted restore prerequisites in focused tests. Gate sync on a readable device passphrase.
+- [x] Two-way encrypted sync on launch, debounced settings/progress changes and best-effort exit; manual Sync now, status and last successful sync.
+- [x] Default sync categories: IPTV accounts/playlists, Add ons/API settings, favourites/channel merging preferences, watchlist/progress, Home/appearance, sports preferences, streaming preferences and WireGuard profiles; allow category opt-out.
+- [x] Use revision-aware conflict handling and deletion markers; preserve intentional resets and newer edits, avoid stale snapshot overwrites, use conditional Dropbox writes and safe retry/reconciliation. Persist offline pending changes.
+- [x] Reuse saved passphrase and existing encrypted format where compatible; keep manual backups, retention, rollback and recovery independent. Never sync OAuth tokens, local keys, diagnostics, device-specific playback measurements/settings or VPN connection state. Imported WireGuard profiles remain inactive; preserve existing active profile and warn against simultaneous shared identity use.
+- [x] Bound requests, coalesce changes, avoid overlapping jobs and heavy work during playback; preserve direct Dropbox routing and playback behaviour. Handle revoked access, wrong passphrase, conflicts and interrupted transfers without destructive changes.
+- [x] Android compilation and 23 focused tests passed (14 backup and 9 sync). Prepared 0.23.18 for the signed release workflow. Device management remains Phase 3C.
+
+**0.23.18 · Manual recovery remains independent.** Make or unlock an encrypted backup to save the passphrase. Review sync categories, then enable Automatic sync or choose Sync now. Automatic sync starts off per device. All categories start selected. Existing cloud values win first-contact collisions and concurrent setting edits. Independent items merge, progress uses the newer viewing event, and deletion markers prevent stale items returning. A protected VPN deletion pauses sync until the active/default location changes or WireGuard is excluded.
+
+The separate encrypted sync file uses conditional creation or revision updates. Pending changes live in the app’s durable settings and profile stores, compared with an encrypted per-device journal on retry. A lost response is reconciled against uploaded item versions. Automatic work waits during playback. Retry runs while the process is alive and resumes at launch. Changing a saved passphrase does not re-encrypt the sync file. Restore the original passphrase to unlock it.
+
+- [ ] Owner acceptance on two devices. Verify restart/update and key loss, selective sync, simultaneous edits, offline deletions and progress resets, reconnect after interruption or revocation, inactive WireGuard imports with an existing tunnel, playback and manual recovery. Confirm real Dropbox behaviour before Phase 3C.

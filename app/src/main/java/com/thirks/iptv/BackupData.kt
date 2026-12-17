@@ -14,6 +14,12 @@ internal class BackupData(private val ctx:Context) {
         fun fields(part:Part,store:String,kind:Kind,vararg keys:String) {
             keys.forEach { put(store to it,part to kind) }
         }
+        fields(Part.CHANNELS,"live_quality",Kind.FLAG,"merge")
+        fields(Part.SPORTS,"sports_ui",Kind.FLAG,"hideScores")
+        fields(Part.SPORTS,"football_data",Kind.STRING,"provider")
+        fields(Part.SPORTS,"football_data",Kind.FLAG,"fallback")
+        fields(Part.SERVICES,"where_to_watch",Kind.FLAG,"auto")
+        fields(Part.SERVICES,"where_to_watch",Kind.STRING,"services2")
         fields(Part.FAV,"favourites",Kind.SET,"names")
         fields(Part.WATCH,"library",Kind.STRING,"watch")
         fields(Part.HISTORY,"library",Kind.STRING,"recent")
@@ -34,14 +40,20 @@ internal class BackupData(private val ctx:Context) {
     private fun field(store:String,key:String)=
         if(store=="groups" && groupKey.matches(key))
             Part.GROUPS to (if(key.endsWith(":order")) Kind.STRING else Kind.SET)
+        else if(store=="live_quality" && key.startsWith("favourite:")) Part.FAV to Kind.FLAG
+        else if(store=="live_quality" && (key.startsWith("merge:") || key.startsWith("preferred:"))) Part.CHANNELS to Kind.STRING
         else schema[store to key]
+
+    val stores get()=schema.keys.map { it.first }.distinct()
+    fun category(store:String,key:String)=field(store,key)?.first
+    fun isSet(row:Entry)=field(row.store,row.key)?.second==Kind.SET
 
     private fun prefs(name:String)=ctx.getSharedPreferences(name,0)
     private val teams get()=File(ctx.filesDir,"my_teams.json")
     private fun teamNames()=if(teams.exists()) gson.fromJson(teams.readText(),Array<String>::class.java).toList() else Sports.myTeams
     private fun values(v:Any)=if(v is Set<*>) v.map { it as String } else listOf(v.toString())
 
-    fun capture(parts:Set<Part>):Pair<Archive,String> = synchronized(Store) {
+    fun capture(parts:Set<Part>,blocked:MutableSet<Part>?=null):Pair<Archive,String> = synchronized(Store) {
         val rows=mutableListOf<Entry>()
         val skipped=mutableMapOf<Part,Int>()
         fun skip(part:Part,n:Int) { if(n>0) skipped[part]=(skipped[part] ?: 0)+n }
@@ -57,11 +69,14 @@ internal class BackupData(private val ctx:Context) {
             catch(e:Exception) { throw CloudFailure("WireGuard: 0 exported, at least 1 failed. No backup uploaded.") }
             rows.addAll(profiles)
         }
-        val keys=schema.keys + prefs("groups").all.keys.map { "groups" to it }
+        val storesToScan=if(blocked==null) listOf("groups") else listOf("groups","live_quality")
+        val snapshots=mutableMapOf<String,Map<String,*>>()
+        fun snapshot(store:String)=snapshots.getOrPut(store) { prefs(store).all }
+        val keys=schema.keys + storesToScan.flatMap { store -> snapshot(store).keys.map { store to it } }
         for((store,key) in keys) {
             val part=field(store,key)?.first ?: continue
             if(part !in parts) continue
-            val v=prefs(store).all[key] ?: continue
+            val v=snapshot(store)[key] ?: continue
             val raw=values(v)
             val safe=when {
                 store=="library" && key in setOf("watch","recent","progress") -> {
@@ -77,6 +92,13 @@ internal class BackupData(private val ctx:Context) {
             if(store=="addons") skip(part,raw.size-safe.size)
             if(safe.isEmpty() && raw.isNotEmpty()) continue
             rows.add(Entry(part,store,key,safe))
+        }
+        if(blocked!=null) {
+            blocked.addAll(skipped.keys)
+            rows.removeAll { it.part in blocked }
+            val archive=Archive(rows)
+            if(rows.isNotEmpty()) validate(archive)
+            return@synchronized archive to ""
         }
         if(rows.isEmpty()) throw CloudFailure("No selected data to back up.\n"+categorySummary(parts,emptyMap(),skipped,"session credentials"))
         validate(Archive(rows)) to (categorySummary(parts-Part.VPN,counts(rows),skipped,"session credentials") +
@@ -141,8 +163,8 @@ internal class BackupData(private val ctx:Context) {
         }
     }
 
-    fun restore(archive:Archive,parts:Set<Part>)=synchronized(Store) {
-        val rows=validate(archive).select(parts)
+    fun restore(archive:Archive,parts:Set<Part>,removed:List<Entry> = emptyList())=synchronized(Store) {
+        val rows=if(archive.entries.isEmpty() && removed.isNotEmpty()) emptyList() else validate(archive).select(parts)
         val existing=try { if(Part.VPN in parts) Profiles.export(ctx) else emptyList() }
         catch(e:Exception) { throw CloudFailure("Restore failed while checking existing WireGuard profiles. No settings changed.") }
         val labels=existing.map { it.values.first() }.toMutableSet()
@@ -152,6 +174,26 @@ internal class BackupData(private val ctx:Context) {
         try {
             rollbackOnFailure {
                 if(Part.HISTORY in parts) add { Library.init(ctx) }
+                for(row in removed) {
+                    processing=row.part
+                    when(row.part) {
+                        Part.ACCOUNT -> Unit
+                        Part.VPN -> {
+                            check(Profiles.canRemove(row.key))
+                            add {
+                                val raw=Base64.decode(row.values.last(),2)
+                                try { Profiles.install(ctx,row.key,row.values.first(),raw) } finally { raw.fill(0) }
+                            }
+                            Profiles.delete(ctx,row.key)
+                            check(Profiles.list(ctx).none { it.id==row.key })
+                        }
+                        else -> {
+                            val old=prefs(row.store).all[row.key]?.let(::values)
+                            add { write(row,old) }
+                            write(row,null)
+                        }
+                    }
+                }
                 for(row in rows) {
                     processing=row.part
                     when(row.part) {
@@ -183,6 +225,7 @@ internal class BackupData(private val ctx:Context) {
                     }
                 }
                 if(Part.HISTORY in parts) { processing=Part.HISTORY; Library.init(ctx) }
+                if(removed.any { it.part==Part.ACCOUNT }) Store.restoreAccount(null,"")
                 rows.singleOrNull { it.part==Part.ACCOUNT }?.values?.let {
                     processing=Part.ACCOUNT
                     Store.restoreAccount(if(it[0].isBlank()) null else Xtream(it[0],it[1],it[2]),it[3])
@@ -193,10 +236,10 @@ internal class BackupData(private val ctx:Context) {
         } catch(e:Exception) {
             throw CloudFailure("Restore failed in "+(processing?.title ?: "selected data")+". Changes were rolled back."+(if(processing==Part.VPN) " WireGuard: 0 restored, 1 failed." else ""))
         }
-        if(Part.VPN in parts && rows.count { it.part==Part.VPN }>(skipped[Part.VPN] ?: 0)) Profiles.refresh()
+        if(removed.any { it.part==Part.VPN } || Part.VPN in parts && rows.count { it.part==Part.VPN }>(skipped[Part.VPN] ?: 0)) Profiles.refresh()
         val restored=counts(rows).mapValues { (part,count) -> count-(skipped[part] ?: 0) }
         categorySummary(parts-Part.VPN,restored,skipped,"already present") +
-            (if(Part.VPN in parts) "\nWireGuard: "+restored.getValue(Part.VPN)+" restored, "+
+            (if(Part.VPN in parts) "\nWireGuard: "+(restored[Part.VPN] ?: 0)+" restored, "+
                 (skipped[Part.VPN] ?: 0)+" skipped (already present), 0 failed" else "")
     }
 }

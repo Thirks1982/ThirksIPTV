@@ -92,6 +92,7 @@ object Store {
             val out = atomic.startWrite()
             try { out.write(bytes); atomic.finishWrite(out) } catch (e: Exception) { atomic.failWrite(out); throw e }
             if(catalogue!=null) persistedChannels=rows
+            CloudSync.changed(Part.ACCOUNT)
         } catch(e:Exception) {
             if(changed && old!=null) runCatching{writeCatalogue(old)}
             throw e

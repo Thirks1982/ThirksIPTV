@@ -134,8 +134,8 @@ class MainActivity : ComponentActivity() {
         Stremio.clearIndexCaches()
         TitleStreams.clear()
     }
-    override fun onStart() { super.onStart(); CrashDiagnostics.event("Start"); VpnGuard.start(this); MovieProbe.foreground.value=true }
-    override fun onStop() { CrashDiagnostics.event("Stop"); MovieProbe.foreground.value=false; MovieProbe.stop(); stopPlayback?.invoke(); VpnGuard.stop(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
+    override fun onStart() { super.onStart(); CloudSync.foreground(); CrashDiagnostics.event("Start"); VpnGuard.start(this); MovieProbe.foreground.value=true }
+    override fun onStop() { CrashDiagnostics.event("Stop"); MovieProbe.foreground.value=false; MovieProbe.stop(); stopPlayback?.invoke(); CloudSync.exit(); VpnGuard.stop(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         CrashDiagnostics.install(this)
@@ -169,6 +169,7 @@ class MainActivity : ComponentActivity() {
 
                 withContext(Dispatchers.IO) { Store.init(applicationContext); MovieQuality.init(applicationContext) }
                 CrashDiagnostics.event("Library loaded")
+                CloudSync.start(applicationContext)
                 startupMs=android.os.SystemClock.elapsedRealtime()-started
                 ready=true
             } catch(cancel:CancellationException) {
@@ -302,13 +303,15 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var streamInfo by remember { mutableStateOf("") }
     var avBadges by remember { mutableStateOf<List<String>>(emptyList()) }
     var category by remember { mutableStateOf<String?>(null) }; var more by remember { mutableStateOf(false) }
-    val liveQuality = remember { LiveQuality(ctx) }
+    val liveQuality = remember(CloudSync.applied) { LiveQuality(ctx) }
     val homeNavigation = remember { HomeNavigation() }
     var homeGuideVisible by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(if(openSettings) "Settings" else "Home") }; var tick by remember { mutableStateOf(0) }
     var status by remember { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }
     var homeMatch by remember { mutableStateOf<SportEvent?>(null) }
+    LaunchedEffect(CloudSync.applied) { if(CloudSync.applied>0) tick++ }
     var playing by remember { mutableStateOf<Channel?>(null) }; var full by remember { mutableStateOf(false) }
+    LaunchedEffect(playing!=null) { CloudSync.playback(playing!=null) }
     var showAllQuality by remember(tab) { mutableStateOf(false) }
     val qualityRules = MovieQuality.rules
     val visibleMovies=remember(tick) { Store.visible("movie") }
@@ -947,7 +950,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
     }
     val tabs=Theme.visibleMenu
-    val prefs=remember { ctx.getSharedPreferences("favourites",0) }; var fav by remember { mutableStateOf(prefs.getStringSet("names",emptySet()).orEmpty().toSet()) }
+    val prefs=remember { ctx.getSharedPreferences("favourites",0) }; var fav by remember(CloudSync.applied) { mutableStateOf(prefs.getStringSet("names",emptySet()).orEmpty().toSet()) }
     val legacyFavouriteKeys = remember(tick, fav) {
         if (fav.isEmpty()) emptySet() else Store.state.channels.asSequence()
             .filter { it.type == "live" && it.name in fav }.map(liveQuality::key).toSet()

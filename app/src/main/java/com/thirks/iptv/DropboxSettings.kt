@@ -24,7 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val cloudLock=Any()
+internal val cloudLock=Any()
 private fun qr(url:String):Bitmap {
     val matrix=QRCodeWriter().encode(url,BarcodeFormat.QR_CODE,600,600)
     val pixels=IntArray(600*600) { if(matrix[it%600,it/600]) android.graphics.Color.BLACK else android.graphics.Color.WHITE }
@@ -45,7 +45,7 @@ internal fun DropboxSettings() {
     var message by remember { mutableStateOf("") }
     val vault=remember { DevicePassphrase(ctx.applicationContext) }
     val options=remember { ctx.getSharedPreferences("backup_options",0) }
-    var backup by remember { mutableStateOf(Part.values().toSet().filterNot {
+    var backup by remember { mutableStateOf(Part.manual.filterNot {
         it==Part.VPN && !options.getBoolean("include_profiles",true)
     }.toSet()) }
     var saved by remember { mutableStateOf(false) }
@@ -114,7 +114,7 @@ internal fun DropboxSettings() {
             ""
         }
     }
-    Text((if(linked) "Dropbox linked" else "Disconnected")+" · AES-256-GCM · Manual only")
+    Text((if(linked) "Dropbox linked" else "Disconnected")+" · AES-256-GCM")
     if(message.isNotEmpty()) Text(message,color=Theme.accent)
     if(busy) return
     Text(when {
@@ -186,6 +186,7 @@ internal fun DropboxSettings() {
     }
 
     val info=listing
+    CloudSync.controls(saved)
     if(info!=null) {
         Text("Last backup · "+(info.files.firstOrNull()?.date ?: "None"))
         Text("%.2f / 50 MB · %d / 10 backups · Automatic cleanup".format(info.appBytes/1e6,info.files.size))
@@ -195,6 +196,7 @@ internal fun DropboxSettings() {
     TvCommand(onClick={
         task {
             val revoked=disconnect()
+            CloudSync.unlink()
             listing=null
             preview=null
             password=""
@@ -220,7 +222,7 @@ internal fun DropboxSettings() {
         Text("Backup selection · Saved values only · Token-bearing links skipped")
     } else Text("Selective Restore · "+date)
     val choices=if(archive==null) backup else selected
-    val available=archive?.entries?.map { it.part }?.toSet() ?: Part.values().toSet()
+    val available=archive?.entries?.map { it.part }?.toSet() ?: Part.manual
     if(archive!=null && Part.VPN !in available) Text("This backup contains no WireGuard profiles.")
     val all=available
     TvCommand(onClick={
@@ -286,6 +288,7 @@ internal fun DropboxSettings() {
                 val parts=selected
                 task {
                     val summary=data.restore(archive,parts)
+                    CloudSync.changed()
                     preview=null
                     "Restore complete\n"+summary+(if(Part.VPN in parts) "\nFind imported profiles in Settings → VPN. Connect manually." else "\nWireGuard: 0 restored · category not selected")
                 }
