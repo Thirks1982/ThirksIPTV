@@ -550,3 +550,19 @@ Next Up and recommendations remain in Phase 6C.
 13. Recommended for you
 
 Audit existing Home implementation before each stage; reuse shipped functionality and preserve existing user preferences. Hidden sections should not trigger unnecessary work; use lazy rendering, bounded caches and background computation. Preserve sports selection, playback, VPN and single-connection behaviour. No additional stream probing. Essential compilation checks and one signed APK per stage, owner testing before advancing. Measure performance rather than assuming bottlenecks; main Home renderer was not located in the preliminary review.
+
+## Dropbox resumed — owner direction, 17 December 2026
+
+Phase 3A is now the next Dropbox implementation priority, superseding the parked status for this stage. WireGuard profiles are included in encrypted backup and future sync by default, with an opt-out. Preserve explicit activation/handover and device-local connection state; warn about simultaneous use of the same WireGuard identity.
+
+### 3A — Persistent passphrase and reliable restore
+- [ ] Remember the backup passphrase securely per device using Android Keystore-backed encryption; enter once per device, survive restarts and updates, allow change/forget. Never upload or log plaintext passphrases or local keys.
+- [ ] Automatically unlock existing encrypted backups using the saved passphrase; preserve format compatibility and manual entry fallback.
+- [ ] Default WireGuard profile inclusion on for encrypted backups and restore selection; verify actual imported profiles appear in VPN settings, keep newly imported profiles inactive, preserve existing local active profile and connection state.
+- [ ] Verify selective restore, validation before applying, rollback, wrong passphrase, unavailable key, interrupted transfer and revoked access. Preserve existing manual backup, retention and cleanup.
+- [ ] Show clear saved-passphrase and backup/restore status without secrets.
+
+### Later stages (not authorised for implementation yet)
+3B: automatic two-way sync, selective categories including WireGuard by default, launch/change-triggered sync, best-effort exit sync, offline queue, conflict protection, lightweight playback-safe scheduling and manual Sync now. 3C: device names, last sync status, unlink and selective settings transfer. Keep manual recovery independent. Do not sync device-specific playback measurements or VPN connection state.
+
+Audit current Dropbox and encrypted storage code first. Essential compilation checks, one signed APK, owner cross-device testing before 3B. No unrelated playback or VPN routing changes.
