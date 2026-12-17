@@ -500,3 +500,40 @@ Implemented for 0.23.13. Owner device acceptance is pending.
 - [ ] Confirm playback startup, HLS, VPN protection, and single-connection behaviour on device.
 
 Use compact widescreen dark glass presentation and responsive mobile layout. Preserve existing merging overrides, group memberships, playback stability, SurfaceView first-frame handoff, HLS defaults, VPN and single-connection behaviour. No new player engines, background stream checks or unrelated refactoring. Essential compilation checks, one signed APK, owner device acceptance before marking complete. Advanced automatic fallback and Dropbox integration remain deferred.
+
+## Owner-approved Cinematic Home refinements — 17 December 2026
+
+### 6A — Performance and caching
+- [ ] Instant Home loading from persistent caches; cold cache shows appropriate loading state.
+- [ ] Deduplicate API requests and refresh only stale data; reuse existing shared sports cache.
+- [ ] Optimise artwork loading, memory and off-screen rendering.
+- [ ] Pause carousel during navigation and suspend unnecessary Home background work when hidden.
+- [ ] Lightweight Home performance diagnostics: loading time, cache hits, request counts and memory; no secrets.
+
+### 6B — Design and navigation
+- [ ] Refine cinematic dark glass layout and background transitions.
+- [ ] Make every Home section reorderable and hideable; extend existing Customise Home and preserve preferences.
+- [ ] Restore focus, scroll and carousel position.
+- [ ] Show current programmes on recently watched channel cards using existing EPG cache.
+
+### 6C — Personalisation
+- [ ] Next Up and unified Continue Watching.
+- [ ] Because you watched and personalised recommendations.
+- [ ] Prioritise available content, exclude watched movies from recommendations and deduplicate titles.
+
+### Approved default Home row order (all visible)
+1. Featured carousel
+2. Continue Watching
+3. Next Up
+4. Recently watched channels
+5. My Teams
+6. Upcoming UFC
+7. Watchlist
+8. Trending movies
+9. Trending TV shows
+10. Recently added movies
+11. Recently added TV shows
+12. Because you watched…
+13. Recommended for you
+
+Audit existing Home implementation before each stage; reuse shipped functionality and preserve existing user preferences. Hidden sections should not trigger unnecessary work; use lazy rendering, bounded caches and background computation. Preserve sports selection, playback, VPN and single-connection behaviour. No additional stream probing. Essential compilation checks and one signed APK per stage, owner testing before advancing. Measure performance rather than assuming bottlenecks; main Home renderer was not located in the preliminary review.
