@@ -618,3 +618,15 @@ Approved preferred defaults:
 - [ ] Quality-ranked channel matching using existing passive playback measurements, match confidence, preferred region/channel, verified quality/frame rate and reliability; distinguish advertised/unknown quality, no stream probing.
 
 Audit existing implementation before each stage. Preserve shared Home/Sports cache, competition selections, spoiler-free behaviour, mobile/remote navigation, VPN and single-connection playback. Load biographies and historical details on demand. No extra enhanced polling or unnecessary dependencies. 7C begins with research-only comparison and no APK; implement preferences/data changes only after comparison review. Each implementation stage requires essential checks, one signed APK and owner testing before advancing.
+
+## Revised owner-approved Sports Centre execution order — 17 December 2026
+
+Supersedes the earlier numerical execution order; retain all approved scope and stage IDs.
+1. 7C.1 — API comparison (research only, SPORTS_DATA.md, no APK; owner review).
+2. 7C.2 — Hybrid data foundation.
+3. 7F — Featured Sport and artwork.
+4. 7G — TV rights and channel matching.
+5. 7D — Competition, team and player pages.
+6. 7E — UFC and Boxing.
+
+7F uses existing supported event types and details pages initially; extend to Boxing when 7E ships. Do not pull forward the full 7D/7E scope. Preserve owner testing gates and existing performance safeguards.
