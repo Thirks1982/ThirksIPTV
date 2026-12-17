@@ -572,3 +572,12 @@ Phase 3A is now the next Dropbox implementation priority, superseding the parked
 3B: automatic two-way sync, selective categories including WireGuard by default, launch/change-triggered sync, best-effort exit sync, offline queue, conflict protection, lightweight playback-safe scheduling and manual Sync now. 3C: device names, last sync status, unlink and selective settings transfer. Keep manual recovery independent. Do not sync device-specific playback measurements or VPN connection state.
 
 Audit current Dropbox and encrypted storage code first. Essential compilation checks, one signed APK, owner cross-device testing before 3B. No unrelated playback or VPN routing changes.
+
+## Owner-authorised Phase 3B — Automatic Dropbox synchronisation (17 December 2026)
+- [ ] Verify Phase 3A saved passphrase and encrypted restore prerequisites before enabling automatic sync; owner device acceptance not yet confirmed in this conversation.
+- [ ] Two-way encrypted sync on launch, debounced settings/progress changes and best-effort exit; manual Sync now, status and last successful sync.
+- [ ] Default sync categories: IPTV accounts/playlists, Add ons/API settings, favourites/channel merging preferences, watchlist/progress, Home/appearance, sports preferences, streaming preferences and WireGuard profiles; allow category opt-out.
+- [ ] Use revision-aware conflict handling and deletion markers; preserve intentional resets and newer edits, avoid stale snapshot overwrites, use conditional Dropbox writes and safe retry/reconciliation. Persist offline pending changes.
+- [ ] Reuse saved passphrase and existing encrypted format where compatible; keep manual backups, retention, rollback and recovery independent. Never sync OAuth tokens, local keys, diagnostics, device-specific playback measurements/settings or VPN connection state. Imported WireGuard profiles remain inactive; preserve existing active profile and warn against simultaneous shared identity use.
+- [ ] Bound requests, coalesce changes, avoid overlapping jobs and heavy work during playback; preserve direct Dropbox routing and playback behaviour. Handle revoked access, wrong passphrase, conflicts and interrupted transfers without destructive changes.
+- [ ] Essential focused sync/conflict checks, one signed APK, owner cross-device testing. Device management UI remains Phase 3C.
