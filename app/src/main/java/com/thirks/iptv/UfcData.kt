@@ -15,7 +15,8 @@ internal object UfcData {
     private val active = setOf("LIVE","EOR","WO","IN","PF")
     private var cached:List<SportEvent>? = null
     private var expires = 0L
-    @Synchronized fun clear() { cached=null; expires=0 }
+    private var lastAttempt = 0L
+    @Synchronized fun clear() { cached=null; expires=0; lastAttempt=0 }
 
     internal fun cards(fights:List<JsonObject>, now:Long):List<SportEvent> {
         fun start(f:JsonObject) = (f.field("timestamp").toLongOrNull() ?: 0L)*1000L
@@ -152,6 +153,8 @@ internal object UfcData {
     @Synchronized fun upcoming(ctx:Context,force:Boolean):List<SportEvent>? {
         val now=System.currentTimeMillis()
         if (!force && now<expires) return cached
+        if (force && now - lastAttempt < 15000L) return cached
+        lastAttempt = now
         val calendar=Calendar.getInstance(TimeZone.getTimeZone("UTC"))
         val year=calendar.get(Calendar.YEAR)
         val saved=key(ctx)
@@ -165,7 +168,7 @@ internal object UfcData {
             first!=null -> emptyList()
             else -> null
         }
-        cached=result ?: cached?.filter { it.start>now }?.takeIf { it.isNotEmpty() }?.map { it.copy(savedAt=it.savedAt ?: now) }
+        cached=result?.take(60) ?: cached?.filter { it.start>now }?.takeIf { it.isNotEmpty() }?.map { it.copy(savedAt=it.savedAt ?: now) }
         expires=now+when {
             result==null -> 900000L
             cached.orEmpty().any { now in it.start..it.start+12*3600000L } -> 300000L

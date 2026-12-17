@@ -253,11 +253,7 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
                         OutlinedTextField(search, { search = it }, label = { Text("Search competitions") }, singleLine = true)
                     }
                     items(competitions.filter { it.name.contains(search, true) || it.key.contains(search, true) }, key = { it.key }) { league ->
-                        var label by remember(league.key, league.name) { mutableStateOf(league.name) }
-                        LaunchedEffect(league.key) {
-                            if (league.key !in Sports.homeLeagues) label = withContext(Dispatchers.IO) { Sports.competitionName(ctx, league.key) }
-                        }
-                        CentreControl(label, Modifier.fillMaxWidth(), league.key in selected, badge = league.badge) {
+                        CentreControl(league.name, Modifier.fillMaxWidth(), league.key in selected, badge = league.badge) {
                             val next = if (league.key in selected) selected - league.key else selected + league.key
                             selectionPrefs.edit().putStringSet("competitions", next).apply()
                         }

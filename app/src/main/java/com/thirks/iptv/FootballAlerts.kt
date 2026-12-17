@@ -83,11 +83,7 @@ internal object FootballAlerts {
                 val interval = if (now < e.start - 600000L) 900000L else FootballData.interval(ctx)
                 if (now - stamp.getLong(last,0L) < interval) continue
                 stamp.edit().putLong(last,now).apply()
-                val result = runCatching {
-                    val live = if (e.phase=="in" && e.id.startsWith("api:") && old.lineups)
-                        FootballData.live(ctx)?.firstOrNull { it.id==e.id } else null
-                    if (live!=null) live to null else Sports.liveMatch(ctx,e,false)
-                }.getOrNull() ?: continue
+                val result = runCatching { Sports.liveMatch(ctx,e,false) }.getOrNull() ?: continue
                 val fresh = result.first
                 if (fresh.savedAt != null) continue
                 val next = AlertState(fresh.copy(id=e.id,matchId=e.matchId), old.lineups || result.second?.lineups?.isNotEmpty() == true)

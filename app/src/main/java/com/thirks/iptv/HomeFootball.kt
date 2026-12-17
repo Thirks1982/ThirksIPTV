@@ -101,17 +101,13 @@ private fun MatchHero(e: SportEvent, now: Long, find: () -> Unit, details: () ->
 @Composable
 internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Unit, layout:HomeLayout, wide:Boolean) {
     val ctx = LocalContext.current
-    val prefs = remember { ctx.getSharedPreferences("home_football", 0) }
     var catalogue by remember { mutableStateOf(Sports.catalogue) }
     LaunchedEffect(Unit) { catalogue = withContext(Dispatchers.IO) { Sports.loadCatalogue(ctx) } }
     val schedules = catalogue.filterKeys { layout.includes(it) && (layout.competitions.isNotEmpty() || it in Sports.homeLeagues) }
-    val ufc = mapOf("ufc" to "UFC")
-    val options = if (FootballData.usesApi(ctx)) mapOf("live" to "Live now") + ufc + schedules else schedules + ufc
-    if (options.isEmpty()) {
-        Text("Select a scheduled competition in Customise Home or enable API-Football for live games.")
-        return
+    val options = mapOf("selected" to "Fixtures", "live" to "Live now", "ufc" to "UFC") + schedules
+    var slug by remember(layout.competitions) {
+        mutableStateOf("selected")
     }
-    var slug by remember(options) { mutableStateOf(prefs.getString("league", null)?.takeIf { it == "mine" || it in options } ?: options.keys.first()) }
     var teams by remember { mutableStateOf(Sports.myTeams) }
     var editing by remember { mutableStateOf(false) }
     var centre by remember { mutableStateOf<SportEvent?>(null) }
@@ -120,55 +116,39 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
     var retry by remember { mutableIntStateOf(0) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val mine = slug == "mine"
-    val leagues = remember(slug) { if (mine) options.keys.filterNot { it=="ufc" } else listOf(slug) }
-    val feeds = remember(slug) { mutableStateMapOf<String, List<SportEvent>>() }
-    var loading by remember(slug) { mutableStateOf(true) }
-    val failures = remember(slug) { mutableStateListOf<String>() }
+    var rows by remember { mutableStateOf(Sports.events) }
+    var loading by remember { mutableStateOf(true) }
+    var incomplete by remember { mutableStateOf(emptySet<String>()) }
+    val leagues = schedules.keys + layout.competitions
+    val failures = incomplete.filter { it == slug || (slug in setOf("selected", "mine", "live") && it in leagues) }
 
     LaunchedEffect(Unit) {
         teams = withContext(Dispatchers.IO) { Sports.loadTeams(ctx); Sports.myTeams }
         while (true) { delay(30000); now = System.currentTimeMillis() }
     }
-    LaunchedEffect(slug, retry) {
-        if (feeds.isEmpty()) leagues.forEach { feeds[it] = Sports.savedHomeFixtures(it) }
+    LaunchedEffect(layout.competitions, retry) {
+        rows = withContext(Dispatchers.IO) { Sports.cachedCentre(ctx) }
         var force = retry > 0
         while (true) {
             loading = true
-            val targets = if (force && failures.isNotEmpty()) failures.toList() else leagues
-            val stamp = System.currentTimeMillis()
-            for (batch in targets.chunked(3)) coroutineScope {
-                batch.forEach { league ->
-                    launch {
-                        val rows = withContext(Dispatchers.IO) {
-                            runCatching {
-                                if (league=="ufc") UfcData.upcoming(ctx,force)?.let { it to true }
-                                else if (league == "live") FootballData.live(ctx,force)?.let { it to true }
-                                else Sports.homeFixtures(ctx, league, stamp, force)
-                            }.onFailure {
-                                FixtureLog.add(FixtureTrace(options.getValue(league), "Home refresh", FixtureLog.failure(it), true))
-                            }.getOrNull()
-                        }
-                        if (rows != null && (rows.second || rows.first.isNotEmpty())) feeds[league] = rows.first
-                        if (mine && rows != null) {
-                            val matches = rows.first.count { event -> teams.any { Sports.forTeam(event, it) } }
-                            FixtureLog.add(FixtureTrace(options.getValue(league), "My teams filter", "$matches matching fixtures · ${teams.size} teams followed", false))
-                        }
-                        if (rows?.second == true) failures.remove(league)
-                        else if (league !in failures) failures.add(league)
-                    }
-                }
-            }
+            rows = withContext(Dispatchers.IO) { Sports.refresh(ctx, force) }
+            incomplete = Sports.incompleteCompetitions
             loading = false
             force = false
-            delay(if (slug=="ufc") 300000L else FootballData.interval(ctx))
+            delay(FootballData.interval(ctx))
         }
     }
-    val apiLive = feeds["live"].orEmpty().filter { layout.includes(it.leagueSlug) }
-    val all = remember(apiLive, feeds.toMap()) {
-        Sports.overlayLive(apiLive,feeds.filterKeys { it!="live" }.values.flatten())
+    val all = remember(rows, leagues) {
+        rows.filter { it.kind == "ufc" || it.leagueSlug in leagues }
     }
     val fixtures = remember(all, teams, now, slug) {
-        if (slug=="ufc") all else upcomingFootball(if (mine) all.filter { e -> teams.any { Sports.forTeam(e, it) } } else all, now)
+        when (slug) {
+            "ufc" -> all.filter { it.kind == "ufc" && !Sports.finished(it, now) }
+            "mine" -> upcomingFootball(all.filter { it.kind == "football" && teams.any { team -> Sports.forTeam(it, team) } }, now)
+            "live" -> all.filter { it.kind == "football" && Sports.liveNow(it, now) }.sortedBy { it.start }
+            "selected" -> upcomingFootball(all.filter { it.kind == "football" }, now)
+            else -> upcomingFootball(all.filter { it.leagueSlug == slug }, now)
+        }
     }
     val selectedMatch = fixtures.firstOrNull { it.id==selectedId }
     if(selectedMatch!=null && picked==null && centre==null && !editing) {
@@ -186,8 +166,6 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
                 FilterChip(selected = slug == id, onClick = {
                     slug = id
                     selectedId = null
-                    retry = 0
-                    prefs.edit().putString("league", id).apply()
                 }, label = { Text(label) })
             }
         }
@@ -224,7 +202,7 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
                 mine && teams.isEmpty() -> "Follow a team to see its fixtures"
                 slug=="ufc" && failures.isNotEmpty() -> "UFC unavailable · Check Diagnostics → API-MMA"
                 slug=="ufc" -> "No upcoming UFC cards returned"
-                failures.size == leagues.size -> "Couldn’t reach the fixture services"
+                failures.isNotEmpty() && failures.size == leagues.size -> "Couldn’t reach the fixture services"
                 slug == "live" && layout.competitions.isNotEmpty() -> "No live games in your selected competitions"
                 slug == "live" -> "No matches live right now"
                 mine -> "No upcoming matches found for your teams"
@@ -237,7 +215,7 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
             LinearProgressIndicator(Modifier.fillMaxWidth())
         }
         val failed = failures.isNotEmpty()
-        if (failed && !loading) Text("Incomplete schedule · " + failures.joinToString { options.getValue(it) },
+        if (failed && !loading) Text("Incomplete schedule · " + failures.joinToString { options[it] ?: it },
             color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
         if (failed || fixtures.isEmpty() && !loading) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (failed || fixtures.isEmpty()) RemoteButton(onClick = { if (!loading) retry++ }) { Text(if (loading) "Refreshing…" else "Retry") }
@@ -262,6 +240,7 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
 
 internal data class HomeLayout(val position:String="Below featured", val competitions:Set<String> = emptySet()) {
     fun heading(slug:String, label:String?) = when(slug) {
+        "selected" -> "Fixtures"
         "mine" -> "My teams"
         "live" -> "Live now"
         "ufc" -> "UFC fight cards"
@@ -305,11 +284,9 @@ internal fun CustomiseHome(layout:HomeLayout, close:()->Unit, save:(HomeLayout)-
                 item { SettingsChip(selected.isEmpty(),{selected=emptySet()}) { Text("All competitions") } }
                 item { OutlinedTextField(search, { search = it }, label = { Text("Search competitions") }, singleLine = true) }
                 items(choices.toList().filter { it.first.contains(search,true) || it.second.contains(search,true) },key={it.first}) { (id,initialLabel) ->
-                    var label by remember(id, initialLabel) { mutableStateOf(initialLabel) }
-                    LaunchedEffect(id) { if (id !in Sports.homeLeagues && !id.startsWith("api-")) label = withContext(Dispatchers.IO) { Sports.competitionName(ctx,id) } }
                     SettingsChip(id in selected,{
                         selected=if (id in selected) selected-id else selected+id
-                    }) { Text(label) }
+                    }) { Text(initialLabel) }
                 }
             }
         }
@@ -330,8 +307,7 @@ internal fun MiniMatchPane(event:SportEvent, live:List<Channel>, play:(SportEven
     val current by produceState(event,event.id,details,channels) {
         while (event.kind=="football" && !details && !channels && !Sports.finished(value,System.currentTimeMillis())) {
             val updated = withContext(Dispatchers.IO) {
-                val scores = if (event.id.startsWith("api:")) FootballData.live(ctx) else null
-                scores?.firstOrNull { it.id==event.id } ?: Sports.liveMatch(ctx,event,false).first
+                Sports.liveMatch(ctx,event,false).first
             }
             value=updated
             delay(FootballData.interval(ctx))

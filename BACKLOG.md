@@ -441,11 +441,14 @@ Discovery/watchlist, external streaming services, VPN and Dropbox (parked), phon
 Refine existing Sports Centre implementation; preserve accepted functionality. Two focused stages, owner testing between stages.
 
 ### 7A — Stability and data
-- [ ] Shared persistent cache across Home and Sports Centre.
-- [ ] Load cached results immediately and refresh stale data in background.
-- [ ] Prevent duplicate API requests and unnecessary enhanced polling. ESPN standard data; API-Football enrichment on demand, preserve quota safeguards and cached results.
-- [ ] Investigate crashes using available diagnostics and bound memory usage; do not assume API traffic is the cause.
-- [ ] Fix multiple competition selection on Home; persist selection and avoid refreshing on each intermediate toggle.
+
+Implemented for 0.23.7. Device acceptance is pending.
+
+- [x] Home and Sports Centre share a persistent fixture, result and UFC snapshot. Saved data appears while stale data refreshes in the background.
+- [x] Serialize shared refreshes and reuse results when requests overlap. ESPN supplies football browsing data. Match details can use cached, quota-protected API-Football enrichment.
+- [x] Bound shared event lists, memory caches and recent disk entries. The earlier Sports Centre hotfix addressed null fields in saved data. No device crash trace was available to diagnose more recent reports.
+- [x] Home saves multi-selection once on confirmation and shows combined fixtures for the selected competitions.
+- [ ] Verify cold starts, stale or failed refreshes, selection persistence, API-Football quota and cache reuse, spoiler-free mode and VPN playback on device.
 
 ### 7B — Visual redesign
 - [ ] Redesign Sports Centre as a widescreen dashboard using approved dark glass design concepts.

@@ -578,7 +578,7 @@ private object HomeCache {
                 sportsFocused=it.hasFocus
                 if (it.hasFocus) rowSelection = null
             }.focusGroup()) {
-                key(layout) { HomeFootball(live, onFixturePlay, layout, wide) }
+                HomeFootball(live, onFixturePlay, layout, wide)
             }
         }
     }

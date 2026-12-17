@@ -45,21 +45,21 @@ internal object FootballData {
     fun fallback(ctx: Context) = mode(ctx) == "Automatic" || prefs(ctx).getBoolean("fallback", true)
 
     private val schedules = mutableMapOf<String, Pair<Long,List<SportEvent>>>()
-    private val matches = object : LinkedHashMap<String, Pair<Long,JsonObject>>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long,JsonObject>>?) = size > 16
-    }
+    private val matchAttempts = boundedSportsMap<String, Long>(32)
     private var liveFeed: Pair<Long,List<SportEvent>>? = null
-    private val playerCache = mutableMapOf<Long, Pair<Long,List<PlayerReport>>>()
+    private val playerCache = boundedSportsMap<Long, Pair<Long,List<PlayerReport>>>(16)
     private var scheduleRetry = 0L
     private var blockedUntil = 0L
-    @Synchronized fun clear() { liveFeed = null; playerCache.clear(); scheduleRetry = 0L; schedules.clear(); matches.clear(); blockedUntil = 0L }
+    @Synchronized fun clear() { liveFeed = null; playerCache.clear(); scheduleRetry = 0L; schedules.clear(); matchAttempts.clear(); blockedUntil = 0L }
 
     private fun request(ctx: Context, path: String): JsonObject? {
         val p = prefs(ctx)
         val key = p.getString("key", "").orEmpty()
-        if (key.isBlank() || (path != "status" && System.currentTimeMillis() < blockedUntil)) {
+        val exhausted = p.getLong("quotaDay", -1L) == System.currentTimeMillis() / 86400000L &&
+            p.getInt("remaining", Int.MAX_VALUE) <= 0
+        if (key.isBlank() || (path != "status" && (exhausted || System.currentTimeMillis() < blockedUntil))) {
             FixtureLog.add(FixtureTrace("API-Football","Skipped $path",
-                if (key.isBlank()) "No key saved" else "Waiting after a provider rejection or rate limit",true))
+                if (key.isBlank()) "No key saved" else if (exhausted) "Daily quota exhausted" else "Waiting after a provider rejection or rate limit",true))
             return null
         }
         val label = when {
@@ -244,23 +244,47 @@ internal object FootballData {
         return rows
     }
 
-    @Synchronized fun match(ctx: Context, e: SportEvent, force: Boolean): Pair<SportEvent,Sports.MatchDetails>? {
-        if (!usesApi(ctx)) return null
-        val event = if (e.id.startsWith("api:")) e else (if (Sports.liveNow(e,System.currentTimeMillis())) live(ctx) else null)?.firstOrNull {
-            kotlin.math.abs(it.start-e.start) < 3600000 && Sports.forTeam(it,e.home) && Sports.forTeam(it,e.away)
-        } ?: schedule(ctx,e.leagueSlug)?.firstOrNull {
-            kotlin.math.abs(it.start-e.start) < 3600000 && Sports.forTeam(it,e.home) && Sports.forTeam(it,e.away)
-        } ?: return null
-        val id = event.id.substringAfter(":").toLongOrNull() ?: return null
-        val now = System.currentTimeMillis()
-        val cached = matches[event.id]
-        val json = if (!force && cached != null && now-cached.first < interval(ctx)) cached.second else {
-            val row = request(ctx,"fixtures?id=$id")?.rows("response")?.firstOrNull() ?: return null
-            matches[event.id] = now to row
-            row
+    @Synchronized fun match(ctx: Context, e: SportEvent, force: Boolean, allowNetwork: Boolean): Pair<SportEvent,Sports.MatchDetails>? {
+        if (!usesApi(ctx) || e.kind != "football" || !e.id.matches(Regex("(espn|api):[0-9]+"))) return null
+        val file = java.io.File(ctx.cacheDir, "enrichment_${e.id.replace(':', '_')}.json")
+        val old = runCatching {
+            check(file.length() in 1..1048576L)
+            android.util.AtomicFile(file).openRead().bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
+        }.getOrNull()
+        fun result(row: JsonObject?): Pair<SportEvent, Sports.MatchDetails>? {
+            if (row == null) return null
+            val event = parse(row, e.leagueSlug) ?: return null
+            return (if (e.id.startsWith("espn:")) e else event) to details(row, event)
         }
-        val fresh = parse(json,event.leagueSlug) ?: return null
-        return fresh to details(json,fresh)
+        if (!allowNetwork) return result(old)
+        val now = System.currentTimeMillis()
+        val freshness = if (e.phase == "post") 86400000L else maxOf(300000L, interval(ctx))
+        if ((!force && old != null && now - file.lastModified() < freshness) ||
+            now - (matchAttempts[e.id] ?: 0L) < if (force) 15000L else freshness) return result(old)
+        matchAttempts[e.id] = now
+        val id = old?.child("fixture")?.field("id")?.toLongOrNull()
+            ?: e.id.takeIf { it.startsWith("api:") }?.substringAfter(':')?.toLongOrNull()
+            ?: run {
+                val league = ids[e.leagueSlug] ?: return result(old)
+                val calendar = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = e.start }
+                val season = calendar.get(Calendar.YEAR) - if (calendar.get(Calendar.MONTH) < Calendar.JULY) 1 else 0
+                val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }.format(Date(e.start))
+                request(ctx, "fixtures?league=$league&season=$season&date=$date")?.rows("response")
+                    ?.mapNotNull { parse(it, e.leagueSlug) }
+                    ?.filter {
+                        kotlin.math.abs(it.start - e.start) < 3600000L &&
+                            Sports.teamMatches(it.home, e.home) && Sports.teamMatches(it.away, e.away)
+                    }?.singleOrNull()?.id?.substringAfter(':')?.toLongOrNull()
+            } ?: return result(old)
+        val row = request(ctx, "fixtures?id=$id")?.rows("response")?.singleOrNull() ?: return result(old)
+        val parsed = result(row) ?: return result(old)
+        runCatching {
+            writeSportsCache(file, row.toString())
+            trimSportsCache(ctx.cacheDir, "enrichment_", 32)
+        }
+        return parsed
     }
 }
 
@@ -282,11 +306,11 @@ internal fun FootballSettings() {
             SettingsChip(selected = mode == label, onClick = { mode = label }) { Text(label) }
         }
     }
-    Text("Live scores use API-Football when configured. Upcoming schedules may need ESPN or TheSportsDB if your plan restricts season access.")
+    Text("ESPN supplies fixtures and scores. Automatic and API-Football enable extra details when you open a match.")
     ProviderField(key, { key = it }, "API-Football key (API-Sports)", password = true)
     ProviderField(mmaKey,{ mmaKey=it },"API-MMA key (optional)",password=true)
     Text("Leave blank to use your API-Sports key for MMA. With fallback enabled, UFC also checks ESPN and TheSportsDB when no cards are available.")
-    Text("Stored on this device. My teams can request ten competitions. Short intervals use more of your daily allowance.")
+    Text("Keys are stored on this device. Opening a match can use your daily API-Football allowance.")
     if (mode != "Automatic") SettingsButton(onClick = { fallback = !fallback }) {
         Text("Automatic fallback · " + if (fallback) "On" else "Off")
     }
