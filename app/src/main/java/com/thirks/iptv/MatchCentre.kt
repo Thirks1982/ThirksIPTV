@@ -23,6 +23,7 @@ import coil.compose.AsyncImage
 import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 
 data class SquadMember(val id:String, val name:String, val number:String, val row:Int, val column:Int, val marks:String)
 data class Squad(val name:String, val formation:String, val coach:String, val starters:List<SquadMember>, val bench:List<SquadMember>)
@@ -292,7 +293,7 @@ internal fun CentreSection(centre:MatchCentreData, event:SportEvent, section:Str
     LaunchedEffect(section,event.id,centre,revision) {
         if (section=="Players") {
             failed=false
-            reports=centre.reports.ifEmpty { withContext(Dispatchers.IO) { FootballData.players(ctx,event) } }
+            reports=centre.reports
             failed=reports==null
         }
     }
@@ -333,13 +334,32 @@ internal fun CentreSection(centre:MatchCentreData, event:SportEvent, section:Str
                     })
                 }
                 items(if (chosen==null) all else listOfNotNull(profile)) { player ->
+                    val policy = remember { SportPolicy.read(ctx) }
+                    val scope = rememberCoroutineScope()
+                    var bio by remember(player.id) { mutableStateOf("") }
+                    var portrait by remember(player.id) { mutableStateOf("") }
+                    val photo = policy.order(SportField.Faces).firstNotNullOfOrNull {
+                        (if (it==DB) portrait else player.photo).takeIf(String::isNotBlank)
+                    }
                     var focus by remember { mutableStateOf(false) }
                     Row(Modifier.fillMaxWidth().onFocusChanged { focus=it.isFocused }.glass(RoundedCornerShape(12.dp),focus)
                         .focusable().padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                        AsyncImage(player.photo,null,Modifier.size(50.dp).clip(CircleShape))
+                        AsyncImage(photo,null,Modifier.size(50.dp).clip(CircleShape))
                         Column(Modifier.weight(1f)) {
                             Text(player.name+" · "+player.team,fontWeight=FontWeight.Bold)
                             Text(player.summary,style=MaterialTheme.typography.bodySmall)
+                            if (policy.allows(SportField.Bio,DB) || policy.allows(SportField.Faces,DB)) {
+                                TextButton(enabled=bio!="Loading…",onClick={
+                                    bio="Loading…"
+                                    scope.launch {
+                                        val row=withContext(Dispatchers.IO) { SportsMetadata.player(ctx,player) }
+                                        portrait=row?.field("strCutout").orEmpty().ifBlank { row?.field("strThumb").orEmpty() }
+                                        bio=if (policy.allows(SportField.Bio,DB)) row?.field("strDescriptionEN").orEmpty()
+                                            .ifBlank { "No verified biography" } else if (portrait.isBlank()) "No verified portrait" else ""
+                                    }
+                                }) { Text("Player info") }
+                                if (bio.isNotBlank()) Text(bio,style=MaterialTheme.typography.bodySmall)
+                            }
                         }
                         val rating=player.rating
                         if (rating!=null) Text(rating.toString(),fontWeight=FontWeight.Bold,color=when {

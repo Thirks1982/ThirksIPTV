@@ -1,0 +1,90 @@
+package com.thirks.iptv
+
+import android.content.Context
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import java.io.File
+import java.net.URLEncoder
+import java.time.Instant
+import java.time.ZoneOffset
+
+/** Only called from explicit detail actions, never while populating a Home row. */
+internal object SportsMetadata {
+    private fun encode(name: String) = URLEncoder.encode(name,"UTF-8")
+
+    @Synchronized private fun lookup(ctx: Context, path: String, ttl: Long = 7*SPORTS_DAY): JsonObject? {
+        val file = File(ctx.cacheDir,"sport_static_${java.util.UUID.nameUUIDFromBytes(path.toByteArray())}.json")
+        val cached = runCatching {
+            check(file.length() in 1..1048576L)
+            file.bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
+        }.getOrNull()
+        if (cached != null && freshSports(System.currentTimeMillis(),file.lastModified(),ttl)) return cached
+        return runCatching { Sports.tsdbApi(path,ttl) }.getOrNull()?.also { result ->
+            if (result.entrySet().any { it.value.isJsonArray && it.value.asJsonArray.size()>0 }) {
+                runCatching {
+                    writeSportsCache(file,result.toString())
+                    trimSportsCache(ctx.cacheDir,"sport_static_",96)
+                }
+            }
+        } ?: cached
+    }
+
+    fun player(ctx: Context, report: PlayerReport): JsonObject? {
+        if (report.id.toLongOrNull()==null) return null
+        val key = "player:football:api:${report.id}:tsdb"
+        val id = SportIdentity.lookup(ctx,key) ?: run {
+            val rows = lookup(ctx,"searchplayers.php?p=${encode(report.name)}")?.rows("player").orEmpty()
+            SportIdentity.player(report.name,report.team,rows)?.field("idPlayer")
+        } ?: return null
+        val rows = lookup(ctx,"lookupplayer.php?id=$id")?.rows("players").orEmpty()
+        val player = SportIdentity.player(report.name,report.team,rows) ?: return null
+        if (player.field("idPlayer") != id || !SportIdentity.remember(ctx,mapOf(key to id,
+                "player:football:tsdb:$id:api" to report.id))) return null
+        return player
+    }
+
+    fun event(ctx: Context, event: SportEvent): SportEvent? {
+        val league = Sports.dbLeague(event.leagueSlug) ?: return null
+        val id = SportIdentity.event(ctx,event,"tsdb")?.substringAfter(':')?.toLongOrNull()
+        val day = Instant.ofEpochMilli(event.start).atZone(ZoneOffset.UTC).toLocalDate()
+        val path = if (id != null) "lookupevent.php?id=$id" else "eventsday.php?d=$day&l=$league"
+        val rows = lookup(ctx,path,3600000L)?.rows("events").orEmpty()
+            .filter { it.field("idLeague")==league }
+            .mapNotNull { Sports.parseTsdb(it,"football")?.copy(leagueSlug=event.leagueSlug) }
+        val candidate = SportIdentity.unique(event,rows) ?: return null
+        if (!SportIdentity.link(ctx,event,candidate)) return null
+        return candidate
+    }
+
+    fun info(ctx: Context, event: SportEvent, field: SportField, home: Boolean): String {
+        val policy = SportPolicy.read(ctx)
+        val name = if (home) event.home else event.away
+        val side = if (home) event.homeId else event.awayId
+        val source = event.id.substringBefore(':')
+        val league = Sports.dbLeague(event.leagueSlug)
+        for (provider in policy.order(field)) {
+            if (provider != DB) {
+                if ((source=="espn" && provider==ESPN) || (source=="api" && provider==FOOT))
+                    return "$provider · " + if (field==SportField.Competition) event.league else name
+                continue
+            }
+            if (field == SportField.Competition && league != null) {
+                val row = lookup(ctx,"lookupleague.php?id=$league")?.rows("leagues")?.singleOrNull()
+                if (row?.field("idLeague")==league)
+                    return listOf(DB,row.field("strLeague"),row.field("strCountry")).filter(String::isNotBlank).joinToString(" · ")
+            } else if (field == SportField.Team && !side.isNullOrBlank()) {
+                val key = "team:football:$source:$side:tsdb"
+                val id = if (source=="tsdb") side else SportIdentity.lookup(ctx,key)
+                val path = if (id!=null) "lookupteam.php?id=$id" else "searchteams.php?t=${encode(name)}"
+                val row = lookup(ctx,path)?.rows("teams")?.filter {
+                    it.field("strSport")=="Soccer" && SportIdentity.team(it.field("strTeam"))==SportIdentity.team(name) &&
+                        (if (id!=null) it.field("idTeam")==id else league!=null && it.field("idLeague")==league)
+                }?.singleOrNull() ?: continue
+                val target = row.field("idTeam").toLongOrNull()?.toString() ?: continue
+                if (!SportIdentity.remember(ctx,mapOf(key to target,"team:football:tsdb:$target:$source" to side))) continue
+                return listOf(DB,row.field("strTeam"),row.field("strStadium")).filter(String::isNotBlank).joinToString(" · ")
+            }
+        }
+        return "No verified metadata"
+    }
+}

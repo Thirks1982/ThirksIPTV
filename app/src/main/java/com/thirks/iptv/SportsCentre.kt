@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -258,6 +259,11 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
         }
     }
 
+    var providers by remember { mutableStateOf(false) }
+    if (providers) ProviderSettings { changed ->
+        providers=false
+        if (changed) revision++
+    }
     if (showFilters) AlertDialog(
         onDismissRequest = { showFilters = false },
         title = { Text("Competition filter") },
@@ -269,6 +275,10 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
                         hideScores = it
                         preferences.edit().putBoolean("hideScores", it).apply()
                     })
+                }
+                CentreControl("Sports data providers",Modifier.fillMaxWidth()) {
+                    showFilters=false
+                    providers=true
                 }
                 LazyColumn(Modifier.heightIn(max = 280.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     item {
@@ -482,4 +492,43 @@ private fun SportsTeamPicker(favourites: List<String>, close: () -> Unit, change
         },
         confirmButton = { CentreControl("Done", action = close) }
     )
+}
+
+@Composable
+private fun ProviderSettings(close: (Boolean) -> Unit) {
+    val ctx = LocalContext.current
+    val current = remember { SportPolicy.read(ctx) }
+    val choices = remember { mutableStateMapOf<SportField,String>() }
+    var fallback by remember { mutableStateOf(current.fallback) }
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    AlertDialog(onDismissRequest={ if (!saving) close(false) },
+        title={ Text("Sports data providers") },
+        text={
+            LazyColumn(Modifier.heightIn(max=380.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                item { CentreControl("Automatic fallback · " + if (fallback) "On" else "Off") { fallback=!fallback } }
+                item { Text("Select a field to cycle sources. More info uses API-Football when enabled in Settings. Later stages only save preferences.") }
+                items(SportField.values().toList()) { field ->
+                    val value = choices[field] ?: current.first(field)
+                    val options = if (field.sources.size==1) field.sources.toList()+"Off" else field.sources.toList()
+                    CentreControl("${field.label} · $value",Modifier.fillMaxWidth()) {
+                        choices[field] = options[(options.indexOf(value)+1)%options.size]
+                    }
+                }
+                item { Text(SportsRequests.report(),style=MaterialTheme.typography.bodySmall) }
+                item { Text(FootballData.quotaNotice(ctx)) }
+            }
+        },
+        dismissButton={ TextButton(onClick={ close(false) }, enabled=!saving) { Text("Cancel") } },
+        confirmButton={ TextButton(enabled=!saving,onClick={
+            saving=true
+            val editor=FootballData.prefs(ctx).edit().putBoolean("fallback",fallback)
+            choices.forEach { (field,value) -> editor.putString(field.key,value) }
+            editor.apply()
+            CloudSync.changed(Part.SPORTS)
+            scope.launch {
+                withContext(Dispatchers.IO) { UfcData.clear(); Sports.resetSchedules() }
+                close(true)
+            }
+        }) { Text("Save") } })
 }

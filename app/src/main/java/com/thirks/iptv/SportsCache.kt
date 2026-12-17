@@ -23,7 +23,7 @@ internal fun writeSportsCache(file: File, json: String, maxBytes: Int = 1024 * 1
     }
 }
 
-internal fun trimSportsCache(dir: File, prefix: String, limit: Int) {
+internal fun trimSportsCache(dir: File, prefix: String, limit: Int, retainMs: Long = 0) {
     dir.listFiles { file -> file.name.startsWith(prefix) && file.extension == "json" }
-        ?.sortedByDescending { it.lastModified() }?.drop(limit)?.forEach { it.delete() }
+        ?.sortedByDescending { it.lastModified() }?.drop(limit)?.filter { System.currentTimeMillis() - it.lastModified() >= retainMs }?.forEach { it.delete() }
 }

@@ -16,7 +16,7 @@ internal class BackupData(private val ctx:Context) {
         }
         fields(Part.CHANNELS,"live_quality",Kind.FLAG,"merge")
         fields(Part.SPORTS,"sports_ui",Kind.FLAG,"hideScores")
-        fields(Part.SPORTS,"football_data",Kind.STRING,"provider")
+        fields(Part.SPORTS,"football_data",Kind.STRING,"provider",*SportField.values().map { it.key }.toTypedArray())
         fields(Part.SPORTS,"football_data",Kind.FLAG,"fallback")
         fields(Part.SERVICES,"where_to_watch",Kind.FLAG,"auto")
         fields(Part.SERVICES,"where_to_watch",Kind.STRING,"services2")

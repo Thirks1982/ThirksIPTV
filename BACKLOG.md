@@ -591,9 +591,12 @@ The separate encrypted sync file uses conditional creation or revision updates. 
 ## Owner-approved expanded Sports Centre refinements — 17 December 2026
 
 ### 7C — Hybrid data foundation
-- [ ] Compare actual ESPN, API-Sports (Football/MMA) and TheSportsDB responses for completed/upcoming football and UFC events and boxing; document fields, coverage, freshness, plan restrictions, request cost and gaps before implementation.
-- [ ] Configurable per-field preferred providers with automatic fallback enabled by default; validate actual availability and report any unsupported defaults rather than silently changing them.
-- [ ] Shared persistent data/artwork caches, stable cross-provider identities, deduplicated requests, provider diagnostics and quota protection. Preserve on-demand API-Sports enrichment.
+
+- [x] 7C.1 · Owner reviewed [SPORTS_DATA.md](SPORTS_DATA.md). ESPN and TheSportsDB checked directly. API-Sports evidence is archived and live subscription coverage is still unknown.
+- [x] 7C.2 · 0.23.19 · Choose providers by field from Sports Centre → competition filter → Sports data providers. Automatic fallback defaults on. Existing account settings still control API-Football access. Boxing and TV choices are saved for their later stages.
+- [x] Reuse the shared schedule and artwork cache, preserve separate artwork fields and prefer ESPN schedules and UFC cards. Validate unique cross-provider links, reject placeholder times, merge match fields and back off independently by provider. Load static information on request.
+- [x] Restore More info, explicit enhanced refresh, active HT/FT snapshots, 30-day completed detail reuse, 80% warning and 95% stop. Review request counts, data age, omissions and quota in Fixture API diagnostics.
+- [ ] Owner testing before 7F. Upgrade with manual sources and fallback off, change individual preferences and restart. Check Home and Sports Centre agree on fixtures and UFC times. Check spoiler-free mode, VPN playback and remote navigation. Verify opening costs no football quota, More info reuses data, HT and FT apply once while viewing, and missing keys, unavailable plans, offline and throttled providers fail safely. Confirm actual quota headers on an entitled account.
 
 Approved preferred defaults:
 - ESPN: fixtures and schedules, live scores and results, match incidents, UFC fight cards.

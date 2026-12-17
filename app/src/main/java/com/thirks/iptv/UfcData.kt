@@ -18,7 +18,7 @@ internal object UfcData {
     private var lastAttempt = 0L
     @Synchronized fun clear() { cached=null; expires=0; lastAttempt=0 }
 
-    private fun cardKey(title: String): String {
+    internal fun cardKey(title: String): String {
         val clean = java.text.Normalizer.normalize(title.lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
             .replace(Regex("""\p{M}+"""), "").replace(Regex("[^a-z0-9]+"), " ").trim()
         val names = clean.removePrefix("ufc ").removePrefix("fight night ")
@@ -28,40 +28,26 @@ internal object UfcData {
 
     internal fun mergeCards(events: List<SportEvent>): List<SportEvent> {
         if (events.none { it.kind == "ufc" }) return events
-        val merged = mutableListOf<SportEvent>()
-        for (event in events.filter { it.kind == "ufc" }) {
-            val key = cardKey(event.title)
-            val index = merged.indexOfFirst {
-                it.id == event.id || (key == cardKey(it.title) && kotlin.math.abs(it.start - event.start) <= 30 * 3600000L)
-            }
-            if (index < 0) {
-                merged.add(event)
-                continue
-            }
-            val old = merged[index]
-            fun quality(e: SportEvent) = maxOf(e.fights.orEmpty().size, e.bouts.orEmpty().size) * 4 +
-                (if (e.fights.isNullOrEmpty()) 0 else 2) + (if (e.start % 86400000L == 0L) 0 else 1)
-            val best = if (quality(event) > quality(old)) event else old
-            val other = if (best === event) old else event
-            merged[index] = best.copy(eventArtwork = best.eventArtwork?.takeIf { it.isNotBlank() } ?: other.eventArtwork)
+        val rows = events.filter { it.kind == "ufc" &&
+            (!it.id.startsWith("tsdb:") || SportIdentity.validTime(it.start)) }.distinctBy { it.id }
+        val primary = rows.filter { it.id.startsWith("ufc-espn:") }
+        val remaining = rows.filterNot { it.id.startsWith("ufc-espn:") }
+        val merged = primary.map { card ->
+            SportIdentity.unique(card,remaining)?.takeIf { SportIdentity.unique(it,primary) == card }
+                ?.let { card.withArtwork(it) } ?: card
         }
-        return events.filterNot { it.kind == "ufc" } + merged.sortedBy { it.start }
+        return events.filterNot { it.kind == "ufc" } + (merged + remaining.filter { other ->
+            primary.none { SportIdentity.same(it,other) }
+        }).sortedBy { it.start }
     }
 
-    private var artworkAt = 0L
-    private var posters = emptyList<SportEvent>()
-
-    private fun withPosters(rows: List<SportEvent>, now: Long): List<SportEvent> {
-        if (rows.none { it.eventArtwork.isNullOrBlank() }) return mergeCards(rows)
-        if (now - artworkAt >= 86400000L) {
-            artworkAt = now
-            runCatching { Sports.ufcSchedule() }.onSuccess { posters = it.take(60) }
+    private fun withPosters(ctx: Context, rows: List<SportEvent>, policy: SportPolicy): List<SportEvent> {
+        if (listOf(SportField.Banner,SportField.Thumb,SportField.Poster).none { policy.allows(it,DB) }) return rows
+        val posters = runCatching { Sports.ufcSchedule() }.getOrNull() ?: return rows
+        return rows.map { card ->
+            SportIdentity.unique(card,posters)?.takeIf { SportIdentity.unique(it,rows) == card && SportIdentity.link(ctx,card,it) }
+                ?.let { card.withArtwork(it,policy) } ?: card
         }
-        val matched = posters.filter { poster ->
-            rows.any { card -> cardKey(card.title) == cardKey(poster.title) &&
-                kotlin.math.abs(card.start - poster.start) <= 30 * 3600000L }
-        }
-        return mergeCards(rows + matched)
     }
 
     internal fun cards(fights:List<JsonObject>, now:Long):List<SportEvent> {
@@ -90,7 +76,7 @@ internal object UfcData {
                 start=start(ordered.first()), phase=if (underway) "in" else "pre", leagueSlug="ufc",
                 liveStatus=if (underway) "Live" else "", homeBadge=a.field("logo"),awayBadge=b.field("logo"),
                 bouts=fights.map { it.summary() }, fights=fights,
-                eventArtwork=main.field("poster").ifBlank { main.field("image") })
+                poster=main.field("poster"), eventArtwork=main.field("poster").ifBlank { main.field("image") })
         }.sortedBy { it.start }
     }
 
@@ -123,7 +109,7 @@ internal object UfcData {
             connection.connectTimeout=8000
             connection.readTimeout=15000
             connection.setRequestProperty("x-apisports-key",key)
-            val code=connection.responseCode
+            val code=SportsRequests.code(MMA,connection)
             if (code !in 200..299) {
                 report("HTTP $code · MMA access failed",true)
                 return null
@@ -133,6 +119,7 @@ internal object UfcData {
             val quota=left?.let { " · $it MMA requests left" }.orEmpty()
             val reason=rejection(json)
             if (reason!=null) {
+                if ("limit" in reason) SportsRequests.limited(MMA)
                 report("HTTP $code · $reason$quota",true)
                 return null
             }
@@ -191,14 +178,14 @@ internal object UfcData {
             }
             val names=name.substringAfter(": ","").split(Regex("(?i) +vs?\\.? +"),limit=2)
             SportEvent("ufc-espn:"+e.field("id"),names.first().ifBlank { "TBC" },names.getOrNull(1) ?: "TBC",
-                name,name,"ufc",start,phase=if(state.field("state")=="in") "in" else "pre",
+                name,name,"ufc",start,venue=e.rows("competitions").firstOrNull()?.child("venue")?.field("fullName"),phase=if(state.field("state")=="in") "in" else "pre",
                 leagueSlug="ufc", bouts=fights.map { it.summary() }, fights=fights,
                 eventArtwork=e.child("image").field("href").ifBlank { e.field("image") },
                 homeBadge=fights.firstOrNull()?.firstImage, awayBadge=fights.firstOrNull()?.secondImage)
         }.sortedBy { it.start }
     }
 
-    private fun backup(now:Long):List<SportEvent>? {
+    private fun espn(now:Long):List<SportEvent>? {
         val format=SimpleDateFormat("yyyyMMdd",Locale.US).apply { timeZone=TimeZone.getTimeZone("UTC") }
         val dates=format.format(java.util.Date(now-86400000L))+"-"+format.format(java.util.Date(now+90*86400000L))
         val path="mma/ufc/scoreboard?dates=$dates&limit=50"
@@ -207,7 +194,7 @@ internal object UfcData {
             try {
                 c.connectTimeout=6000
                 c.readTimeout=8000
-                val status=c.responseCode
+                val status=SportsRequests.code(ESPN,c)
                 if (status !in 200..299) {
                     FixtureLog.add(FixtureTrace("API-MMA","ESPN · GET $path","HTTP $status",true))
                     return@runCatching null
@@ -220,10 +207,7 @@ internal object UfcData {
                 }
             } finally { c.disconnect() }
         }.onFailure { FixtureLog.add(FixtureTrace("API-MMA","ESPN · GET $path",FixtureLog.failure(it),true)) }.getOrNull()
-        if (!cards.isNullOrEmpty()) return cards
-        return runCatching { Sports.ufcSchedule() }.onSuccess {
-            FixtureLog.add(FixtureTrace("API-MMA","TheSportsDB · UFC","${it.size} events",false))
-        }.onFailure { FixtureLog.add(FixtureTrace("API-MMA","TheSportsDB · UFC",FixtureLog.failure(it),true)) }.getOrNull() ?: cards
+        return cards
     }
 
     @Synchronized fun upcoming(ctx:Context,force:Boolean):List<SportEvent>? {
@@ -233,20 +217,25 @@ internal object UfcData {
         lastAttempt = now
         val calendar=Calendar.getInstance(TimeZone.getTimeZone("UTC"))
         val year=calendar.get(Calendar.YEAR)
-        val saved=key(ctx)
-        val first=if (saved.isBlank()) null else request("fights?season=$year",saved)
-        val next=if (first!=null && calendar.get(Calendar.MONTH)==Calendar.DECEMBER)
-            request("fights?season=${year+1}",saved) else null
-        val primary=cards(first?.rows("response").orEmpty()+next?.rows("response").orEmpty(),now)
-        val result=when {
-            primary.isNotEmpty() -> primary
-            FootballData.fallback(ctx) -> backup(now)
-            first!=null -> emptyList()
-            else -> null
+        val policy=SportPolicy.read(ctx)
+        val result=policy.order(SportField.Cards).firstNotNullOfOrNull { source ->
+            when (source) {
+                ESPN -> espn(now)
+                DB -> runCatching { Sports.ufcSchedule() }.getOrNull()
+                else -> {
+                    val saved=key(ctx)
+                    if (saved.isBlank() || !SportsRequests.ready(MMA)) null else {
+                        val first=request("fights?season=$year",saved)
+                        val next=if (first!=null && calendar.get(Calendar.MONTH)==Calendar.DECEMBER)
+                            request("fights?season=${year+1}",saved) else null
+                        cards(first?.rows("response").orEmpty()+next?.rows("response").orEmpty(),now)
+                    }
+                }
+            }?.takeIf { it.isNotEmpty() }
         }
-        cached=result?.take(60)?.let {
-            if (FootballData.fallback(ctx) && it.any { card -> !card.id.startsWith("tsdb:") }) withPosters(it, now)
-            else mergeCards(it)
+        cached=result?.take(60)?.let { rows ->
+            if (rows.any { !it.id.startsWith("tsdb:") }) withPosters(ctx,rows,policy)
+            else rows.map { it.copy(eventArtwork=null).withArtwork(it,policy) }
         } ?: cached?.filter { it.start>now }?.takeIf { it.isNotEmpty() }?.map { it.copy(savedAt=it.savedAt ?: now) }
         expires=now+when {
             result==null -> 900000L

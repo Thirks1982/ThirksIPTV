@@ -31,6 +31,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
@@ -62,7 +63,9 @@ data class SportEvent(
     val leagueBadge: String? = null,
     val eventArtwork: String? = null,
     val fights: List<UfcBout>? = null,
-    val keyIncidents: List<String>? = null
+    val keyIncidents: List<String>? = null,
+    val homeId: String? = null, val awayId: String? = null,
+    val banner: String? = null, val thumbnail: String? = null, val poster: String? = null
 )
 
 data class Standing(
@@ -155,17 +158,20 @@ object Sports {
         c.connectTimeout = 10000
         c.readTimeout = 15000
         c.setRequestProperty("User-Agent", "ThirksIPTV/1.0 (Android)")
-        return try { c.inputStream.bufferedReader().use { JsonParser.parseString(it.readText()).asJsonObject } } finally { c.disconnect() }
+        return try {
+            val provider = if (c.url.host == "www.thesportsdb.com") DB else ESPN
+            check(SportsRequests.code(provider,c) in 200..299)
+            c.inputStream.bufferedReader().use { JsonParser.parseString(it.readText()).asJsonObject } } finally { c.disconnect() }
     }
 
-    private fun tsdbApi(path: String): JsonObject {
-        var last: Exception = IllegalStateException("no key")
-        for (k in keys) try {
-            return fetchJson("https://www.thesportsdb.com/api/v1/json/$k/$path")
-        } catch (e: Exception) {
-            last = e
-        }
-        throw last
+    private val dbLock = Any()
+    private val dbCache = boundedSportsMap<String,Pair<Long,JsonObject>>(32)
+    internal fun tsdbApi(path: String, ttl: Long = 3600000L): JsonObject = synchronized(dbLock) {
+        val now = System.currentTimeMillis()
+        dbCache[path]?.takeIf { freshSports(now,it.first,ttl) }?.let { return@synchronized it.second }
+        check(SportsRequests.ready(DB))
+        val k = keys.first()
+        fetchJson("https://www.thesportsdb.com/api/v1/json/$k/$path").also { dbCache[path] = now to it }
     }
 
     private fun JsonObject.s(k: String) = get(k)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
@@ -173,6 +179,7 @@ object Sports {
     private fun JsonObject.list(k: String) = get(k)?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { it.takeIf { el -> el.isJsonObject }?.asJsonObject }.orEmpty()
 
     internal fun ufcSchedule():List<SportEvent> = tsdbApi("eventsnextleague.php?id=4443").list("events").mapNotNull { raw ->
+        if (raw.s("idLeague")!="4443") return@mapNotNull null
         val event=parseTsdb(raw,"ufc") ?: return@mapNotNull null
         val names=event.title.substringAfter(": ",event.title).split(Regex("(?i) +vs?\\.? +"),limit=2)
         event.copy(home=event.home.ifBlank { names.first() },away=event.away.ifBlank { names.getOrNull(1) ?: "TBC" },
@@ -180,17 +187,25 @@ object Sports {
             eventArtwork=listOf("strPoster", "strThumb", "strSquare", "strFanart", "strBanner").firstNotNullOfOrNull { key -> raw.s(key).takeIf { it.isNotBlank() } })
     }
 
-    private fun parseTsdb(o: JsonObject, kind: String): SportEvent? {
-        val ts = o.s("strTimestamp").take(19).replace(' ', 'T')
-        val t = runCatching { iso.parse(ts)!!.time }.getOrNull()
-            ?: runCatching { iso.parse(o.s("dateEvent") + "T" + o.s("strTime").ifBlank { "12:00:00" })!!.time }.getOrNull()
-            ?: return null
+    internal fun parseTsdb(o: JsonObject, kind: String): SportEvent? {
+        val raw = o.s("strTimestamp").ifBlank { o.s("dateEvent")+"T"+o.s("strTime") }.replace(' ', 'T')
+        val t = runCatching {
+            val parsed = java.time.format.DateTimeFormatter.ISO_DATE_TIME.parse(raw)
+            val local = java.time.LocalDateTime.from(parsed)
+            require(local.toLocalTime() != java.time.LocalTime.MIDNIGHT)
+            local.toInstant(parsed.query(java.time.temporal.TemporalQueries.offset()) ?: java.time.ZoneOffset.UTC).toEpochMilli()
+        }.getOrNull() ?: return null
+        if (o.s("idEvent").toLongOrNull() == null || o.s("strStatus") in setOf("PST","CANC","TBD")) return null
         val h = o.s("strHomeTeam")
         val a = o.s("strAwayTeam")
+        if (kind=="football" && (h.isBlank() || a.isBlank())) return null
         val hs = o.s("intHomeScore")
         val as_ = o.s("intAwayScore")
         val score = if (hs.isNotBlank() && as_.isNotBlank()) "$hs - $as_" else ""
         return SportEvent(
+            banner=o.s("strBanner"), thumbnail=o.s("strThumb"), poster=o.s("strPoster"),
+            homeId=o.s("idHomeTeam"), awayId=o.s("idAwayTeam"),
+            phase=when(o.s("strStatus")) { "FT","AET","PEN" -> "post"; "NS" -> "pre"; else -> "" },
             id = "tsdb:" + o.s("idEvent"),
             home = h,
             away = a,
@@ -292,6 +307,7 @@ object Sports {
 
         return SportEvent(
             id = "espn:$eventId",
+            homeId=homeComp.obj("team")?.s("id"), awayId=awayComp.obj("team")?.s("id"),
             home = homeName,
             away = awayName,
             title = "$homeName v $awayName",
@@ -369,7 +385,7 @@ object Sports {
         val prefs = ctx.getSharedPreferences("sports_cache", 0)
         val now = System.currentTimeMillis()
         val interval = if (old.any { now in it.start..it.start + 12 * 3600000L }) 5 * 60_000L else 60 * 60_000L
-        if (!force && !stale(prefs.getLong("ufc_time", 0L), now, interval) && !needsUfcArtwork(old)) {
+        if (!force && old.isNotEmpty() && !stale(prefs.getLong("ufc_time", 0L), now, interval) && !needsUfcArtwork(old)) {
             HomeDiagnostics.trackedHit()
             return old
         }
@@ -426,7 +442,8 @@ object Sports {
             val retained = if (complete) old.filter { it.phase == "post" || it.liveStatus == "FT" } else old
             dedupeFixtures(rows + retained)
         }
-        val teamMatches = myTeams.take(32).filterNot { team -> refreshed.any { forTeam(it, team) } }
+        val policy=SportPolicy.read(ctx)
+        val teamMatches = myTeams.take(32).filter { policy.allows(SportField.Schedule,ESPN) }.filterNot { team -> refreshed.any { forTeam(it, team) } }
             .flatMap {
                 if (!isActive()) return saved
                 teamFixtures(ctx, it, force)
@@ -437,7 +454,12 @@ object Sports {
         incompleteCompetitions = failures
         lastCentreSelection = chosen
         centreAttempt = System.currentTimeMillis()
-        val active = dedupeFixtures(refreshed + teamMatches + (ufc ?: saved.filter { it.kind == "ufc" }))
+        val prior=saved.associateBy { it.id }
+        val active = dedupeFixtures(refreshed + teamMatches + (ufc ?: saved.filter { it.kind == "ufc" })).map { row ->
+            val old=prior[row.id]
+            if (old!=null && row.start==old.start && row.home==old.home && row.away==old.away)
+                row.withArtwork(old,policy) else row
+        }
         val next = (active + saved.filter { it.leagueSlug !in targets && it.kind != "ufc" })
             .distinctBy { it.id }
             .filter { it.start >= now - resultWindow }
@@ -500,7 +522,8 @@ object Sports {
     fun dedupeFixtures(rows:List<SportEvent>):List<SportEvent> {
         val out=mutableListOf<SportEvent>()
         for(e in UfcData.mergeCards(rows).sortedWith(compareByDescending<SportEvent>{it.id.startsWith("espn:")}.thenByDescending{it.score.isNotBlank()})) {
-            if(out.none{it.id==e.id || (it.home.equals(e.home,true) && it.away.equals(e.away,true) && kotlin.math.abs(it.start-e.start)<3*3600000L)}) out.add(e)
+            if (out.none { it.id==e.id || (it.kind=="football" && it.leagueSlug==e.leagueSlug &&
+                    it.home.equals(e.home,true) && it.away.equals(e.away,true) && kotlin.math.abs(it.start-e.start)<=900000L) }) out.add(e)
         }
         return out.sortedBy{it.start}
     }
@@ -553,13 +576,18 @@ object Sports {
 
     private val archivedScores = boundedSportsMap<String, Pair<Long, List<SportEvent>>>(40)
     private val homeCache = boundedSportsMap<String, Pair<Long, List<SportEvent>>>(32)
-    private fun secondary(slug: String, start: Long, end: Long): List<SportEvent> {
+    internal fun dbLeague(slug: String) = mapOf("eng.1" to "4328","eng.2" to "4329","eng.3" to "4396",
+        "esp.1" to "4335","ger.1" to "4331","sco.1" to "4330","uefa.champions" to "4480",
+        "uefa.europa" to "4481","eng.fa" to "4482","eng.league_cup" to "4570")[slug]
+
+    private fun secondary(slug: String, start: Long, end: Long, history: Boolean = false): List<SportEvent> {
             val league = catalogue[slug] ?: slug
-            val backupId = leagueIds[league] ?: mapOf("esp.1" to "4335", "ger.1" to "4331",
-                "sco.1" to "4330", "uefa.champions" to "4480", "uefa.europa" to "4481",
-                "eng.fa" to "4482", "eng.league_cup" to "4570")[slug]
+            val backupId = dbLeague(slug)
             return if (backupId == null) emptyList() else runCatching {
-                tsdbApi("eventsnextleague.php?id=$backupId").list("events").mapNotNull {
+                val future = tsdbApi("eventsnextleague.php?id=$backupId").list("events")
+                val past = if (history) runCatching { tsdbApi("eventspastleague.php?id=$backupId").list("events") }
+                    .getOrDefault(emptyList()) else emptyList()
+                (future + past).filter { it.s("idLeague")==backupId }.mapNotNull {
                     parseTsdb(it, "football")?.copy(leagueSlug = slug, league = league)
                 }.filter { it.start in start..end }
             }.onFailure {
@@ -602,6 +630,11 @@ object Sports {
         ctx: Context, slug: String, now: Long, force: Boolean, history: Boolean
     ): Pair<List<SportEvent>, Boolean> {
         val league = catalogue[slug] ?: slug
+        val policy = SportPolicy.read(ctx)
+        if (policy.first(SportField.Schedule) == DB) {
+            val primary = secondary(slug, now-resultWindow, now+14*day, history)
+            if (primary.isNotEmpty() || !policy.fallback) return primary to primary.isNotEmpty()
+        }
         val disk = File(ctx.cacheDir, "football_$slug.json")
         val old = homeCache[slug] ?: runCatching {
             check(disk.length() in 1..(1024L * 1024))
@@ -635,7 +668,7 @@ object Sports {
                 c.useCaches = false
                 c.setRequestProperty("Accept", "application/json")
                 c.setRequestProperty("User-Agent", "ThirksIPTV/1.0 (Android)")
-                val code = c.responseCode
+                val code = SportsRequests.code(ESPN,c)
                 status = "HTTP $code"
                 if (code !in 200..299) {
                     refused = code == 403
@@ -716,14 +749,15 @@ object Sports {
             val stamp = old?.first ?: disk.lastModified()
             val saved = old?.second.orEmpty()
             val cached = saved.filter { it.start in start..end }.map { it.copy(savedAt = stamp) }
-            val backup = if (FootballData.fallback(ctx)) secondary(slug, start, end) else emptyList()
+            val backup = if (policy.allows(SportField.Schedule,DB)) secondary(slug, start, end) else emptyList()
             FixtureLog.add(FixtureTrace(league, "Fallback", "${cached.size} saved · ${backup.size} from TheSportsDB", false))
             val available = read(url).orEmpty() + rows
             val combined = dedupeFixtures(available + cached)
-            combined + backup.filterNot { other -> combined.any { match ->
-                kotlin.math.abs(match.start - other.start) < 3 * 3600000L &&
-                    teamMatches(match.home, other.home) && teamMatches(match.away, other.away)
-            } }
+            val extra = backup.filter { other -> combined.none { SportIdentity.same(it,other) } }
+            combined.map { event ->
+                SportIdentity.unique(event,backup)?.takeIf { SportIdentity.unique(it,combined) == event && SportIdentity.link(ctx,event,it) }
+                    ?.let { event.withArtwork(it,policy) } ?: event
+            } + extra
         }
         return dedupeFixtures(fixtures + historical.filterNotNull().flatten()).filter { it.start >= start } to
             (complete && historical.all { it != null })
@@ -767,7 +801,8 @@ object Sports {
                 leagueTeams[slug] = now to rows
                 rows
             }
-            val id = clubs.firstOrNull { teamMatches(it.s("displayName"), team) }?.s("id")?.takeIf { it.isNotBlank() }
+            val id = clubs.filter { SportIdentity.team(it.s("displayName")) == SportIdentity.team(team) }
+                .map { it.s("id") }.filter(String::isNotBlank).distinct().singleOrNull()
             if (id != null) {
                 espnTeamIds[key] = id
                 return id
@@ -841,7 +876,7 @@ object Sports {
             }
             if(names.isEmpty()) emptyList() else listOf(title)+names
         }
-        val sides = root.obj("boxscore")?.list("teams").orEmpty()
+        val sides = if (phase == "pre") emptyList() else root.obj("boxscore")?.list("teams").orEmpty()
         fun teamStats(side: String): Map<String, Pair<String, String>> {
             val competitor = comp?.list("competitors")?.firstOrNull { it.s("homeAway") == side }
             val id = competitor?.obj("team")?.s("id").orEmpty()
@@ -864,44 +899,62 @@ object Sports {
         val centre = if (comparisons.isEmpty() && squads.isEmpty()) null else MatchCentreData(squads, comparisons, emptyList(), "")
         return MatchDetails(result, incidents, lineups, phase, state?.s("shortDetail"), comp?.let { goals(it) }, centre = centre)
     }
-    fun liveMatch(ctx: Context, event: SportEvent, force: Boolean, enrich: Boolean? = null): Pair<SportEvent, MatchDetails?> {
+    fun liveMatch(ctx: Context, event: SportEvent, force: Boolean, enrich: Boolean? = null,
+                  milestone: String? = null, manual: Boolean = false): Pair<SportEvent, MatchDetails?> {
         val e = event.matchId?.let { event.copy(id=it,matchId=null) } ?: event
-        val enriched = if (enrich != null) runCatching { FootballData.match(ctx, e, force, allowNetwork = enrich) }.getOrNull() else null
-        if (e.id.startsWith("api:") && enriched != null) return enriched
-        val resolved = if (e.id.startsWith("espn:")) e else {
+        val policy = SportPolicy.read(ctx)
+        val resolved = if (e.id.startsWith("espn:") || !policy.fallback) e else {
             val slug = summarySlug(e)
             val date = espnDateRange.format(java.util.Date(e.start))
-            if (slug == "all") return enriched ?: (e to null)
-            runCatching {
-                fetchJson("https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/scoreboard?dates=$date")
+            val mapped = SportIdentity.event(ctx,e,"espn")
+            if (mapped != null) e.copy(id=mapped) else if (slug == "all") e else runCatching {
+                val options = fetchJson("https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/scoreboard?dates=$date")
                     .list("events").mapNotNull { parseEspnEvent(it,e.league,slug) }
-                    .firstOrNull { kotlin.math.abs(it.start-e.start)<3600000L && teamMatches(it.home,e.home) && teamMatches(it.away,e.away) }
-            }.getOrNull() ?: return enriched ?: (e to null)
+                SportIdentity.unique(e,options)?.takeIf { SportIdentity.link(ctx,e,it) }
+            }.getOrNull() ?: e
         }
-        val details = matchDetails(ctx,resolved,force)
-        val extra = enriched?.second
-        val combined = if (extra != null && details != null) details.copy(
-            incidents = extra.incidents.ifEmpty { details.incidents },
-            lineups = extra.lineups.ifEmpty { details.lineups },
-            centre = extra.centre?.let { enrichedCentre ->
-                val espn = details.centre?.squads.orEmpty().ifEmpty { espnSquads(details.lineups) }
-                val confirmed = enrichedCentre.squads.takeIf { teams ->
-                    teams.size == 2 && teams.all { side -> side.starters.size == 11 && side.starters.all { it.row > 0 } }
-                }
-                enrichedCentre.copy(squads = confirmed ?: espn.ifEmpty { enrichedCentre.squads },
-                    stats = enrichedCentre.stats.ifEmpty { details.centre?.stats.orEmpty() })
-            } ?: details.centre
-        ) else extra ?: details
-        return resolved.copy(score=details?.score?.ifBlank { resolved.score } ?: resolved.score,
-            phase=details?.phase?.ifBlank { resolved.phase } ?: resolved.phase,
-            liveStatus=details?.status?.ifBlank { resolved.liveStatus } ?: resolved.liveStatus,
-            scorers=details?.goals?.ifEmpty { resolved.scorers.orEmpty() } ?: resolved.scorers) to combined
+        val details = if (resolved.id.startsWith("espn:")) matchDetails(ctx,resolved,force) else null
+        val current = resolved.copy(phase=details?.phase?.ifBlank { resolved.phase } ?: resolved.phase,
+            liveStatus=details?.status?.ifBlank { resolved.liveStatus } ?: resolved.liveStatus)
+        val extra = if (enrich == null) null else runCatching {
+            FootballData.match(ctx,current,manual,enrich,milestone)
+        }.getOrNull()?.second
+        val requestArt = enrich == true && !manual && listOf(SportField.Banner,SportField.Thumb,SportField.Poster)
+            .any { policy.allows(it,DB) }
+        val db = if (requestArt || (enrich != null && policy.first(SportField.Score)==DB && current.phase=="post"))
+            runCatching { SportsMetadata.event(ctx,current) }.getOrNull() else null
+        val merged = if (db == null) current else current.withArtwork(db,policy).also { saveEventArt(ctx,it) }
+        val combined = mergeDetails(policy,e,details,extra,db)
+        if (enrich != null) {
+            val missing = listOfNotNull("lineups".takeIf { combined?.lineups.isNullOrEmpty() },
+                "incidents".takeIf { combined?.incidents.isNullOrEmpty() },
+                "statistics".takeIf { combined?.centre?.stats.isNullOrEmpty() },
+                "ratings".takeIf { combined?.centre?.reports.isNullOrEmpty() })
+            val sources = listOfNotNull(ESPN.takeIf { details!=null }, FOOT.takeIf { extra!=null }, DB.takeIf { db!=null })
+            val age = if (extra==null) "" else " · enhanced age ${(System.currentTimeMillis()-FootballData.lastEnhanced(ctx,current))/1000}s"
+            FixtureLog.add(FixtureTrace("Match details · sources",sources.joinToString().ifBlank { "No verified source" },
+                "Missing · "+missing.joinToString().ifBlank { "none" }+age,combined==null))
+        }
+        return merged.copy(score=combined?.score ?: resolved.score,
+            scorers=combined?.goals ?: resolved.scorers) to combined
     }
+    @Synchronized private fun saveEventArt(ctx: Context, event: SportEvent) {
+        if (events.none { it.id==event.id && it.start==event.start }) return
+        events=events.map { if (it.id==event.id && it.start==event.start) it.copy(
+            banner=event.banner,thumbnail=event.thumbnail,poster=event.poster,eventArtwork=event.eventArtwork) else it }
+        runCatching {
+            val file=centreFile(ctx)
+            writeSportsCache(file,gson.toJson(events),8*1024*1024)
+            file.setLastModified(updated)
+        }
+    }
+
     fun cachedMatchDetails(ctx: Context, e: SportEvent): MatchDetails? {
         if (!e.id.matches(Regex("espn:[0-9]+"))) return null
         val id = e.id.substringAfter(':')
+        val file = File(ctx.cacheDir, "match_v2_$id.json")
+        if (!freshSports(System.currentTimeMillis(),file.lastModified(),FINAL_TTL)) return null
         return detailCache[id] ?: runCatching {
-            val file = File(ctx.cacheDir, "match_v2_$id.json")
             check(file.length() in 1..1048576L)
             android.util.AtomicFile(file).openRead().bufferedReader().use {
                 gson.fromJson(it, MatchDetails::class.java)
@@ -921,10 +974,10 @@ object Sports {
             return null
         }
         val cache=File(ctx.cacheDir,"match_v2_$id.json")
-        val old=detailCache[id] ?: cachedMatchDetails(ctx, e)
+        val old=cachedMatchDetails(ctx, e)
         if (!force && old != null &&
-            cache.exists() && System.currentTimeMillis()-cache.lastModified() <
-            (if (finished(e,System.currentTimeMillis())) day else FootballData.interval(ctx))) {
+            freshSports(System.currentTimeMillis(),cache.lastModified(),
+                if (old.phase == "post") FINAL_TTL else FootballData.interval(ctx))) {
             log("Cache · $id", "${old.incidents.size} incidents · ${old.lineups.size} line-up rows")
             return old
         }
@@ -941,7 +994,7 @@ object Sports {
                 c.readTimeout = 15000
                 c.useCaches = false
                 c.setRequestProperty("User-Agent", "ThirksIPTV/1.0 (Android)")
-                val code = c.responseCode
+                val code = SportsRequests.code(ESPN,c)
                 status = "HTTP $code"
                 if (code !in 200..299) {
                     log(request, "$status · ${(System.nanoTime()-start)/1000000}ms", true)
@@ -977,7 +1030,7 @@ object Sports {
         }
         val slug = summarySlug(e)
         val first = attempt(slug)
-        val second = if (slug != "all" && (first == null || first.incidents.isEmpty() || first.lineups.isEmpty()))
+        val second = if (slug != "all" && (first == null || (first.phase != "pre" && first.lineups.isEmpty())))
             attempt("all") else null
         if (first == null && second == null) {
             log("Match lookup · $id", if (old == null) "No available response" else "Using saved details", true)
@@ -990,9 +1043,12 @@ object Sports {
         val incomplete = incidents.isEmpty() || lineups.isEmpty()
         log("Parsed · $id", "${incidents.size} incidents · ${lineups.size} line-up rows" +
             if (incomplete && old != null) " · retained available saved data" else "", incomplete)
-        if (incidents.isNotEmpty() || lineups.isNotEmpty()) {
+        if (result.phase != null || incidents.isNotEmpty() || lineups.isNotEmpty()) {
             detailCache[id] = result
-            if (!incomplete || old == null) runCatching { writeSportsCache(cache, gson.toJson(result)); trimSportsCache(ctx.cacheDir, "match_v2_", 48) }
+            runCatching {
+                writeSportsCache(cache, gson.toJson(result))
+                trimSportsCache(ctx.cacheDir, "match_v2_", 48, FINAL_TTL)
+            }
         }
         return result
     }
@@ -1212,7 +1268,7 @@ object Sports {
         leagueIds.forEach { (name, id) ->
             try {
                 val primary = runCatching { espnTable(name) }.getOrDefault(emptyList())
-                val fallback = if(primary.size >= expectedTeams(name)) emptyList() else runCatching { tsdbApi("lookuptable.php?l=$id&s=$season").list("table").mapNotNull(::parseTable).sortedBy { it.pos } }.getOrDefault(emptyList())
+                val fallback = if(!FootballData.fallback(ctx) || primary.size >= expectedTeams(name)) emptyList() else runCatching { tsdbApi("lookuptable.php?l=$id&s=$season").list("table").mapNotNull(::parseTable).sortedBy { it.pos } }.getOrDefault(emptyList())
                 val rows = listOf(primary, fallback, tables[name].orEmpty()).maxByOrNull { it.size }.orEmpty()
                 if (rows.isNotEmpty()) out[name] = rows
                 if (rows.size < expectedTeams(name)) failed += name
@@ -1468,13 +1524,46 @@ fun TablesScreen(onTeam:(String)->Unit = {}) {
     var busy by remember(e.id){mutableStateOf(true)}
     var stale by remember(e.id) { mutableStateOf(false) }
     var section by remember(e.id){mutableStateOf("Overview")}
-    LaunchedEffect(e.id,revision){
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val infoScope = rememberCoroutineScope()
+    var info by remember(e.id) { mutableStateOf("") }
+    var loadingInfo by remember(e.id) { mutableStateOf(false) }
+    fun loadInfo(field: SportField, home: Boolean) {
+        loadingInfo=true
+        infoScope.launch {
+            val target=current
+            info=withContext(Dispatchers.IO) { SportsMetadata.info(ctx,target,field,home) }
+            loadingInfo=false
+        }
+    }
+    var more by remember(e.id) { mutableStateOf(false) }
+    var manual by remember(e.id) { mutableStateOf(false) }
+    var enhancedAt by remember(e.id) { mutableLongStateOf(0L) }
+    var quota by remember(e.id) { mutableStateOf(FootballData.quotaNotice(ctx)) }
+    LaunchedEffect(e.id,revision) {
         busy=true
-        if (details == null) details = withContext(Dispatchers.IO) { Sports.cachedMatchDetails(ctx, e) }
-        var refresh = revision > 0
-        var enrichOnOpen = true
+        var refresh = revision > 0 && !more
+        var explicit = more
+        var previous: String? = snapshotStage(current)
         while (true) {
-            val data = withContext(Dispatchers.IO) { Sports.liveMatch(ctx,e,refresh,enrich = enrichOnOpen) }
+            if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                kotlinx.coroutines.delay(1000)
+                continue
+            }
+            val data = withContext(Dispatchers.IO) {
+                val base = Sports.liveMatch(ctx,e,refresh,enrich=explicit,manual=manual && explicit)
+                val stage = snapshotStage(base.first)
+                if (!explicit && stage != null && stage != previous && FootballData.lastEnhanced(ctx,base.first)>0 &&
+                    kotlinx.coroutines.currentCoroutineContext().isActive &&
+                    lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                    val extra = FootballData.match(ctx,base.first,false,true,stage)?.second
+                    val standard = Sports.cachedMatchDetails(ctx,base.first)
+                    base.first to mergeDetails(SportPolicy.read(ctx),base.first,standard,extra)
+                } else base
+            }
+            enhancedAt = withContext(Dispatchers.IO) { FootballData.lastEnhanced(ctx,data.first) }
+            quota = FootballData.quotaNotice(ctx)
+            previous = snapshotStage(data.first)
             if (data.second != null || details == null) {
                 current = data.first
                 details = data.second
@@ -1483,7 +1572,7 @@ fun TablesScreen(onTeam:(String)->Unit = {}) {
             busy = false
             if (Sports.finished(current,System.currentTimeMillis())) break
             refresh = false
-            enrichOnOpen = false
+            explicit = false
             kotlinx.coroutines.delay(FootballData.interval(ctx))
         }
     }
@@ -1507,16 +1596,30 @@ fun TablesScreen(onTeam:(String)->Unit = {}) {
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically) {
                     if (find!=null) TvCommand(onClick=find) { Text("Find channels") }
                     NotifyButton(current)
-                    TextButton(onClick={revision++},enabled=!busy){Text(if(busy) "Updating…" else "Refresh")}
+                    TextButton(onClick={more=false; manual=false; revision++},enabled=!busy){Text(if(busy) "Updating…" else "Refresh")}
+                    if (FootballData.usesApi(ctx)) {
+                        TextButton(onClick={more=true; manual=false; revision++},enabled=!busy && FootballData.quotaState(ctx)<95) { Text("More info") }
+                        if (enhancedAt>0) TextButton(onClick={more=true; manual=true; revision++},enabled=!busy && FootballData.quotaState(ctx)<95) { Text("Refresh enhanced") }
+                    }
+                    TextButton(onClick={loadInfo(SportField.Competition,true)},enabled=!loadingInfo){Text("Competition info")}
+                    TextButton(onClick={loadInfo(SportField.Team,true)},enabled=!loadingInfo){Text(current.home)}
+                    TextButton(onClick={loadInfo(SportField.Team,false)},enabled=!loadingInfo){Text(current.away)}
                     TextButton(onClick=close){Text("Close")}
                 }
+                if (loadingInfo || info.isNotBlank()) Text(if(loadingInfo) "Loading…" else info,maxLines=2)
+                if (quota.isNotEmpty()) Text(quota,color=Color(0xffffd477))
+                if (enhancedAt>0) Text("API-Football · " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(enhancedAt)),style=MaterialTheme.typography.labelSmall)
+                else if (more && !busy) Text("No enhanced data available. Check provider diagnostics.")
                 if (stale) Text("Update failed · Showing the last available match details",color=Color(0xffffd477))
                 val tabs = listOf("Overview", "Line-ups", "Stats", "Incidents") +
                     if (centre?.reports?.isNotEmpty() == true) listOf("Players") else emptyList()
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     tabs.forEach { name -> FilterChip(selected=section==name,onClick={section=name},label={Text(name)}) }
                 }
-                val incidents = details?.incidents.orEmpty().ifEmpty { current.keyIncidents.orEmpty().ifEmpty { current.scorers.orEmpty() } }
+                val incidents = details?.incidents.orEmpty().ifEmpty {
+                    if (SportPolicy.read(ctx).allows(SportField.Incidents,ESPN))
+                        current.keyIncidents.orEmpty().ifEmpty { current.scorers.orEmpty() } else emptyList()
+                }
                 val message = if (busy) "Loading match details…" else "No incidents supplied."
                 when (section) {
                     "Line-ups" -> MatchLineups(current, centre, details?.lineups.orEmpty(), Modifier.weight(1f))
