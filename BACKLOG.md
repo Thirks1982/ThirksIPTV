@@ -457,3 +457,20 @@ Refine existing Sports Centre implementation; preserve accepted functionality. T
 - [ ] Dedicated UFC fight card details with main card and prelims.
 
 Preserve mobile responsiveness, spoiler-free mode, existing match-to-channel matching, VPN routing and playback. No background IPTV stream probing. Audit existing code before changes; no unrelated rewrites. Essential compilation checks and one signed APK per implementation stage, then stop for owner testing.
+
+## Owner-approved Phase 5F — Live TV refinements (17 December 2026)
+
+- [ ] Clean normalised channel display names; retain original source IDs, names, groups and regional/language/+1 distinctions.
+- [ ] Choose quality when selecting a merged channel; single-source channels play directly.
+- [ ] Clear tick beside the actual currently playing source, distinct from preferred source and focus.
+- [ ] Verified quality takes priority over provider labels; distinguish last observed, advertised and unknown quality.
+- [ ] Automatic selection based on quality and reliability using existing passive playback evidence; respect explicit preferences and do not introduce automatic retry/fallback loops.
+- [ ] Redesign Live TV Continue Watching as a personalised EPG.
+- [ ] Show current and next programmes with progress.
+- [ ] Show channel logos and verified quality.
+- [ ] Remove individual merged channels from Continue Watching without deleting channels or favourites.
+- [ ] Make long-press channel menu fully selectable by remote and touch.
+- [ ] Consistent quality menu across all Live TV screens.
+- [ ] Reuse EPG and quality caches without additional stream probing.
+
+Use compact widescreen dark glass presentation and responsive mobile layout. Preserve existing merging overrides, group memberships, playback stability, SurfaceView first-frame handoff, HLS defaults, VPN and single-connection behaviour. No new player engines, background stream checks or unrelated refactoring. Essential compilation checks, one signed APK, owner device acceptance before marking complete. Advanced automatic fallback and Dropbox integration remain deferred.
