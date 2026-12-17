@@ -635,3 +635,21 @@ Supersedes the earlier numerical execution order; retain all approved scope and 
 6. 7E — UFC and Boxing.
 
 7F uses existing supported event types and details pages initially; extend to Boxing when 7E ships. Do not pull forward the full 7D/7E scope. Preserve owner testing gates and existing performance safeguards.
+
+## Owner-approved Sports Centre redesign and revised stage split — 17 December 2026
+
+Execution order supersedes previous order only by splitting 7D: 7C.1 → 7C.2 → 7F → 7G → 7D.1 → 7D.2 → 7E. Preserve prior approved scope and testing gates. See DESIGN.md redesign section.
+
+### 7D.1 — Navigation and competition pages
+- [ ] Six-tab Sports Centre navigation (Overview, Live now, My Teams, Football, UFC, Boxing; Boxing enabled with 7E), cinematic Overview, Live now across selected sports.
+- [ ] Visual football competition directory, browse supported competitions by country without automatic refresh expansion.
+- [ ] Dedicated competition pages with artwork, combined fixtures/results, matchweek navigation/date selector/today, league tables with selectable teams, knockout brackets where supported, Teams and TV rights tabs.
+- [ ] Restore navigation position and remote focus; shared persistent caches and on-demand details. Reuse existing match pages; team links may use existing team view until 7D.2.
+
+### 7D.2 — Team and player discovery
+- [ ] Team pages with stadium artwork, squads with player portraits, player faces in lineups, reusable selectable player biographies and profiles; preserve earlier approved team/competition scope.
+
+### 7E — Combat hubs
+- [ ] Dedicated UFC and Boxing hubs, fighter profiles and supported rankings; preserve all earlier approved event details, full future cards and historical results scope. Enable Boxing navigation and Featured Sport integration when supported.
+
+Each implementation stage: audit existing work, targeted changes, essential checks, one signed APK, stop for owner testing. No new polling, probing or unnecessary dependencies. Preserve 6A/6B, 7C provider policies, 7F artwork, 7G channel ranking, spoiler-free mode, mobile/remote navigation, playback and VPN. Unsupported data stays unknown.
