@@ -48,3 +48,6 @@ Phase 7F: when suitable official UFC event artwork is missing or fails to decode
 ## Owner-approved football match details — Design A (17 December 2026)
 
 7D.1: cinematic match centre with large scoreboard, adaptive team-colour/stadium backdrop, crests, competition, venue, explicit match state and clock, prominent Watch live and Find channels actions using 7G matching. Tabs Overview, Lineups, Stats, Ratings, H2H where supported. Overview uses visual match timeline and compact side-by-side key incidents and statistics. Preserve spoiler-free mode, remote focus, responsive mobile layout, existing on-demand More info enrichment and shared caches; unknown fields remain unknown. Reuse existing match details and avoid extra polling. Lineup visual treatment to be approved separately; 7D.2 adds selectable player profiles and portraits.
+
+### Match details Design A — artwork refinement (owner-approved)
+Use verified team banners where available in the cinematic scoreboard header, otherwise team crests on adaptive club-coloured backgrounds, then initials. Keep score, clock and names legible with restrained overlays; reuse cached artwork. This refinement applies to match details in 7D.1, not a new lineup design requirement.
