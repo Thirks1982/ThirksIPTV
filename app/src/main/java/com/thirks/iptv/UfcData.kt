@@ -41,15 +41,6 @@ internal object UfcData {
         }).sortedBy { it.start }
     }
 
-    private fun withPosters(ctx: Context, rows: List<SportEvent>, policy: SportPolicy): List<SportEvent> {
-        if (listOf(SportField.Banner,SportField.Thumb,SportField.Poster).none { policy.allows(it,DB) }) return rows
-        val posters = runCatching { Sports.ufcSchedule() }.getOrNull() ?: return rows
-        return rows.map { card ->
-            SportIdentity.unique(card,posters)?.takeIf { SportIdentity.unique(it,rows) == card && SportIdentity.link(ctx,card,it) }
-                ?.let { card.withArtwork(it,policy) } ?: card
-        }
-    }
-
     internal fun cards(fights:List<JsonObject>, now:Long):List<SportEvent> {
         fun start(f:JsonObject) = (f.field("timestamp").toLongOrNull() ?: 0L)*1000L
         return fights.filter { promotion.containsMatchIn(it.field("slug")) &&
@@ -234,7 +225,7 @@ internal object UfcData {
             }?.takeIf { it.isNotEmpty() }
         }
         cached=result?.take(60)?.let { rows ->
-            if (rows.any { !it.id.startsWith("tsdb:") }) withPosters(ctx,rows,policy)
+            if (rows.any { !it.id.startsWith("tsdb:") }) rows
             else rows.map { it.copy(eventArtwork=null).withArtwork(it,policy) }
         } ?: cached?.filter { it.start>now }?.takeIf { it.isNotEmpty() }?.map { it.copy(savedAt=it.savedAt ?: now) }
         expires=now+when {

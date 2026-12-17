@@ -398,6 +398,8 @@ private fun CentreMatchCard(
                     style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
             }
             if (match.kind == "football") {
+                SportImage(match,if (featured) SportShape.Landscape else SportShape.Strip,hideScores,true,
+                    Modifier.fillMaxWidth().height(if (featured) 126.dp else 54.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Crest(match.home, match.homeBadge, if (featured) 42.dp else 22.dp)
                     Text(match.home, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -409,7 +411,7 @@ private fun CentreMatchCard(
                     Crest(match.away, match.awayBadge, if (featured) 42.dp else 22.dp)
                 }
             } else {
-                UfcCardContent(match)
+                UfcCardContent(match,hideScores)
             }
             if (status == MatchStatus.Final && match.kind == "football" && !hideScores) {
                 val keyEvents = match.keyIncidents.orEmpty().ifEmpty { match.scorers.orEmpty() }

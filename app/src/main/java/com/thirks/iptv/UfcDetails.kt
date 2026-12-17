@@ -43,35 +43,28 @@ internal fun cardGroup(vararg labels: String): String? {
 }
 
 @Composable
-internal fun UfcArtwork(event: SportEvent, compact: Boolean = false) {
-    val artwork = event.eventArtwork?.takeIf { it.isNotBlank() }
-    var failed by remember(artwork) { mutableStateOf(false) }
-    if (artwork != null && !failed) {
-        AsyncImage(artwork, null, Modifier.fillMaxWidth().height(if (compact) 78.dp else 155.dp)
-            .clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Fit, onError = { failed = true })
-    } else {
-        val main = event.fights?.firstOrNull { bout ->
-            fun matches(name: String, opponent: String) =
-                name.endsWith(opponent.trim().removeSuffix(" 2"), ignoreCase = true)
-            (matches(bout.first, event.home) && matches(bout.second, event.away)) ||
-                (matches(bout.first, event.away) && matches(bout.second, event.home))
-        }
-        val first = main?.firstImage?.takeIf { it.isNotBlank() } ?: event.homeBadge
-        val second = main?.secondImage?.takeIf { it.isNotBlank() } ?: event.awayBadge
-        if (!first.isNullOrBlank() || !second.isNullOrBlank()) {
-            val size = if (compact) 68 else 94
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                FighterImage(first, size)
-                FighterImage(second, size)
-            }
+internal fun FighterPair(event: SportEvent, compact: Boolean = false) {
+    val main = event.fights?.firstOrNull { bout ->
+        fun matches(name: String, opponent: String) =
+            name.endsWith(opponent.trim().removeSuffix(" 2"), ignoreCase = true)
+        (matches(bout.first, event.home) && matches(bout.second, event.away)) ||
+            (matches(bout.first, event.away) && matches(bout.second, event.home))
+    }
+    val first = main?.firstImage?.takeIf { it.isNotBlank() } ?: event.homeBadge
+    val second = main?.secondImage?.takeIf { it.isNotBlank() } ?: event.awayBadge
+    if (!first.isNullOrBlank() || !second.isNullOrBlank()) {
+        val size = if (compact) 68 else 94
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            FighterImage(first, size)
+            FighterImage(second, size)
         }
     }
 }
 
 @Composable
-internal fun UfcCardContent(event: SportEvent) {
+internal fun UfcCardContent(event: SportEvent, hideScores:Boolean=false, header:Boolean=false) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        UfcArtwork(event)
+        SportImage(event,if (header) SportShape.Strip else SportShape.Portrait,hideScores,true,Modifier.fillMaxWidth().height(if(header) 110.dp else 155.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(event.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -101,7 +94,7 @@ internal fun UfcFightDetails(event: SportEvent, find: () -> Unit, close: () -> U
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
-                        UfcCardContent(event)
+                        UfcCardContent(event,header=true)
                     }
                     val fights = event.fights.orEmpty().filterNotNull()
                     if (fights.isNotEmpty()) {

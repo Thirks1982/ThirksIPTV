@@ -457,7 +457,8 @@ object Sports {
         val prior=saved.associateBy { it.id }
         val active = dedupeFixtures(refreshed + teamMatches + (ufc ?: saved.filter { it.kind == "ufc" })).map { row ->
             val old=prior[row.id]
-            if (old!=null && row.start==old.start && row.home==old.home && row.away==old.away)
+            if (old!=null && row.start==old.start && row.home==old.home && row.away==old.away &&
+                row.kind==old.kind && row.leagueSlug==old.leagueSlug && row.title==old.title)
                 row.withArtwork(old,policy) else row
         }
         val next = (active + saved.filter { it.leagueSlug !in targets && it.kind != "ufc" })

@@ -25,6 +25,7 @@ internal enum class HomeRow(val label: String) {
     Featured("Featured carousel"),
     Continue("Continue Watching"),
     RecentLive("Recently watched channels"),
+    Sport("Featured Sport"),
     Teams("My Teams"),
     Ufc("Upcoming UFC"),
     Watchlist("Watchlist"),
@@ -76,7 +77,7 @@ internal data class HomeLayout(
 
         internal fun fromPreferences(position: String?, competitions: Set<String>, rows: String?, hidden: Set<String>): HomeLayout {
             val defaults = HomeRow.entries.toList()
-            val sports = listOf(HomeRow.Teams, HomeRow.Ufc)
+            val sports = listOf(HomeRow.Sport, HomeRow.Teams, HomeRow.Ufc)
             val withoutSports = defaults - sports.toSet()
             val legacyOrder = when (position) {
                 "Top" -> sports + withoutSports
@@ -86,9 +87,17 @@ internal data class HomeLayout(
                 else -> defaults
             }
             val order = rows?.split(',')?.mapNotNull { id -> defaults.firstOrNull { it.name == id } }
-                ?.let { (it + defaults).distinct() } ?: legacyOrder
+                ?.let { saved ->
+                    val migrated = saved.distinct().toMutableList()
+                    if (HomeRow.Sport !in migrated) {
+                        val last = migrated.indexOfLast { it in sports }
+                        if (last >= 0) migrated.add(last+1,HomeRow.Sport)
+                    }
+                    (migrated + defaults).distinct()
+                } ?: legacyOrder
             val hiddenRows = if (rows == null && position == "Hidden") sports.toSet()
-                else defaults.filter { it.name in hidden }.toSet()
+                else defaults.filter { it.name in hidden || (it == HomeRow.Sport &&
+                    rows?.split(',')?.contains(it.name) != true && "Teams" in hidden && "Ufc" in hidden) }.toSet()
             return HomeLayout(position ?: "Below featured", competitions, order, hiddenRows)
         }
     }
@@ -102,7 +111,7 @@ internal fun CustomiseHome(layout: HomeLayout, close: () -> Unit, save: (HomeLay
     var selected by remember { mutableStateOf(layout.competitions) }
     var catalogue by remember { mutableStateOf(Sports.catalogue) }
     var search by remember { mutableStateOf("") }
-    val showFootball = HomeRow.Teams !in hidden
+    val showFootball = HomeRow.Teams !in hidden || HomeRow.Sport !in hidden
     LaunchedEffect(showFootball) {
         if (showFootball) {
             catalogue = withContext(Dispatchers.IO) { Sports.cachedCatalogue(ctx) }

@@ -613,8 +613,10 @@ Approved preferred defaults:
 - [ ] Boxing as a selectable competition; full future UFC/boxing fight cards within Sports Centre. Show missing data honestly.
 
 ### 7F — Home and artwork
-- [ ] Reorderable/hideable Featured Sport banner on Home featuring next major selected combat event and relevant football matches when available; keep full future fight cards in Sports Centre.
-- [ ] TheSportsDB football match thumbnails; prefer landscape event banner/thumbnail, then poster/adaptive background, then existing fighter photos/team crests. Reuse 6A/6B caches and customisation.
+
+- [x] 0.23.20 · Reorder or hide Featured Sport in Customise Home. Show the next numbered UFC card (otherwise the next Fight Night) and up to three selected football fixtures, prioritising live matches and favourites. Open existing details on selection. Keep the full future UFC schedule in Sports Centre.
+- [x] Load validated artwork asynchronously in Home and Sports Centre. Prefer thumbnails for landscape cards, banners for strips and posters for portrait layouts. Keep variants separate, reuse metadata and image caches, respect provider preferences and fall back to crests or fighter portraits.
+- [ ] Owner testing on Fire TV and mobile before 7G. Check order and visibility after restart, selected competitions, focus return, spoiler hiding, correct art after scrolling, missing images, cold and warm Home, VPN and playback. Confirm a mismatched UFC time never supplies artwork. Boxing remains deferred to 7E.
 
 ### 7G — Broadcasters and channel quality
 - [ ] Event-specific broadcasters and valid dated competition TV rights; UK priority with international alternatives. Distinguish exact EPG match, event broadcaster, competition rights and suggestions; expired rights must not imply current coverage.

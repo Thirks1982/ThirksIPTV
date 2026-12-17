@@ -532,7 +532,8 @@ private object HomeCache {
     val scrolling by remember { derivedStateOf { scroll.isScrollInProgress || featuredScroll.isScrollInProgress } }
     var footballDialog by remember { mutableStateOf(false) }
     var ufcDialog by remember { mutableStateOf(false) }
-    val fixtureDialog = footballDialog || ufcDialog
+    var sportDialog by remember { mutableStateOf(false) }
+    val fixtureDialog = footballDialog || ufcDialog || sportDialog
     val guideCallback by rememberUpdatedState(onGuideVisible)
     DisposableEffect(active, recentLiveVisible, customise, fixtureDialog) {
         guideCallback(active && recentLiveVisible && !customise && !fixtureDialog)
@@ -649,7 +650,7 @@ private object HomeCache {
         movieCards.isNotEmpty(), seriesCards.isNotEmpty()) {
         layout.order.filter { section ->
             layout.visible(section) && when (section) {
-                HomeRow.Featured, HomeRow.Teams, HomeRow.Ufc -> true
+                HomeRow.Featured, HomeRow.Sport, HomeRow.Teams, HomeRow.Ufc -> true
                 HomeRow.Continue -> unfinished.isNotEmpty()
                 HomeRow.RecentLive -> recentLive.isNotEmpty()
                 HomeRow.Watchlist -> watch.isNotEmpty()
@@ -712,7 +713,7 @@ private object HomeCache {
                             }
                         }
                     }
-                    HomeRow.Teams, HomeRow.Ufc -> {
+                    HomeRow.Sport, HomeRow.Teams, HomeRow.Ufc -> {
                         val ufc = section == HomeRow.Ufc
                         val visible by remember(section, scroll) {
                             derivedStateOf { scroll.layoutInfo.visibleItemsInfo.any { it.key == section.name } }
@@ -722,8 +723,8 @@ private object HomeCache {
                             sportsFocused = it.hasFocus
                             if (it.hasFocus) rowSelection = null
                         }.focusGroup()) {
-                            HomeFootball(live, onFixturePlay, layout, wide, active && !customise && visible, ufc, navigation) {
-                                if (ufc) ufcDialog = it else footballDialog = it
+                            HomeFootball(live, onFixturePlay, layout, wide, active && !customise && visible, ufc, navigation, section == HomeRow.Sport) {
+                                if (section == HomeRow.Sport) sportDialog = it else if (ufc) ufcDialog = it else footballDialog = it
                             }
                         }
                     }

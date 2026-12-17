@@ -51,7 +51,7 @@ internal fun Crest(name: String, badge: String?, size: Dp) {
 }
 
 @Composable
-private fun Badges(event: SportEvent, size: Dp) {
+internal fun Badges(event: SportEvent, size: Dp) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Crest(event.home, event.homeBadge, size)
         Text("V", color = Color.White.copy(alpha = 0.75f), fontWeight = FontWeight.Bold)
@@ -59,7 +59,7 @@ private fun Badges(event: SportEvent, size: Dp) {
     }
 }
 
-private fun kickoff(e: SportEvent, now: Long): String {
+internal fun kickoff(e: SportEvent, now: Long): String {
     if (e.savedAt != null && e.phase == "in") return "Saved · " + e.score
     if (e.phase == "in") return listOf("LIVE", e.score, e.liveStatus).filter { it.isNotBlank() }.distinct().joinToString("  ")
     return SimpleDateFormat("EEE d MMM  ·  HH:mm", Locale.UK).format(Date(e.start))
@@ -100,11 +100,11 @@ private fun MatchHero(e: SportEvent, now: Long, find: () -> Unit, details: () ->
 }
 
 @Composable
-internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Unit, layout:HomeLayout, wide:Boolean, active:Boolean, ufcOnly: Boolean, navigation: HomeNavigation, onDialog: (Boolean) -> Unit) {
+internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Unit, layout:HomeLayout, wide:Boolean, active:Boolean, ufcOnly: Boolean, navigation: HomeNavigation, featured:Boolean, onDialog: (Boolean) -> Unit) {
     val ctx = LocalContext.current
     var catalogue by remember { mutableStateOf(Sports.catalogue) }
     LaunchedEffect(active) {
-        if (!active || ufcOnly) return@LaunchedEffect
+        if (!active || ufcOnly || featured) return@LaunchedEffect
         catalogue = withContext(Dispatchers.IO) { Sports.cachedCatalogue(ctx) }
         delay(250)
         catalogue = withContext(Dispatchers.IO) { HomeDiagnostics.track { Sports.loadCatalogue(ctx) } }
@@ -152,7 +152,7 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
         suspend fun refresh(force: Boolean) = withContext(Dispatchers.IO) {
             HomeDiagnostics.track {
                 if (ufcOnly) Sports.refreshHomeUfc(ctx, force) { isActive }
-                else Sports.refresh(ctx, force, includeUfc = false) { isActive }
+                else Sports.refresh(ctx, force, includeUfc = featured) { isActive }
             }
         }
         val force = retry != handledRetry
@@ -167,7 +167,7 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
         }
     }
     val all = remember(rows, leagues, teams) {
-        rows.filter { if (ufcOnly) it.kind == "ufc" else it.kind == "football" && (it.leagueSlug in leagues || teams.any { team -> Sports.forTeam(it, team) }) }
+        if (featured) emptyList() else rows.filter { if (ufcOnly) it.kind == "ufc" else it.kind == "football" && (it.leagueSlug in leagues || teams.any { team -> Sports.forTeam(it, team) }) }
     }
     val fixtures = remember(all, teams, now, slug) {
         when (slug) {
@@ -178,12 +178,13 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
             else -> upcomingFootball(all.filter { it.leagueSlug == slug }, now)
         }
     }
+    val hideScores = ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false)
     val selectedMatch = fixtures.firstOrNull { it.id==selectedId }
     if(selectedMatch!=null && picked==null && centre==null && !editing) {
         androidx.compose.ui.window.Dialog(onDismissRequest={selectedId=null},
             properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
             Column(Modifier.fillMaxWidth(if(wide) 0.90f else 0.96f).verticalScroll(rememberScrollState())) {
-                MatchHero(selectedMatch,now,{picked=selectedMatch},{centre=selectedMatch},{editing=true})
+                MatchHero(if (hideScores) selectedMatch.copy(score="",scorers=null) else selectedMatch,now,{picked=selectedMatch},{centre=selectedMatch},{editing=true})
                 RemoteButton(onClick={selectedId=null}) { Text("Close") }
             }
         }
@@ -201,7 +202,14 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
             }
         }
     }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    if (featured) {
+        val highlights = remember(rows,layout.competitions,teams,now) {
+            featuredSport(rows,layout.competitions,teams,now)
+        }
+        Column(Modifier.fillMaxWidth()) {
+            SportBanner(highlights,now,active && !dialog,hideScores) { centre=it }
+        }
+    } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         if (!wide && !ufcOnly) filters()
         Text(if (ufcOnly) "Upcoming UFC" else "My Teams",Modifier.padding(start=4.dp),
             color=Color.White, style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
@@ -220,11 +228,10 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
                                     .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color(0x26FFFFFF), shape)
                                     .clickable { selectedId = e.id }.padding(horizontal=8.dp,vertical=if(wide) 7.dp else 10.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    if (e.kind == "ufc") UfcArtwork(e, compact = true)
-                                    else Badges(e, if(wide) 38.dp else 46.dp)
+                                    SportImage(e, SportShape.Landscape, hideScores, active && !dialog, Modifier.fillMaxWidth().height(84.dp))
                                     Text(if (ufcOnly) e.title else e.home + " v " + e.away, color = Color.White, style = MaterialTheme.typography.labelMedium,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(kickoff(e, now), color = if(e.phase=="in" && e.savedAt==null) Color(0xFF77FFBE) else Color(0xFFCFEAFF), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                    Text(kickoff(if (hideScores) e.copy(score="") else e, now), color = if(e.phase=="in" && e.savedAt==null) Color(0xFF77FFBE) else Color(0xFFCFEAFF), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                                 }
                             }
                         }

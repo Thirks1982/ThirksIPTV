@@ -16,13 +16,13 @@ class HomeFootballTest {
 
     @Test fun homeOrderMigratesLegacySportsPreferences() {
         val defaults = HomeLayout.fromPreferences(null, emptySet(), null, emptySet())
-        assertEquals(listOf(HomeRow.Featured, HomeRow.Continue, HomeRow.RecentLive, HomeRow.Teams, HomeRow.Ufc),
+        assertEquals(listOf(HomeRow.Featured, HomeRow.Continue, HomeRow.RecentLive, HomeRow.Sport, HomeRow.Teams),
             defaults.order.take(5))
         val legacy = HomeLayout.fromPreferences("Below featured", setOf("eng.1"), null, emptySet())
-        assertEquals(listOf(HomeRow.Featured, HomeRow.Teams, HomeRow.Ufc), legacy.order.take(3))
+        assertEquals(listOf(HomeRow.Featured, HomeRow.Sport, HomeRow.Teams), legacy.order.take(3))
         assertEquals(setOf("eng.1"), legacy.competitions)
         val hidden = HomeLayout.fromPreferences("Hidden", emptySet(), null, emptySet())
-        assertEquals(setOf(HomeRow.Teams, HomeRow.Ufc), hidden.hidden)
+        assertEquals(setOf(HomeRow.Sport, HomeRow.Teams, HomeRow.Ufc), hidden.hidden)
     }
 
     @Test fun savedHomeOrderKeepsHiddenRowsAndAddsMissingSections() {

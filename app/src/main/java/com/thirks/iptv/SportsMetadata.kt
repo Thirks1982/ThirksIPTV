@@ -12,13 +12,14 @@ import java.time.ZoneOffset
 internal object SportsMetadata {
     private fun encode(name: String) = URLEncoder.encode(name,"UTF-8")
 
-    @Synchronized private fun lookup(ctx: Context, path: String, ttl: Long = 7*SPORTS_DAY): JsonObject? {
+    @Synchronized private fun lookup(ctx: Context, path: String, ttl: Long = 7*SPORTS_DAY, cacheOnly: Boolean = false): JsonObject? {
         val file = File(ctx.cacheDir,"sport_static_${java.util.UUID.nameUUIDFromBytes(path.toByteArray())}.json")
         val cached = runCatching {
             check(file.length() in 1..1048576L)
             file.bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
         }.getOrNull()
         if (cached != null && freshSports(System.currentTimeMillis(),file.lastModified(),ttl)) return cached
+        if (cacheOnly) return null
         return runCatching { Sports.tsdbApi(path,ttl) }.getOrNull()?.also { result ->
             if (result.entrySet().any { it.value.isJsonArray && it.value.asJsonArray.size()>0 }) {
                 runCatching {
@@ -44,14 +45,21 @@ internal object SportsMetadata {
     }
 
     fun event(ctx: Context, event: SportEvent): SportEvent? {
-        val league = Sports.dbLeague(event.leagueSlug) ?: return null
+        val league = when(event.kind) {
+            "football" -> Sports.dbLeague(event.leagueSlug) ?: return null
+            "ufc" -> "4443"
+            else -> return null
+        }
         val id = SportIdentity.event(ctx,event,"tsdb")?.substringAfter(':')?.toLongOrNull()
         val day = Instant.ofEpochMilli(event.start).atZone(ZoneOffset.UTC).toLocalDate()
-        val path = if (id != null) "lookupevent.php?id=$id" else "eventsday.php?d=$day&l=$league"
-        val rows = lookup(ctx,path,3600000L)?.rows("events").orEmpty()
+        val schedule = "eventsday.php?d=$day&l=$league"
+        val root = lookup(ctx,schedule,3600000L,cacheOnly=id!=null)
+            ?: id?.let { lookup(ctx,"lookupevent.php?id=$it",3600000L) }
+        val rows = root?.rows("events").orEmpty()
             .filter { it.field("idLeague")==league }
-            .mapNotNull { Sports.parseTsdb(it,"football")?.copy(leagueSlug=event.leagueSlug) }
+            .mapNotNull { Sports.parseTsdb(it,event.kind)?.copy(leagueSlug=event.leagueSlug) }
         val candidate = SportIdentity.unique(event,rows) ?: return null
+        if (id != null && candidate.id != "tsdb:$id") return null
         if (!SportIdentity.link(ctx,event,candidate)) return null
         return candidate
     }
