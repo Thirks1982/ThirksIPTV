@@ -88,7 +88,8 @@ private fun MatchHero(e: SportEvent, now: Long, find: () -> Unit, details: () ->
             if (!e.venue.isNullOrBlank()) Text(e.venue, color = Color(0xFFE0E6F0),
                 style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RemoteButton(onClick = find) { Text(if(!e.bouts.isNullOrEmpty()) "Fight card & channels" else "Find channels") }
+                RemoteButton(onClick = find) { Text("Find channels") }
+                if (e.kind == "ufc") RemoteButton(onClick = details) { Text("Fight card") }
                 if (e.kind=="football") {
                     RemoteButton(onClick = details) { Text("Match details") }
                     RemoteButton(onClick = follow) { Text("Follow teams") }
@@ -222,7 +223,11 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
             if (fixtures.isEmpty() && slug!="ufc") TvCommand(onClick = { editing = true }) { Text("Follow teams") }
         }
     }
-    centre?.let { e -> MatchDetailsDialog(e, { centre=null; picked=e }) { centre=null } }
+    centre?.let { event ->
+        val find = { centre = null; picked = event }
+        if (event.kind == "ufc") UfcFightDetails(event, find) { centre = null }
+        else MatchDetailsDialog(event, find) { centre = null }
+    }
     picked?.let { event -> FixtureChannels(event, live, { selectedId=null; play(event,it) }) { picked = null } }
     if (editing) AlertDialog(onDismissRequest = { editing = false }, title = { Text("Follow teams") },
         text = {

@@ -59,7 +59,9 @@ data class SportEvent(
     val savedAt: Long? = null,
     val matchId: String? = null,
     val bouts: List<String>? = null,
-    val leagueBadge: String? = null
+    val leagueBadge: String? = null,
+    val eventArtwork: String? = null,
+    val fights: List<UfcBout>? = null
 )
 
 data class Standing(
@@ -172,7 +174,8 @@ object Sports {
         val event=parseTsdb(raw,"ufc") ?: return@mapNotNull null
         val names=event.title.substringAfter(": ",event.title).split(Regex("(?i) +vs?\\.? +"),limit=2)
         event.copy(home=event.home.ifBlank { names.first() },away=event.away.ifBlank { names.getOrNull(1) ?: "TBC" },
-            league=event.title,leagueSlug="ufc")
+            league=event.title,leagueSlug="ufc",
+            eventArtwork=raw.s("strThumb").ifBlank { raw.s("strPoster") })
     }
 
     private fun parseTsdb(o: JsonObject, kind: String): SportEvent? {
@@ -769,7 +772,9 @@ object Sports {
         val combined = if (extra != null && details != null) details.copy(
             incidents = extra.incidents.ifEmpty { details.incidents },
             lineups = extra.lineups.ifEmpty { details.lineups },
-            centre = extra.centre ?: details.centre
+            centre = extra.centre?.let { enrichedCentre ->
+                enrichedCentre.copy(stats = enrichedCentre.stats.ifEmpty { details.centre?.stats.orEmpty() })
+            } ?: details.centre
         ) else extra ?: details
         return resolved.copy(score=details?.score?.ifBlank { resolved.score } ?: resolved.score,
             phase=details?.phase?.ifBlank { resolved.phase } ?: resolved.phase,
@@ -1346,7 +1351,7 @@ fun TablesScreen(onTeam:(String)->Unit = {}) {
     var details by remember(e.id){mutableStateOf<Sports.MatchDetails?>(null)}
     var busy by remember(e.id){mutableStateOf(true)}
     var stale by remember(e.id) { mutableStateOf(false) }
-    var section by remember(e.id){mutableStateOf("Incidents")}
+    var section by remember(e.id){mutableStateOf("Overview")}
     LaunchedEffect(e.id,revision){
         busy=true
         if (details == null) details = withContext(Dispatchers.IO) { Sports.cachedMatchDetails(ctx, e) }
@@ -1371,15 +1376,15 @@ fun TablesScreen(onTeam:(String)->Unit = {}) {
     androidx.compose.ui.window.Dialog(onDismissRequest=close,properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
         CompositionLocalProvider(LocalContentColor provides Color.White) {
             Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
-                listOf(Color(0xff183c54),Color(0xff101b30),Color(0xff071322)))).padding(if(tv) 22.dp else 12.dp),
+                listOf(Color(0xFF252A30), Color(0xFF16191D)))).padding(if(tv) 22.dp else 12.dp),
                 verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Crest(current.home,current.homeBadge,42.dp)
+                Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(12.dp), false).padding(9.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Crest(current.home,current.homeBadge,34.dp)
                     Text(current.home,Modifier.weight(1f),fontWeight=FontWeight.Bold,maxLines=2)
                     Text(details?.score.orEmpty().ifBlank { current.score }.ifBlank { "v" },
-                        style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+                        style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
                     Text(current.away,Modifier.weight(1f),fontWeight=FontWeight.Bold,maxLines=2,textAlign=androidx.compose.ui.text.style.TextAlign.End)
-                    Crest(current.away,current.awayBadge,42.dp)
+                    Crest(current.away,current.awayBadge,34.dp)
                 }
                 Text(listOfNotNull(current.league,current.liveStatus,current.venue,centre?.referee).filter { it.isNotBlank() }.joinToString("  ·  "),
                     color=Color(0xffa4ddd9),style=MaterialTheme.typography.labelMedium,maxLines=2)
@@ -1390,24 +1395,17 @@ fun TablesScreen(onTeam:(String)->Unit = {}) {
                     TextButton(onClick=close){Text("Close")}
                 }
                 if (stale) Text("Update failed · Showing the last available match details",color=Color(0xffffd477))
-                val tabs = listOf("Incidents","Line-ups & stats") + if (centre?.reports?.isNotEmpty() == true) listOf("Players") else emptyList()
-                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                val tabs = listOf("Overview") + if (centre?.reports?.isNotEmpty() == true) listOf("Players") else emptyList()
+                if (tabs.size > 1) Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     tabs.forEach { name -> FilterChip(selected=section==name,onClick={section=name},label={Text(name)}) }
                 }
-                if (section == "Line-ups & stats") {
-                    MatchOverview(centre, details?.lineups.orEmpty())
-                } else if (centre!=null && section=="Players") {
+                if (centre != null && tabs.size > 1 && section == "Players") {
                     CentreSection(centre,current,section,revision) { section="Players" }
                 } else {
-                    val list=if(section=="Line-ups") details?.lineups.orEmpty() else details?.incidents ?: current.scorers.orEmpty()
-                    if(list.isEmpty()) Text(if(busy) "Loading match details…" else if (details==null) "Couldn’t load match details. Check Diagnostics → Fixture API → Matches."
-                        else "No ${section.lowercase()} supplied by the match source.")
-                    else LazyColumn(verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                        items(list) { line ->
-                            if(section!="Line-ups") MatchIncidentRow(line)
-                            else Text(line,Modifier.fillMaxWidth().focusable(enabled=tv).padding(6.dp))
-                        }
-                    }
+                    MatchOverview(current, centre, details?.lineups.orEmpty(),
+                        details?.incidents ?: current.scorers.orEmpty(),
+                        if (busy) "Loading match details…" else "No incidents supplied.",
+                        Modifier.weight(1f))
                 }
             }
         }
@@ -1415,7 +1413,7 @@ fun TablesScreen(onTeam:(String)->Unit = {}) {
 }
 
 /** Render icons only for recognised event labels; retain the supplied incident text. */
-@Composable private fun MatchIncidentRow(line:String) {
+@Composable internal fun MatchIncidentRow(line:String) {
     val event=line.lowercase(Locale.ROOT)
     val red=Regex("red card|second yellow").containsMatchIn(event)
     val yellow=!red && event.contains("yellow card")

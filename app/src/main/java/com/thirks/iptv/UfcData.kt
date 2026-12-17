@@ -30,16 +30,20 @@ internal object UfcData {
             if (card.all { it.child("status").field("short")=="FT" } || (!underway && start(main)<now-3*3600000L)) return@mapNotNull null
             val a=main.child("fighters").child("first")
             val b=main.child("fighters").child("second")
-            val bouts=ordered.reversed().map { fight ->
-                val pair=fight.child("fighters")
-                listOf(pair.child("first").field("name")+" v "+pair.child("second").field("name"),
-                    fight.field("category"),fight.child("status").field("long")).filter { it.isNotBlank() }.joinToString(" · ")
+            val fights = ordered.asReversed().map { fight ->
+                val pair = fight.child("fighters")
+                val first = pair.child("first")
+                val second = pair.child("second")
+                UfcBout(first.field("name"), second.field("name"), first.field("logo"), second.field("logo"),
+                    cardGroup(fight.field("card"), fight.field("segment"), fight.field("type")),
+                    fight.field("category"), fight.child("status").field("long"))
             }
             SportEvent(id="mma:"+main.field("id"), home=a.field("name").ifBlank { "TBC" },
                 away=b.field("name").ifBlank { "TBC" },title=name,league=name,kind="ufc",
                 start=start(ordered.first()), phase=if (underway) "in" else "pre", leagueSlug="ufc",
                 liveStatus=if (underway) "Live" else "", homeBadge=a.field("logo"),awayBadge=b.field("logo"),
-                bouts=bouts)
+                bouts=fights.map { it.summary() }, fights=fights,
+                eventArtwork=main.field("poster").ifBlank { main.field("image") })
         }.sortedBy { it.start }
     }
 
@@ -114,14 +118,23 @@ internal object UfcData {
             if (!promotion.containsMatchIn(name) || state.field("state")=="post" ||
                 state.field("name") in listOf("STATUS_CANCELED","STATUS_POSTPONED")) return@mapNotNull null
             val start=runCatching { format.parse(e.field("date"))?.time }.getOrNull() ?: return@mapNotNull null
-            val fights=e.rows("competitions").asReversed().mapNotNull { fight ->
-                val fighters=fight.rows("competitors").map { it.child("athlete").field("displayName") }.filter { it.isNotBlank() }
-                if (fighters.size!=2) null else fighters.joinToString(" v ")+" · "+fight.child("type").field("abbreviation")
+            val fights = e.rows("competitions").asReversed().mapNotNull { fight ->
+                val fighters = fight.rows("competitors").map { it.child("athlete") }
+                if (fighters.size != 2 || fighters.any { it.field("displayName").isBlank() }) return@mapNotNull null
+                fun photo(athlete: JsonObject) = athlete.child("headshot").field("href").ifBlank { athlete.field("headshot") }
+                val type = fight.child("type")
+                UfcBout(fighters[0].field("displayName"), fighters[1].field("displayName"),
+                    photo(fighters[0]), photo(fighters[1]),
+                    cardGroup(type.field("text"), type.field("abbreviation"), fight.field("cardSegment")),
+                    fight.field("weightClass").ifBlank { fight.child("weightClass").field("text") },
+                    fight.child("status").child("type").field("shortDetail"))
             }
             val names=name.substringAfter(": ","").split(Regex("(?i) +vs?\\.? +"),limit=2)
             SportEvent("ufc-espn:"+e.field("id"),names.first().ifBlank { "TBC" },names.getOrNull(1) ?: "TBC",
                 name,name,"ufc",start,phase=if(state.field("state")=="in") "in" else "pre",
-                leagueSlug="ufc",bouts=fights)
+                leagueSlug="ufc", bouts=fights.map { it.summary() }, fights=fights,
+                eventArtwork=e.child("image").field("href").ifBlank { e.field("image") },
+                homeBadge=fights.firstOrNull()?.firstImage, awayBadge=fights.firstOrNull()?.secondImage)
         }.sortedBy { it.start }
     }
 

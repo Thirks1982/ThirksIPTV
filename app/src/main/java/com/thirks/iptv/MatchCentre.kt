@@ -158,31 +158,110 @@ private fun Modifier.drawPitch() = drawBehind {
 }
 
 @Composable
-internal fun MatchOverview(centre: MatchCentreData?, fallback: List<String>) {
+internal fun MatchOverview(
+    event: SportEvent, centre: MatchCentreData?, fallback: List<String>,
+    incidents: List<String>, emptyIncidents: String, modifier: Modifier = Modifier
+) {
     val squads = centre?.squads.orEmpty()
+    val home = squads.firstOrNull { Sports.teamMatches(it.name, event.home) }
+    val away = squads.firstOrNull { Sports.teamMatches(it.name, event.away) }
+    val ordered = if (home != null && away != null && home != away) listOf(home, away) else squads
     val stats = centre?.stats.orEmpty()
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { Text("Line-ups", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
-        if (squads.size >= 2 && squads.take(2).all { it.starters.isNotEmpty() && it.starters.all { player -> player.row > 0 } }) {
-            item {
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xff174c42)).padding(10.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        squads.take(2).forEach { team -> Text(team.name + " · " + team.formation, fontWeight = FontWeight.Bold) }
+    LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val statistics: @Composable (Modifier) -> Unit = { columnModifier ->
+                    Column(columnModifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("Statistics", style = MaterialTheme.typography.titleMedium)
+                        if (stats.isEmpty()) Text("Statistics are unavailable for this match.")
+                        stats.forEach { ComparisonRow(it) }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        squads.take(2).forEachIndexed { index, squad ->
-                            val lines = squad.starters.groupBy { it.row }.toSortedMap()
-                            val ordered = if (index == 0) lines.values.toList() else lines.values.reversed()
-                            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
-                                ordered.forEach { line ->
-                                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                        line.sortedBy { it.column }.forEach { player ->
-                                            Text(player.number, fontWeight = FontWeight.Bold)
-                                            Text(player.name, style = MaterialTheme.typography.labelSmall,
-                                                maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                            Spacer(Modifier.height(6.dp))
+                }
+                val timeline: @Composable (Modifier) -> Unit = { columnModifier ->
+                    Column(columnModifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("Incidents", style = MaterialTheme.typography.titleMedium)
+                        if (incidents.isEmpty()) Text(emptyIncidents)
+                        incidents.forEach { MatchIncidentRow(it) }
+                    }
+                }
+                if (maxWidth >= 680.dp) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        statistics(Modifier.weight(1f))
+                        timeline(Modifier.weight(1f))
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        statistics(Modifier.fillMaxWidth())
+                        timeline(Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        }
+        item { Text("Line-ups", style = MaterialTheme.typography.titleMedium) }
+        if (ordered.size >= 2 && ordered.take(2).all { squad ->
+                squad.starters.isNotEmpty() && squad.starters.all { it.row > 0 }
+            }) {
+            item { OpposingPitch(ordered[0], ordered[1]) }
+        } else if (fallback.isNotEmpty()) {
+            items(fallback) { Text(it) }
+        } else {
+            item { Text("Line-ups are unavailable for this match.") }
+        }
+        ordered.forEach { squad ->
+            if (squad.bench.isNotEmpty()) {
+                item { Text("${squad.name} substitutes", fontWeight = FontWeight.SemiBold) }
+                items(squad.bench) { player -> Text("${player.number}  ${player.name}") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpposingPitch(home: Squad, away: Squad) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+    Column(Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+        .glass(shape, focused).focusable().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("${home.name}  ${home.formation}", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+            Text("${away.name}  ${away.formation}", Modifier.weight(1f), fontWeight = FontWeight.SemiBold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val wide = maxWidth >= 600.dp
+            Row(Modifier.fillMaxWidth().height(if (wide) 272.dp else 220.dp).clip(shape)
+                .background(Color(0xFF173A31)).drawBehind {
+                    val ink = Color.White.copy(alpha = 0.28f)
+                    val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
+                    drawRect(ink, style = stroke)
+                    drawLine(ink, androidx.compose.ui.geometry.Offset(center.x, 0f),
+                        androidx.compose.ui.geometry.Offset(center.x, size.height), stroke.width)
+                    drawCircle(ink, size.height * .15f, style = stroke)
+                    for (x in listOf(0f, size.width * .86f)) {
+                        drawRect(ink, androidx.compose.ui.geometry.Offset(x, size.height * .25f),
+                            androidx.compose.ui.geometry.Size(size.width * .14f, size.height * .5f), style = stroke)
+                    }
+                }.padding(horizontal = 3.dp)) {
+                listOf(home, away).forEachIndexed { index, squad ->
+                    val lines = squad.starters.groupBy { it.row }.toSortedMap().values.toList()
+                    val positions = if (index == 0) lines else lines.asReversed()
+                    Row(Modifier.weight(1f).fillMaxHeight()) {
+                        positions.forEach { line ->
+                            Column(Modifier.weight(1f).fillMaxHeight(),
+                                verticalArrangement = Arrangement.SpaceEvenly,
+                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                line.sortedBy { it.column }.forEach { player ->
+                                    val light = index == 0
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Box(Modifier.size(if (wide) 25.dp else 19.dp)
+                                            .background(if (light) Color(0xFFF3F2EF) else Color(0xFF344359), CircleShape),
+                                            contentAlignment = Alignment.Center) {
+                                            Text(player.number, color = if (light) Color(0xFF152824) else Color.White,
+                                                style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                                         }
+                                        Text(player.name.substringAfter(' '), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                            style = MaterialTheme.typography.labelSmall, modifier = Modifier.fillMaxWidth())
                                     }
                                 }
                             }
@@ -190,22 +269,7 @@ internal fun MatchOverview(centre: MatchCentreData?, fallback: List<String>) {
                     }
                 }
             }
-        } else if (fallback.isNotEmpty()) {
-            items(fallback) { Text(it) }
-        } else {
-            item { Text("Line-ups are not available for this match.") }
         }
-        if (squads.isNotEmpty()) {
-            squads.forEach { squad ->
-                if (squad.bench.isNotEmpty()) {
-                    item { Text("${squad.name} substitutes", fontWeight = FontWeight.SemiBold) }
-                    items(squad.bench) { player -> Text("${player.number}  ${player.name}") }
-                }
-            }
-        }
-        item { Text("Match statistics", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
-        if (stats.isEmpty()) item { Text("Statistics are not available for this match.") }
-        else items(stats) { ComparisonRow(it) }
     }
 }
 

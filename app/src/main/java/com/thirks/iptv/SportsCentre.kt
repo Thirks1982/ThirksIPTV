@@ -19,7 +19,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.focusGroup
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -38,7 +41,7 @@ import java.util.Date
 import java.util.Locale
 
 private enum class SportsSection(val label: String) {
-    MyTeams("My Teams"), Live("Live"), Fixtures("Fixtures"), Results("Results"), Competitions("Competitions")
+    Dashboard("Overview"), MyTeams("My Teams"), Live("Live"), Fixtures("Fixtures"), Results("Results"), Competitions("Competitions"), Ufc("UFC")
 }
 
 private enum class MatchStatus { Upcoming, Live, Final }
@@ -64,7 +67,7 @@ private val centreLive = Color(0xFFFFA6A1)
 internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
     val ctx = LocalContext.current
     val preferences = remember(ctx) { ctx.getSharedPreferences("sports_ui", 0) }
-    var section by rememberSaveable { mutableStateOf(SportsSection.MyTeams) }
+    var section by rememberSaveable { mutableStateOf(SportsSection.Dashboard) }
     val selectionPrefs = remember(ctx) { ctx.getSharedPreferences("home_football", 0) }
     var selected by remember { mutableStateOf(selectionPrefs.getStringSet("competitions", emptySet()).orEmpty().toSet()) }
     var catalogue by remember { mutableStateOf(Sports.catalogue) }
@@ -136,7 +139,8 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
     val selectedTeam = team
     val shown = remember(events, selected, section, selectedTeam, favourites) {
         events.filter { match ->
-            (selected.isEmpty() || match.competitionKey() in selected) &&
+            (if (section == SportsSection.Ufc) match.kind == "ufc"
+             else match.kind == "football" && (selected.isEmpty() || match.competitionKey() in selected)) &&
                 when {
                     section == SportsSection.MyTeams && selectedTeam == null -> favourites.any { Sports.forTeam(match, it) }
                     selectedTeam != null && (section == SportsSection.MyTeams || section == SportsSection.Fixtures) -> Sports.forTeam(match, selectedTeam)
@@ -145,19 +149,24 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
         }.sortedBy { it.start }
     }
     val fmt = remember { SimpleDateFormat("EEE d MMM · HH:mm", Locale.UK) }
+    var restoreCard by remember { mutableStateOf<String?>(null) }
+    val closeMatch: () -> Unit = {
+        restoreCard = picked?.id
+        picked = null
+    }
     val open: (SportEvent) -> Unit = { match ->
-        findChannels = match.kind != "football"
+        findChannels = false
         picked = match
     }
     val scrollPositions = SportsSection.entries.map { rememberLazyGridState() }
 
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 8.dp),
+        Modifier.fillMaxSize().padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text("Sports Centre", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         FlowRow(
-            Modifier.fillMaxWidth().selectableGroup().focusRestorer(),
+            Modifier.fillMaxWidth().selectableGroup().focusRestorer().focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
@@ -183,7 +192,7 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
         }
 
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(320.dp),
+            columns = GridCells.Adaptive(260.dp),
             state = scrollPositions[section.ordinal],
             modifier = Modifier.weight(1f).focusRestorer(),
             contentPadding = PaddingValues(bottom = 12.dp),
@@ -212,17 +221,31 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
                 val liveMatches = shown.filter { it.centreStatus(now) == MatchStatus.Live }
                 val fixtures = shown.filter { it.centreStatus(now) == MatchStatus.Upcoming }
                 val results = shown.filter { it.centreStatus(now) == MatchStatus.Final }.asReversed()
+                val focusTarget = restoreCard.takeIf { picked == null }
+                val restored = { restoreCard = null }
                 when (section) {
+                    SportsSection.Dashboard -> {
+                        val featured = liveMatches.sortedByDescending { match -> favourites.any { Sports.forTeam(match, it) } }.take(2)
+                        matchGroup("Featured live", featured, MatchStatus.Live, fmt, hideScores, focusTarget, restored, open, featured = true)
+                        val prioritized = fixtures.sortedByDescending { match -> favourites.any { Sports.forTeam(match, it) } }
+                        matchGroup("Upcoming fixtures", prioritized.take(12), MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open)
+                        matchGroup("Recent results", results.take(9), MatchStatus.Final, fmt, hideScores, focusTarget, restored, open)
+                    }
                     SportsSection.MyTeams, SportsSection.Competitions -> {
-                        if (liveMatches.isNotEmpty()) matchGroup("Live now", liveMatches, MatchStatus.Live, fmt, hideScores, open)
-                        matchGroup("Upcoming fixtures", fixtures, MatchStatus.Upcoming, fmt, hideScores, open)
+                        if (liveMatches.isNotEmpty()) matchGroup("Live now", liveMatches, MatchStatus.Live, fmt, hideScores, focusTarget, restored, open)
+                        matchGroup("Upcoming fixtures", fixtures, MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open)
                         if (section == SportsSection.Competitions || results.isNotEmpty()) {
-                            matchGroup("Recent results", results, MatchStatus.Final, fmt, hideScores, open)
+                            matchGroup("Recent results", results, MatchStatus.Final, fmt, hideScores, focusTarget, restored, open)
                         }
                     }
-                    SportsSection.Live -> matchGroup(null, liveMatches, MatchStatus.Live, fmt, hideScores, open)
-                    SportsSection.Fixtures -> matchGroup(null, fixtures, MatchStatus.Upcoming, fmt, hideScores, open)
-                    SportsSection.Results -> matchGroup(null, results, MatchStatus.Final, fmt, hideScores, open)
+                    SportsSection.Live -> matchGroup(null, liveMatches, MatchStatus.Live, fmt, hideScores, focusTarget, restored, open)
+                    SportsSection.Fixtures -> matchGroup(null, fixtures, MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open)
+                    SportsSection.Results -> matchGroup(null, results, MatchStatus.Final, fmt, hideScores, focusTarget, restored, open)
+                    SportsSection.Ufc -> {
+                        if (liveMatches.isNotEmpty()) matchGroup("Live cards", liveMatches, MatchStatus.Live, fmt, hideScores, focusTarget, restored, open, featured = true)
+                        matchGroup("Upcoming fight cards", fixtures, MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open)
+                        if (results.isNotEmpty()) matchGroup("Recent cards", results, MatchStatus.Final, fmt, hideScores, focusTarget, restored, open)
+                    }
                 }
                 if (liveMatches.isEmpty() && fixtures.isEmpty() && results.isEmpty() && refreshing) {
                     item("loading", span = { GridItemSpan(maxLineSpan) }) { Text("Updating from sports providers…", color = centreMuted) }
@@ -285,9 +308,11 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
     picked?.let { match ->
         if (findChannels) {
             FixtureChannels(match, live, play) {
-                if (match.kind == "football") findChannels = false else picked = null
+                findChannels = false
             }
-        } else MatchDetailsDialog(match, find = { findChannels = true }) { picked = null }
+        } else if (match.kind == "ufc") {
+            UfcFightDetails(match, find = { findChannels = true }, close = closeMatch)
+        } else MatchDetailsDialog(match, find = { findChannels = true }, close = closeMatch)
     }
 }
 
@@ -297,7 +322,10 @@ private fun LazyGridScope.matchGroup(
     status: MatchStatus,
     format: SimpleDateFormat,
     hideScores: Boolean,
-    open: (SportEvent) -> Unit
+    focusTarget: String?,
+    restored: () -> Unit,
+    open: (SportEvent) -> Unit,
+    featured: Boolean = false
 ) {
     if (title != null) item(title, span = { GridItemSpan(maxLineSpan) }) {
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -310,23 +338,37 @@ private fun LazyGridScope.matchGroup(
         }
         Text(message, color = centreMuted, style = MaterialTheme.typography.bodyMedium)
     }
-    items(matches, key = { "match:${it.id}" }) { match ->
-        CentreMatchCard(match, status, format.format(Date(match.start)), hideScores) { open(match) }
+    items(matches, key = { "match:${it.id}" }, span = {
+        GridItemSpan(if (featured) (maxLineSpan + 1) / 2 else 1)
+    }) { match ->
+        CentreMatchCard(match, status, format.format(Date(match.start)), hideScores,
+            featured, focusTarget == match.id, restored) { open(match) }
     }
 }
 
 @Composable
-private fun CentreMatchCard(match: SportEvent, status: MatchStatus, kickoff: String, hideScores: Boolean, open: () -> Unit) {
+private fun CentreMatchCard(
+    match: SportEvent, status: MatchStatus, kickoff: String, hideScores: Boolean,
+    featured: Boolean, restoreFocus: Boolean, restored: () -> Unit, open: () -> Unit
+) {
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(restoreFocus) {
+        if (restoreFocus) {
+            withFrameNanos { }
+            runCatching { requester.requestFocus() }
+            restored()
+        }
+    }
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
     Surface(
-        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.clickable(role = Role.Button, onClick = open),
+        modifier = Modifier.fillMaxWidth().focusRequester(requester).onFocusChanged { focused = it.isFocused }.clickable(role = Role.Button, onClick = open),
         shape = shape,
-        color = if (focused) Color(0xFF343D49) else Color(0xB3222630),
+        color = if (focused) Color(0xFF343D49) else if (featured) Color(0xEB29343C) else Color(0xCA202328),
         contentColor = Color.White,
         border = BorderStroke(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color(0x33FFFFFF))
     ) {
-        Column(Modifier.padding(horizontal = 11.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Column(Modifier.padding(horizontal = 11.dp, vertical = if (featured) 14.dp else 7.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 match.leagueBadge?.takeIf { it.isNotBlank() }?.let { Crest(match.league, it, 18.dp) }
                 Text(match.league, Modifier.weight(1f), color = centreMuted, maxLines = 1,
@@ -342,17 +384,17 @@ private fun CentreMatchCard(match: SportEvent, status: MatchStatus, kickoff: Str
             }
             if (match.kind == "football") {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Crest(match.home, match.homeBadge, 24.dp)
+                    Crest(match.home, match.homeBadge, if (featured) 42.dp else 22.dp)
                     Text(match.home, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                     Text(if (hideScores) "–" else match.score.ifBlank { "–" }, style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold)
                     Text(match.away, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.End, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                    Crest(match.away, match.awayBadge, 24.dp)
+                    Crest(match.away, match.awayBadge, if (featured) 42.dp else 22.dp)
                 }
             } else {
-                Text(match.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                UfcCardContent(match)
             }
             Text(kickoff, color = centreMuted, style = MaterialTheme.typography.labelMedium)
         }

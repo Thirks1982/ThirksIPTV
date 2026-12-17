@@ -451,13 +451,14 @@ Implemented for 0.23.7. Device acceptance is pending.
 - [ ] Verify cold starts, stale or failed refreshes, selection persistence, API-Football quota and cache reuse, spoiler-free mode and VPN playback on device.
 
 ### 7B — Visual redesign
-- [ ] Redesign Sports Centre as a widescreen dashboard using approved dark glass design concepts.
-- [ ] Compact match cards and featured live matches.
-- [ ] Two-column match overview with compact statistics and incidents.
-- [ ] Horizontal opposing pitch formations.
-- [ ] Improve remote navigation and focus restoration.
-- [ ] Redesign UFC event cards with artwork and fighter images where available.
-- [ ] Dedicated UFC fight card details with main card and prelims.
+
+Implemented for 0.23.8. Device acceptance is pending.
+
+- [x] Added a widescreen Sports Centre overview with featured live matches, compact fixtures and results, and the existing section filters.
+- [x] Added a compact match header, side-by-side statistics and incidents on wide screens, and horizontal opposing formations when the feed supplies player positions.
+- [x] Retained section scroll positions and restored remote focus to the selected card when returning from details.
+- [x] Added UFC event cards and dedicated fight details using cached provider artwork, fighter images and bout groupings where supplied.
+- [ ] Verify remote focus, TV readability, narrow-screen layouts and provider coverage for formation coordinates and UFC artwork and card groupings on device.
 
 Preserve mobile responsiveness, spoiler-free mode, existing match-to-channel matching, VPN routing and playback. No background IPTV stream probing. Audit existing code before changes; no unrelated rewrites. Essential compilation checks and one signed APK per implementation stage, then stop for owner testing.
 
