@@ -24,11 +24,12 @@ class BackupTest {
         val uploaded=Backup.seal(Archive(entries),password)
         val restored=Backup.open(uploaded,password).select(setOf(Part.VPN))
         assertEquals(configs.size,restored.size)
-        val file=java.io.File.createTempFile("wg-test",null)
+        val directory=java.nio.file.Files.createTempDirectory("wg-test").toFile()
         try {
             restored.forEachIndexed { index, row ->
                 val localId=java.util.UUID.randomUUID().toString()
                 val bytes=java.util.Base64.getDecoder().decode(row.values.last())
+                val file=java.io.File(directory,"wg-$localId")
                 file.writeBytes(ProfileCipher.seal(destination,localId,row.values.first(),bytes))
                 assertTrue(runCatching { ProfileCipher.open(source,localId,file.readBytes()) { _,_-> } }.isFailure)
                 ProfileCipher.open(destination,localId,file.readBytes()) { name, data ->
@@ -36,7 +37,34 @@ class BackupTest {
                     assertEquals(configs[index],String(data,Charsets.UTF_8))
                 }
             }
-        } finally { file.delete() }
+            val visible=listProfiles(directory) { id ->
+                ProfileCipher.open(destination,id,java.io.File(directory,"wg-$id").readBytes()) { name,_ -> name }
+            }
+            assertEquals(listOf("Location 0","Location 1"),visible.map { it.label })
+            assertTrue(visible.none { item -> entries.any { it.key==item.id } })
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun devicePassphraseRequiresOriginalKeyAndIntactCiphertext() {
+        val generator=javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }
+        val key=generator.generateKey()
+        val value=password+" 🔐 "
+        val encrypted=PassphraseCipher.seal(key,value)
+        assertEquals(value,PassphraseCipher.open(key,encrypted))
+        assertFalse(encrypted.contentEquals(PassphraseCipher.seal(key,value)))
+        assertTrue(runCatching { PassphraseCipher.open(generator.generateKey(),encrypted) }.isFailure)
+        encrypted[0]=encrypted[0].inc()
+        assertTrue(runCatching { PassphraseCipher.open(key,encrypted) }.isFailure)
+    }
+
+    @Test fun revokedAccessStopsBeforeCleanupOrUpload() {
+        val remote=object:BackupStorage {
+            override fun inventory()=list(10)
+            override fun download(file:Snapshot):ByteArray=throw SecurityException()
+            override fun upload(bytes:ByteArray):Snapshot=error("unexpected upload")
+            override fun delete(file:Snapshot)=error("unexpected deletion")
+        }
+        assertTrue(runCatching { remote.publish(bytes,password) }.exceptionOrNull() is SecurityException)
     }
 
     @Test fun embeddedSessionCredentials() {
@@ -53,7 +81,9 @@ class BackupTest {
         assertFalse(bytes.contentEquals(Backup.seal(archive,password)))
         assertEquals("one",Backup.open(bytes,password).entries.first().values.single())
     }
-    @Test fun selectiveAndVpnOptIn() {
+    @Test fun selectiveAndVpnDefault() {
+        assertEquals(setOf(Part.VPN),archive.defaultSelection())
+        assertTrue(Archive(archive.select(setOf(Part.FAV))).defaultSelection().isEmpty())
         assertEquals(Part.FAV,archive.select(setOf(Part.FAV)).single().part)
         assertEquals(Part.VPN,archive.select(setOf(Part.VPN)).single().part)
         assertTrue(runCatching { archive.select(setOf(Part.UI)) }.isFailure)

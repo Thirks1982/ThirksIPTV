@@ -20,6 +20,7 @@ internal enum class Part(val title:String) {
 
 internal class Entry(val part:Part, val store:String, val key:String, val values:List<String>)
 internal class Archive(val entries:List<Entry>) {
+    fun defaultSelection()=entries.map { it.part }.toSet().intersect(setOf(Part.VPN))
     fun select(parts:Set<Part>):List<Entry> {
         require(parts.isNotEmpty() && entries.map { it.part }.containsAll(parts))
         return entries.filter { it.part in parts }
@@ -172,3 +173,19 @@ internal fun categorySummary(parts:Set<Part>, counts:Map<Part,Int>, skipped:Map<
         val omitted=skipped[part] ?: 0
         part.title+": "+count+" item(s)"+(if(omitted>0) ", "+omitted+" skipped ("+reason+")" else "")
     }
+
+internal object PassphraseCipher {
+    fun seal(key:javax.crypto.SecretKey,value:String):ByteArray {
+        val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE,key)
+        val plain=value.toByteArray()
+        return try { cipher.iv+cipher.doFinal(plain) } finally { plain.fill(0) }
+    }
+
+    fun open(key:javax.crypto.SecretKey,bytes:ByteArray):String {
+        val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE,key,GCMParameterSpec(128,bytes,0,12))
+        val plain=cipher.doFinal(bytes,12,bytes.size-12)
+        return try { String(plain,Charsets.UTF_8) } finally { plain.fill(0) }
+    }
+}

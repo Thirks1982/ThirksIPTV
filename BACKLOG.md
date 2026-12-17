@@ -556,11 +556,17 @@ Audit existing Home implementation before each stage; reuse shipped functionalit
 Phase 3A is now the next Dropbox implementation priority, superseding the parked status for this stage. WireGuard profiles are included in encrypted backup and future sync by default, with an opt-out. Preserve explicit activation/handover and device-local connection state; warn about simultaneous use of the same WireGuard identity.
 
 ### 3A — Persistent passphrase and reliable restore
-- [ ] Remember the backup passphrase securely per device using Android Keystore-backed encryption; enter once per device, survive restarts and updates, allow change/forget. Never upload or log plaintext passphrases or local keys.
-- [ ] Automatically unlock existing encrypted backups using the saved passphrase; preserve format compatibility and manual entry fallback.
-- [ ] Default WireGuard profile inclusion on for encrypted backups and restore selection; verify actual imported profiles appear in VPN settings, keep newly imported profiles inactive, preserve existing local active profile and connection state.
-- [ ] Verify selective restore, validation before applying, rollback, wrong passphrase, unavailable key, interrupted transfer and revoked access. Preserve existing manual backup, retention and cleanup.
-- [ ] Show clear saved-passphrase and backup/restore status without secrets.
+- [x] Remember the backup passphrase securely per device using Android Keystore-backed encryption; enter once per device, survive restarts and updates, allow change/forget. Never upload or log plaintext passphrases or local keys.
+- [x] Automatically unlock existing encrypted backups using the saved passphrase; preserve format compatibility and manual entry fallback.
+- [x] Default WireGuard profile inclusion on for encrypted backups and restore selection; verify actual imported profiles appear in VPN settings, keep newly imported profiles inactive, preserve existing local active profile and connection state.
+- [x] Verify selective restore, validation before applying, rollback, wrong passphrase, unavailable key, interrupted transfer and revoked access. Preserve existing manual backup, retention and cleanup.
+- [x] Show clear saved-passphrase and backup/restore status without secrets.
+
+**0.23.17 implementation · owner acceptance pending.** The device saves a passphrase after a verified upload or authenticated, validated unlock. Change follows the same rule. Use one-time entry for older archives. Changing the saved value leaves existing snapshots encrypted with their original passphrase. Cleanup still refuses to delete snapshots it cannot authenticate.
+
+14 focused JVM tests passed, including destination profile listing with synthetic data, wrong key, tampering, selective restore, rollback, simulated access denial and interrupted upload. The backup opt-out persists locally. Restore starts with WireGuard selected when present and requires confirmation.
+
+- [ ] Owner to test on two devices before 3B. Check restart and signed update, change/forget and key loss, live Dropbox revocation and interruption, profile opt-out, repeat restore and inactive profile names in VPN settings while a local tunnel stays connected. Avoid simultaneous use of a shared identity.
 
 ### Later stages (not authorised for implementation yet)
 3B: automatic two-way sync, selective categories including WireGuard by default, launch/change-triggered sync, best-effort exit sync, offline queue, conflict protection, lightweight playback-safe scheduling and manual Sync now. 3C: device names, last sync status, unlink and selective settings transfer. Keep manual recovery independent. Do not sync device-specific playback measurements or VPN connection state.

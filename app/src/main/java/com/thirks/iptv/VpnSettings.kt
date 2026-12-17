@@ -30,15 +30,15 @@ import java.util.UUID
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 
-internal data class Location(val id: String, val label: String)
+
 
 internal object Profiles {
     private val changes=kotlinx.coroutines.flow.MutableStateFlow(0)
     val revision:kotlinx.coroutines.flow.StateFlow<Int> = changes
     fun refresh() { changes.value++ }
-    fun verify(ctx:Context,id:String,expected:ByteArray) {
+    fun verify(ctx:Context,id:String,label:String,expected:ByteArray) {
         read(ctx,id) { _,data -> check(data.contentEquals(expected)); validate(data) }
-        check(list(ctx).any { it.id==id })
+        check(list(ctx).any { it.id==id && it.label==label })
     }
 
     private const val alias = "thirks.wg.v1"
@@ -122,11 +122,9 @@ internal object Profiles {
 
     fun load(ctx: Context,id: String) = read(ctx,id) { _, data -> validate(data) }
     fun delete(ctx: Context,id: String) = file(ctx,id).delete()
-    fun list(ctx: Context) = ctx.noBackupFilesDir.list().orEmpty()
-        .filter { it.matches(Regex("wg-[a-f0-9-]{36}")) }.map { name ->
-            val id = name.removePrefix("wg-")
-            Location(id,runCatching { read(ctx,id) { label,_ -> label } }.getOrDefault("Unreadable profile"))
-        }.sortedBy { it.label }
+    fun list(ctx: Context) = listProfiles(ctx.noBackupFilesDir) { id ->
+        read(ctx,id) { label,_ -> label }
+    }
 }
 
 // One process-wide backend. Leaving Settings must not tear down the tunnel.
@@ -255,6 +253,8 @@ internal fun VpnSettings() {
     }
     Text("Device-wide VPN. Playback rules are not a system kill switch. Traffic can use your normal connection if the VPN drops.")
     SplitSettings()
+    Text("Saved WireGuard profiles · "+items.size,style=MaterialTheme.typography.titleMedium)
+
     AutomationSettings(items)
     LaunchedEffect(VpnGuard.profile) { if(VpnGuard.profile.isNotBlank()) selected=VpnGuard.profile }
     if (!session.busy && !editing && active == null) {
@@ -540,7 +540,7 @@ private fun AutomationSettings(items:List<Location>) {
     Text("Automatic connection",style=MaterialTheme.typography.titleMedium)
     Text("Default location · "+(items.firstOrNull { it.id==guard.profile }?.label ?: "Choose a saved profile"))
     items.forEach { item ->
-        SettingsChip(selected=item.id==guard.profile,onClick={guard.select(item.id)}) { Text(item.label) }
+        SettingsChip(selected=item.id==guard.profile,onClick={guard.select(item.id)}) { Text(item.label + if(item.id==VpnSession.active?.id) " · Connected" else " · Inactive") }
     }
     Text("Connect manually once to grant Android permission. Automation uses this device-wide VPN and will not replace another active VPN.")
     SettingsChip(selected=guard.launch,onClick={guard.options(start=!guard.launch)}) { Text("Connect on opening ThirksIPTV") }

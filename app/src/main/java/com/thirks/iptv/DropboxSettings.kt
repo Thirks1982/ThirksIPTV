@@ -43,7 +43,41 @@ internal fun DropboxSettings() {
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
-    var backup by remember { mutableStateOf(Part.values().toSet()-Part.VPN) }
+    val vault=remember { DevicePassphrase(ctx.applicationContext) }
+    val options=remember { ctx.getSharedPreferences("backup_options",0) }
+    var backup by remember { mutableStateOf(Part.values().toSet().filterNot {
+        it==Part.VPN && !options.getBoolean("include_profiles",true)
+    }.toSet()) }
+    var saved by remember { mutableStateOf(false) }
+    var unavailable by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var once by remember { mutableStateOf(false) }
+
+    fun checkSaved() {
+        val result=runCatching { vault.read()!=null }
+        saved=result.getOrDefault(false)
+        unavailable=result.isFailure
+    }
+    fun unlock(input:String?):String = input ?: try {
+        requireNotNull(vault.read())
+    } catch(e:Exception) {
+        saved=false
+        unavailable=true
+        throw CloudFailure("Saved passphrase unavailable. Enter it manually.")
+    }
+    fun rememberVerified(input:String?):String {
+        editing=false
+        if(input==null || once) { once=false; return "" }
+        return try {
+            vault.save(input)
+            saved=true
+            unavailable=false
+            ""
+        } catch(e:Exception) {
+            checkSaved()
+            "\nCould not save this passphrase. Check device storage or forget the unavailable key."
+        }
+    }
     var preview by remember { mutableStateOf<Archive?>(null) }
     var selected by remember { mutableStateOf(emptySet<Part>()) }
     var confirm by remember { mutableStateOf(false) }
@@ -61,7 +95,7 @@ internal fun DropboxSettings() {
             } catch(e:CloudFailure) { message=e.safe }
             catch(e:RollbackFailure) { message="Rollback incomplete. Check local storage and settings before continuing." }
             catch(e:kotlinx.coroutines.CancellationException) { throw e }
-            catch(e:Exception) { message="Could not finish. Check connection, storage, backup and passphrase. Refresh before retrying." }
+            catch(e:Exception) { listing=null; message="Operation unverified. Check connection, storage and cleanup passphrase. Refresh before retrying." }
             finally {
                 linked=Dropbox(ctx).linked
                 busy=false
@@ -69,13 +103,36 @@ internal fun DropboxSettings() {
         }
     }
     fun refresh()=task {
+        listing=null
         listing=inventory()
         "Connected"
     }
-    LaunchedEffect(Unit) { if(linked) refresh() }
+    LaunchedEffect(Unit) {
+        task {
+            checkSaved()
+            if(linked) listing=inventory()
+            ""
+        }
+    }
     Text((if(linked) "Dropbox linked" else "Disconnected")+" · AES-256-GCM · Manual only")
     if(message.isNotEmpty()) Text(message,color=Theme.accent)
     if(busy) return
+    Text(when {
+        unavailable -> "Saved passphrase unavailable · Manual entry required"
+        saved -> "Passphrase saved on this device · Automatic unlock"
+        else -> "No passphrase saved on this device"
+    })
+    if(saved || unavailable) TvCommand(onClick={
+        password=""
+        preview=null
+        editing=false
+        once=false
+        task {
+            try { vault.forget(); "Passphrase forgotten. Existing backups still need it." }
+            catch(e:Exception) { "Could not confirm removal. Check device storage." }
+            finally { checkSaved() }
+        }
+    }) { Text("Forget passphrase") }
     if(!linked) {
         val request=consent
         if(request==null) {
@@ -141,29 +198,41 @@ internal fun DropboxSettings() {
             listing=null
             preview=null
             password=""
-            backup=backup-Part.VPN
+            editing=false
+            once=false
             if(revoked) "Disconnected. Backups and restored data retained."
             else "Disconnected locally. Revoke access in Dropbox Connected apps."
         }
     }) { Text("Disconnect") }
     val archive=preview
+    val manual=!saved || editing
+    val ready=!manual || (password.length>=12 && password.isNotBlank())
     if(archive==null) {
-        ProviderField(password,{password=it},"Backup passphrase · 12+ characters",password=true)
-        Text("Keep it safe. It cannot be recovered. Use the same passphrase for cleanup.")
+        if(!manual) {
+            TvCommand(onClick={ editing=true; once=false }) { Text("Change passphrase") }
+            TvCommand(onClick={ editing=true; once=true }) { Text("Use another passphrase once") }
+        } else {
+            ProviderField(password,{password=it},"Backup passphrase · 12+ characters",password=true)
+            Text(if(once) "One use only. Saved passphrase stays unchanged."
+                else "Saved locally after a verified backup or successful unlock. Keep a separate copy. Older backups still need their original passphrase for restore and cleanup.")
+            if(editing) TvCommand(onClick={ editing=false; once=false; password="" }) { Text("Cancel change") }
+        }
         Text("Backup selection · Saved values only · Token-bearing links skipped")
     } else Text("Selective Restore · "+date)
     val choices=if(archive==null) backup else selected
     val available=archive?.entries?.map { it.part }?.toSet() ?: Part.values().toSet()
     if(archive!=null && Part.VPN !in available) Text("This backup contains no WireGuard profiles.")
-    val all=available-Part.VPN
+    val all=available
     TvCommand(onClick={
-        val next=all+(choices intersect setOf(Part.VPN))
+        val next=all
+        if(archive==null) options.edit().putBoolean("include_profiles",true).apply()
         if(archive==null) backup=next else selected=next
-    },enabled=all.isNotEmpty()) { Text("Select All · WireGuard opt-in below") }
+    },enabled=all.isNotEmpty()) { Text("Select All") }
     val counts=archive?.let { remember(it) { data.counts(it.entries) } }
     Part.values().filter { it in available }.forEach { part ->
         TvCommand(onClick={
             val next=if(part in choices) choices-part else choices+part
+            if(archive==null && part==Part.VPN) options.edit().putBoolean("include_profiles",part in next).apply()
             if(archive==null) backup=next else selected=next
         },modifier=Modifier.fillMaxWidth()) {
             Text((if(part in choices) "✓  " else "○  ")+part.title+(counts?.get(part)?.let { " · "+it+" item(s)" } ?: ""))
@@ -172,34 +241,37 @@ internal fun DropboxSettings() {
     if(Part.VPN in choices) Text("Includes private keys. Disconnect the source VPN and disable its auto-connect before handover. Use separate identities for simultaneous connections.")
     if(archive==null) {
         TvCommand(onClick={
-            val pass=password
+            val input=if(manual) password else null
             val parts=backup
             password=""
             task {
+                val pass=unlock(input)
                 val (captured,summary)=data.capture(parts)
                 val bytes=Backup.seal(captured,pass)
                 data.validate(Backup.open(bytes,pass))
                 publish(bytes,pass)
-                backup=backup-Part.VPN
-                listing=inventory()
-                "Verified backup\n"+summary+(if(Part.VPN !in parts) "\nWireGuard: 0 exported · sharing off" else "")
+                val status=rememberVerified(input)
+                listing=runCatching { inventory() }.getOrNull()
+                val warning=if(listing==null) "\nStorage refresh failed. Refresh before retrying." else ""
+                "Verified backup"+status+warning+"\n"+summary+(if(Part.VPN !in parts) "\nWireGuard: 0 exported · sharing off" else "")
             }
-        },enabled=password.length>=12 && password.isNotBlank() && backup.isNotEmpty() && info!=null) { Text("Backup Now") }
-        Text("Selective Restore · Enter your passphrase above, then choose a backup to validate.")
+        },enabled=ready && backup.isNotEmpty() && info!=null) { Text("Backup Now") }
+        Text("Selective Restore · Choose a backup to validate.")
         info?.files?.forEach { file ->
             TvCommand(onClick={
-                val pass=password
+                val input=if(manual) password else null
                 password=""
                 task {
+                    val pass=unlock(input)
                     val bytes=download(file)
                     val decoded=try { data.validate(Backup.open(bytes,pass)) }
                         catch(e:Exception) { throw CloudFailure("Backup validation failed. Check the passphrase or choose another backup. No settings changed.") }
-                    selected=emptySet()
+                    selected=decoded.defaultSelection()
                     date=file.date
                     preview=decoded
-                    "Backup validated · Select categories below"
+                    "Backup unlocked · Review categories below"+rememberVerified(input)
                 }
-            },enabled=password.length>=12) { Text(file.date+" · "+file.size/1000+" KB") }
+            },enabled=ready) { Text(file.date+" · "+file.size/1000+" KB") }
         }
     } else {
         TvCommand(onClick={confirm=true},enabled=selected.isNotEmpty()) { Text("Review restore") }

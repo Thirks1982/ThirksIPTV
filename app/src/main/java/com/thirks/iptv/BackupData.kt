@@ -55,7 +55,6 @@ internal class BackupData(private val ctx:Context) {
         if(Part.VPN in parts) {
             val profiles=try { Profiles.export(ctx) }
             catch(e:Exception) { throw CloudFailure("WireGuard: 0 exported, at least 1 failed. No backup uploaded.") }
-            if(profiles.isEmpty()) throw CloudFailure("WireGuard: 0 exported. No saved VPN profiles on this device. No backup uploaded.")
             rows.addAll(profiles)
         }
         val keys=schema.keys + prefs("groups").all.keys.map { "groups" to it }
@@ -168,7 +167,7 @@ internal class BackupData(private val ctx:Context) {
                             while(!labels.add(label)) label=row.values.first()+" (import "+(n++)+")"
                             add { Profiles.delete(ctx,id) }
                             val data=Base64.decode(row.values.last(),2)
-                            try { Profiles.install(ctx,id,label,data); Profiles.verify(ctx,id,data) } finally { data.fill(0) }
+                            try { Profiles.install(ctx,id,label,data); Profiles.verify(ctx,id,label.trim(),data) } finally { data.fill(0) }
                         }
                         Part.TEAMS -> {
                             val old=teamNames()

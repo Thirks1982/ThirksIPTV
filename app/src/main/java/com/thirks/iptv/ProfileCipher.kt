@@ -26,3 +26,15 @@ internal object ProfileCipher {
         } finally { plain.fill(0) }
     }
 }
+
+internal data class Location(val id: String, val label: String)
+
+// AtomicFile may leave only its legacy backup after an interrupted write.
+internal fun listProfiles(directory:java.io.File,readLabel:(String)->String):List<Location> {
+    val pattern=Regex("wg-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+    return directory.list().orEmpty().map { it.removeSuffix(".bak") }
+        .filter(pattern::matches).distinct().map { name ->
+            val id=name.removePrefix("wg-")
+            Location(id,runCatching { readLabel(id) }.getOrDefault("Unreadable profile"))
+        }.sortedBy { it.label }
+}

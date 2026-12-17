@@ -37,26 +37,61 @@ internal class Consent {
 
 internal class CloudFailure(val safe:String):Exception()
 
+private fun deviceKey(alias:String,create:Boolean):SecretKey {
+    val store=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    (store.getKey(alias,null) as? SecretKey)?.let { return it }
+    require(create)
+    val spec=KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+        .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+        .setKeySize(256).build()
+    return KeyGenerator.getInstance("AES","AndroidKeyStore").apply { init(spec) }.generateKey()
+}
+
+internal class DevicePassphrase(ctx:Context) {
+    private val alias="thirks.backup.passphrase.v1"
+    private val file=AtomicFile(File(ctx.noBackupFilesDir,alias))
+
+    fun read():String? {
+        val encrypted=try { file.readFully() } catch(e:java.io.FileNotFoundException) {
+            if(file.baseFile.exists()) throw e
+            return null
+        }
+        return PassphraseCipher.open(deviceKey(alias,false),encrypted)
+    }
+
+    fun save(value:String) {
+        val encrypted=PassphraseCipher.seal(deviceKey(alias,true),value)
+        val output=file.startWrite()
+        try {
+            output.write(encrypted)
+            file.finishWrite(output)
+        } catch(e:Exception) {
+            file.failWrite(output)
+            throw e
+        }
+        check(read()==value)
+    }
+
+    fun forget() {
+        file.delete()
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias) }
+        check(read()==null)
+    }
+}
+
 internal class Dropbox(ctx:Context):BackupStorage {
     private val alias="thirks.dropbox.v1"
     private val token=AtomicFile(File(ctx.noBackupFilesDir,alias))
     val linked get()=token.baseFile.exists()
     private var access:String?=null
 
-    private fun key(create:Boolean):SecretKey {
-        val store=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(alias,null) as? SecretKey)?.let { return it }
-        require(create)
-        val spec=KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256).build()
-        return KeyGenerator.getInstance("AES","AndroidKeyStore").apply { init(spec) }.generateKey()
-    }
-    private fun refresh():String {
+    private fun refresh():String = try {
         val bytes=token.readFully()
         val cipher=Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE,key(false),GCMParameterSpec(128,bytes,0,12))
-        return String(cipher.doFinal(bytes,12,bytes.size-12),Charsets.UTF_8)
+        cipher.init(Cipher.DECRYPT_MODE,deviceKey(alias,false),GCMParameterSpec(128,bytes,0,12))
+        String(cipher.doFinal(bytes,12,bytes.size-12),Charsets.UTF_8)
+    } catch(e:Exception) {
+        throw CloudFailure("Dropbox device key unavailable. Disconnect locally and reconnect.")
     }
     private fun exchange(fields:Map<String,String>):JsonObject {
         val body=(fields+("client_id" to KEY)).entries.joinToString("&") { it.key+"="+URLEncoder.encode(it.value,"UTF-8") }
@@ -65,7 +100,7 @@ internal class Dropbox(ctx:Context):BackupStorage {
     fun connect(consent:Consent,code:String) {
         val reply=exchange(mapOf("grant_type" to "authorization_code","code_verifier" to consent.verifier,"code" to code.trim()))
         val cipher=Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE,key(true))
+        cipher.init(Cipher.ENCRYPT_MODE,deviceKey(alias,true))
         val encrypted=cipher.iv+cipher.doFinal(reply["refresh_token"].asString.toByteArray())
         val stream=token.startWrite()
         try { stream.write(encrypted); token.finishWrite(stream) }
