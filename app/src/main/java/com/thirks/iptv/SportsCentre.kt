@@ -197,7 +197,8 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(260.dp),
             state = scrollPositions[section.ordinal],
-            modifier = Modifier.weight(1f).focusRestorer(),
+            // Cards can move or disappear on refresh. Keep card restoration by match ID.
+            modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp)

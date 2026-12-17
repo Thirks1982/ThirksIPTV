@@ -452,6 +452,9 @@ Implemented for 0.23.7. Device acceptance is pending.
 
 ### 7B — Visual redesign
 
+- [x] 0.23.14 · Remove Compose's automatic focus restoration from the Sports Centre match grid after a Fire TV crash in lazy item release. Preserve per-section scroll and restore focus to the match card when closing details.
+- [ ] Retest Fire TV remote navigation between the Sports Centre tabs and grid while results refresh. Check returning from match details and switching back from Live TV.
+
 - [ ] Add UFC results for completed events in Sports Centre. Show bout winners, method, round and finish time where supplied. Respect spoiler-free mode.
 
 - [x] 0.23.12 · Refresh older ESPN UFC snapshots missing fighter URLs before football updates. Show refreshed records in open fight details and log URL coverage.
