@@ -31,3 +31,12 @@ Manual encrypted backup/selective restore first, then devices/cloning and automa
 
 ## Acceptance
 Check remote focus, readability, layout density, contrast, no focus theft, adaptive artwork, filtered credits, recommendation suppression and reversal, today's fixtures, incident alert selection and deduplication, mini-player scores, secure configuration and transfer. Verify actual metadata and supported device capabilities. Keep existing phase order; these additions belong to their relevant phases, not a new release commitment. No application changes or builds authorised by this design document.
+
+## Owner-approved Sports Centre redesign — 17 December 2026
+
+- Top-level navigation: Overview, Live now, My Teams, Football, UFC, Boxing. Boxing becomes functional in 7E; avoid empty/dead tabs before support exists.
+- Overview: cinematic dark glass featured event, live sport and upcoming highlights; curated rather than exhaustive. Live now aggregates selected sports. My Teams retains favourites, next matches and recent results.
+- Football opens a visual competition directory: selected competitions first, browse supported competitions by country, explicit selection without expanding background refresh scope. Competition pages use artwork, Overview, League table, Fixtures & results, Teams, TV rights. Adapt standings/bracket to competition format and verified availability. Combined fixtures/results default to current matchweek, previous/next, date selector and today shortcut. Selectable teams and matches.
+- Team pages: stadium artwork, overview, combined fixtures/results, squad, league table and about. Player portraits in squads and lineups link to reusable player profile with biography, career and available statistics.
+- UFC/Boxing hubs: overview, upcoming, past events, fighters and rankings when supported; event details overview, fight card, results and Where to watch; reusable fighter profiles. Full future cards stay in Sports Centre, Home stays curated.
+- Apple TV-inspired dark glass, artwork selected by aspect ratio, readable TV typography, high contrast remote focus, responsive mobile layout. Restore tab, scroll and focus on Back. Shared persistent caches, on-demand details, approved field-level provider preferences and fallback; no invented data, new polling or per-tile request fan-out. Preserve spoiler-free mode, quota protection and existing playback/VPN behaviour.
