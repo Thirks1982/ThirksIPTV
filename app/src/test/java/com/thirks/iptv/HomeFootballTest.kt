@@ -14,6 +14,27 @@ class HomeFootballTest {
         assertEquals("UFC fight cards",layout.heading("ufc","UFC"))
     }
 
+    @Test fun homeOrderMigratesLegacySportsPreferences() {
+        val defaults = HomeLayout.fromPreferences(null, emptySet(), null, emptySet())
+        assertEquals(listOf(HomeRow.Featured, HomeRow.Continue, HomeRow.RecentLive, HomeRow.Teams, HomeRow.Ufc),
+            defaults.order.take(5))
+        val legacy = HomeLayout.fromPreferences("Below featured", setOf("eng.1"), null, emptySet())
+        assertEquals(listOf(HomeRow.Featured, HomeRow.Teams, HomeRow.Ufc), legacy.order.take(3))
+        assertEquals(setOf("eng.1"), legacy.competitions)
+        val hidden = HomeLayout.fromPreferences("Hidden", emptySet(), null, emptySet())
+        assertEquals(setOf(HomeRow.Teams, HomeRow.Ufc), hidden.hidden)
+    }
+
+    @Test fun savedHomeOrderKeepsHiddenRowsAndAddsMissingSections() {
+        val layout = HomeLayout.fromPreferences("Top", setOf("eng.1"), "Watchlist,Ufc,Watchlist,obsolete",
+            setOf("Featured", "obsolete"))
+        assertEquals(listOf(HomeRow.Watchlist, HomeRow.Ufc), layout.order.take(2))
+        assertEquals(HomeRow.entries.toSet(), layout.order.toSet())
+        assertEquals(HomeRow.entries.size, layout.order.size)
+        assertFalse(layout.visible(HomeRow.Featured))
+        assertTrue(layout.visible(HomeRow.Teams))
+    }
+
     @Test fun preservesSidesAndArtwork() {
         val raw = JsonParser.parseString("""{"date":"2026-12-13T14:00Z","id":"42","competitions":[{
             "venue":{"fullName":"City Ground"},"competitors":[

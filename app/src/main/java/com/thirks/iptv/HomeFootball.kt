@@ -100,11 +100,11 @@ private fun MatchHero(e: SportEvent, now: Long, find: () -> Unit, details: () ->
 }
 
 @Composable
-internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Unit, layout:HomeLayout, wide:Boolean, active:Boolean, onDialog: (Boolean) -> Unit) {
+internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Unit, layout:HomeLayout, wide:Boolean, active:Boolean, ufcOnly: Boolean, navigation: HomeNavigation, onDialog: (Boolean) -> Unit) {
     val ctx = LocalContext.current
     var catalogue by remember { mutableStateOf(Sports.catalogue) }
     LaunchedEffect(active) {
-        if (!active) return@LaunchedEffect
+        if (!active || ufcOnly) return@LaunchedEffect
         catalogue = withContext(Dispatchers.IO) { Sports.cachedCatalogue(ctx) }
         delay(250)
         catalogue = withContext(Dispatchers.IO) { HomeDiagnostics.track { Sports.loadCatalogue(ctx) } }
@@ -112,9 +112,9 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
     val schedules = remember(catalogue, layout.competitions) {
         catalogue.filterKeys { layout.includes(it) && (layout.competitions.isNotEmpty() || it in Sports.homeLeagues) }
     }
-    val options = mapOf("selected" to "Fixtures", "live" to "Live now", "ufc" to "UFC") + schedules
+    val options = remember(schedules) { mapOf("selected" to "Fixtures", "live" to "Live now") + schedules }
     var slug by remember(layout.competitions) {
-        mutableStateOf("selected")
+        mutableStateOf(if (ufcOnly) "ufc" else navigation.footballFilter)
     }
     var teams by remember { mutableStateOf(Sports.myTeams) }
     var editing by remember { mutableStateOf(false) }
@@ -139,7 +139,7 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
 
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
-        teams = withContext(Dispatchers.IO) { Sports.loadTeams(ctx); Sports.myTeams }
+        if (!ufcOnly) teams = withContext(Dispatchers.IO) { Sports.loadTeams(ctx); Sports.myTeams }
         while (true) { now = System.currentTimeMillis(); delay(30000) }
     }
     LaunchedEffect(layout.competitions, retry, active, dialog) {
@@ -149,29 +149,32 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
         incomplete = Sports.incompleteCompetitions
         loading = rows.isEmpty()
         delay(250)
-        if (withContext(Dispatchers.Default) { Sports.needsUfcArtwork(rows) }) {
-            rows = withContext(Dispatchers.IO) { HomeDiagnostics.track { Sports.repairUfcArtwork(ctx) } }
+        suspend fun refresh(force: Boolean) = withContext(Dispatchers.IO) {
+            HomeDiagnostics.track {
+                if (ufcOnly) Sports.refreshHomeUfc(ctx, force) { isActive }
+                else Sports.refresh(ctx, force, includeUfc = false) { isActive }
+            }
         }
         val force = retry != handledRetry
         handledRetry = retry
         if (force) loading = true
-        rows = withContext(Dispatchers.IO) { HomeDiagnostics.track { Sports.refresh(ctx, force) { isActive } } }
+        rows = refresh(force)
         while (true) {
             incomplete = Sports.incompleteCompetitions
             loading = false
             delay(FootballData.interval(ctx))
-            rows = withContext(Dispatchers.IO) { HomeDiagnostics.track { Sports.refresh(ctx, false) { isActive } } }
+            rows = refresh(false)
         }
     }
-    val all = remember(rows, leagues) {
-        rows.filter { it.kind == "ufc" || it.leagueSlug in leagues }
+    val all = remember(rows, leagues, teams) {
+        rows.filter { if (ufcOnly) it.kind == "ufc" else it.kind == "football" && (it.leagueSlug in leagues || teams.any { team -> Sports.forTeam(it, team) }) }
     }
     val fixtures = remember(all, teams, now, slug) {
         when (slug) {
             "ufc" -> all.filter { it.kind == "ufc" && !Sports.finished(it, now) }
             "mine" -> upcomingFootball(all.filter { it.kind == "football" && teams.any { team -> Sports.forTeam(it, team) } }, now)
             "live" -> all.filter { it.kind == "football" && Sports.liveNow(it, now) }.sortedBy { it.start }
-            "selected" -> upcomingFootball(all.filter { it.kind == "football" }, now)
+            "selected" -> upcomingFootball(all.filter { it.leagueSlug in leagues }, now)
             else -> upcomingFootball(all.filter { it.leagueSlug == slug }, now)
         }
     }
@@ -186,37 +189,40 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
         }
     }
     val filters: @Composable () -> Unit = {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items((mapOf("mine" to "★ My teams") + options).toList()) { (id, label) ->
-                FilterChip(selected = slug == id, onClick = {
+        LazyRow(state = homeRowState("filters"), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items((mapOf("mine" to "My Teams") + options).toList(), key = { it.first }) { (id, label) ->
+                TvCommand({
                     slug = id
+                    navigation.footballFilter = id
                     selectedId = null
-                }, label = { Text(label) })
+                }, homeFocus("filter:$id")) {
+                    Text(if (slug == id) "✓ $label" else label)
+                }
             }
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        if (!wide) filters()
-        if (wide) Text(layout.heading(slug,options[slug]),Modifier.padding(start=4.dp),
+        if (!wide && !ufcOnly) filters()
+        Text(if (ufcOnly) "Upcoming UFC" else "My Teams",Modifier.padding(start=4.dp),
             color=Color.White, style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
         Column(Modifier.fillMaxWidth(), verticalArrangement=Arrangement.spacedBy(6.dp)) {
             if (fixtures.isNotEmpty()) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val cardWidth = if(wide) ((maxWidth-30.dp)/4).coerceIn(166.dp,270.dp) else 182.dp
                     key(slug) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(3.dp)) {
+                        LazyRow(state = homeRowState("fixtures:$slug"), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(3.dp)) {
                             items(fixtures, key = { it.id }) { e ->
                                 var focused by remember { mutableStateOf(false) }
                                 val shape = RoundedCornerShape(14.dp)
-                                Column(Modifier.width(cardWidth).onFocusChanged {
+                                Column(Modifier.width(cardWidth).then(homeFocus("event:${e.id}")).onFocusChanged {
                                     focused = it.isFocused
-                                }.focusLift(focused).clip(shape).background(if (focused) Color(0xFF294362) else Color(0xDB152338))
+                                }.focusLift(focused).clip(shape).background(if (focused) Color(0xFF34343B) else Color(0xDB232329))
                                     .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color(0x26FFFFFF), shape)
                                     .clickable { selectedId = e.id }.padding(horizontal=8.dp,vertical=if(wide) 7.dp else 10.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                     if (e.kind == "ufc") UfcArtwork(e, compact = true)
                                     else Badges(e, if(wide) 38.dp else 46.dp)
-                                    Text(e.home + " v " + e.away, color = Color.White, style = MaterialTheme.typography.labelMedium,
+                                    Text(if (ufcOnly) e.title else e.home + " v " + e.away, color = Color.White, style = MaterialTheme.typography.labelMedium,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(kickoff(e, now), color = if(e.phase=="in" && e.savedAt==null) Color(0xFF77FFBE) else Color(0xFFCFEAFF), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                                 }
@@ -235,7 +241,7 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
                 else -> "No fixtures in the next 14 days"
             }, color = Color.LightGray)
         }
-        if (wide) filters()
+        if (wide && !ufcOnly) filters()
         if (loading) {
             Text(if (retry > 0) "Refreshing fixtures…" else "Checking fixtures…", color = Color.LightGray)
             LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -244,8 +250,8 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
         if (failed && !loading) Text("Incomplete schedule · " + failures.joinToString { options[it] ?: it },
             color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
         if (failed || fixtures.isEmpty() && !loading) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (failed || fixtures.isEmpty()) RemoteButton(onClick = { if (!loading) retry++ }) { Text(if (loading) "Refreshing…" else "Retry") }
-            if (fixtures.isEmpty() && slug!="ufc") TvCommand(onClick = { editing = true }) { Text("Follow teams") }
+            if (failed || fixtures.isEmpty()) RemoteButton(onClick = { if (!loading) retry++ }, modifier = homeFocus("retry")) { Text(if (loading) "Refreshing…" else "Retry") }
+            if (fixtures.isEmpty() && slug!="ufc") TvCommand(onClick = { editing = true }, modifier = homeFocus("teams")) { Text("Follow teams") }
         }
     }
     centre?.let { event ->
@@ -266,66 +272,6 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
                 }
             }
         }, confirmButton = { TextButton(onClick = { editing = false }) { Text("Done") } })
-}
-
-internal data class HomeLayout(val position:String="Below featured", val competitions:Set<String> = emptySet()) {
-    fun heading(slug:String, label:String?) = when(slug) {
-        "selected" -> "Fixtures"
-        "mine" -> "My teams"
-        "live" -> "Live now"
-        "ufc" -> "UFC fight cards"
-        else -> label?.let { "$it fixtures" } ?: "Fixtures"
-    }
-    fun includes(slug:String) = competitions.isEmpty() || slug in competitions
-    companion object {
-        fun load(ctx:android.content.Context): HomeLayout {
-            val prefs = ctx.getSharedPreferences("home_football",0)
-            return HomeLayout(prefs.getString("position",null) ?: HomeLayout().position,
-                prefs.getStringSet("competitions",emptySet()).orEmpty().toSet())
-        }
-    }
-}
-
-@Composable
-internal fun CustomiseHome(layout:HomeLayout, close:()->Unit, save:(HomeLayout)->Unit) {
-    val ctx = LocalContext.current
-    val prefs = remember { ctx.getSharedPreferences("home_football",0) }
-    var position by remember { mutableStateOf(layout.position) }
-    var selected by remember { mutableStateOf(layout.competitions) }
-    var catalogue by remember { mutableStateOf(Sports.catalogue) }
-    LaunchedEffect(Unit) { catalogue = withContext(Dispatchers.IO) { Sports.loadCatalogue(ctx) } }
-    var search by remember { mutableStateOf("") }
-    val choices = remember(catalogue) {
-        val seen = prefs.all.filterKeys { it.startsWith("seen:") }
-            .mapKeys { it.key.removePrefix("seen:") }.mapValues { it.value.toString() }
-        catalogue + (seen - catalogue.keys).toList().sortedBy { it.second }.toMap()
-    }
-    AlertDialog(onDismissRequest=close, title={ Text("Customise Home") }, text={
-        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max=430.dp),
-            verticalArrangement=Arrangement.spacedBy(3.dp)) {
-            item { Text("Sports row",color=Theme.accent,fontWeight=FontWeight.Bold) }
-            items(listOf("Top","Below featured","Below Continue watching","Bottom","Hidden")) { place ->
-                SettingsChip(position==place,{ position=place }) { Text(place) }
-            }
-            if (position!="Hidden") {
-                item { Text("Football competitions",color=Theme.accent,fontWeight=FontWeight.Bold) }
-                item { Text("Selections apply to Home and Sports Centre.",
-                    style=MaterialTheme.typography.bodySmall) }
-                item { SettingsChip(selected.isEmpty(),{selected=emptySet()}) { Text("All competitions") } }
-                item { OutlinedTextField(search, { search = it }, label = { Text("Search competitions") }, singleLine = true) }
-                items(choices.toList().filter { it.first.contains(search,true) || it.second.contains(search,true) },key={it.first}) { (id,initialLabel) ->
-                    SettingsChip(id in selected,{
-                        selected=if (id in selected) selected-id else selected+id
-                    }) { Text(initialLabel) }
-                }
-            }
-        }
-    }, confirmButton={
-        SettingsButton(onClick={
-            prefs.edit().putString("position",position).putStringSet("competitions",selected).remove("alwaysShowBanner").apply()
-            save(HomeLayout(position,selected))
-        }) { Text("Save") }
-    }, dismissButton={ TextButton(onClick=close) { Text("Cancel") } })
 }
 
 /** Keep the selected match alongside playback even when the guide is missing or inaccurate. */

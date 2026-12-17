@@ -36,6 +36,8 @@ import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -328,17 +330,30 @@ internal fun Modifier.selectWithHold(open: () -> Unit, holdLabel: String, hold: 
     }.combinedClickable(onClick = open, onLongClickLabel = holdLabel, onLongClick = hold)
 
 @Composable private fun CardRow(list: List<Channel>, poster: Boolean, width: Int, action: (Channel) -> Unit, focus: (Channel) -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(list) { c -> Box(Modifier.width(width.dp)) { MediaCard(c, poster, onFocused = focus, home=true) { action(c) } } } }
+    LazyRow(state = homeRowState(), contentPadding = PaddingValues(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(list) { c ->
+            Box(Modifier.width(width.dp)) {
+                MediaCard(c, poster, onFocused = focus, home = true, modifier = homeFocus(Library.id(c))) { action(c) }
+            }
+        }
+    }
 }
 
 @Composable private fun ContinueRow(list: List<WatchProgress>, series:List<Channel>, wide:Boolean, active:Boolean, action: (Channel) -> Unit, focus: (Channel) -> Unit) {
     val ctx=androidx.compose.ui.platform.LocalContext.current
     val parents=remember(list,series) { val ids=list.mapNotNull{it.item.seriesId.takeIf{v->v.isNotBlank()}}.toSet();series.filter{it.seriesId in ids}.associateBy{it.seriesId} }
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyRow(state = homeRowState(), contentPadding = PaddingValues(4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         items(list, key = { Library.id(it.item) }) { w ->
-            Column(Modifier.onFocusChanged { if (it.hasFocus) focus(w.item) }.focusGroup()) {
             var focused by remember { mutableStateOf(false) }
-            Column(Modifier.width(if(wide) 244.dp else 208.dp).padding(if(wide) 5.dp else 3.dp).onFocusChanged { focused=it.isFocused }.focusLift(wide && focused).then(if(wide && !focused) Modifier.clip(RoundedCornerShape(14.dp)) else Modifier.glass(RoundedCornerShape(14.dp),focused)).homeActions(w.item,continuing=true) { action(w.item) }.padding(if(wide) 2.dp else 5.dp)) {
+            val shape = RoundedCornerShape(12.dp)
+            Column(Modifier.width(if (wide) 252.dp else 208.dp)
+                .then(homeFocus(Library.id(w.item))).onFocusChanged {
+                    focused = it.isFocused
+                    if (focused) focus(w.item)
+                }.focusLift(wide && focused).clip(shape)
+                .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color(0x24FFFFFF), shape)
+                .homeActions(w.item, continuing = true) { action(w.item) }) {
                 val parent=parents[w.item.seriesId]
                 val source = Store.state.xtream
                 val key = remember(w.item, source, parent, Ratings.tmdbKey) {
@@ -355,26 +370,19 @@ internal fun Modifier.selectWithHold(open: () -> Unit, holdLabel: String, hold: 
                 }.backdrop
                 val url = art.ifBlank { w.item.logo.ifBlank { parent?.logo.orEmpty() } }
                 val image = remember(ctx, url) { homeImageRequest(ctx, url, 180, backdropWidth = 780).build() }
-                if(wide) {
-                    Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).clip(RoundedCornerShape(10.dp)).background(Theme.base)) {
-                        AsyncImage(model=image,contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop)
-                        Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent,Color(0x30000000),Color(0xEB000000)))))
-                        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                            Text(cleanPosterTitle(w.item.name),color=Color.White,maxLines=2,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.SemiBold,style=MaterialTheme.typography.bodyMedium)
-                            LinearProgressIndicator(progress = { (w.pos.toFloat()/w.dur.coerceAtLeast(1L)).coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp)),color=blue,trackColor=Color(0x66FFFFFF))
-                            Text("${fmtTime((w.dur-w.pos).coerceAtLeast(0L))} remaining",color=Color(0xFFDEE5EF),style=MaterialTheme.typography.labelSmall)
-                        }
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(homeGlass)) {
+                    AsyncImage(image, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                    Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(Color.Transparent, Color(0x42191920), Color(0xF0191920)))))
+                    Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(cleanPosterTitle(w.item.name), color = Color.White, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                        Text("${fmtTime((w.dur - w.pos).coerceAtLeast(0L))} remaining",
+                            color = homeMuted, style = MaterialTheme.typography.labelSmall)
+                        HomeProgress({ (w.pos.toFloat() / w.dur.coerceAtLeast(1L)).coerceIn(0f, 1f) })
                     }
-                } else {
-                Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).clip(RoundedCornerShape(10.dp)).background(Theme.base), contentAlignment=Alignment.Center) {
-                    AsyncImage(model=image,contentDescription=null,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
                 }
-                Text(cleanPosterTitle(w.item.name),modifier=Modifier.padding(top=6.dp),color=Color.White,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.SemiBold)
-                LinearProgressIndicator(progress = { (w.pos.toFloat() / w.dur.coerceAtLeast(1L)).coerceIn(0f, 1f) },
-                    modifier=Modifier.fillMaxWidth().padding(vertical=5.dp).height(4.dp),color=blue,trackColor=Color(0x33FFFFFF))
-                Text("${fmtTime((w.dur-w.pos).coerceAtLeast(0L))} remaining",color=muted,style=MaterialTheme.typography.labelSmall)
-                }
-            }
             }
         }
     }
@@ -413,13 +421,31 @@ private object HomeCache {
         return HomeContent(trending,series,added,featured,movies.take(30))
     }
 }
-@Composable fun HomeScreen(count: Int, recent: List<Channel>, cont: List<WatchProgress>, watch: List<Channel>, live: List<Channel>, libraryMovies: List<Channel>, series: List<Channel>,
-                           onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit, wide:Boolean=false, onHomeArt: (List<String>) -> Unit, onFixturePlay: (SportEvent,Channel) -> Unit, active: Boolean, navigationFocused: Boolean, catalogueLoading: Boolean) {
+@Composable internal fun HomeScreen(count: Int, recent: List<Channel>, cont: List<WatchProgress>, watch: List<Channel>, live: List<Channel>, libraryMovies: List<Channel>, series: List<Channel>,
+                           onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit, wide:Boolean=false, onHomeArt: (List<String>) -> Unit, onFixturePlay: (SportEvent,Channel) -> Unit, active: Boolean, navigationFocused: Boolean, catalogueLoading: Boolean,
+    navigation: HomeNavigation, liveQuality: LiveQuality, playing: Channel?, guideRevision: Int,
+    guideSources: (Channel) -> List<Channel>, onGuideVisible: (Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    var layout by remember(context) { mutableStateOf(HomeLayout.load(context)) }
+    DisposableEffect(context) {
+        val prefs = context.getSharedPreferences("home_football", 0)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key in setOf("competitions", "rows", "hidden_rows", "position")) {
+                layout = HomeLayout.load(context)
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val showFeatured = layout.visible(HomeRow.Featured)
+    val needMovieTrending = showFeatured || layout.visible(HomeRow.TrendingMovies)
+    val needShowTrending = layout.visible(HomeRow.TrendingShows)
     val watched = Library.watchedMovies
     val unfinished = remember(cont,watched) { cont.filterNot { Library.isWatched(it.item) } }
     val start = remember { android.os.SystemClock.elapsedRealtime() }
     val tmdbKey = Ratings.tmdbKey
-    val metadataKey = remember(tmdbKey) { streamKey(tmdbKey) }
+    val metadataKey = remember(tmdbKey, needMovieTrending, needShowTrending) { streamKey(tmdbKey) + ":$needMovieTrending:$needShowTrending" }
     val cachedContent = remember(libraryMovies, series, metadataKey, watched, catalogueLoading) {
         mutableStateOf(HomeCache.find(libraryMovies, series, metadataKey, watched))
     }
@@ -437,7 +463,8 @@ private object HomeCache {
                 }
             }
             val cached = withContext(Dispatchers.IO) {
-                Ratings.cachedTrending(false) to Ratings.cachedTrending(true)
+                (if (needMovieTrending) Ratings.cachedTrending(false) else emptyList()) to
+                    (if (needShowTrending) Ratings.cachedTrending(true) else emptyList())
             }
             if (value == null) value = match(cached.first, cached.second)
             else HomeDiagnostics.hit()
@@ -445,8 +472,8 @@ private object HomeCache {
             if (active && !catalogueLoading && (libraryMovies.isNotEmpty() || series.isNotEmpty())) {
                 val refreshed = withContext(Dispatchers.IO) {
                     HomeDiagnostics.track {
-                        (if (libraryMovies.isEmpty()) cached.first else Ratings.trending(false)) to
-                            (if (series.isEmpty()) cached.second else Ratings.trending(true))
+                        (if (libraryMovies.isEmpty() || !needMovieTrending) cached.first else Ratings.trending(false)) to
+                            (if (series.isEmpty() || !needShowTrending) cached.second else Ratings.trending(true))
                     }
                 }
                 if (refreshed != cached) {
@@ -472,7 +499,16 @@ private object HomeCache {
     val trendingSeries=content.series
     val added=content.added
     val featuredList=content.featured
-    var heroIndex by remember(featuredList) { mutableStateOf(0) }
+    val savedFeatured = navigation.featuredItem
+    val savedIndex = remember(featuredList, savedFeatured) {
+        featuredList.indexOfFirst { Library.id(it.first) == savedFeatured }
+    }
+    val heroIndex = if (savedIndex >= 0) savedIndex
+        else navigation.featuredIndex.coerceIn(0, (featuredList.size - 1).coerceAtLeast(0))
+    fun selectHero(index: Int) {
+        navigation.featuredIndex = index
+        navigation.featuredItem = featuredList.getOrNull(index)?.first?.let(Library::id)
+    }
     var rowSelection by remember { mutableStateOf<Channel?>(null) }
     val focusRow: (Channel) -> Unit = { item ->
         if (wide) rowSelection = when (item.type) {
@@ -483,24 +519,39 @@ private object HomeCache {
     }
     var heroFocused by remember { mutableStateOf(false) }
     var sportsFocused by remember { mutableStateOf(false) }
-    val featuredScroll=rememberLazyListState()
-    val scroll=rememberLazyListState()
+    var recentLiveFocused by remember { mutableStateOf(false) }
+    val featuredScroll = navigation.list(HomeRow.Featured.name, "cards")
+    val scroll = navigation.vertical
     var customise by remember { mutableStateOf(false) }
-    val nearTop by remember { derivedStateOf { scroll.firstVisibleItemIndex <= 1 } }
+    val featuredVisible by remember(scroll) {
+        derivedStateOf { scroll.layoutInfo.visibleItemsInfo.any { it.key == HomeRow.Featured.name } }
+    }
+    val recentLiveVisible by remember(scroll) {
+        derivedStateOf { scroll.layoutInfo.visibleItemsInfo.any { it.key == HomeRow.RecentLive.name } }
+    }
     val scrolling by remember { derivedStateOf { scroll.isScrollInProgress || featuredScroll.isScrollInProgress } }
-    var fixtureDialog by remember { mutableStateOf(false) }
-    val canRotate = active && !fixtureDialog && !navigationFocused && !customise && !sportsFocused &&
-        rowSelection == null && !heroFocused && nearTop && !scrolling
+    var footballDialog by remember { mutableStateOf(false) }
+    var ufcDialog by remember { mutableStateOf(false) }
+    val fixtureDialog = footballDialog || ufcDialog
+    val guideCallback by rememberUpdatedState(onGuideVisible)
+    DisposableEffect(active, recentLiveVisible, customise, fixtureDialog) {
+        guideCallback(active && recentLiveVisible && !customise && !fixtureDialog)
+        onDispose { guideCallback(false) }
+    }
+    val canRotate = active && showFeatured && featuredVisible && rowSelection == null && !fixtureDialog && !navigationFocused &&
+        !customise && !sportsFocused && !heroFocused && !recentLiveFocused && !scrolling
     LaunchedEffect(featuredList, canRotate) {
         if (canRotate && featuredList.size > 1) {
             while (true) {
                 kotlinx.coroutines.delay(5000)
-                heroIndex = (heroIndex + 1) % featuredList.size
+                val current = featuredList.indexOfFirst { Library.id(it.first) == navigation.featuredItem }
+                    selectHero(((if (current >= 0) current else navigation.featuredIndex.coerceAtMost(featuredList.lastIndex)) + 1) %
+                        featuredList.size)
             }
         }
     }
-    LaunchedEffect(heroIndex, wide, heroFocused, active, nearTop) {
-        if (active && nearTop && wide && !heroFocused && featuredList.isNotEmpty() &&
+    LaunchedEffect(heroIndex, wide, heroFocused, active, featuredVisible) {
+        if (active && featuredVisible && wide && !heroFocused && featuredList.isNotEmpty() &&
             featuredScroll.layoutInfo.visibleItemsInfo.none { it.index == heroIndex }) {
             featuredScroll.animateScrollToItem(heroIndex)
         }
@@ -508,7 +559,7 @@ private object HomeCache {
     val selected=featuredList.getOrNull(heroIndex)
     val featured=selected?.first
     val knownId=remember(featured,trendingMovies) { trendingMovies.firstOrNull{it.first==featured}?.second?.id }
-    val heroActive = active && !fixtureDialog && !customise && nearTop && rowSelection == null
+    val heroActive = active && showFeatured && featuredVisible && !fixtureDialog && !customise
     val source = Store.state.xtream
     val featuredKey = remember(featured, metadataKey, source) { featured?.let(::homeArtKey) }
     val cinematic = rememberHomeArt(featuredKey?.let { "cinematic:$it:$knownId" }, heroActive && wide) {
@@ -521,7 +572,6 @@ private object HomeCache {
     val backdrop = selected?.third.orEmpty().ifBlank { providerArt.backdrop }
     val tileArt=backdrop.ifBlank { cinematic.backdrop.ifBlank { featured?.logo.orEmpty() } }
     val heroArt=cinematic.backgroundFor(tileArt).ifBlank { backdrop }
-    val context=androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(featured,heroArt,Theme.mode,heroActive) {
         if(heroActive && Theme.mode=="adaptive" && featured!=null) {
             val url=heroArt.ifBlank { featured.logo }
@@ -550,7 +600,7 @@ private object HomeCache {
         if(row==null) null else (trendingMovies+trendingSeries).firstOrNull { it.first==row }?.second
     }
     val rowKey = remember(row, metadataKey, source) { row?.let(::homeArtKey) }
-    val rowActive = active && !fixtureDialog && wide && !customise && !scrolling && row != null
+    val rowActive = active && showFeatured && !featuredVisible && !fixtureDialog && wide && !customise && !scrolling && row != null
     val show = row?.let { it.type=="series" || it.type=="episode" || it.streamId.startsWith("series:") } == true
     val rowCinematic = rememberHomeArt(rowKey?.let { "cinematic:$it:${hit?.id}" }, rowActive) {
         row?.let { Ratings.cinematic(it.name, show, hit?.id) } ?: Ratings.CinematicArt()
@@ -563,38 +613,16 @@ private object HomeCache {
         }.orEmpty())
     }
     val rowArt = rowCinematic.backgroundFor(hit?.backdrop.orEmpty()).ifBlank { rowBackdrop.backdrop }
-    if(wide) {
-        val candidates=if(row!=null) listOf(rowArt,hit?.backdrop.orEmpty(),row.logo)
-            else listOf(heroArt,cinematic.backdrop,tileArt,featured?.logo.orEmpty())
-        val urls = remember(rowArt, hit, row, heroArt, cinematic.backdrop, tileArt, featured) {
-            candidates.filter { it.startsWith("http") }.distinct()
+    if (wide) {
+        val urls = remember(rowArt, hit, row, showFeatured, featuredVisible) {
+            if (!showFeatured || featuredVisible || row == null) emptyList()
+            else listOf(rowArt, hit?.backdrop.orEmpty(), row.logo).filter { it.startsWith("http") }.distinct()
         }
         LaunchedEffect(urls, active) { if (active) onHomeArt(urls) }
     }
-    var layout by remember { mutableStateOf(HomeLayout.load(context)) }
-    DisposableEffect(context) {
-        val prefs = context.getSharedPreferences("home_football", 0)
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == "competitions") layout = HomeLayout.load(context)
-        }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
-    if (customise) CustomiseHome(layout,{ customise=false }) {
-        layout=it
-        scroll.requestScrollToItem(0)
-        customise=false
-    }
-    val football: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
-        item("football") {
-            DisposableEffect(Unit) { onDispose { sportsFocused=false } }
-            Box(Modifier.onFocusChanged {
-                sportsFocused=it.hasFocus
-                if (it.hasFocus) rowSelection = null
-            }.focusGroup()) {
-                HomeFootball(live, onFixturePlay, layout, wide, active && !customise) { fixtureDialog = it }
-            }
-        }
+    if (customise) CustomiseHome(layout, { customise = false }) {
+        layout = it
+        customise = false
     }
     val recentMovies = remember(recent) { recent.filter { it.type=="movie" || it.type=="addon" && it.streamId.startsWith("movie:") } }
     val recentSeries = remember(recent, recentMovies) { recent.filter { it.type!="live" && it !in recentMovies } }
@@ -604,90 +632,125 @@ private object HomeCache {
     val addedCards = remember(added) { added.take(20) }
     val trendingMovieCards = remember(trendingMovies) { trendingMovies.map { it.first } }
     val trendingSeriesCards = remember(trendingSeries) { trendingSeries.map { it.first } }
-    LazyColumn(Modifier.fillMaxSize(), state=scroll, verticalArrangement = Arrangement.spacedBy(if(wide) 12.dp else 14.dp)) {
-        if (layout.position=="Top") football()
-        item("featured") {
-            Column(Modifier.fillMaxWidth().onFocusChanged { heroFocused=it.hasFocus; if (it.hasFocus) rowSelection = null }.focusGroup().then(if(wide) Modifier.clip(RoundedCornerShape(22.dp)).padding(4.dp) else Modifier),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.fillMaxWidth().heightIn(min=if(wide) 192.dp else 220.dp).then(if(wide) Modifier.clip(RoundedCornerShape(20.dp)) else Modifier.glass(RoundedCornerShape(20.dp)))) {
-                if(!wide && featured!=null) {
-                    val url = heroArt.ifBlank { featured.logo }
-                    AsyncImage(model=remember(context, url) { homeImageRequest(context, url, 260, backdropWidth = 780).build() },contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=if(heroArt.isNotBlank()) ContentScale.Crop else ContentScale.Fit,alignment=Alignment.CenterEnd)
-                }
-                if (!wide) Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Theme.base,Theme.base.copy(alpha=0.85f),Theme.base.copy(alpha=0.08f)))))
-                Column(Modifier.fillMaxWidth(if(wide) 0.60f else 0.72f).padding(horizontal=if(wide) 12.dp else 20.dp, vertical=if(wide) 4.dp else 20.dp),verticalArrangement=Arrangement.spacedBy(if(wide) 3.dp else 8.dp)) {
-                    Text(if(featured!=null) selected?.second.orEmpty() else "YOUR ENTERTAINMENT CENTRE",color=if(wide) Color.White else blue,style=MaterialTheme.typography.labelSmall)
-                    val title=featured?.let { cleanPosterTitle(it.name) } ?: "Live. Sport. Cinema."
-                    var logoLoaded by remember(cinematic.logo) { mutableStateOf(false) }
-                    if(wide && cinematic.logo.isNotBlank()) {
-                        Box(Modifier.fillMaxWidth(0.84f).height(52.dp),contentAlignment=Alignment.CenterStart) {
-                            if(!logoLoaded) Text(title,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold,color=Color.White,maxLines=2,overflow=TextOverflow.Ellipsis)
-                            AsyncImage(model=remember(context, cinematic.logo) { homeImageRequest(context, cinematic.logo, 180).build() },contentDescription=title,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Fit,alignment=Alignment.CenterStart,onSuccess={logoLoaded=true},onError={logoLoaded=false})
-                        }
-                    } else Text(title,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold,color=Color.White,maxLines=2,overflow=TextOverflow.Ellipsis)
-                    val featureRating=featured?.rating?.takeIf { it.toDoubleOrNull()?.let { v -> v>0 } == true }.orEmpty()
-                    if(featured==null) Text(
-                        if ((snapshot == null || catalogueLoading) && count > 0) "Loading library…" else "$count items in your library",
-                        color=muted,maxLines=1
-                    )
-                    else if(featureRating.isNotBlank()) Text("★ $featureRating",color=Color(0xFFFFDC87),style=MaterialTheme.typography.labelLarge,maxLines=1)
-                    val synopsis=cinematic.overview.ifBlank { featured?.plot.orEmpty() }
-                    if(wide && synopsis.isNotBlank()) Text(synopsis,color=Color(0xFFDEE5EF),style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
-                    if(featured!=null) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        RemoteButton(onClick={onPlay(featured)}) { Text("▶ Watch now") }
-                        RemoteButton(onClick={onOpen(featured)}) { Text("Details") }
-                        RemoteButton(onClick={customise=true}) { Text("Customise Home") }
-                    } else RemoteButton(onClick={go("Live TV")}) { Text("Watch live") }
-                    if(!wide && featuredList.size>1) Row(verticalAlignment=Alignment.CenterVertically) { RemoteButton(onClick={heroIndex=(heroIndex+featuredList.size-1)%featuredList.size}) { Text("‹") }; Text("  ${heroIndex+1} / ${featuredList.size}  ",color=muted); RemoteButton(onClick={heroIndex=(heroIndex+1)%featuredList.size}) { Text("›") } }
-                }
+    val addedShows = remember(series, layout.visible(HomeRow.AddedShows)) {
+        mutableStateOf(emptyList<Channel>())
+    }
+    LaunchedEffect(addedShows) {
+        if (layout.visible(HomeRow.AddedShows)) {
+            addedShows.value = withContext(Dispatchers.Default) {
+                series.asSequence().filter { it.addedAt > 0 }.sortedByDescending { it.addedAt }
+                    .distinctBy { Ratings.clean(it.name) }.take(20).toList()
             }
-        if(wide && featuredList.isNotEmpty()) {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val tileWidth=((maxWidth-44.dp)/4).coerceIn(145.dp,245.dp)
-            LazyRow(state=featuredScroll,horizontalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(4.dp)) {
-                items(featuredList.size) { i ->
-                    val tile=featuredList[i];var focused by remember { mutableStateOf(false) }
-                    val shape=RoundedCornerShape(11.dp)
-                    Box(Modifier.width(tileWidth).aspectRatio(2.15f)
-                        .onFocusChanged { focused=it.isFocused; if(focused) heroIndex=i }
-                        .focusLift(focused).clip(shape).background(Color(0xDC172334))
-                        .border(if(focused) 3.dp else 1.dp, when {
-                            focused -> Color.White
-                            heroIndex==i -> Color(0xDBFFFFFF)
-                            else -> Color(0x26FFFFFF)
-                        }, shape)
-                        .homeActions(tile.first) { heroIndex=i;onOpen(tile.first) }) {
-                        val url = tile.third.ifBlank { if(heroIndex==i) tileArt else tile.first.logo }
-                        val width = with(androidx.compose.ui.platform.LocalDensity.current) { tileWidth.roundToPx() }
-                        val image = remember(context, url, width) {
-                            homeImageRequest(context, url, backdropWidth = if (width <= 300) 300 else 780).build()
+        }
+    }
+    val visibleRows = remember(layout, unfinished.isNotEmpty(), recentLive.isNotEmpty(), watch.isNotEmpty(),
+        trendingMovieCards.isNotEmpty(), trendingSeriesCards.isNotEmpty(), addedCards.isNotEmpty(),
+        addedShows.value.isNotEmpty(), recentMovies.isNotEmpty(), recentSeries.isNotEmpty(),
+        movieCards.isNotEmpty(), seriesCards.isNotEmpty()) {
+        layout.order.filter { section ->
+            layout.visible(section) && when (section) {
+                HomeRow.Featured, HomeRow.Teams, HomeRow.Ufc -> true
+                HomeRow.Continue -> unfinished.isNotEmpty()
+                HomeRow.RecentLive -> recentLive.isNotEmpty()
+                HomeRow.Watchlist -> watch.isNotEmpty()
+                HomeRow.TrendingMovies -> trendingMovieCards.isNotEmpty()
+                HomeRow.TrendingShows -> trendingSeriesCards.isNotEmpty()
+                HomeRow.AddedMovies -> addedCards.isNotEmpty()
+                HomeRow.AddedShows -> addedShows.value.isNotEmpty()
+                HomeRow.RecentMovies -> recentMovies.isNotEmpty()
+                HomeRow.RecentShows -> recentSeries.isNotEmpty()
+                HomeRow.Movies -> movieCards.isNotEmpty()
+                HomeRow.Shows -> seriesCards.isNotEmpty()
+            }
+        }
+    }
+    val rowKeys by rememberUpdatedState(
+        visibleRows.map { it.name } + (if (count == 0) listOf("connect") else emptyList()) + "customise"
+    )
+    val restoreTarget = remember { navigation.lastFocus }
+    LaunchedEffect(restoreTarget) {
+        if (restoreTarget == null || !isTelevision(context)) return@LaunchedEffect
+        val index = withTimeoutOrNull(1800) {
+            snapshotFlow { rowKeys.indexOf(restoreTarget.row) }.first { it >= 0 }
+        }
+        if (index != null) {
+            withFrameNanos { }
+            if (restoreTarget !in navigation.requesters &&
+                scroll.layoutInfo.visibleItemsInfo.none { it.key == restoreTarget.row }) {
+                scroll.scrollToItem(index)
+            }
+            navigation.restore(restoreTarget)
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = scroll,
+        contentPadding = PaddingValues(start = if (wide) 16.dp else 4.dp, end = if (wide) 16.dp else 4.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (wide) 18.dp else 16.dp)) {
+        for (section in visibleRows) item(section.name, contentType = section) {
+            HomeRowScope(navigation, section.name) {
+                when (section) {
+                    HomeRow.Featured -> HomeFeatured(
+                        count, snapshot == null || catalogueLoading, featuredList, heroIndex, featuredScroll,
+                        cinematic, heroArt, tileArt, wide, heroActive, ::selectHero,
+                        { hasFocus ->
+                            heroFocused = hasFocus
+                            if (hasFocus) rowSelection = null
+                        }, onPlay, onOpen, { customise = true }, { go("Live TV") }
+                    )
+                    HomeRow.Continue -> Section(section.label) {
+                        ContinueRow(unfinished, series, wide, active && !customise && !fixtureDialog && !scrolling, onOpen, focusRow)
+                    }
+                    HomeRow.RecentLive -> {
+                        DisposableEffect(Unit) { onDispose { recentLiveFocused = false } }
+                        Box(Modifier.onFocusChanged {
+                            recentLiveFocused = it.hasFocus
+                            if (it.hasFocus) rowSelection = null
+                        }.focusGroup()) {
+                            Section(section.label) {
+                                HomeRecentChannels(recentLive, wide,
+                                    active && recentLiveVisible && !customise && !fixtureDialog,
+                                    liveQuality, playing, guideRevision, guideSources, onPlay)
+                            }
                         }
-                        AsyncImage(model=image,contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop)
-                        Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent,Color(0xDD000000)))))
-                        Text(cleanPosterTitle(tile.first.name),Modifier.align(Alignment.BottomStart).padding(10.dp),color=Color.White,style=MaterialTheme.typography.titleSmall,maxLines=2,fontWeight=FontWeight.SemiBold)
+                    }
+                    HomeRow.Teams, HomeRow.Ufc -> {
+                        val ufc = section == HomeRow.Ufc
+                        val visible by remember(section, scroll) {
+                            derivedStateOf { scroll.layoutInfo.visibleItemsInfo.any { it.key == section.name } }
+                        }
+                        DisposableEffect(section) { onDispose { sportsFocused = false } }
+                        Box(Modifier.onFocusChanged {
+                            sportsFocused = it.hasFocus
+                            if (it.hasFocus) rowSelection = null
+                        }.focusGroup()) {
+                            HomeFootball(live, onFixturePlay, layout, wide, active && !customise && visible, ufc, navigation) {
+                                if (ufc) ufcDialog = it else footballDialog = it
+                            }
+                        }
+                    }
+                    else -> {
+                        val items = when (section) {
+                            HomeRow.Watchlist -> watch
+                            HomeRow.TrendingMovies -> trendingMovieCards
+                            HomeRow.TrendingShows -> trendingSeriesCards
+                            HomeRow.AddedMovies -> addedCards
+                            HomeRow.AddedShows -> addedShows.value
+                            HomeRow.RecentMovies -> recentMovies
+                            HomeRow.RecentShows -> recentSeries
+                            HomeRow.Movies -> movieCards
+                            HomeRow.Shows -> seriesCards
+                            else -> emptyList()
+                        }
+                        Section(section.label) { CardRow(items, true, if (wide) 146 else 116, onOpen, focusRow) }
                     }
                 }
             }
-            }
         }
-            }
-        }
-        if (layout.position=="Below featured") football()
         if (count == 0) item("connect") { Tile("Connect your IPTV source") { go("Settings") } }
-        if (unfinished.isNotEmpty()) item("continue") { Section("Continue watching") { ContinueRow(unfinished, series, wide, active && !customise && !fixtureDialog && !scrolling, onOpen, focusRow) } }
-        if (layout.position=="Below Continue watching") football()
-        if(recentMovies.isNotEmpty()) item("recentMovies") { Section("Recently watched movies") { CardRow(recentMovies,true,if(wide) 160 else 130,onOpen, focusRow) } }
-        if(recentSeries.isNotEmpty()) item("recentSeries") { Section("Recently watched TV shows & add-ons") { CardRow(recentSeries,true,if(wide) 160 else 130,onOpen, focusRow) } }
-        if(recentLive.isNotEmpty()) item("recentLive") { Section("Recently watched channels") { CardRow(recentLive,false,if(wide) 200 else 150,onPlay, focusRow) } }
-        if (watch.isNotEmpty()) item("watchlist") { Section("Watchlist") { CardRow(watch, true, 130, onOpen, focusRow) } }
-        if (trendingMovies.isNotEmpty()) item("trendingMovies") { Section("Trending movies") { CardRow(trendingMovieCards,true,130,onOpen, focusRow) } }
-        if (trendingSeries.isNotEmpty()) item("trendingSeries") { Section("Trending TV shows") { CardRow(trendingSeriesCards,true,130,onOpen, focusRow) } }
-        if (added.isNotEmpty()) item("added") { Section("Recently added") { CardRow(addedCards,true,130,onOpen, focusRow) } }
-        if (movieCards.isNotEmpty()) item("movies") { Section("Movies") { CardRow(movieCards, true, 120, onOpen, focusRow) } }
-        if (series.isNotEmpty()) item("series") { Section("TV shows") { CardRow(seriesCards, true, 120, onOpen, focusRow) } }
-        if (layout.position=="Bottom") football()
         item("customise") {
-            Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
-                RemoteButton(onClick={customise=true}) { Text("Customise Home") }
+            HomeRowScope(navigation, "customise") {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    RemoteButton(onClick = { customise = true }, modifier = homeFocus("edit")) { Text("Customise Home") }
+                }
             }
         }
     }

@@ -360,11 +360,41 @@ object Sports {
         return events
     }
 
-    fun refresh(ctx: Context, force: Boolean, isActive: () -> Boolean = { true }): List<SportEvent> =
-        refresh(ctx, force, System.currentTimeMillis(), isActive)
+    @Synchronized
+    fun refreshHomeUfc(ctx: Context, force: Boolean, isActive: () -> Boolean = { true }): List<SportEvent> {
+        val saved = cachedCentre(ctx)
+        val old = saved.filter { it.kind == "ufc" }
+        if (!isActive()) return old
+        val prefs = ctx.getSharedPreferences("sports_cache", 0)
+        val now = System.currentTimeMillis()
+        val interval = if (old.any { now in it.start..it.start + 12 * 3600000L }) 5 * 60_000L else 60 * 60_000L
+        if (!force && !stale(prefs.getLong("ufc_time", 0L), now, interval) && !needsUfcArtwork(old)) {
+            HomeDiagnostics.trackedHit()
+            return old
+        }
+        val fresh = runCatching { UfcData.upcoming(ctx, force) }.getOrNull()
+        if (fresh == null) {
+            incompleteCompetitions = incompleteCompetitions + "ufc"
+            return old
+        }
+        incompleteCompetitions = incompleteCompetitions - "ufc"
+        prefs.edit().putLong("ufc_time", now).apply()
+        if (fresh != old) {
+            events = (fresh + saved.filter { it.kind != "ufc" }).take(6000)
+            runCatching {
+                val file = centreFile(ctx)
+                writeSportsCache(file, gson.toJson(events), 8 * 1024 * 1024)
+                file.setLastModified(updated)
+            }
+        }
+        return fresh
+    }
+
+    fun refresh(ctx: Context, force: Boolean, includeUfc: Boolean = true, isActive: () -> Boolean = { true }): List<SportEvent> =
+        refresh(ctx, force, System.currentTimeMillis(), includeUfc, isActive)
 
     @Synchronized
-    private fun refresh(ctx: Context, force: Boolean, requestedAt: Long, isActive: () -> Boolean): List<SportEvent> {
+    private fun refresh(ctx: Context, force: Boolean, requestedAt: Long, includeUfc: Boolean, isActive: () -> Boolean): List<SportEvent> {
         val saved = cachedCentre(ctx)
         ensureTeamsLoaded(ctx)
         val now = System.currentTimeMillis()
@@ -376,6 +406,10 @@ object Sports {
         if (!changed && (requestedAt <= centreAttempt ||
                 (!force && (now - updated < interval || now - centreAttempt < interval)))) {
             HomeDiagnostics.trackedHit()
+            if (includeUfc && selectionState.getBoolean("football_only", false)) {
+                refreshHomeUfc(ctx, force, isActive)
+                return events
+            }
             return saved
         }
 
@@ -397,8 +431,8 @@ object Sports {
                 teamFixtures(ctx, it, force)
             }
         if (!isActive()) return saved
-        val ufc = runCatching { UfcData.upcoming(ctx, force) }.getOrNull()
-        if (ufc == null) failures += "ufc"
+        val ufc = if (includeUfc) runCatching { UfcData.upcoming(ctx, force) }.getOrNull() else null
+        if (includeUfc && ufc == null || !includeUfc && "ufc" in incompleteCompetitions) failures += "ufc"
         incompleteCompetitions = failures
         lastCentreSelection = chosen
         centreAttempt = System.currentTimeMillis()
@@ -410,7 +444,11 @@ object Sports {
         if (next.isEmpty() && saved.any { it.start >= now - resultWindow }) return saved
         events = next
         updated = now
-        selectionState.edit().putStringSet("selection", chosen).apply()
+        selectionState.edit().putStringSet("selection", chosen)
+            .putBoolean("football_only", !includeUfc)
+            .apply {
+                if (ufc != null) putLong("ufc_time", now)
+            }.apply()
         runCatching { writeSportsCache(centreFile(ctx), gson.toJson(next), 8 * 1024 * 1024) }
         return next
     }

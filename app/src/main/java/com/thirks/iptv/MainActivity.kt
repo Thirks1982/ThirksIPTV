@@ -229,15 +229,27 @@ fun cleanPosterTitle(name: String): String {
     repeat(5) { title=title.replace(vodPrefix,"").trim() }
     return title.replace(Regex("""\s*\((?:19|20)\d{2}\)\s*$"""),"").trim().ifBlank { name }
 }
-@Composable fun MediaCard(c: Channel, poster: Boolean, onFocused: ((Channel)->Unit)?=null, home:Boolean=false, displayName:String?=null, action: () -> Unit) {
+@Composable fun MediaCard(c: Channel, poster: Boolean, onFocused: ((Channel)->Unit)?=null, home:Boolean=false, displayName:String?=null, modifier: Modifier = Modifier, action: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val tv=isTelevision(LocalContext.current)
-    Column(Modifier.fillMaxWidth().padding(if(tv) 5.dp else 3.dp).onFocusChanged { focused=it.isFocused;if(focused) onFocused?.invoke(c) }.focusLift(tv && focused)
-        .then(if(poster && !focused) Modifier else Modifier.glass(RoundedCornerShape(12.dp), focused, Color.Transparent)).then(if(home) Modifier.homeActions(c,open=action) else Modifier.clickable(onClick=action)).padding(if(poster) 4.dp else 10.dp)) {
+    Column(modifier.fillMaxWidth().padding(if(tv) 5.dp else 3.dp).onFocusChanged { focused=it.isFocused;if(focused) onFocused?.invoke(c) }.focusLift(tv && focused)
+        .then(when {
+            home -> {
+                val shape = RoundedCornerShape(12.dp)
+                Modifier.clip(shape).background(homeGlass)
+                    .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color(0x24FFFFFF), shape)
+            }
+            poster && !focused -> Modifier
+            else -> Modifier.glass(RoundedCornerShape(12.dp), focused, Color.Transparent)
+        }).then(if(home) Modifier.homeActions(c,open=action) else Modifier.clickable(onClick=action)).padding(if (home && poster) 6.dp else if (poster) 4.dp else 10.dp)) {
         if(poster) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f/3f).clip(RoundedCornerShape(10.dp)).background(navy), contentAlignment=Alignment.Center) {
                 Text(c.name.take(2).uppercase(), color=muted, style=MaterialTheme.typography.headlineMedium)
-                if(c.logo.startsWith("https://") || c.logo.startsWith("http://")) AsyncImage(model=c.logo, contentDescription=null, modifier=Modifier.fillMaxSize(), contentScale=ContentScale.Fit)
+                if (c.logo.startsWith("https://") || c.logo.startsWith("http://")) {
+                    val context = LocalContext.current
+                    val image = if (home) remember(context, c.logo) { homeImageRequest(context, c.logo).build() } else c.logo
+                    AsyncImage(model = image, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                }
             }
         } else {
             ChannelLogo(c,Modifier.fillMaxWidth().height(48.dp))
@@ -291,6 +303,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var avBadges by remember { mutableStateOf<List<String>>(emptyList()) }
     var category by remember { mutableStateOf<String?>(null) }; var more by remember { mutableStateOf(false) }
     val liveQuality = remember { LiveQuality(ctx) }
+    val homeNavigation = remember { HomeNavigation() }
+    var homeGuideVisible by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(if(openSettings) "Settings" else "Home") }; var tick by remember { mutableStateOf(0) }
     var status by remember { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }
     var homeMatch by remember { mutableStateOf<SportEvent?>(null) }
@@ -774,7 +788,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     LaunchedEffect(playing?.streamId) { val c = playing; if (c != null && c.type == "live" && Epg.now(c) == null) { if (withContext(Dispatchers.IO) { Epg.fetchShort(c) }) tick++ } }
     fun work(block: () -> Unit) { if(!busy) scope.launch { busy=true; status="Working..."; try { withContext(Dispatchers.IO) { block() }; status=Store.status; tick++ } catch(e: Exception) { status="Request failed. Check your source and connection." } finally { tick++; busy=false } } }
     val guideVisible = MovieProbe.foreground.value && !full &&
-        tab in setOf("Home", "Live TV", "Sports Centre", "Catch-up")
+        (tab in setOf("Live TV", "Sports Centre", "Catch-up") || tab == "Home" && homeGuideVisible)
     LaunchedEffect(guideVisible) {
         if (!guideVisible) return@LaunchedEffect
         while (true) {
@@ -1623,7 +1637,12 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             @Composable fun ColumnScope.HomePane() {
                 HomeScreen(Store.state.channels.size, remember(tick,playing,movieState.byId,seriesState.byId){
                     Library.recent().filter { !Store.hideChannelPlaceholders() || !Store.isChannelPlaceholder(it) }
-                        .mapNotNull { c -> if (c.type == "live") eligible(c).firstOrNull() else c }
+                        .mapNotNull { c ->
+                            if (c.type != "live") c
+                            else eligible(c).let { variants ->
+                                variants.firstOrNull { liveQuality.sameSource(it, c) } ?: variants.firstOrNull()
+                            }
+                        }
                         .distinctBy { if(it.type=="live") liveQuality.key(it) else libraryGroup(it) ?: watchTitleKey(it) }
                 }, if (!showContinue) emptyList() else remember(tick,playing,Library.progressRevision.intValue,movieState.byId,seriesState.byId){
                     Library.progress().filter { it.showOnHome() }.sortedByDescending { it.ts }.distinctBy { libraryGroup(it.item) ?: watchTitleKey(it.item) }
@@ -1662,7 +1681,9 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 },
                 { select(it) },wide=wide,onHomeArt={ homeArt.value=it },onFixturePlay=::playHomeMatch,
                     active=homeActive, navigationFocused=wide && headerFocused,
-                    catalogueLoading=movieState.homeRows==null || seriesState.homeRows==null)
+                    catalogueLoading=movieState.homeRows==null || seriesState.homeRows==null,
+                    navigation=homeNavigation, liveQuality=liveQuality, playing=playing, guideRevision=tick,
+                    guideSources=::eligible, onGuideVisible={ homeGuideVisible=it })
             }
 
             val browsePane: @Composable ColumnScope.() -> Unit = {
@@ -1871,7 +1892,7 @@ private fun BoxScope.ScreenArtwork(
     val screenArt = if (showHomeArt) homeArt.getOrNull(artIndex).orEmpty() else detailArt
     if((tvLayout || showHomeArt) && screenArt.startsWith("http")) {
         val image=remember(screenArt,showHomeArt) {
-            if (showHomeArt) homeImageRequest(ctx, screenArt, 160).size(1280, 720)
+            if (showHomeArt) homeImageRequest(ctx, screenArt, 260).size(1280, 720)
                 .placeholderMemoryCacheKey(lastImage).build()
             else coil.request.ImageRequest.Builder(ctx).data(screenArt).crossfade(300).build()
         }

@@ -517,10 +517,17 @@ Implemented for 0.23.15. Owner device acceptance is pending.
 Audit baseline on 0.23.14: cached trending matches waited behind the refresh path, uncached first entry could request two pages per media type, and featured and Continue Watching could request the same provider backdrop separately. A 1280 × 720 target has 56% fewer pixels than a 1920 × 1080 target. Actual latency, frame pacing and heap measurements require an Android device.
 
 ### 6B — Design and navigation
-- [ ] Refine cinematic dark glass layout and background transitions.
-- [ ] Make every Home section reorderable and hideable; extend existing Customise Home and preserve preferences.
-- [ ] Restore focus, scroll and carousel position.
-- [ ] Show current programmes on recently watched channel cards using existing EPG cache.
+
+Implemented for 0.23.16. Owner device acceptance is pending.
+
+- [x] Refine the cinematic hero, artwork transitions, typography, dark glass cards and widescreen spacing. Keep landscape progress cards, poster shelves, compact sports cards and high-contrast remote focus.
+- [x] Reorder or hide each existing Home content row in Customise Home, including separate My Teams and Upcoming UFC rows. New layouts follow the approved order for available rows. The existing history and library shelves follow the approved rows.
+- [x] Migrate saved sports placement, visibility and competition choices. Include the extended layout in the existing UI backup scope.
+- [x] Restore Home scroll, the last available TV focus target and the featured selection when returning from another screen.
+- [x] Show normalised channel names, logos, verified or last-observed quality when available, and current programmes from the shared guide cache. Keep optional artwork and sports work tied to the visible rows.
+- [ ] On Fire TV Cube Gen 3, verify focus after detail and playback return, horizontal and vertical scroll, carousel selection, row editing, upgrade migration, and live quality and guide data. Check the narrow mobile layout, sports dialogs and playback on device.
+
+Next Up and recommendations remain in Phase 6C.
 
 ### 6C — Personalisation
 - [ ] Next Up and unified Continue Watching.

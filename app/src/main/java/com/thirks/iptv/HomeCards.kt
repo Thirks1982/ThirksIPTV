@@ -1,0 +1,231 @@
+package com.thirks.iptv
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.memory.MemoryCache
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+internal val homeGlass = Color(0xE626262D)
+internal val homeMuted = Color(0xFFC6C6CF)
+
+@Composable
+internal fun HomeProgress(progress: () -> Float, modifier: Modifier = Modifier) {
+    LinearProgressIndicator(
+        progress = progress,
+        modifier = modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(2.dp)),
+        color = Color(0xFFE3E3EB), trackColor = Color(0x40FFFFFF),
+        gapSize = 0.dp, drawStopIndicator = {}
+    )
+}
+
+@Composable
+internal fun BoxScope.HomeHeroArtwork(urls: List<String>, wide: Boolean, active: Boolean) {
+    val context = LocalContext.current
+    var index by remember(urls) { mutableIntStateOf(0) }
+    var previous by remember { mutableStateOf<MemoryCache.Key?>(null) }
+    val url = urls.getOrNull(index)
+    if (url != null) {
+        val image = remember(context, url, wide) {
+            homeImageRequest(context, url, 280, backdropWidth = if (wide) null else 780)
+                .apply { if (wide) size(1280, 720) }
+                .placeholderMemoryCacheKey(previous)
+                .build()
+        }
+        AsyncImage(image, null, Modifier.matchParentSize(),
+            alignment = Alignment.CenterEnd, contentScale = ContentScale.Crop,
+            onSuccess = { previous = it.result.memoryCacheKey },
+            onError = { if (active && index < urls.lastIndex) index++ })
+    }
+    Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
+        0f to Color(0xF51A1A20), 0.32f to Color(0xC91A1A20),
+        0.62f to Color(0x351A1A20), 1f to Color(0x081A1A20)
+    )).background(Brush.verticalGradient(
+        0.54f to Color.Transparent, 1f to Color(0xD91A1A20)
+    )))
+}
+
+@Composable
+internal fun HomeRecentChannels(
+    channels: List<Channel>, wide: Boolean, active: Boolean, quality: LiveQuality,
+    playing: Channel?, guideRevision: Int, guideSources: (Channel) -> List<Channel>, open: (Channel) -> Unit
+) {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(30_000)
+        }
+    }
+    LazyRow(state = homeRowState(), contentPadding = PaddingValues(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        items(channels, key = quality::key) { channel ->
+            val schedule by produceState(emptyList<Prog>(), channel, guideRevision, active) {
+                if (active) {
+                    val sources = guideSources(channel)
+                    value = withContext(Dispatchers.IO) {
+                        sources.firstNotNullOfOrNull { Epg.forChannel(it).takeIf(List<Prog>::isNotEmpty) }
+                            ?: Epg.forChannel(channel)
+                    }
+                }
+            }
+            val current = remember(schedule, now) { schedule.firstOrNull { now in it.start until it.stop } }
+            val source = playing?.takeIf { quality.key(it) == quality.key(channel) } ?: channel
+            val label = liveQualityLabel(source, quality.result(source), quality.hasCurrentFormat(source))
+            val name = remember(channel) { LiveIdentity.displayName(channel) }
+            var focused by remember { mutableStateOf(false) }
+            val shape = RoundedCornerShape(12.dp)
+            Column(Modifier.width(if (wide) 236.dp else 205.dp)
+                .then(homeFocus(quality.key(channel))).onFocusChanged { focused = it.isFocused }
+                .focusLift(wide && focused).clip(shape).background(homeGlass)
+                .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color(0x24FFFFFF), shape)
+                .clickable { open(channel) }.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ChannelLogo(channel, Modifier.size(34.dp))
+                    Column {
+                        Text(name, color = Color.White, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(label, color = homeMuted, style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Text(current?.title ?: "No current programme", color = homeMuted,
+                    style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (current != null) HomeProgress({ ((now - current.start).toFloat() /
+                    (current.stop - current.start).coerceAtLeast(1L)).coerceIn(0f, 1f) })
+                else Spacer(Modifier.height(2.dp))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun HomeFeatured(
+    count: Int, loading: Boolean, titles: List<Triple<Channel, String, String>>,
+    index: Int, listState: LazyListState, cinematic: Ratings.CinematicArt,
+    heroArt: String, tileArt: String, wide: Boolean, active: Boolean,
+    select: (Int) -> Unit, onFocus: (Boolean) -> Unit, play: (Channel) -> Unit,
+    open: (Channel) -> Unit, customise: () -> Unit, live: () -> Unit
+) {
+    val context = LocalContext.current
+    val selected = titles.getOrNull(index)
+    val channel = selected?.first
+    val urls = remember(heroArt, cinematic.backdrop, tileArt, channel) {
+        listOf(heroArt, cinematic.backdrop, tileArt, channel?.logo.orEmpty())
+            .filter { it.startsWith("http") }.distinct()
+    }
+    Column(Modifier.fillMaxWidth().onFocusChanged { onFocus(it.hasFocus) }.focusGroup(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val shape = RoundedCornerShape(17.dp)
+        Box(Modifier.fillMaxWidth().heightIn(min = if (wide) 218.dp else 208.dp)
+            .clip(shape).background(Color(0xFF202027)).border(1.dp, Color(0x20FFFFFF), shape)) {
+            HomeHeroArtwork(urls, wide, active)
+            Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(if (wide) 0.64f else 0.92f)
+                .padding(horizontal = if (wide) 22.dp else 16.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (selected != null) Text(selected.second, color = homeMuted, style = MaterialTheme.typography.labelSmall)
+                val title = channel?.let { cleanPosterTitle(it.name) } ?: "Home"
+                val titleStyle = if (wide) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineMedium
+                val titleText: @Composable () -> Unit = {
+                    Text(title, style = titleStyle, fontWeight = FontWeight.Bold, color = Color.White,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                if (wide && cinematic.logo.isNotBlank()) {
+                    var logoLoaded by remember(cinematic.logo) { mutableStateOf(false) }
+                    Box(Modifier.fillMaxWidth(0.84f).height(54.dp), contentAlignment = Alignment.CenterStart) {
+                        if (!logoLoaded) titleText()
+                        val image = remember(context, cinematic.logo) {
+                            homeImageRequest(context, cinematic.logo, 180).build()
+                        }
+                        AsyncImage(image, title, Modifier.matchParentSize(), contentScale = ContentScale.Fit,
+                            alignment = Alignment.CenterStart, onSuccess = { logoLoaded = true },
+                            onError = { logoLoaded = false })
+                    }
+                } else titleText()
+
+                if (channel == null) {
+                    Text(if (loading && count > 0) "Loading library…" else "$count items in your library",
+                        color = homeMuted, maxLines = 1)
+                    RemoteButton(live, homeFocus("live")) { Text("Watch live") }
+                } else {
+                    val rating = channel.rating.takeIf { (it.toDoubleOrNull() ?: 0.0) > 0 }
+                    if (rating != null) Text("★ $rating", color = homeMuted, style = MaterialTheme.typography.labelLarge)
+                    val synopsis = cinematic.overview.ifBlank { channel.plot }
+                    if (wide && synopsis.isNotBlank()) Text(synopsis, color = homeMuted,
+                        style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RemoteButton({ play(channel) }, homeFocus("play")) { Text("▶ Watch now") }
+                        RemoteButton({ open(channel) }, homeFocus("details")) { Text("Details") }
+                        RemoteButton(customise, homeFocus("edit")) { Text("Customise Home") }
+                    }
+                }
+                if (!wide && titles.size > 1) Row(verticalAlignment = Alignment.CenterVertically) {
+                    TvCommand({ select((index + titles.size - 1) % titles.size) }, homeFocus("previous")) { Text("‹") }
+                    Text("  ${index + 1} / ${titles.size}  ", color = homeMuted)
+                    TvCommand({ select((index + 1) % titles.size) }, homeFocus("next")) { Text("›") }
+                }
+            }
+        }
+        if (wide && titles.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val tileWidth = ((maxWidth - 44.dp) / 4).coerceIn(118.dp, 225.dp)
+            val width = with(LocalDensity.current) { tileWidth.roundToPx() }
+            LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(4.dp)) {
+                items(titles.size, key = { Library.id(titles[it].first) }) { i ->
+                    val tile = titles[i]
+                    val item = tile.first
+                    var focused by remember { mutableStateOf(false) }
+                    val tileShape = RoundedCornerShape(11.dp)
+                    Box(Modifier.width(tileWidth).aspectRatio(16f / 9f)
+                        .then(homeFocus("title:" + Library.id(item)))
+                        .onFocusChanged { focused = it.isFocused; if (focused) select(i) }
+                        .focusLift(focused).clip(tileShape).background(homeGlass)
+                        .border(if (focused) 3.dp else 1.dp, when {
+                            focused -> Color.White
+                            index == i -> Color(0xBFFFFFFF)
+                            else -> Color(0x26FFFFFF)
+                        }, tileShape).homeActions(item) { select(i); open(item) }) {
+                        val url = tile.third.ifBlank { if (index == i) tileArt else item.logo }
+                        val image = remember(context, url, width) {
+                            homeImageRequest(context, url, backdropWidth = if (width <= 300) 300 else 780).build()
+                        }
+                        AsyncImage(image, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                            listOf(Color.Transparent, Color(0xE9191920)))))
+                        Text(cleanPosterTitle(item.name), Modifier.align(Alignment.BottomStart).padding(10.dp),
+                            color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
