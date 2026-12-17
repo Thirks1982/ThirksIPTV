@@ -435,3 +435,25 @@ Bundle refinements into a focused update; owner performs functional device testi
 ### Not yet reviewed
 
 Discovery/watchlist, external streaming services, VPN and Dropbox (parked), phone companion and remaining enhancements retain their existing backlog and implementation status. Do not interpret blank selections as failures. Review one small feature area at a time; prioritise refinements over rebuilding existing features.
+
+## Owner-approved Sports Centre refinements — 17 December 2026
+
+Refine existing Sports Centre implementation; preserve accepted functionality. Two focused stages, owner testing between stages.
+
+### 7A — Stability and data
+- [ ] Shared persistent cache across Home and Sports Centre.
+- [ ] Load cached results immediately and refresh stale data in background.
+- [ ] Prevent duplicate API requests and unnecessary enhanced polling. ESPN standard data; API-Football enrichment on demand, preserve quota safeguards and cached results.
+- [ ] Investigate crashes using available diagnostics and bound memory usage; do not assume API traffic is the cause.
+- [ ] Fix multiple competition selection on Home; persist selection and avoid refreshing on each intermediate toggle.
+
+### 7B — Visual redesign
+- [ ] Redesign Sports Centre as a widescreen dashboard using approved dark glass design concepts.
+- [ ] Compact match cards and featured live matches.
+- [ ] Two-column match overview with compact statistics and incidents.
+- [ ] Horizontal opposing pitch formations.
+- [ ] Improve remote navigation and focus restoration.
+- [ ] Redesign UFC event cards with artwork and fighter images where available.
+- [ ] Dedicated UFC fight card details with main card and prelims.
+
+Preserve mobile responsiveness, spoiler-free mode, existing match-to-channel matching, VPN routing and playback. No background IPTV stream probing. Audit existing code before changes; no unrelated rewrites. Essential compilation checks and one signed APK per implementation stage, then stop for owner testing.
