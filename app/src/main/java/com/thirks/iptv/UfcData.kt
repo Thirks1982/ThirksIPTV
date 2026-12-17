@@ -18,6 +18,52 @@ internal object UfcData {
     private var lastAttempt = 0L
     @Synchronized fun clear() { cached=null; expires=0; lastAttempt=0 }
 
+    private fun cardKey(title: String): String {
+        val clean = java.text.Normalizer.normalize(title.lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+            .replace(Regex("""\p{M}+"""), "").replace(Regex("[^a-z0-9]+"), " ").trim()
+        val names = clean.removePrefix("ufc ").removePrefix("fight night ")
+            .replaceFirst(Regex("""^\d+ +"""), "").split(Regex(" +vs? +"))
+        return if (names.size == 2) names.map { it.substringAfterLast(' ') }.sorted().joinToString("/") else clean
+    }
+
+    internal fun mergeCards(events: List<SportEvent>): List<SportEvent> {
+        if (events.none { it.kind == "ufc" }) return events
+        val merged = mutableListOf<SportEvent>()
+        for (event in events.filter { it.kind == "ufc" }) {
+            val key = cardKey(event.title)
+            val index = merged.indexOfFirst {
+                it.id == event.id || (key == cardKey(it.title) && kotlin.math.abs(it.start - event.start) <= 30 * 3600000L)
+            }
+            if (index < 0) {
+                merged.add(event)
+                continue
+            }
+            val old = merged[index]
+            fun quality(e: SportEvent) = maxOf(e.fights.orEmpty().size, e.bouts.orEmpty().size) * 4 +
+                (if (e.fights.isNullOrEmpty()) 0 else 2) + (if (e.start % 86400000L == 0L) 0 else 1)
+            val best = if (quality(event) > quality(old)) event else old
+            val other = if (best === event) old else event
+            merged[index] = best.copy(eventArtwork = best.eventArtwork?.takeIf { it.isNotBlank() } ?: other.eventArtwork)
+        }
+        return events.filterNot { it.kind == "ufc" } + merged.sortedBy { it.start }
+    }
+
+    private var artworkAt = 0L
+    private var posters = emptyList<SportEvent>()
+
+    private fun withPosters(rows: List<SportEvent>, now: Long): List<SportEvent> {
+        if (rows.none { it.eventArtwork.isNullOrBlank() }) return mergeCards(rows)
+        if (now - artworkAt >= 86400000L) {
+            artworkAt = now
+            runCatching { Sports.ufcSchedule() }.onSuccess { posters = it.take(60) }
+        }
+        val matched = posters.filter { poster ->
+            rows.any { card -> cardKey(card.title) == cardKey(poster.title) &&
+                kotlin.math.abs(card.start - poster.start) <= 30 * 3600000L }
+        }
+        return mergeCards(rows + matched)
+    }
+
     internal fun cards(fights:List<JsonObject>, now:Long):List<SportEvent> {
         fun start(f:JsonObject) = (f.field("timestamp").toLongOrNull() ?: 0L)*1000L
         return fights.filter { promotion.containsMatchIn(it.field("slug")) &&
@@ -122,7 +168,11 @@ internal object UfcData {
             val fights = e.rows("competitions").asReversed().mapNotNull { fight ->
                 val fighters = fight.rows("competitors").map { it.child("athlete") }
                 if (fighters.size != 2 || fighters.any { it.field("displayName").isBlank() }) return@mapNotNull null
-                fun photo(athlete: JsonObject) = athlete.child("headshot").field("href").ifBlank { athlete.field("headshot") }
+                fun photo(athlete: JsonObject): String = athlete.child("headshot").field("href")
+                    .ifBlank { athlete.field("headshot") }.ifBlank {
+                        val id = athlete.field("id").toLongOrNull()
+                        if (id == null) "" else "https://a.espncdn.com/i/headshots/mma/players/full/$id.png"
+                    }
                 val type = fight.child("type")
                 val group = cardGroup(type.field("text"), type.field("abbreviation"), fight.field("cardSegment"))
                 val division = fight.field("weightClass").ifBlank { fight.child("weightClass").field("text") }
@@ -184,7 +234,10 @@ internal object UfcData {
             first!=null -> emptyList()
             else -> null
         }
-        cached=result?.take(60) ?: cached?.filter { it.start>now }?.takeIf { it.isNotEmpty() }?.map { it.copy(savedAt=it.savedAt ?: now) }
+        cached=result?.take(60)?.let {
+            if (FootballData.fallback(ctx) && it.any { card -> !card.id.startsWith("tsdb:") }) withPosters(it, now)
+            else mergeCards(it)
+        } ?: cached?.filter { it.start>now }?.takeIf { it.isNotEmpty() }?.map { it.copy(savedAt=it.savedAt ?: now) }
         expires=now+when {
             result==null -> 900000L
             cached.orEmpty().any { now in it.start..it.start+12*3600000L } -> 300000L

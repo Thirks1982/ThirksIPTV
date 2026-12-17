@@ -47,15 +47,13 @@ internal fun UfcCardContent(event: SportEvent) {
     val artwork = event.eventArtwork?.takeIf { it.isNotBlank() }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (artwork != null) {
-            AsyncImage(artwork, null, Modifier.fillMaxWidth().height(92.dp).clip(RoundedCornerShape(8.dp)),
-                contentScale = ContentScale.Crop)
+            AsyncImage(artwork, null, Modifier.fillMaxWidth().height(155.dp).clip(RoundedCornerShape(8.dp)),
+                contentScale = ContentScale.Fit)
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FighterImage(event.homeBadge, 38)
             Text(event.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            FighterImage(event.awayBadge, 38)
         }
     }
 }

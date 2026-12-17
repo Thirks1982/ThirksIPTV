@@ -452,6 +452,9 @@ Implemented for 0.23.7. Device acceptance is pending.
 
 ### 7B — Visual redesign
 
+- [x] 7B.1 · Merge duplicate UFC listings, show event posters on cards and fighter images inside details. Use ESPN line-ups for estimated formations when verified grids are unavailable.
+- [ ] Verify Rodríguez vs Garcia, artwork coverage and the Palace vs Manchester United formation on device.
+
 - [x] Match details now have a dedicated Line-ups tab and compact Overview previews, with full Stats and Incidents tabs. Results show supplied goals, assists and dismissals when spoilers are enabled.
 - [ ] Verify on device with a match that supplies formation coordinates and results that supply named assists and red cards.
 

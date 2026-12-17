@@ -176,7 +176,7 @@ object Sports {
         val names=event.title.substringAfter(": ",event.title).split(Regex("(?i) +vs?\\.? +"),limit=2)
         event.copy(home=event.home.ifBlank { names.first() },away=event.away.ifBlank { names.getOrNull(1) ?: "TBC" },
             league=event.title,leagueSlug="ufc",
-            eventArtwork=raw.s("strThumb").ifBlank { raw.s("strPoster") })
+            eventArtwork=raw.s("strPoster").ifBlank { raw.s("strThumb") })
     }
 
     private fun parseTsdb(o: JsonObject, kind: String): SportEvent? {
@@ -321,6 +321,7 @@ object Sports {
                             score = cached.score.orEmpty(), liveStatus = cached.liveStatus.orEmpty(),
                             phase = cached.phase.orEmpty(), leagueSlug = cached.leagueSlug.orEmpty())
                     }.filter { it.id.isNotBlank() && it.title.isNotBlank() }
+                events = UfcData.mergeCards(events)
                 updated = disk.lastModified()
             }
             centreCacheLoaded = true
@@ -423,7 +424,7 @@ object Sports {
     }
     fun dedupeFixtures(rows:List<SportEvent>):List<SportEvent> {
         val out=mutableListOf<SportEvent>()
-        for(e in rows.sortedWith(compareByDescending<SportEvent>{it.id.startsWith("espn:")}.thenByDescending{it.score.isNotBlank()})) {
+        for(e in UfcData.mergeCards(rows).sortedWith(compareByDescending<SportEvent>{it.id.startsWith("espn:")}.thenByDescending{it.score.isNotBlank()})) {
             if(out.none{it.id==e.id || (it.home.equals(e.home,true) && it.away.equals(e.away,true) && kotlin.math.abs(it.start-e.start)<3*3600000L)}) out.add(e)
         }
         return out.sortedBy{it.start}
@@ -775,7 +776,11 @@ object Sports {
             Comparison(homeStats[key]?.first ?: awayStats[key]?.first ?: key,
                 homeStats[key]?.second.orEmpty(), awayStats[key]?.second.orEmpty())
         }
-        val centre = if (comparisons.isEmpty()) null else MatchCentreData(emptyList(), comparisons, emptyList(), "")
+        val formations = root.list("rosters").associate {
+            it.obj("team")?.s("displayName").orEmpty() to it.s("formation")
+        }
+        val squads = espnSquads(lineups, formations)
+        val centre = if (comparisons.isEmpty() && squads.isEmpty()) null else MatchCentreData(squads, comparisons, emptyList(), "")
         return MatchDetails(result, incidents, lineups, phase, state?.s("shortDetail"), comp?.let { goals(it) }, centre = centre)
     }
     fun liveMatch(ctx: Context, event: SportEvent, force: Boolean, enrich: Boolean? = null): Pair<SportEvent, MatchDetails?> {
@@ -798,7 +803,12 @@ object Sports {
             incidents = extra.incidents.ifEmpty { details.incidents },
             lineups = extra.lineups.ifEmpty { details.lineups },
             centre = extra.centre?.let { enrichedCentre ->
-                enrichedCentre.copy(stats = enrichedCentre.stats.ifEmpty { details.centre?.stats.orEmpty() })
+                val espn = details.centre?.squads.orEmpty().ifEmpty { espnSquads(details.lineups) }
+                val confirmed = enrichedCentre.squads.takeIf { teams ->
+                    teams.size == 2 && teams.all { side -> side.starters.size == 11 && side.starters.all { it.row > 0 } }
+                }
+                enrichedCentre.copy(squads = confirmed ?: espn.ifEmpty { enrichedCentre.squads },
+                    stats = enrichedCentre.stats.ifEmpty { details.centre?.stats.orEmpty() })
             } ?: details.centre
         ) else extra ?: details
         return resolved.copy(score=details?.score?.ifBlank { resolved.score } ?: resolved.score,

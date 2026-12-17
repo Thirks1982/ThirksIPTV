@@ -371,7 +371,7 @@ private fun CentreMatchCard(
         Column(Modifier.padding(horizontal = 11.dp, vertical = if (featured) 14.dp else 7.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 match.leagueBadge?.takeIf { it.isNotBlank() }?.let { Crest(match.league, it, 18.dp) }
-                Text(match.league, Modifier.weight(1f), color = centreMuted, maxLines = 1,
+                Text(if (match.kind == "ufc") "UFC" else match.league, Modifier.weight(1f), color = centreMuted, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                 val label = when (status) {
                     MatchStatus.Live -> "Live" + match.liveStatus.takeIf { it.isNotBlank() && !it.equals("live", true) }

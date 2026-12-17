@@ -201,7 +201,7 @@ internal fun MatchOverview(
 
 @Composable
 internal fun MatchLineups(event: SportEvent, centre: MatchCentreData?, fallback: List<String>, modifier: Modifier) {
-    val squads = centre?.squads.orEmpty()
+    val squads = remember(centre, fallback) { centre?.squads.orEmpty().ifEmpty { espnSquads(fallback) } }
     val home = squads.firstOrNull { Sports.teamMatches(it.name, event.home) }
     val away = squads.firstOrNull { Sports.teamMatches(it.name, event.away) }
     val ordered = if (home != null && away != null && home != away) listOf(home, away) else squads
