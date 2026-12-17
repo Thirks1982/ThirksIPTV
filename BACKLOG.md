@@ -329,3 +329,109 @@ Deduplicate home history by title while keeping saved progress. Combine source s
 - [ ] Verify portrait disk-cache reuse from 0.21.54 on reopening cast/person pages; fix redundant downloads if still present.
 
 Bundle refinements into a focused update; owner performs functional device testing. Essential compile checks and one APK when implementation is requested. No playback engine investigation for suspected provider-side black screens.
+
+## Owner acceptance review — 17 December 2026 (partial)
+
+39 items explicitly accepted by owner. Review stopped before completion because of length. Unchecked items are not yet accepted, not necessarily absent or broken; audit existing implementation before refining. This review supersedes older acceptance gates only for the specific accepted features. No new app changes requested. SurfaceView channel switching is accepted with the temporary first-frame handoff; direct SurfaceView startup investigation remains open.
+
+### Playback and stability
+
+- [x] ExoPlayer only
+- [x] Android Native and engine switching disabled
+- [x] HLS default for Live TV only
+- [x] Stream format selection in player Options
+- [x] Surface selection in player Options
+- [x] SurfaceView channel switching working
+- [x] TextureView first-frame workaround reliable
+- [x] Live TV buffering resolved
+- [x] Single-connection channel switching works
+- [ ] Dolby Atmos badge
+- [ ] Verified HDR/Dolby Vision badges
+- [ ] Diagnostics accuracy
+- [ ] Automatic recovery
+- [ ] Mobile rotation
+- [ ] Remote focus jumps
+- [ ] Search keyboard focus
+
+### Movies and TV shows
+
+- [x] Unified catalogues
+- [x] Duplicate titles merged
+- [x] Source filters
+- [x] Unified details
+- [x] Watch now and Find streams
+- [x] Source quality and file size
+- [x] Episode lists and matching
+- [x] Fullscreen trailers
+- [x] Cast biographies and photos
+- [x] Actor filmographies
+- [x] Director and creator filmographies
+- [ ] Remember preferred source
+- [ ] Trailer alignment
+- [ ] Related title source discovery
+- [ ] Persistent artwork and portrait caching
+
+### Live TV
+
+- [x] Automatic merging
+- [x] Cross-group merging
+- [x] Original group memberships
+- [x] Manual merge/unmerge
+- [x] Fullscreen quality selection
+- [x] Mini player quality selection
+- [ ] Global merging toggle
+- [ ] Long-press quality details
+- [ ] Shared favourites
+- [ ] Shared history and EPG
+- [ ] Remember preferred variant
+- [ ] Passive quality learning
+- [ ] Intelligent selection
+- [ ] Automatic fallback
+
+### Sports Centre
+
+- [x] Live matches
+- [x] Competition filters
+- [x] Team crests and competition logos
+- [x] Hybrid mode
+- [x] Incident timeline
+- [x] Goals cards and substitutions
+- [x] Match-to-IPTV matching
+- [x] Spoiler-free mode
+- [ ] Redesigned layout
+- [ ] My Teams fixtures/results
+- [ ] Cached fixtures/results
+- [ ] On-demand enhanced details
+- [ ] Quota protection
+- [ ] Horizontal formations
+- [ ] Ratings and statistics
+- [ ] Preferred sports channel
+- [ ] Live score overlay
+- [ ] Companion notifications
+
+### Home and navigation
+
+- [x] Five-second carousel
+- [x] Adaptive artwork backgrounds
+- [x] Separate recent channels and movies
+- [x] Live TV Continue Watching default
+- [x] Mobile bottom navigation
+- [ ] Dark glass refinement
+- [ ] High contrast focus
+- [ ] Floating menu
+- [ ] Menu ordering/visibility
+- [ ] Home row customisation
+- [ ] Pause carousel during navigation
+- [ ] Trending cache
+- [ ] Background transitions
+- [ ] Restore focus/scroll
+- [ ] Combined Live TV/EPG
+- [ ] Larger mini player
+- [ ] Searchable settings
+- [ ] Foldable/tablet layout
+- [ ] PiP
+- [ ] Reduced motion
+
+### Not yet reviewed
+
+Discovery/watchlist, external streaming services, VPN and Dropbox (parked), phone companion and remaining enhancements retain their existing backlog and implementation status. Do not interpret blank selections as failures. Review one small feature area at a time; prioritise refinements over rebuilding existing features.
