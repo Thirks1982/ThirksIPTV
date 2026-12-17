@@ -587,3 +587,34 @@ Audit current Dropbox and encrypted storage code first. Essential compilation ch
 The separate encrypted sync file uses conditional creation or revision updates. Pending changes live in the app’s durable settings and profile stores, compared with an encrypted per-device journal on retry. A lost response is reconciled against uploaded item versions. Automatic work waits during playback. Retry runs while the process is alive and resumes at launch. Changing a saved passphrase does not re-encrypt the sync file. Restore the original passphrase to unlock it.
 
 - [ ] Owner acceptance on two devices. Verify restart/update and key loss, selective sync, simultaneous edits, offline deletions and progress resets, reconnect after interruption or revocation, inactive WireGuard imports with an existing tunnel, playback and manual recovery. Confirm real Dropbox behaviour before Phase 3C.
+
+## Owner-approved expanded Sports Centre refinements — 17 December 2026
+
+### 7C — Hybrid data foundation
+- [ ] Compare actual ESPN, API-Sports (Football/MMA) and TheSportsDB responses for completed/upcoming football and UFC events and boxing; document fields, coverage, freshness, plan restrictions, request cost and gaps before implementation.
+- [ ] Configurable per-field preferred providers with automatic fallback enabled by default; validate actual availability and report any unsupported defaults rather than silently changing them.
+- [ ] Shared persistent data/artwork caches, stable cross-provider identities, deduplicated requests, provider diagnostics and quota protection. Preserve on-demand API-Sports enrichment.
+
+Approved preferred defaults:
+- ESPN: fixtures and schedules, live scores and results, match incidents, UFC fight cards.
+- API-Sports: detailed statistics, lineups, player ratings.
+- TheSportsDB: player faces, player biographies, competition information, team information, match thumbnails, event banners and posters, boxing events, TV broadcasters.
+
+### 7D — Football discovery
+- [ ] Player portraits in lineups; selectable player profiles and biographies.
+- [ ] Dedicated team details pages.
+- [ ] Dedicated competition pages with banners/artwork, tables, fixtures, results and TV rights (broadcast matching in 7G).
+
+### 7E — Combat sports
+- [ ] Enhanced UFC event details and fighter profiles, historical results where available.
+- [ ] Boxing as a selectable competition; full future UFC/boxing fight cards within Sports Centre. Show missing data honestly.
+
+### 7F — Home and artwork
+- [ ] Reorderable/hideable Featured Sport banner on Home featuring next major selected combat event and relevant football matches when available; keep full future fight cards in Sports Centre.
+- [ ] TheSportsDB football match thumbnails; prefer landscape event banner/thumbnail, then poster/adaptive background, then existing fighter photos/team crests. Reuse 6A/6B caches and customisation.
+
+### 7G — Broadcasters and channel quality
+- [ ] Event-specific broadcasters and valid dated competition TV rights; UK priority with international alternatives. Distinguish exact EPG match, event broadcaster, competition rights and suggestions; expired rights must not imply current coverage.
+- [ ] Quality-ranked channel matching using existing passive playback measurements, match confidence, preferred region/channel, verified quality/frame rate and reliability; distinguish advertised/unknown quality, no stream probing.
+
+Audit existing implementation before each stage. Preserve shared Home/Sports cache, competition selections, spoiler-free behaviour, mobile/remote navigation, VPN and single-connection playback. Load biographies and historical details on demand. No extra enhanced polling or unnecessary dependencies. 7C begins with research-only comparison and no APK; implement preferences/data changes only after comparison review. Each implementation stage requires essential checks, one signed APK and owner testing before advancing.
