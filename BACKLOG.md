@@ -452,6 +452,8 @@ Implemented for 0.23.7. Device acceptance is pending.
 
 ### 7B — Visual redesign
 
+- [ ] Add UFC results for completed events in Sports Centre. Show bout winners, method, round and finish time where supplied. Respect spoiler-free mode.
+
 - [x] 0.23.12 · Refresh older ESPN UFC snapshots missing fighter URLs before football updates. Show refreshed records in open fight details and log URL coverage.
 - [ ] Check image rendering on an upgraded device with the existing cache.
 
