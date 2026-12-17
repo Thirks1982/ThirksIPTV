@@ -61,7 +61,8 @@ data class SportEvent(
     val bouts: List<String>? = null,
     val leagueBadge: String? = null,
     val eventArtwork: String? = null,
-    val fights: List<UfcBout>? = null
+    val fights: List<UfcBout>? = null,
+    val keyIncidents: List<String>? = null
 )
 
 data class Standing(
@@ -219,6 +220,30 @@ object Sports {
         }
     }
 
+    private fun resultIncidents(comp: JsonObject): List<String> = comp.list("details").mapNotNull { play ->
+        val type = play.obj("type")?.s("text").orEmpty()
+        val goal = play.s("scoringPlay") == "true" && play.s("shootout") != "true"
+        val red = play.s("redCard") == "true" || type.contains("red card", true) ||
+            type.contains("second yellow", true)
+        if (!goal && !red) return@mapNotNull null
+        val athletes = play.list("athletesInvolved")
+        val actor = athletes.firstOrNull()?.s("displayName").orEmpty()
+        val assist = play.obj("assist")?.s("displayName").orEmpty()
+            .ifBlank { play.obj("assistedBy")?.s("displayName").orEmpty() }
+            .ifBlank { play.s("assistedBy") }.ifBlank {
+            athletes.firstOrNull { it.s("role").equals("assist", true) }?.s("displayName").orEmpty()
+        }
+        val label = when {
+            red -> "Red card"
+            play.s("ownGoal") == "true" -> "Own goal"
+            play.s("penaltyKick") == "true" -> "Penalty goal"
+            else -> "Goal"
+        }
+        listOf(play.obj("clock")?.s("displayValue").orEmpty(), label, actor,
+            if (goal && assist.isNotBlank() && assist != actor) "Assisted by $assist" else "")
+            .filter { it.isNotBlank() }.joinToString(" · ")
+    }.distinct().take(16)
+
     internal fun parseEspnEvent(o: JsonObject, fallbackLeague: String, slug: String = ""): SportEvent? {
         val rawDate = o.s("date")
         val t = runCatching { espnIsoShort.parse(rawDate)!!.time }.getOrNull()
@@ -275,7 +300,7 @@ object Sports {
             homeBadge = badge(homeComp), awayBadge = badge(awayComp),
             homeColour = homeComp.obj("team")?.s("color"), awayColour = awayComp.obj("team")?.s("color"),
             venue = comp.obj("venue")?.s("fullName"),
-            score = scoreText, scorers = goals(comp),
+            score = scoreText, scorers = goals(comp), keyIncidents = resultIncidents(comp),
             liveStatus = liveStatusText, phase = state, leagueSlug = slug.ifBlank { o.obj("league")?.s("slug").orEmpty() }
         )
     }
@@ -1395,17 +1420,26 @@ fun TablesScreen(onTeam:(String)->Unit = {}) {
                     TextButton(onClick=close){Text("Close")}
                 }
                 if (stale) Text("Update failed · Showing the last available match details",color=Color(0xffffd477))
-                val tabs = listOf("Overview") + if (centre?.reports?.isNotEmpty() == true) listOf("Players") else emptyList()
-                if (tabs.size > 1) Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                val tabs = listOf("Overview", "Line-ups", "Stats", "Incidents") +
+                    if (centre?.reports?.isNotEmpty() == true) listOf("Players") else emptyList()
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     tabs.forEach { name -> FilterChip(selected=section==name,onClick={section=name},label={Text(name)}) }
                 }
-                if (centre != null && tabs.size > 1 && section == "Players") {
-                    CentreSection(centre,current,section,revision) { section="Players" }
-                } else {
-                    MatchOverview(current, centre, details?.lineups.orEmpty(),
-                        details?.incidents ?: current.scorers.orEmpty(),
-                        if (busy) "Loading match details…" else "No incidents supplied.",
-                        Modifier.weight(1f))
+                val incidents = details?.incidents.orEmpty().ifEmpty { current.keyIncidents.orEmpty().ifEmpty { current.scorers.orEmpty() } }
+                val message = if (busy) "Loading match details…" else "No incidents supplied."
+                when (section) {
+                    "Line-ups" -> MatchLineups(current, centre, details?.lineups.orEmpty(), Modifier.weight(1f))
+                    "Stats" -> LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        val stats = centre?.stats.orEmpty()
+                        if (stats.isEmpty()) item { Text("No statistics supplied.") }
+                        items(stats) { ComparisonRow(it) }
+                    }
+                    "Incidents" -> LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (incidents.isEmpty()) item { Text(message) }
+                        items(incidents) { MatchIncidentRow(it) }
+                    }
+                    "Players" -> if (centre != null) CentreSection(centre,current,section,revision) { section="Players" }
+                    else -> MatchOverview(centre, incidents, message, Modifier.weight(1f))
                 }
             }
         }
@@ -1413,7 +1447,7 @@ fun TablesScreen(onTeam:(String)->Unit = {}) {
 }
 
 /** Render icons only for recognised event labels; retain the supplied incident text. */
-@Composable internal fun MatchIncidentRow(line:String) {
+@Composable internal fun MatchIncidentRow(line:String, compact: Boolean = false) {
     val event=line.lowercase(Locale.ROOT)
     val red=Regex("red card|second yellow").containsMatchIn(event)
     val yellow=!red && event.contains("yellow card")
@@ -1429,6 +1463,7 @@ fun TablesScreen(onTeam:(String)->Unit = {}) {
                 else -> Text("·",color=Theme.accent)
             }
         }
-        Text(line,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+        Text(line,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium,
+            maxLines = if (compact) 2 else Int.MAX_VALUE, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }

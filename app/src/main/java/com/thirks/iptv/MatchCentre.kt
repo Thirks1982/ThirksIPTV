@@ -100,7 +100,7 @@ internal fun parseCentre(root:JsonObject): MatchCentreData {
 }
 
 @Composable
-private fun ComparisonRow(stat:Comparison) {
+internal fun ComparisonRow(stat:Comparison) {
     var focus by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().onFocusChanged { focus=it.isFocused }.glass(RoundedCornerShape(10.dp),focus)
         .focusable().padding(10.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -159,13 +159,9 @@ private fun Modifier.drawPitch() = drawBehind {
 
 @Composable
 internal fun MatchOverview(
-    event: SportEvent, centre: MatchCentreData?, fallback: List<String>,
-    incidents: List<String>, emptyIncidents: String, modifier: Modifier = Modifier
+    centre: MatchCentreData?, incidents: List<String>, emptyIncidents: String,
+    modifier: Modifier = Modifier
 ) {
-    val squads = centre?.squads.orEmpty()
-    val home = squads.firstOrNull { Sports.teamMatches(it.name, event.home) }
-    val away = squads.firstOrNull { Sports.teamMatches(it.name, event.away) }
-    val ordered = if (home != null && away != null && home != away) listOf(home, away) else squads
     val stats = centre?.stats.orEmpty()
     LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
@@ -174,14 +170,17 @@ internal fun MatchOverview(
                     Column(columnModifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text("Statistics", style = MaterialTheme.typography.titleMedium)
                         if (stats.isEmpty()) Text("Statistics are unavailable for this match.")
-                        stats.forEach { ComparisonRow(it) }
+                        val preferred = listOf("possession", "shots", "on goal", "on target", "corner")
+                        stats.sortedBy { stat ->
+                            preferred.indexOfFirst { stat.label.contains(it, true) }.let { if (it < 0) preferred.size else it }
+                        }.take(5).forEach { ComparisonRow(it) }
                     }
                 }
                 val timeline: @Composable (Modifier) -> Unit = { columnModifier ->
                     Column(columnModifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text("Incidents", style = MaterialTheme.typography.titleMedium)
                         if (incidents.isEmpty()) Text(emptyIncidents)
-                        incidents.forEach { MatchIncidentRow(it) }
+                        incidents.take(5).forEach { MatchIncidentRow(it, compact = true) }
                     }
                 }
                 if (maxWidth >= 680.dp) {
@@ -197,13 +196,23 @@ internal fun MatchOverview(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun MatchLineups(event: SportEvent, centre: MatchCentreData?, fallback: List<String>, modifier: Modifier) {
+    val squads = centre?.squads.orEmpty()
+    val home = squads.firstOrNull { Sports.teamMatches(it.name, event.home) }
+    val away = squads.firstOrNull { Sports.teamMatches(it.name, event.away) }
+    val ordered = if (home != null && away != null && home != away) listOf(home, away) else squads
+    LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Text("Line-ups", style = MaterialTheme.typography.titleMedium) }
         if (ordered.size >= 2 && ordered.take(2).all { squad ->
                 squad.starters.isNotEmpty() && squad.starters.all { it.row > 0 }
             }) {
             item { OpposingPitch(ordered[0], ordered[1]) }
         } else if (fallback.isNotEmpty()) {
-            items(fallback) { Text(it) }
+            items(fallback) { Text(it, Modifier.focusable().padding(5.dp)) }
         } else {
             item { Text("Line-ups are unavailable for this match.") }
         }

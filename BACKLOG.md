@@ -452,6 +452,9 @@ Implemented for 0.23.7. Device acceptance is pending.
 
 ### 7B — Visual redesign
 
+- [x] Match details now have a dedicated Line-ups tab and compact Overview previews, with full Stats and Incidents tabs. Results show supplied goals, assists and dismissals when spoilers are enabled.
+- [ ] Verify on device with a match that supplies formation coordinates and results that supply named assists and red cards.
+
 Implemented for 0.23.8. Device acceptance is pending.
 
 - [x] Added a widescreen Sports Centre overview with featured live matches, compact fixtures and results, and the existing section filters.

@@ -396,6 +396,14 @@ private fun CentreMatchCard(
             } else {
                 UfcCardContent(match)
             }
+            if (status == MatchStatus.Final && match.kind == "football" && !hideScores) {
+                val keyEvents = match.keyIncidents.orEmpty().ifEmpty { match.scorers.orEmpty() }
+                keyEvents.take(4).forEach { incident ->
+                    Text(incident, style = MaterialTheme.typography.labelMedium, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis)
+                }
+                if (keyEvents.size > 4) Text("+${keyEvents.size - 4} more", style = MaterialTheme.typography.labelSmall)
+            }
             Text(kickoff, color = centreMuted, style = MaterialTheme.typography.labelMedium)
         }
     }
