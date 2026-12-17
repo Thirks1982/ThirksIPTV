@@ -908,7 +908,9 @@ object Sports {
             val slug = summarySlug(e)
             val date = espnDateRange.format(java.util.Date(e.start))
             val mapped = SportIdentity.event(ctx,e,"espn")
-            if (mapped != null) e.copy(id=mapped) else if (slug == "all") e else runCatching {
+            if (mapped != null) e.copy(id=mapped,
+                homeId=SportIdentity.mappedTeam(ctx,e,e.homeId,"espn"),
+                awayId=SportIdentity.mappedTeam(ctx,e,e.awayId,"espn")) else if (slug == "all") e else runCatching {
                 val options = fetchJson("https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/scoreboard?dates=$date")
                     .list("events").mapNotNull { parseEspnEvent(it,e.league,slug) }
                 SportIdentity.unique(e,options)?.takeIf { SportIdentity.link(ctx,e,it) }
@@ -1543,6 +1545,15 @@ fun TablesScreen(onTeam:(String)->Unit = {}) {
     var quota by remember(e.id) { mutableStateOf(FootballData.quotaNotice(ctx)) }
     LaunchedEffect(e.id,revision) {
         busy=true
+        if (revision==0 && details==null) {
+            val cached=withContext(Dispatchers.IO) {
+                val target=e.matchId?.let { e.copy(id=it,matchId=null) } ?: e
+                val standard=Sports.cachedMatchDetails(ctx,target)
+                val enhanced=FootballData.match(ctx,target,false,false)?.second
+                mergeDetails(SportPolicy.read(ctx),target,standard,enhanced)
+            }
+            if (cached!=null) details=cached
+        }
         var refresh = revision > 0 && !more
         var explicit = more
         var previous: String? = snapshotStage(current)

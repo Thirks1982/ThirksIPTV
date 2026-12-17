@@ -67,7 +67,7 @@ internal object FootballData {
     private fun request(ctx: Context, path: String): JsonObject? {
         val p = prefs(ctx)
         val key = p.getString("key", "").orEmpty()
-        val exhausted = quotaState(ctx) >= 95
+        val exhausted = quotaState(ctx) >= 95 || !SportsRequests.withinQuota(FOOT)
         if (key.isBlank() || !SportsRequests.ready(FOOT) || (path != "status" && (exhausted || System.currentTimeMillis() < blockedUntil))) {
             FixtureLog.add(FixtureTrace("API-Football","Skipped $path",
                 if (key.isBlank()) "No key saved" else if (exhausted) "95% quota stop" else "Waiting after a provider rejection or rate limit",true))
@@ -81,6 +81,7 @@ internal object FootballData {
             else -> "Fixtures"
         }
         fun quota(left:Int, limit:Int) {
+            SportsRequests.allowance(FOOT,left.coerceAtLeast(0),limit)
             p.edit().putString("quota","$left of $limit daily requests left")
                 .putInt("dailyLimit",limit).putInt("remaining",left).putLong("quotaDay",System.currentTimeMillis()/86400000L).apply()
         }
@@ -272,7 +273,12 @@ internal object FootballData {
         val now = System.currentTimeMillis()
         fun verified(row: JsonObject): SportEvent? {
             if (row.child("league").field("id").toIntOrNull() != league) return null
-            return parse(row,e.leagueSlug)?.takeIf { SportIdentity.same(e,it) }
+            return parse(row,e.leagueSlug)?.takeIf { candidate ->
+                SportIdentity.same(e,candidate) &&
+                    SportIdentity.event(ctx,e,"api")?.let { it==candidate.id } != false &&
+                    SportIdentity.mappedTeam(ctx,e,e.homeId,"api")?.let { it==candidate.homeId } != false &&
+                    SportIdentity.mappedTeam(ctx,e,e.awayId,"api")?.let { it==candidate.awayId } != false
+            }
         }
         val old = runCatching {
             check(file.length() in 1..1048576L && freshSports(now,file.lastModified(),FINAL_TTL))

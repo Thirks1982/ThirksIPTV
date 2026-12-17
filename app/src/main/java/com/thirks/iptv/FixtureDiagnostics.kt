@@ -68,6 +68,8 @@ internal fun FixtureDiagnostics() {
     Text("Football · Home & Sports Centre", color = Theme.accent)
     Text(device)
     Text(SportsRequests.report())
+    val age = System.currentTimeMillis()-Sports.updated
+    Text(if (Sports.updated>0 && age>=0) "Shared schedule · ${age/1000}s old" else "Shared schedule · age unknown")
     Text(FootballData.quotaNotice(ctx))
     Text("Football source · ${FootballData.mode(ctx)} · " +
         if (FootballData.usesApi(ctx)) "API-Football on demand" else "API-Football disabled")

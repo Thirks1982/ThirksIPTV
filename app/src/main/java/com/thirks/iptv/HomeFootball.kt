@@ -135,7 +135,9 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
     var loading by remember { mutableStateOf(true) }
     var incomplete by remember { mutableStateOf(emptySet<String>()) }
     val leagues = schedules.keys + layout.competitions
-    val failures = incomplete.filter { it == slug || (slug in setOf("selected", "mine", "live") && it in leagues) }
+    val failures = incomplete.filter {
+        if (ufcOnly) it=="ufc" else it!="ufc" && (it==slug || (slug in setOf("selected","mine","live") && it in leagues))
+    }
 
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect

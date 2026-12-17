@@ -64,6 +64,52 @@ internal object SportsMetadata {
         return candidate
     }
 
+    // Explicit consumers only. No Home polling, channel inference or navigation.
+    fun boxing(ctx:Context, completed:Boolean):List<SportEvent> {
+        if (!SportPolicy.read(ctx).allows(SportField.Boxing,DB)) return emptyList()
+        val endpoint=if (completed) "eventspastleague" else "eventsnextleague"
+        val data=lookup(ctx,"$endpoint.php?id=4445",3600000L) ?: return emptyList()
+        return boxingRows(data)
+    }
+
+    internal fun boxingRows(root:JsonObject) = root.rows("events").filter {
+        it.field("idLeague")=="4445" && it.field("strEvent").isNotBlank()
+    }.mapNotNull { Sports.parseTsdb(it,"boxing")?.copy(leagueSlug="boxing") }
+        .groupBy { it.id }.values.mapNotNull { it.distinct().singleOrNull() }
+
+    data class Broadcast(val territory:String,val service:String,val source:String)
+
+    fun broadcasters(ctx:Context, target:SportEvent, espnEvent:JsonObject? = null):List<Broadcast> {
+        val policy=SportPolicy.read(ctx)
+        return policy.order(SportField.TV).flatMap { source ->
+            if (source==ESPN) espnTvRows(target,espnEvent)
+            else {
+                val verified=if (target.id.startsWith("tsdb:")) target else event(ctx,target)
+                val id=verified?.id?.removePrefix("tsdb:")?.toLongOrNull() ?: return@flatMap emptyList()
+                val data=lookup(ctx,"lookuptv.php?id=$id",3600000L) ?: return@flatMap emptyList()
+                tvRows(data,id)
+            }
+        }.distinctBy { it.territory.lowercase() to it.service.lowercase() }
+    }
+
+    internal fun espnTvRows(target:SportEvent, row:JsonObject?):List<Broadcast> {
+        val prefix=when(target.kind) {
+            "football" -> "espn:"
+            "ufc" -> "ufc-espn:"
+            else -> return emptyList()
+        }
+        if (row==null || row.field("id").isBlank() || target.id!=prefix+row.field("id")) return emptyList()
+        return row.rows("competitions").flatMap { it.rows("geoBroadcasts") }.mapNotNull {
+            val territory=it.field("region")
+            val service=it.child("media").field("shortName")
+            if (territory.isBlank() || service.isBlank()) null else Broadcast(territory,service,ESPN)
+        }.distinct()
+    }
+
+    internal fun tvRows(root:JsonObject,id:Long) = root.rows("tvevent").filter {
+        it.field("idEvent").toLongOrNull()==id && it.field("strCountry").isNotBlank() && it.field("strChannel").isNotBlank()
+    }.map { Broadcast(it.field("strCountry"),it.field("strChannel"),DB) }.distinct()
+
     fun info(ctx: Context, event: SportEvent, field: SportField, home: Boolean): String {
         val policy = SportPolicy.read(ctx)
         val name = if (home) event.home else event.away

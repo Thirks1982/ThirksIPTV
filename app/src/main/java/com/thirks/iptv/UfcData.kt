@@ -16,6 +16,7 @@ internal object UfcData {
     private var cached:List<SportEvent>? = null
     private var expires = 0L
     private var lastAttempt = 0L
+    private var lastSuccess = 0L
     @Synchronized fun clear() { cached=null; expires=0; lastAttempt=0 }
 
     internal fun cardKey(title: String): String {
@@ -94,6 +95,7 @@ internal object UfcData {
     private fun request(path:String,key:String):JsonObject? {
         fun report(message:String,failed:Boolean) = FixtureLog.add(FixtureTrace("API-MMA","GET $path",message,failed))
         HomeDiagnostics.request()
+        if (path!="status" && !SportsRequests.withinQuota(MMA)) return null
         val connection=URL("https://v1.mma.api-sports.io/$path").openConnection() as HttpURLConnection
         return try {
             connection.instanceFollowRedirects=false
@@ -133,6 +135,7 @@ internal object UfcData {
         val usage=response.child("requests")
         val used=usage.field("current").toIntOrNull()
         val limit=usage.field("limit_day").toIntOrNull()
+        if (used!=null && limit!=null) SportsRequests.allowance(MMA,(limit-used).coerceAtLeast(0),limit)
         return "MMA active"+if (used!=null && limit!=null) " · $used of $limit daily requests used" else ""
     }
 
@@ -227,7 +230,8 @@ internal object UfcData {
         cached=result?.take(60)?.let { rows ->
             if (rows.any { !it.id.startsWith("tsdb:") }) rows
             else rows.map { it.copy(eventArtwork=null).withArtwork(it,policy) }
-        } ?: cached?.filter { it.start>now }?.takeIf { it.isNotEmpty() }?.map { it.copy(savedAt=it.savedAt ?: now) }
+        } ?: cached?.filter { it.start>now }?.takeIf { it.isNotEmpty() }?.map { it.copy(savedAt=it.savedAt ?: lastSuccess.takeIf { stamp -> stamp>0 }) }
+        if (result!=null) lastSuccess=now
         expires=now+when {
             result==null -> 900000L
             cached.orEmpty().any { now in it.start..it.start+12*3600000L } -> 300000L

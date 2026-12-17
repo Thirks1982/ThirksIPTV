@@ -76,7 +76,27 @@ internal class ProviderWindow {
     var count = 0
     var success = 0L
     var last = 0
-    var remaining: Int? = null
+    private var allowanceDay = -1L
+    private var remaining: Int? = null
+    private var limit: Int? = null
+
+    fun allowance(left: Int?, total: Int?, now: Long) {
+        if (left == null || left < 0) return
+        if (allowanceDay != now/SPORTS_DAY) limit=null
+        allowanceDay=now/SPORTS_DAY
+        remaining=left
+        if (total!=null && total>0) limit=total
+    }
+    fun level(now: Long) = if (allowanceDay==now/SPORTS_DAY) quotaLevel(remaining ?: Int.MAX_VALUE,limit ?: 0) else 0
+    fun quota(now: Long): String {
+        if (allowanceDay!=now/SPORTS_DAY) return ""
+        val suffix=when(level(now)) {
+            95 -> " · 95% stop"
+            80 -> " · 80% warning"
+            else -> ""
+        }
+        return " · $remaining of ${limit ?: "unknown"} left$suffix"
+    }
     fun response(code: Int, retry: String?, now: Long) {
         last = code
         if (code in 200..299) success = now
@@ -91,6 +111,9 @@ internal class ProviderWindow {
 // Only fixed provider labels and numeric transport metadata cross this boundary.
 internal object SportsRequests {
     private val windows = listOf(ESPN, FOOT, MMA, DB).associateWith { ProviderWindow() }
+    @Synchronized fun allowance(source:String,left:Int,total:Int) =
+        windows.getValue(source).allowance(left,total,System.currentTimeMillis())
+    @Synchronized fun withinQuota(source:String) = windows.getValue(source).level(System.currentTimeMillis()) < 95
     @Synchronized fun ready(source: String) = System.currentTimeMillis() >= windows.getValue(source).until
     @Synchronized fun limited(source: String) = windows.getValue(source).response(429,null,System.currentTimeMillis())
     fun code(source: String, c: HttpURLConnection): Int {
@@ -102,7 +125,8 @@ internal object SportsRequests {
         val status = c.responseCode
         synchronized(this) {
             window.response(status, c.getHeaderField("Retry-After"), System.currentTimeMillis())
-            c.getHeaderField("x-ratelimit-requests-remaining")?.toIntOrNull()?.let { window.remaining = it }
+            window.allowance(c.getHeaderField("x-ratelimit-requests-remaining")?.toIntOrNull(),
+                c.getHeaderField("x-ratelimit-requests-limit")?.toIntOrNull(),System.currentTimeMillis())
         }
         return status
     }
@@ -111,7 +135,7 @@ internal object SportsRequests {
         return windows.entries.joinToString("\n") { (name,w) ->
             val age = if (w.success == 0L) "no response cached" else "last 2xx ${(now-w.success)/1000}s ago"
             "$name · ${w.count} requests · $age" + (if (w.last>0) " · HTTP ${w.last}" else "") +
-                (w.remaining?.let { " · $it left" } ?: "") + if (w.until>now) " · paused ${(w.until-now)/1000}s" else ""
+                w.quota(now) + if (w.until>now) " · paused ${(w.until-now)/1000}s" else ""
         }
     }
 }
@@ -130,11 +154,14 @@ internal object SportIdentity {
     fun same(a: SportEvent, b: SportEvent): Boolean {
         if (a.kind != b.kind || a.leagueSlug.isBlank() || a.leagueSlug != b.leagueSlug ||
             !validTime(a.start) || !validTime(b.start) || abs(a.start-b.start) > 900000L) return false
+        if ((!a.homeId.isNullOrBlank() && a.homeId==a.awayId) ||
+            (!b.homeId.isNullOrBlank() && b.homeId==b.awayId)) return false
         if (a.kind == "ufc") {
             val number = Regex("(?i)\\bufc +(\\d+)\\b")
             val n = number.find(a.title)?.groupValues?.get(1)
             val other = number.find(b.title)?.groupValues?.get(1)
             if (n != other || a.title.contains("TBA",true) || b.title.contains("TBA",true)) return false
+            if (!a.venue.isNullOrBlank() && !b.venue.isNullOrBlank() && canonical(a.venue)!=canonical(b.venue)) return false
             val key = UfcData.cardKey(a.title)
             if (key.split("/").any { it in setOf("","tba","tbc","tbd") }) return false
             return '/' in key && key == UfcData.cardKey(b.title) &&
@@ -148,9 +175,9 @@ internal object SportIdentity {
     fun unique(event: SportEvent, options: List<SportEvent>) = options.filter { same(event,it) }.singleOrNull()
     fun player(name: String, club: String, rows: List<JsonObject>): JsonObject? {
         val full = canonical(name)
-        if (' ' !in full || team(club).isBlank()) return null
+        if (' ' !in full || full.split(" ").any { it.length<2 } || team(club).isBlank()) return null
         return rows.filter { it.field("strSport") == "Soccer" && canonical(it.field("strPlayer")) == full &&
-            team(it.field("strTeam")) == team(club) && it.field("idPlayer").toLongOrNull() != null }.singleOrNull()
+            team(it.field("strTeam")) == team(club) && (it.field("idPlayer").toLongOrNull() ?: 0)>0 }.singleOrNull()
     }
 
     private fun store(ctx: Context) = ctx.getSharedPreferences("sports_links_v1",0)
@@ -165,6 +192,10 @@ internal object SportIdentity {
         links.forEach { (k,v) -> edit.putString(k,v) }
         edit.apply()
         return true
+    }
+    fun mappedTeam(ctx:Context,event:SportEvent,id:String?,target:String):String? {
+        if (id.isNullOrBlank()) return null
+        return lookup(ctx,"team:${event.kind}:${event.id.substringBefore(':')}:$id:$target")
     }
     fun link(ctx: Context, a: SportEvent, b: SportEvent): Boolean {
         if (!same(a,b)) return false

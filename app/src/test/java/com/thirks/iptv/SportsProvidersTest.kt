@@ -90,4 +90,38 @@ class SportsProvidersTest {
         assertEquals("HT",snapshotStage(match.copy(phase="in",liveStatus="Half Time")))
         assertEquals("FT",snapshotStage(match.copy(phase="post")))
     }
+
+    @Test fun isolateDailyAllowancesAndResetAtMidnight() {
+        val mma=ProviderWindow()
+        val football=ProviderWindow()
+        mma.allowance(20,100,time)
+        assertEquals(80,mma.level(time))
+        mma.allowance(5,null,time)
+        assertEquals(95,mma.level(time))
+        assertEquals(0,football.level(time))
+        assertEquals(0,mma.level(time+SPORTS_DAY))
+    }
+
+    @Test fun rejectConflictingIdentities() {
+        assertFalse(SportIdentity.same(match,match.copy(homeId="3",awayId="3")))
+        val card=match.copy(kind="ufc",leagueSlug="ufc",title="UFC 335: Oliveira vs Lopes",venue="Arena A")
+        assertFalse(SportIdentity.same(card,card.copy(venue="Arena B")))
+        val row=JsonParser.parseString("""{"idPlayer":"4","strSport":"Soccer","strPlayer":"J Smith","strTeam":"Brentford"}""").asJsonObject
+        assertNull(SportIdentity.player("J Smith","Brentford",listOf(row)))
+    }
+
+    @Test fun keepOnlyVerifiedEventMetadata() {
+        val data=JsonParser.parseString("""{"events":[
+            {"idEvent":"1","idLeague":"4445","strEvent":"A vs B","strTimestamp":"2026-12-19T17:00:00"},
+            {"idEvent":"2","idLeague":"4443","strEvent":"C vs D","strTimestamp":"2026-12-19T17:00:00"}],
+            "tvevent":[{"idEvent":"1","strChannel":"One","strCountry":"UK"},
+            {"idEvent":"2","strChannel":"Two","strCountry":"UK"},{"idEvent":"1","strChannel":"Three"}]}""").asJsonObject
+        val boxing=SportsMetadata.boxingRows(data).single()
+        assertEquals("tsdb:1",boxing.id)
+        assertTrue(boxing.score.isEmpty() && boxing.phase.isEmpty())
+        assertEquals("One",SportsMetadata.tvRows(data,1L).single().service)
+        val espn=JsonParser.parseString("""{"id":"1","competitions":[{"geoBroadcasts":[{"region":"us","media":{"shortName":"Test"}}]}]}""").asJsonObject
+        assertEquals("Test",SportsMetadata.espnTvRows(match,espn).single().service)
+        assertTrue(SportsMetadata.espnTvRows(match.copy(id="espn:2"),espn).isEmpty())
+    }
 }
