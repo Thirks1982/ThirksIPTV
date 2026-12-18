@@ -3,6 +3,8 @@ package com.thirks.iptv
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,10 +31,22 @@ data class UfcBout(
     val firstImage: String?, val secondImage: String?,
     val group: String?, val division: String?, val status: String?, val billing: Int? = null,
     val winner: String? = null, val method: String? = null, val round: String? = null,
-    val time: String? = null, val scorecards: String? = null, val scheduledRounds: String? = null
+    val time: String? = null, val scorecards: String? = null, val scheduledRounds: String? = null,
+    val providerId: String? = null, val outcome: String? = null, val title: String? = null,
+    val confirmation: String? = null, val sourceUrl: String? = null,
+    val firstAthlete: String? = null, val secondAthlete: String? = null
 ) {
     fun summary() = listOf("$first v $second", division.orEmpty(), status.orEmpty())
         .filter { it.isNotBlank() }.joinToString(" · ")
+}
+
+internal fun boutResult(bout: UfcBout): String? {
+    val winner = bout.winner?.takeIf { it==bout.first || it==bout.second }
+    return listOfNotNull(winner?.let { "$it won" }, when (bout.outcome) { "draw" -> "Draw"; "nc" -> "No contest"; else -> null },
+        bout.method?.takeIf(String::isNotBlank),
+        bout.round?.takeIf { (it.toIntOrNull() ?: 0)>0 }?.let { "Round $it" },
+        bout.time?.takeIf(String::isNotBlank))
+        .joinToString(" · ").ifBlank { null }
 }
 
 internal fun cardGroup(vararg labels: String): String? {
@@ -68,12 +82,23 @@ private fun FighterImage(url: String?, size: Int) {
 
 @Composable
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
-internal fun UfcFightDetails(event: SportEvent, find: () -> Unit, close: () -> Unit) {
+internal fun UfcFightDetails(entry: SportEvent, find: () -> Unit, close: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    val event by produceState(entry,entry) {
+        value = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            when {
+                entry.id.startsWith("boxerbook:") -> Boxerbook.detail(ctx,entry)
+                entry.kind=="ufc" -> UfCalendar.detail(ctx,entry)
+                else -> entry
+            }
+        }
+    }
+    val browser = androidx.compose.ui.platform.LocalUriHandler.current
     val hideScores = ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false)
     var tab by androidx.compose.runtime.saveable.rememberSaveable(event.id) { mutableStateOf("Overview") }
     var selected by remember(event.id) { mutableStateOf<UfcBout?>(null) }
-    val fights = event.fights.orEmpty().filter { it.first.isNotBlank() && it.second.isNotBlank() }
+    val fights = event.fights.orEmpty().filter { it.first.isNotBlank() && it.second.isNotBlank() }.distinct()
+    val completed = event.phase=="post"
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize().padding(12.dp), color = Color(0xFF17191D),
             contentColor = Color.White, shape = RoundedCornerShape(18.dp)) {
@@ -86,35 +111,41 @@ internal fun UfcFightDetails(event: SportEvent, find: () -> Unit, close: () -> U
                 Text(event.title,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
                 Text(listOfNotNull(event.liveStatus.takeIf { it.isNotBlank() },event.venue,event.league.takeIf { it!=event.title }).joinToString(" · "),style=MaterialTheme.typography.labelMedium)
                 Row(Modifier.fillMaxWidth().focusRestorer().focusGroup(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    (listOf("Overview","Fight card") + (if (event.phase=="post") listOf("Results") else emptyList()) + listOf("Where to watch")).forEach { name ->
+                    (listOf("Overview",(if (completed && !hideScores) "Card & results" else "Fight card")) + listOf("Where to watch")).forEach { name ->
                         FilterChip(selected=tab==name,onClick={tab=name},label={Text(name)})
                     }
                 }
                 LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    event.sourceUrl?.let { url -> item("event-source") {
+                        TvCommand(onClick={ browser.openUri(url) }) { Text("Data from Boxerbook") }
+                    } }
                     when(tab) {
                         "Overview" -> {
-                            item { Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(event.start))) }
+                            item { Text(if (event.startTimeKnown!=false) java.text.DateFormat.getDateTimeInstance().format(java.util.Date(event.start))
+                                else java.time.Instant.ofEpochMilli(event.start).atZone(java.time.ZoneOffset.UTC).toLocalDate().toString()+" · Start time unconfirmed") }
                             if (fights.isNotEmpty()) item { Text("${fights.size} verified bouts listed",style=MaterialTheme.typography.titleMedium) }
                             fights.firstOrNull()?.let { bout -> item { Text("Headliner · ${bout.first} v ${bout.second}") } }
                             if (fights.isEmpty()) item { Text("Individual bouts unavailable from this listing.") }
                         }
                         "Where to watch" -> item { TvCommand(onClick=find) { Text("Find channels") } }
                         else -> {
-                            val groups = if (event.kind=="boxing") listOf("Main event","Undercard","Fight card") else listOf("Main card","Prelims","Early prelims","Fight card")
-                            if (fights.isEmpty()) item { Text("Verified fight card unavailable from this listing.") }
-                            groups.forEach { group ->
-                                val rows = fights.filter { (it.group ?: "Fight card")==group && (tab!="Results" || event.phase=="post") }
+                            val groups = fights.groupBy { it.group ?: "Fight card" }
+                            if (completed && !hideScores) event.resultReport?.let { report ->
+                                item("result-report") { Text("Event report · TheSportsDB",fontWeight=FontWeight.Bold); Text(report) }
+                            }
+                            if (fights.isEmpty()) item { Text("Individual bouts unavailable from this listing.") }
+                            groups.forEach { (group,rows) ->
                                 if (rows.isNotEmpty()) {
                                     item("group:$group") { Text(group,style=MaterialTheme.typography.titleMedium) }
-                                    items(rows,key={"${it.first}:${it.second}"}) { bout ->
+                                    items(rows) { bout ->
                                         var focused by remember { mutableStateOf(false) }
                                         Row(Modifier.fillMaxWidth().onFocusChanged { focused=it.isFocused }
                                             .glass(RoundedCornerShape(10.dp),focused).clickable { selected=bout }.padding(10.dp),
                                             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                             FighterImage(bout.firstImage,44)
                                             Column(Modifier.weight(1f)) { Text("${bout.first} v ${bout.second}",fontWeight=FontWeight.SemiBold)
-                                                Text(listOfNotNull(bout.division,bout.scheduledRounds?.let { "$it rounds" },
-                                                    if (!hideScores && event.phase=="post") bout.winner else null).filter { it.isNotBlank() }.joinToString(" · "))
+                                                Text(listOfNotNull(bout.title,bout.division,bout.status?.takeIf { it in setOf("cancelled","canceled","postponed") },bout.scheduledRounds?.let { "$it rounds" },
+                                                    if (!hideScores && completed) boutResult(bout) else null).filter { it.isNotBlank() }.joinToString(" · "))
                                             }
                                             FighterImage(bout.secondImage,44)
                                         }
@@ -133,7 +164,10 @@ internal fun UfcFightDetails(event: SportEvent, find: () -> Unit, close: () -> U
 @Composable
 private fun CombatBoutDetails(event: SportEvent, bout: UfcBout, hideScores: Boolean, close: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    var nativeAthlete by remember(bout) { mutableStateOf<Pair<String,String>?>(null) }
+    var more by remember(bout) { mutableStateOf<String?>(null) }
     var athlete by remember(bout) { mutableStateOf<AthleteReference?>(null) }
+    val browser = androidx.compose.ui.platform.LocalUriHandler.current
     val fighters by produceState<Pair<com.google.gson.JsonObject?,com.google.gson.JsonObject?>>(null to null,bout) {
         value = withContext(kotlinx.coroutines.Dispatchers.IO) {
             SportsMetadata.fighter(ctx,bout.first,event.kind) to SportsMetadata.fighter(ctx,bout.second,event.kind)
@@ -148,10 +182,24 @@ private fun CombatBoutDetails(event: SportEvent, bout: UfcBout, hideScores: Bool
                     listOf(bout.first to (bout.firstImage to fighters.first),bout.second to (bout.secondImage to fighters.second)).forEach { (name,pair) ->
                         Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally) {
                             FighterImage(pair.first,104)
-                            TextButton(onClick={athlete=AthleteReference(pair.second?.field("idPlayer").orEmpty(),name,"",event.kind,photo=pair.first.orEmpty())}) { Text(name) }
+                            TextButton(onClick={
+                                val id = if (name==bout.first) bout.firstAthlete else bout.secondAthlete
+                                if (id!=null) nativeAthlete = name to id
+                                else athlete=AthleteReference(pair.second?.field("idPlayer").orEmpty(),name,"",event.kind,photo=pair.first.orEmpty())
+                            }) { Text(name) }
                             listOf("Record" to pair.second?.field("strRecord"),"Age" to combatAge(pair.second?.field("dateBorn"),event.start),
                                 "Height" to pair.second?.field("strHeight"),"Reach" to pair.second?.field("strReach"),"Weight" to pair.second?.field("strWeight"),
                                 "Honours" to pair.second?.field("strHonours")).filter { !it.second.isNullOrBlank() }.forEach { (label,value) -> Text("$label · $value") }
+                        }
+                    }
+                }
+                bout.sourceUrl?.let { url -> TvCommand(onClick={ browser.openUri(url) }) { Text("Data from Boxerbook") } }
+                if (!hideScores && event.phase=="post") bout.confirmation?.let { Text("Source confirmation · $it") }
+                if (bout.providerId?.startsWith("ufc:")==true && !hideScores) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                        TvCommand(onClick={more="compare"}) { Text("Compare fighters") }
+                        if (event.phase=="post") for ((key,label) in listOf("stats" to "Fight stats","rounds" to "Rounds","scorecards" to "Scorecards")) {
+                            TvCommand(onClick={more=key}) { Text(label) }
                         }
                     }
                 }
@@ -163,6 +211,16 @@ private fun CombatBoutDetails(event: SportEvent, bout: UfcBout, hideScores: Bool
         }
     }
     athlete?.let { AthleteProfile(it,{athlete=null}) }
+    nativeAthlete?.let { (name,id) -> NativeCombatProfile(if (event.kind=="boxing") BOXER else UFCAL,id,name,hideScores) { nativeAthlete=null } }
+    more?.let { section ->
+        val rows by produceState<List<String>?>(null,bout,section) {
+            value = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                (if (section=="compare") UfCalendar.comparison(ctx,bout) else UfCalendar.stats(ctx,bout,section))
+                    ?.let { ufcFactRows(it,section,bout) }.orEmpty()
+            }
+        }
+        CombatProviderFacts(section.replaceFirstChar(Char::uppercase),UFCAL,null,{more=null},rows)
+    }
 }
 
 internal fun combatAge(birth: String?, eventTime: Long): String? = runCatching {

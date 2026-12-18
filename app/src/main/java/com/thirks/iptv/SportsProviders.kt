@@ -12,6 +12,9 @@ import kotlin.math.abs
 internal const val ESPN = "ESPN"
 internal const val FOOT = "API-Football"
 internal const val MMA = "API-MMA"
+internal const val SOCCER = "SoccersAPI"
+internal const val UFCAL = "UFCalendar"
+internal const val BOXER = "Boxerbook"
 internal const val DB = "TheSportsDB"
 internal const val SPORTS_DAY = 86400000L
 internal const val FINAL_TTL = 30 * SPORTS_DAY
@@ -21,18 +24,19 @@ internal enum class SportField(val label: String, vararg val sources: String) {
     Score("Live scores and results", ESPN, FOOT, DB),
     Incidents("Incidents", ESPN, FOOT),
     Cards("UFC cards", ESPN, MMA, DB),
-    Stats("Detailed statistics", FOOT, ESPN),
-    Lineups("Lineups", FOOT, ESPN),
+    CombatDetails("UFC event, fighter and bout details", ESPN, UFCAL),
+    Stats("Detailed statistics", FOOT, ESPN, SOCCER),
+    Lineups("Lineups", FOOT, ESPN, SOCCER),
     Ratings("Player ratings", FOOT),
     Faces("Player portraits", DB, FOOT),
     Bio("Player biographies", DB),
-    Competition("Competition information", DB, ESPN),
-    Team("Team information", DB, ESPN, FOOT),
+    Competition("Competition information", DB, ESPN, SOCCER),
+    Team("Team information", DB, ESPN, FOOT, SOCCER),
     Thumb("Match thumbnails", DB),
     Banner("Event banners", DB),
     Poster("Event posters", DB),
-    Boxing("Boxing events", DB),
-    TV("TV broadcasters", DB, ESPN);
+    Boxing("Boxing events", DB, BOXER),
+    TV("TV broadcasters", DB, ESPN, UFCAL, BOXER, SOCCER);
 
     val key get() = "source_$name"
 }
@@ -110,7 +114,7 @@ internal class ProviderWindow {
 
 // Only fixed provider labels and numeric transport metadata cross this boundary.
 internal object SportsRequests {
-    private val windows = listOf(ESPN, FOOT, MMA, DB).associateWith { ProviderWindow() }
+    private val windows = listOf(ESPN, FOOT, MMA, DB, BOXER, UFCAL, SOCCER).associateWith { ProviderWindow() }
     @Synchronized fun allowance(source:String,left:Int,total:Int) =
         windows.getValue(source).allowance(left,total,System.currentTimeMillis())
     @Synchronized fun withinQuota(source:String) = windows.getValue(source).level(System.currentTimeMillis()) < 95
@@ -238,13 +242,14 @@ internal fun snapshotStage(event: SportEvent): String? = when {
 private fun canonicalBreak(value: String) = SportIdentity.canonical(value) in setOf("ht","half time","halftime")
 
 internal fun mergeDetails(policy: SportPolicy, event: SportEvent, standard: Sports.MatchDetails?,
-                          enhanced: Sports.MatchDetails?, db: SportEvent? = null): Sports.MatchDetails? {
-    if (standard == null && enhanced == null && db == null) return null
+                          enhanced: Sports.MatchDetails?, db: SportEvent? = null, soccer: Sports.MatchDetails? = null): Sports.MatchDetails? {
+    if (standard == null && enhanced == null && db == null && soccer == null) return null
     fun <T> select(field: SportField, read: (Sports.MatchDetails) -> T?): T? =
         policy.order(field).firstNotNullOfOrNull { provider ->
             when (provider) {
                 ESPN -> standard?.let(read)
                 FOOT -> enhanced?.let(read)
+                SOCCER -> soccer?.let(read)
                 else -> null
             }
         }
@@ -266,7 +271,7 @@ internal fun mergeDetails(policy: SportPolicy, event: SportEvent, standard: Spor
     } ?: espnSquads(lines)
     val comparisons = linkedMapOf<String,Comparison>()
     for (source in policy.order(SportField.Stats)) {
-        val data = if (source == FOOT) enhanced else standard
+        val data = when(source) { FOOT -> enhanced; SOCCER -> soccer; ESPN -> standard; else -> null }
         for (row in data?.centre?.stats.orEmpty()) {
             val key = SportIdentity.canonical(row.label)
             val old = comparisons[key]
@@ -274,7 +279,11 @@ internal fun mergeDetails(policy: SportPolicy, event: SportEvent, standard: Spor
         }
     }
     val reports = select(SportField.Ratings) { it.centre?.reports }.orEmpty()
-    val centre = MatchCentreData(squads,comparisons.values.toList(),reports,enhanced?.centre?.referee.orEmpty())
+    val withBench = squads.map { squad ->
+        val bench = standard?.centre?.squads?.singleOrNull { SportIdentity.team(it.name)==SportIdentity.team(squad.name) }?.bench
+        if (squad.bench.isEmpty() && bench!=null) squad.copy(bench=bench) else squad
+    }
+    val centre = MatchCentreData(withBench,comparisons.values.toList(),reports,enhanced?.centre?.referee.orEmpty())
     return Sports.MatchDetails(score,incidents,lines,standard?.phase ?: enhanced?.phase,
         standard?.status ?: enhanced?.status,select(SportField.Incidents) { it.goals?.takeIf(List<String>::isNotEmpty) },centre)
 }

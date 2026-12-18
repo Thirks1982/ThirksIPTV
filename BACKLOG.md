@@ -746,6 +746,14 @@ Manchester United TSDB team 133612 screenshots show team members with cutouts, n
 ### 7E.1 — Fire TV presentation and competition visibility regression
 Owner Fire TV screenshots: Featured Sport cards too large; UFC fallback faces/supporting bouts truncated; Football shows all country/competition groups despite 12 selected. Enforce persisted country and competition visibility in normal Football browsing and shared Home/Overview/Live now feeds; full directory only in Manage countries & competitions, retain explicit favourite-team access and avoid routine fetches for hidden competitions. Reduce TV Featured Sport height approximately 35–40% as proposed starting point, consistent landscape cards, aspect-aware artwork and safe bounds for fighter faces, names and supporting bouts; preserve mobile layout and remote focus. Tone down overly bright adaptive backgrounds as proposed polish. Include in combined 7E.1 APK and acceptance checks.
 
-
 ### Football Focus — approved preferences (2026-12-18)
 User approved defaults: goal alerts ON; red card alerts ON; penalty, kick-off, half-time and full-time alerts OFF; show goalscorer ON; automatic return OFF; remember followed competitions ON; alert duration 10 seconds. Target refresh 30 seconds during active Focus sessions subject to provider limits, superseding earlier 60-second default. ESPN preferred, shared deduplicated polling, quota-aware backoff; no continuous limited-tier enrichment polling. Retain existing approved main-game pin, explicit flip/return, single-stream handoff and landscape player-control-area banner. Planning only; implement after 7E.1. Sidebar remains proposed, not approved.
+
+### Phase 7E.1 implementation and owner acceptance
+
+- [x] Private device credentials and provider preferences for SoccersAPI, UFCalendar and Boxerbook. Bounded persistent caches and 80% warning / 95% stop apply to keyed enrichment. ESPN remains the routine football and UFC feed.
+- [x] Compact Fire TV Featured Sport, safer fighter crops, separate club banner and text, compact squads and standings, and selected competitions in normal Football browsing.
+- [x] SoccersAPI selected-league squads, standings, player details and season stats, plus matched match stats, confirmed starters and event TV entries. Retain ESPN substitutes and optional API-Football enrichment.
+- [x] On-demand UFCalendar fight cards and results, profiles, histories, comparisons, UFC rankings, fight statistics, rounds and scorecards where supplied. Boxerbook schedules, recent results, attributed cards, profiles, histories and heavyweight rankings.
+- [ ] Verify authenticated coverage and remote layout on the owner's device. Check TV and mobile presentation, spoiler controls, unsupported records and playback routing. Confirm provider entitlements and missing match data against selected competitions.
+- [ ] Extend coverage of historical events, untouched boxing divisions, verified portraits with credits, provider-qualified player match stats, independent club manager and honours validation, and permitted fight reports. See SPORTS_DATA.md for current limits.

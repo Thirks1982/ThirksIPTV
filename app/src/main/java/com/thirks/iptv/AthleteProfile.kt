@@ -29,7 +29,7 @@ import kotlinx.coroutines.withContext
 internal data class AthleteReference(
     val id: String, val name: String, val team: String, val sport: String = "football",
     val photo: String = "", val rating: Double? = null, val summary: String = "",
-    val apiFootballId: Boolean = false
+    val apiFootballId: Boolean = false, val soccerSeason: String? = null
 )
 
 @Composable
@@ -38,15 +38,19 @@ internal fun AthleteProfile(reference: AthleteReference, close: () -> Unit, open
     var tab by rememberSaveable(reference.name,reference.sport) { mutableStateOf("Overview") }
     val profile by produceState<JsonObject?>(null, reference.id,reference.name,reference.sport) {
         value = withContext(Dispatchers.IO) {
-            if (reference.apiFootballId) SportsMetadata.player(ctx,PlayerReport(reference.id,reference.team,reference.name,reference.photo,reference.rating,reference.summary))
+            if (reference.soccerSeason!=null) SoccersData.player(ctx,reference)
+            else if (reference.apiFootballId) SportsMetadata.player(ctx,PlayerReport(reference.id,reference.team,reference.name,reference.photo,reference.rating,reference.summary))
             else if (reference.sport in setOf("ufc","boxing") && reference.id.isBlank()) SportsMetadata.fighter(ctx,reference.name,reference.sport)
             else SportsMetadata.playerByTsdbId(ctx,reference.id)
         }
     }
+    val seasonStats by produceState<List<String>>(emptyList(),reference,tab) {
+        if (reference.soccerSeason!=null && tab=="Statistics") value = withContext(Dispatchers.IO) { SoccersData.playerStats(ctx,reference) }
+    }
     val portrait = profile?.field("strCutout").orEmpty().ifBlank { profile?.field("strThumb").orEmpty() }.ifBlank { reference.photo }
     val biography = profile?.field("strDescriptionEN").orEmpty()
     val facts = listOf("Nationality" to profile?.field("strNationality").orEmpty(),
-        "Born" to profile?.field("dateBorn").orEmpty(), "Position" to profile?.field("strPosition").orEmpty(),
+        "Born" to profile?.field("dateBorn").orEmpty(), "Shirt number" to profile?.field("strNumber").orEmpty(), "Position" to profile?.field("strPosition").orEmpty(),
         "Height" to profile?.field("strHeight").orEmpty(), "Weight" to profile?.field("strWeight").orEmpty(),
         "Reach" to profile?.field("strReach").orEmpty(), "Record" to profile?.field("strRecord").orEmpty(),
         "Honours" to profile?.field("strHonours").orEmpty())
@@ -80,11 +84,17 @@ internal fun AthleteProfile(reference: AthleteReference, close: () -> Unit, open
                             if (reference.rating!=null) item { Column { Text("Match rating · ${reference.rating}"); LinearProgressIndicator(progress = { (reference.rating.toFloat()/10f).coerceIn(0f,1f) }, modifier=Modifier.fillMaxWidth()) } }
                             if (reference.summary.isNotBlank()) item { Text(reference.summary) }
                             if (reference.sport!="football") facts.filter { it.first in setOf("Record","Height","Weight","Reach") && it.second.isNotBlank() }.forEach { (label,value) -> item(label) { Text("$label · $value") } }
-                            if (reference.rating==null && reference.summary.isBlank() && facts.none { it.first=="Record" && it.second.isNotBlank() }) item { Text("Verified statistics unavailable.") }
+                            if (seasonStats.isNotEmpty()) item { Text("Season statistics · SoccersAPI") }
+                            items(seasonStats) { Text(it) }
+                            if (seasonStats.isEmpty() && reference.rating==null && reference.summary.isBlank() && facts.none { it.first=="Record" && it.second.isNotBlank() }) item { Text("Verified statistics unavailable.") }
                         }
                         "Career" -> {
                             val clubs = profile?.field("strTeam").orEmpty().ifBlank { reference.team }
                             item { TextButton(onClick = { openTeam(clubs); close() }) { Text(clubs) } }
+                            if (reference.soccerSeason!=null) items(profile?.rows("career").orEmpty()) { role ->
+                                val team = role.child("team").field("name")
+                                if (team.isNotBlank()) Text(listOf(team,role.field("start"),role.field("end")).filter(String::isNotBlank).joinToString(" · "))
+                            }
                             profile?.field("strFormerTeam").orEmpty().takeIf { it.isNotBlank() }?.let { former -> item { Text("Former team · $former") } }
                             profile?.field("dateSigned").orEmpty().takeIf { it.isNotBlank() }?.let { item { Text("Signed · $it") } }
                         }

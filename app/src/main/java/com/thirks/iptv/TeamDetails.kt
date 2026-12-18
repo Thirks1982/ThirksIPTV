@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -40,13 +41,32 @@ internal fun TeamDetails(initial: String, events: List<SportEvent>, close: () ->
     }
     val squad by produceState<List<JsonObject>>(emptyList(), club,tab,metadata?.field("idTeam")) {
         value = emptyList()
-        if (tab=="Squad") metadata?.field("idTeam")?.let { id -> value = withContext(Dispatchers.IO) { SportsMetadata.squad(ctx,id) } }
+        if (tab=="Squad") value = withContext(Dispatchers.IO) {
+            val policy = SportPolicy.read(ctx)
+            val standard = if (policy.allows(SportField.Team,DB)) metadata?.field("idTeam")?.let { SportsMetadata.squad(ctx,it) }.orEmpty()
+                else emptyList()
+            val enhanced = if (reference!=null && policy.allows(SportField.Team,SOCCER)) SoccersData.squad(ctx,reference,club)
+                else emptyList()
+            if (enhanced.isEmpty()) standard else enhanced.map { player ->
+                val profile = standard.singleOrNull { SportIdentity.canonical(it.field("strPlayer"))==SportIdentity.canonical(player.field("strPlayer")) }
+                if (profile==null) player else player.deepCopy().apply {
+                    addProperty("strCutout",profile.field("strCutout"))
+                    addProperty("strThumb",profile.field("strThumb"))
+                }
+            }
+        }
     }
     val table by produceState<List<Standing>>(emptyList(), club, tab, reference?.league) {
         value = emptyList()
         if (tab=="League table" && reference!=null) {
-            withContext(Dispatchers.IO) { Sports.refreshTables(ctx,false) }
-            value = Sports.tables[reference.league].orEmpty()
+            value = withContext(Dispatchers.IO) {
+                val policy = SportPolicy.read(ctx)
+                val enhanced = if (policy.allows(SportField.Competition,SOCCER)) SoccersData.table(ctx,reference) else emptyList()
+                enhanced.ifEmpty {
+                    Sports.refreshTables(ctx,false)
+                    Sports.tables[reference.league].orEmpty()
+                }
+            }
         }
     }
     val now = System.currentTimeMillis()
@@ -54,7 +74,7 @@ internal fun TeamDetails(initial: String, events: List<SportEvent>, close: () ->
     val recent = matches.filter { Sports.finished(it,now) }.sortedByDescending { it.start }
     val badge = metadata?.field("strBadge").orEmpty().ifBlank { matches.firstNotNullOfOrNull { if (Sports.teamMatches(it.home,club)) it.homeBadge else it.awayBadge }.orEmpty() }
     val banner = metadata?.field("strBanner").orEmpty().ifBlank { metadata?.field("strStadiumThumb").orEmpty() }
-    val standing = Sports.tables.values.flatten().firstOrNull { Sports.teamMatches(it.team,club) }
+    val standing = Sports.tables[reference?.league].orEmpty().firstOrNull { Sports.teamMatches(it.team,club) }
     var favourite by remember(club) { mutableStateOf(club in Sports.myTeams) }
     val fmt = remember { SimpleDateFormat("EEE d MMM · HH:mm",Locale.UK) }
     val hideScores = ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false)
@@ -65,12 +85,12 @@ internal fun TeamDetails(initial: String, events: List<SportEvent>, close: () ->
                     TextButton(onClick=close) { Text("← Sports Centre") }
                     TextButton(onClick={ Sports.setMyTeams(ctx, if (favourite) Sports.myTeams - club else Sports.myTeams + club); favourite = !favourite; favouritesChanged(Sports.myTeams) }) { Text(if (favourite) "★ My Teams" else "☆ Add to My Teams") }
                 }
-                Box(Modifier.fillMaxWidth().heightIn(min=130.dp).background(Brush.horizontalGradient(listOf(clubColour(if (reference!=null && Sports.teamMatches(reference.home,club)) reference.homeColour else reference?.awayColour,Color(0xFF294653)),Color(0xFF202830))),RoundedCornerShape(12.dp))) {
-                    if (banner.isNotBlank()) AsyncImage(banner,club,Modifier.fillMaxWidth().height(160.dp),contentScale=ContentScale.Crop)
-                    Row(Modifier.align(Alignment.BottomStart).padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                        Crest(club,badge,64.dp)
+                Column(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(clubColour(if (reference!=null && Sports.teamMatches(reference.home,club)) reference.homeColour else reference?.awayColour,Color(0xFF294653)),Color(0xFF202830))),RoundedCornerShape(12.dp))) {
+                    if (banner.startsWith("https://")) AsyncImage(banner,null,Modifier.fillMaxWidth().height(72.dp),contentScale=ContentScale.Fit)
+                    Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                        Crest(club,badge,42.dp)
                         Column { Text(club,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
-                            standing?.let { Text("League position ${it.pos} · ${it.points} pts") }
+                            standing?.takeUnless { hideScores }?.let { Text("League position ${it.pos} · ${it.points} pts") }
                             metadata?.field("strStadium").orEmpty().takeIf { it.isNotBlank() }?.let { Text(it) }
                         }
                     }
@@ -91,20 +111,34 @@ internal fun TeamDetails(initial: String, events: List<SportEvent>, close: () ->
                             if (squad.isEmpty()) item { Text("Verified squad unavailable.") }
                             squad.groupBy { it.field("strPosition").ifBlank { "Other" } }.toSortedMap().forEach { (position,players) ->
                                 item("position:$position") { Text(position,style=MaterialTheme.typography.titleMedium) }
-                                items(players,key={it.field("idPlayer")}) { player ->
-                                    val name=player.field("strPlayer")
-                                    val photo=player.field("strCutout").ifBlank { player.field("strThumb") }
-                                    TextButton(onClick={ athlete=AthleteReference(player.field("idPlayer"),name,club,photo=photo) }) {
-                                        AsyncImage(photo,name,Modifier.size(46.dp)); Spacer(Modifier.width(8.dp)); Text(name)
+                                items(players.chunked(2)) { pair ->
+                                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                        pair.forEach { player ->
+                                            val name=player.field("strPlayer")
+                                            val photo=player.field("strCutout").ifBlank { player.field("strThumb") }
+                                            TvCommand(onClick={ athlete=AthleteReference(player.field("idPlayer"),name,club,photo=photo,soccerSeason=player.field("soccerSeason").takeIf(String::isNotBlank)) },
+                                                modifier=Modifier.weight(1f)) {
+                                                AsyncImage(photo,null,Modifier.size(36.dp),contentScale=ContentScale.Fit)
+                                                Spacer(Modifier.width(6.dp))
+                                                Column {
+                                                    Text(name,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                                    val number=player.field("strNumber").ifBlank { player.field("intNumber") }.toIntOrNull()
+                                                    if (number!=null && number>0) Text("#$number",style=MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
+                                        }
+                                        if (pair.size==1) Spacer(Modifier.weight(1f))
                                     }
                                 }
                             }
                         }
                         "League table" -> {
                             if (table.isEmpty()) item { Text("Verified league table unavailable.") }
-                            items(table,key={it.team}) { row -> TextButton(onClick={club=row.team;tab="Overview"}) {
-                                Text("${row.pos}. ${row.team} · ${row.points} pts" + if (Sports.teamMatches(row.team,club)) " ★" else "")
-                            } }
+                            if (table.isNotEmpty() && !hideScores) item { CompactStanding(null) }
+                            if (!hideScores) items(table,key={it.team}) { row ->
+                                CompactStanding(row,Sports.teamMatches(row.team,club)) { club=row.team;tab="Overview" }
+                            }
+                            if (hideScores) item { Text("Standings hidden by spoiler protection.") }
                         }
                         "About" -> {
                             listOf("Stadium" to metadata?.field("strStadium"),"Manager" to metadata?.field("strManager"),"Founded" to metadata?.field("intFormedYear"),"Honours" to metadata?.field("strHonours"),"History" to metadata?.field("strDescriptionEN"))
@@ -136,4 +170,20 @@ private fun MatchLink(event: SportEvent, hideScores: Boolean, fmt: SimpleDateFor
             Crest(event.away,event.awayBadge,30.dp)
         }
     }
+}
+
+@Composable
+internal fun CompactStanding(row: Standing?, selected: Boolean = false, open: () -> Unit = {}) {
+    val headings = listOf("P","W","D","L","GF","GA","GD","Pts")
+    val cells = row?.let { listOf(it.played,it.win,it.draw,it.loss,it.gf,it.ga,it.gd,it.points).map { value -> value?.toString() ?: "–" } } ?: headings
+    val content: @Composable RowScope.() -> Unit = {
+        Text(row?.pos?.toString() ?: "#",Modifier.width(24.dp),style=MaterialTheme.typography.labelSmall)
+        if (row!=null) Crest(row.team,row.badge,20.dp)
+        Text(row?.team ?: "Club",Modifier.weight(1f).padding(horizontal=4.dp),maxLines=1,overflow=TextOverflow.Ellipsis,
+            fontWeight=if (selected || row==null) FontWeight.Bold else FontWeight.Normal,style=MaterialTheme.typography.labelSmall)
+        cells.forEach { Text(it,Modifier.width(24.dp),style=MaterialTheme.typography.labelSmall,
+            textAlign=androidx.compose.ui.text.style.TextAlign.Center) }
+    }
+    if (row==null) Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),content=content)
+    else TvCommand(onClick=open,modifier=Modifier.fillMaxWidth(),content=content)
 }

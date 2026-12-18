@@ -60,6 +60,9 @@ internal fun Badges(event: SportEvent, size: Dp) {
 }
 
 internal fun kickoff(e: SportEvent, now: Long): String {
+    if (e.startTimeKnown==false) return SimpleDateFormat("EEE d MMM",Locale.UK).apply {
+        timeZone=java.util.TimeZone.getTimeZone("UTC")
+    }.format(Date(e.start)) + " · Time unconfirmed"
     if (e.savedAt != null && e.phase == "in") return "Saved · " + e.score
     if (e.phase == "in") return listOf("LIVE", e.score, e.liveStatus).filter { it.isNotBlank() }.distinct().joinToString("  ")
     return SimpleDateFormat("EEE d MMM  ·  HH:mm", Locale.UK).format(Date(e.start))

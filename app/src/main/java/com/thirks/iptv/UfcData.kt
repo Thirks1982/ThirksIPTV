@@ -165,16 +165,20 @@ internal object UfcData {
                 val group = cardGroup(type.field("text"), type.field("abbreviation"), fight.field("cardSegment"))
                 val division = fight.field("weightClass").ifBlank { fight.child("weightClass").field("text") }
                     .ifBlank { type.field("abbreviation").takeIf { group == null }.orEmpty() }
+                val resultStatus = fight.child("status").child("type")
+                val final = (resultStatus.field("state")=="post" ||
+                    (resultStatus.field("state").isBlank() && state.field("state")=="post")) &&
+                    !Regex("(?i)cancel|postpon").containsMatchIn(resultStatus.field("name"))
                 UfcBout(fighters[0].field("displayName"), fighters[1].field("displayName"),
                     photo(0), photo(1),
                     group, division,
                     fight.child("status").child("type").field("shortDetail"),
                     (index+1).takeUnless { fight.child("status").child("type").field("name") in
                         setOf("STATUS_CANCELED","STATUS_CANCELLED","STATUS_POSTPONED") },
-                    winner=competitors.singleOrNull { it.field("winner")=="true" }?.child("athlete")?.field("displayName"),
-                    method=fight.child("status").child("type").field("detail").takeIf { it.isNotBlank() && it !in setOf("Final","Scheduled") },
-                    round=fight.child("status").field("period").takeIf { it.isNotBlank() && it!="0" },
-                    time=fight.child("status").field("displayClock").takeIf { it.isNotBlank() && it!="0:00" },
+                    winner=competitors.takeIf { final }?.singleOrNull { it.field("winner")=="true" }?.child("athlete")?.field("displayName"),
+                    method=fight.child("status").child("type").field("detail").takeIf { final && it.isNotBlank() && it !in setOf("Final","Scheduled") },
+                    round=fight.child("status").field("period").takeIf { final && it.isNotBlank() && it!="0" },
+                    time=fight.child("status").field("displayClock").takeIf { final && it.isNotBlank() && it!="0:00" },
                     scheduledRounds=fight.field("scheduledRounds").takeIf { it.toIntOrNull() in 1..15 })
             }
             val names=name.substringAfter(": ","").split(Regex("(?i) +vs?\\.? +"),limit=2)

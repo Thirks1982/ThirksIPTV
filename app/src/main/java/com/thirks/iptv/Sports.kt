@@ -66,7 +66,10 @@ data class SportEvent(
     val keyIncidents: List<String>? = null,
     val homeId: String? = null, val awayId: String? = null,
     val banner: String? = null, val thumbnail: String? = null, val poster: String? = null,
-    val broadcasts: List<EventBroadcast>? = null
+    val broadcasts: List<EventBroadcast>? = null,
+    val resultReport: String? = null,
+    val startTimeKnown: Boolean? = null,
+    val sourceUrl: String? = null
 )
 
 data class Standing(
@@ -78,7 +81,8 @@ data class Standing(
     val loss: Int,
     val gd: Int,
     val points: Int,
-    val badge: String
+    val badge: String,
+    val gf: Int? = null, val ga: Int? = null, val form: String? = null
 )
 
 /**
@@ -214,6 +218,7 @@ object Sports {
             league = o.s("strLeague"),
             kind = kind,
             start = t,
+            resultReport = o.s("strDescriptionEN").trim().take(4000).takeIf { kind=="boxing" && o.s("strStatus") in setOf("FT","AET","PEN") && it.isNotBlank() },
             score = score, homeBadge = o.s("strHomeTeamBadge"), awayBadge = o.s("strAwayTeamBadge"), venue = o.s("strVenue")
         )
     }
@@ -485,8 +490,8 @@ object Sports {
 
     fun loadTeams(ctx:Context) { ensureTeamsLoaded(ctx) }
     fun forTeam(e:SportEvent,team:String):Boolean = teamMatches(e.home,team)||teamMatches(e.away,team)
-    fun finished(e:SportEvent,now:Long):Boolean = e.phase=="post" || e.liveStatus=="FT" || (e.phase!="in" && now>=end(e))
-    fun liveNow(e:SportEvent,now:Long):Boolean = !finished(e,now) && (e.phase=="in" || now in e.start until end(e))
+    fun finished(e:SportEvent,now:Long):Boolean = e.phase in setOf("post","cancelled") || e.liveStatus=="FT" || (e.phase!="in" && now>=end(e))
+    fun liveNow(e:SportEvent,now:Long):Boolean = !finished(e,now) && (e.phase=="in" || (e.startTimeKnown!=false && now in e.start until end(e)))
     fun pastListing(e:SportEvent,now:Long):Boolean {
         if(finished(e,now)) return true
         if(replay.containsMatchIn(e.title)) return true
@@ -929,13 +934,15 @@ object Sports {
         val db = if (requestArt || (enrich != null && policy.first(SportField.Score)==DB && current.phase=="post"))
             runCatching { SportsMetadata.event(ctx,current) }.getOrNull() else null
         val merged = if (db == null) current else current.withArtwork(db,policy).also { saveEventArt(ctx,it) }
-        val combined = mergeDetails(policy,e,details,extra,db)
+        val soccer = if (enrich==true && milestone==null && SoccersData.configured(ctx) &&
+            (policy.allows(SportField.Stats,SOCCER) || policy.allows(SportField.Lineups,SOCCER))) SoccersData.details(ctx,current) else null
+        val combined = mergeDetails(policy,e,details,extra,db,soccer)
         if (enrich != null) {
             val missing = listOfNotNull("lineups".takeIf { combined?.lineups.isNullOrEmpty() },
                 "incidents".takeIf { combined?.incidents.isNullOrEmpty() },
                 "statistics".takeIf { combined?.centre?.stats.isNullOrEmpty() },
                 "ratings".takeIf { combined?.centre?.reports.isNullOrEmpty() })
-            val sources = listOfNotNull(ESPN.takeIf { details!=null }, FOOT.takeIf { extra!=null }, DB.takeIf { db!=null })
+            val sources = listOfNotNull(ESPN.takeIf { details!=null }, FOOT.takeIf { extra!=null }, DB.takeIf { db!=null }, SOCCER.takeIf { soccer!=null })
             val age = if (extra==null) "" else " · enhanced age ${(System.currentTimeMillis()-FootballData.lastEnhanced(ctx,current))/1000}s"
             FixtureLog.add(FixtureTrace("Match details · sources",sources.joinToString().ifBlank { "No verified source" },
                 "Missing · "+missing.joinToString().ifBlank { "none" }+age,combined==null))
@@ -1058,7 +1065,7 @@ object Sports {
         return result
     }
     fun channelsOf(e: SportEvent): List<Channel>? = guideChannels[e.id]
-    fun end(e: SportEvent) = guideEnd[e.id] ?: (e.start + duration(e))
+    fun end(e: SportEvent) = guideEnd[e.id] ?: (e.start + if (e.startTimeKnown==false) SPORTS_DAY else duration(e))
 
     private fun normalizeTeam(raw: String): String {
         return raw.lowercase(Locale.ROOT)
@@ -1212,7 +1219,8 @@ object Sports {
             loss = pick("intLoss", "loss"),
             gd = pick("intGoalDifference", "goalsdifference", "goaldifference"),
             points = pick("intPoints", "total", "points"),
-            badge = o.s("strBadge").ifBlank { o.s("strTeamBadge") }
+            badge = o.s("strBadge").ifBlank { o.s("strTeamBadge") },
+            gf = o.i("intGoalsFor"), ga = o.i("intGoalsAgainst")
         )
     }
 
@@ -1225,9 +1233,10 @@ object Sports {
             standings.list("entries").mapNotNull { entry ->
                 val team = entry.get("team")?.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
                 val stats = entry.list("stats")
-                fun stat(vararg keys: String): Int = stats.firstOrNull { it.s("name") in keys || it.s("type") in keys }?.s("value")?.toDoubleOrNull()?.toInt() ?: 0
+                fun rawStat(vararg keys: String): Int? = stats.firstOrNull { it.s("name") in keys || it.s("type") in keys }?.s("value")?.toDoubleOrNull()?.toInt()
+                fun stat(vararg keys:String) = rawStat(*keys) ?: 0
                 val title = team.s("displayName").ifBlank { team.s("name") }
-                if (title.isBlank()) null else Standing(stat("rank"), title, stat("gamesPlayed"), stat("wins"), stat("ties","draws"), stat("losses"), stat("pointDifferential","goalDifference"), stat("points"), team.list("logos").firstOrNull()?.s("href").orEmpty())
+                if (title.isBlank()) null else Standing(stat("rank"), title, stat("gamesPlayed"), stat("wins"), stat("ties","draws"), stat("losses"), stat("pointDifferential","goalDifference"), stat("points"), team.list("logos").firstOrNull()?.s("href").orEmpty(),rawStat("pointsFor","goalsFor"),rawStat("pointsAgainst","goalsAgainst"))
             }
         }.distinctBy { it.team }.let { rows -> if(rows.all { it.pos > 0 }) rows.sortedBy { it.pos } else rows.sortedWith(compareByDescending<Standing> { it.points }.thenByDescending { it.gd }).mapIndexed { i, row -> row.copy(pos=i+1) } }
     }
@@ -1471,6 +1480,7 @@ fun TablesScreen(initialLeague:String = "Premier League", onTeam:(String)->Unit 
         var refresh = revision > 0 && !more
         var explicit = more
         var previous: String? = snapshotStage(current)
+        var soccerDetails: Sports.MatchDetails? = null
         while (true) {
             if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
                 kotlinx.coroutines.delay(1000)
@@ -1478,6 +1488,7 @@ fun TablesScreen(initialLeague:String = "Premier League", onTeam:(String)->Unit 
             }
             val data = withContext(Dispatchers.IO) {
                 val base = Sports.liveMatch(ctx,e,refresh,enrich=explicit,manual=manual && explicit)
+                if (explicit) soccerDetails = base.second?.takeIf { SoccersData.configured(ctx) }
                 val stage = snapshotStage(base.first)
                 if (!explicit && stage != null && stage != previous && FootballData.lastEnhanced(ctx,base.first)>0 &&
                     kotlinx.coroutines.currentCoroutineContext().isActive &&
@@ -1485,6 +1496,15 @@ fun TablesScreen(initialLeague:String = "Premier League", onTeam:(String)->Unit 
                     val extra = FootballData.match(ctx,base.first,false,true,stage)?.second
                     val standard = Sports.cachedMatchDetails(ctx,base.first)
                     base.first to mergeDetails(SportPolicy.read(ctx),base.first,standard,extra)
+                } else if (!explicit && soccerDetails!=null && base.second!=null) {
+                    val fresh = base.second!!
+                    val old = soccerDetails!!.centre
+                    val currentCentre = fresh.centre
+                    val filled = currentCentre?.copy(
+                        squads=old?.squads.orEmpty().ifEmpty { currentCentre.squads },
+                        stats=(old?.stats.orEmpty() + currentCentre.stats).distinctBy { SportIdentity.canonical(it.label) })
+                        ?: old
+                    base.first to fresh.copy(centre=filled)
                 } else base
             }
             enhancedAt = withContext(Dispatchers.IO) { FootballData.lastEnhanced(ctx,data.first) }

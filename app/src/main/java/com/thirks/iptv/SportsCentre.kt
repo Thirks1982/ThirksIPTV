@@ -50,9 +50,10 @@ private enum class SportsSection(val label: String) {
 private enum class MatchStatus { Upcoming, Live, Final }
 
 private fun SportEvent.centreStatus(now: Long): MatchStatus? = when {
+    phase=="cancelled" -> null
     phase == "post" || liveStatus == "FT" || (phase.isBlank() && score.isNotBlank() && start < now) -> MatchStatus.Final
     phase == "in" && now < start + 2 * Sports.duration(this) -> MatchStatus.Live
-    start >= now || (phase == "pre" && now < start + Sports.duration(this)) -> MatchStatus.Upcoming
+    start >= now || (phase == "pre" && now < Sports.end(this)) -> MatchStatus.Upcoming
     else -> null
 }
 
@@ -340,7 +341,8 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
                     SportsSection.Competitions -> {
                         if (competition == null) {
                             item("directory-title", span = { GridItemSpan(maxLineSpan) }) { Text("Browse competitions by country", style = MaterialTheme.typography.titleLarge) }
-                            competitions.groupBy { it.key.substringBefore('.').let { code -> mapOf("eng" to "England", "sco" to "Scotland", "esp" to "Spain", "ger" to "Germany", "uefa" to "Europe")[code] ?: code.uppercase(Locale.UK) } }.toSortedMap().forEach { (country, leagues) ->
+                            if (competitions.none { it.key in selected }) item("no-competitions", span = { GridItemSpan(maxLineSpan) }) { Text("Choose competitions in Manage countries & competitions.") }
+                            competitions.filter { it.key in selected }.groupBy { SportsCompetitionPrefs.country(it.key) }.toSortedMap().forEach { (country, leagues) ->
                                 item("country:$country", span = { GridItemSpan(maxLineSpan) }) { Text(country, style = MaterialTheme.typography.titleMedium) }
                                 leagues.sortedWith(compareByDescending<CentreCompetition> { it.key in selected }.thenBy { it.name }).forEach { league -> item("league:${league.key}") {
                                     CentreControl(league.name, Modifier.fillMaxWidth(), badge = league.badge) { competition = league.key; centreTab = "Overview" }
@@ -375,8 +377,10 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
                                 "Standings" -> {
                                     val table = Sports.tables[league?.name].orEmpty()
                                     if (table.isEmpty()) item("table-empty", span = { GridItemSpan(maxLineSpan) }) { CentreControl("Load available standings") { showTables = true } }
-                                    table.forEach { standing -> item("standing:${standing.pos}:${standing.team}", span = { GridItemSpan(maxLineSpan) }) {
-                                        CentreControl("${standing.pos}. ${standing.team}     P ${standing.played}  W ${standing.win}  D ${standing.draw}  L ${standing.loss}  GD ${standing.gd}  Pts ${standing.points}", Modifier.fillMaxWidth(), badge = standing.badge) {
+                                    if (table.isNotEmpty() && !hideScores) item("standing-headings",span={ GridItemSpan(maxLineSpan) }) { CompactStanding(null) }
+                                    if (hideScores) item("standing-spoiler",span={ GridItemSpan(maxLineSpan) }) { Text("Standings hidden by spoiler protection.") }
+                                    if (!hideScores) table.forEach { standing -> item("standing:${standing.pos}:${standing.team}", span = { GridItemSpan(maxLineSpan) }) {
+                                        CompactStanding(standing) {
                                             team = standing.team; section = SportsSection.MyTeams; myTeamsTab = "Fixtures & results"
                                         }
                                     } }
@@ -395,9 +399,14 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
                     }
                     SportsSection.Ufc, SportsSection.Boxing -> {
                         item("combat-tabs", span = { GridItemSpan(maxLineSpan) }) { Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                            listOf("Overview","Upcoming events","Past events","Fighters").forEach { label -> CentreControl(label,selected=combatTab==label) { combatTab=label } }
+                            (listOf("Overview","Upcoming events","Past events","Fighters") +
+                                if (section==SportsSection.Boxing && Boxerbook.configured(ctx) ||
+                                    section==SportsSection.Ufc && UfCalendar.configured(ctx)) listOf("Rankings") else emptyList()).forEach { label -> CentreControl(label,selected=combatTab==label) { combatTab=label } }
                         } }
                         when (combatTab) {
+                            "Rankings" -> item("combat-rankings",span={ GridItemSpan(maxLineSpan) }) {
+                                CombatRankings(section==SportsSection.Boxing)
+                            }
                             "Fighters" -> {
                                 val names = shown.flatMap { event -> event.fights.orEmpty().flatMap { listOf(it.first to it.firstImage,it.second to it.secondImage) }.ifEmpty { listOf(event.home to event.homeBadge,event.away to event.awayBadge) } }
                                     .filter { it.first.isNotBlank() && it.first !in setOf("TBC","TBA") }.distinctBy { it.first }
@@ -499,7 +508,7 @@ private fun LazyGridScope.matchGroup(
     items(matches, key = { "match:$title:$status:${it.id}" }, span = {
         GridItemSpan(if (featured) (maxLineSpan + 1) / 2 else 1)
     }) { match ->
-        CentreMatchCard(match, status, format.format(Date(match.start)), hideScores,
+        CentreMatchCard(match,status,if (match.startTimeKnown==false) kickoff(match,System.currentTimeMillis()) else format.format(Date(match.start)),hideScores,
             featured, focusTarget == match.id, restored) { open(match) }
     }
 }
@@ -646,19 +655,52 @@ private fun ProviderSettings(close: (Boolean) -> Unit) {
     val choices = remember { mutableStateMapOf<SportField,String>() }
     var fallback by remember { mutableStateOf(current.fallback) }
     val scope = rememberCoroutineScope()
+    var soccerKey by remember { mutableStateOf("") }
+    var forgetSoccer by remember { mutableStateOf(false) }
+    val soccerConfigured = remember { SoccersData.configured(ctx) }
+    var ufcKey by remember { mutableStateOf("") }
+    var forgetUfc by remember { mutableStateOf(false) }
+    val ufcConfigured = remember { UfCalendar.configured(ctx) }
+    var boxerKey by remember { mutableStateOf("") }
+    var forgetBoxer by remember { mutableStateOf(false) }
+    var keyError by remember { mutableStateOf(false) }
+    val boxerConfigured = remember { Boxerbook.configured(ctx) }
     var saving by remember { mutableStateOf(false) }
     AlertDialog(onDismissRequest={ if (!saving) close(false) },
         title={ Text("Sports data providers") },
         text={
             LazyColumn(Modifier.heightIn(max=380.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 item { CentreControl("Automatic fallback · " + if (fallback) "On" else "Off") { fallback=!fallback } }
-                item { Text("Select a field to cycle sources. More info uses API-Football when enabled in Settings. Later stages only save preferences.") }
+                item { Text("Select a field to cycle sources. More info uses configured football enrichment providers. Enter personal API keys below.") }
                 items(SportField.values().toList()) { field ->
                     val value = choices[field] ?: current.first(field)
                     val options = if (field.sources.size==1) field.sources.toList()+"Off" else field.sources.toList()
                     CentreControl("${field.label} · $value",Modifier.fillMaxWidth()) {
                         choices[field] = options[(options.indexOf(value)+1)%options.size]
                     }
+                }
+                item {
+                    OutlinedTextField(boxerKey,{ boxerKey=it;keyError=false },singleLine=true,
+                        label={ Text(if (boxerConfigured) "Replace Boxerbook key" else "Boxerbook personal API key") },
+                        visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
+                    if (boxerConfigured) FilterChip(forgetBoxer,{forgetBoxer=!forgetBoxer},label={ Text("Remove saved Boxerbook key") })
+                    if (keyError) Text("Could not save the Boxerbook key.")
+                    Text(Boxerbook.allowanceText(ctx),style=MaterialTheme.typography.labelSmall)
+                }
+                item {
+                    OutlinedTextField(ufcKey,{ ufcKey=it;keyError=false },singleLine=true,
+                        label={ Text(if (ufcConfigured) "Replace UFCalendar key" else "UFCalendar API key") },
+                        visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
+                    if (ufcConfigured) FilterChip(forgetUfc,{forgetUfc=!forgetUfc},label={ Text("Remove saved UFCalendar key") })
+                    if (keyError) Text("Could not save the provider key.")
+                    Text(UfCalendar.allowanceText(ctx),style=MaterialTheme.typography.labelSmall)
+                }
+                item {
+                    OutlinedTextField(soccerKey,{ soccerKey=it;keyError=false },singleLine=true,
+                        label={ Text(if (soccerConfigured) "Replace SoccersAPI key" else "SoccersAPI personal API key") },
+                        visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
+                    if (soccerConfigured) FilterChip(forgetSoccer,{forgetSoccer=!forgetSoccer},label={ Text("Remove saved SoccersAPI key") })
+                    Text(SoccersData.allowanceText(ctx),style=MaterialTheme.typography.labelSmall)
                 }
                 item { Text(SportsRequests.report(),style=MaterialTheme.typography.bodySmall) }
                 item { Text(FootballData.quotaNotice(ctx)) }
@@ -667,12 +709,27 @@ private fun ProviderSettings(close: (Boolean) -> Unit) {
         dismissButton={ TextButton(onClick={ close(false) }, enabled=!saving) { Text("Cancel") } },
         confirmButton={ TextButton(enabled=!saving,onClick={
             saving=true
-            val editor=FootballData.prefs(ctx).edit().putBoolean("fallback",fallback)
-            choices.forEach { (field,value) -> editor.putString(field.key,value) }
-            editor.apply()
-            CloudSync.changed(Part.SPORTS)
             scope.launch {
-                withContext(Dispatchers.IO) { UfcData.clear(); Sports.resetSchedules() }
+                val saved = withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (forgetBoxer || boxerKey.isNotBlank())
+                            Boxerbook.saveKey(ctx,if (forgetBoxer) "" else boxerKey.trim())
+                        if (forgetUfc || ufcKey.isNotBlank())
+                            UfCalendar.saveKey(ctx,if (forgetUfc) "" else ufcKey.trim())
+                        if (forgetSoccer || soccerKey.isNotBlank())
+                            SoccersData.saveKey(ctx,if (forgetSoccer) "" else soccerKey.trim())
+                    }.isSuccess
+                }
+                if (!saved) { keyError=true; saving=false; return@launch }
+                val editor=FootballData.prefs(ctx).edit().putBoolean("fallback",fallback)
+                choices.forEach { (field,value) -> editor.putString(field.key,value) }
+                editor.apply()
+                CloudSync.changed(Part.SPORTS)
+                withContext(Dispatchers.IO) {
+                    UfcData.clear()
+                    Sports.resetSchedules()
+                    CombatData.resetBoxing(ctx)
+                }
                 close(true)
             }
         }) { Text("Save") } })

@@ -25,6 +25,68 @@ class CombatExpansionTest {
         assertEquals("One Fighter",card.fights!!.single().winner)
     }
 
+    @Test fun tszyuLaraReportDoesNotCreateStructuredBouts() {
+        val root = JsonParser.parseString("""{"events":[{"idEvent":"2646697","idLeague":"4445","strEvent":"Tszyu vs Lara",
+          "strTimestamp":"2026-12-13T03:00:00","strStatus":"FT","strDescriptionEN":"Lara won by tenth-round knockout."}]}""").asJsonObject
+        val event = SportsMetadata.boxingRows(root,true).single()
+        assertEquals("Lara won by tenth-round knockout.",event.resultReport)
+        assertTrue(event.fights.isNullOrEmpty())
+    }
+
+    @Test fun squadKeepsOnlyUnambiguousMembersOfTheRequestedClub() {
+        val root = JsonParser.parseString("""{"players":[
+          {"idPlayer":"1","idTeam":"133612","strPlayer":"Player One","strSport":"Soccer","strNumber":"8"},
+          {"idPlayer":"2","idTeam":"133612","strPlayer":"Player Two"},
+          {"idPlayer":"2","idTeam":"133612","strPlayer":"Conflicting Name"},
+          {"idPlayer":"3","idTeam":"99","strPlayer":"Wrong Club"}]}""").asJsonObject
+        assertEquals("8",SportsMetadata.squadRows(root,"133612").single().field("strNumber"))
+    }
+
+    @Test fun boxerbookDisplayOrderDoesNotChangeWinnerAndPreservesDraw() {
+        val raw = """{"bouts":[{"id":209582,"date":"2026-12-11","event_id":11873,
+            "a":{"name":"Mauricio Lara"},"b":{"name":"Joe Cordina"},"display":["b","a"],
+            "winner":"b","method":"UD","confirmation":"official","url":"https://boxerbook.com/bouts/209582"},
+            {"id":209981,"date":"2026-12-13","event_id":23763,"a":{"name":"Daniel Cahill"},
+            "b":{"name":"Eryk Ciureja"},"display":["a","b"],"winner":"draw","method":"PTS",
+            "url":"https://boxerbook.com/bouts/209981"}]}"""
+        val results = Boxerbook.results(JsonParser.parseString(raw).asJsonObject)
+        val card = results.first()
+        assertEquals(false,card.startTimeKnown)
+        assertEquals("Joe Cordina",card.fights!!.single().first)
+        assertEquals("Joe Cordina",card.fights!!.single().winner)
+        assertEquals("Draw · PTS",boutResult(results.last().fights!!.single()))
+        assertTrue(results.all { it.phase=="post" })
+    }
+
+    @Test fun boxerbookCancelledBoutCannotDeclareWinner() {
+        val row = JsonParser.parseString("""{"id":210057,"status":"cancelled","winner":"a",
+          "a":{"name":"Jensen Irving"},"b":{"name":"Bobbi Flood"}}""").asJsonObject
+        assertNull(Boxerbook.bout(row)?.winner)
+    }
+
+    @Test fun ufcalendarUsesFirstBellAndExplicitWinnerId() {
+        val fixture = SportEvent("ufc-espn:1","Rodriguez","Garcia","UFC Fight Night: Rodriguez vs Garcia",
+            "UFC","ufc",java.time.Instant.parse("2027-01-16T22:00:00Z").toEpochMilli(),venue="American Airlines Center")
+        val row = JsonParser.parseString("""{"id":3554,"title":"UFC Fight Night: Rodríguez vs Garcia",
+          "starts_at":"2027-01-16T22:00:00Z","main_card_at":"2027-01-17T01:00:00Z",
+          "venue":{"name":"American Airlines Center"},"card":[{"id":93823,"status":"completed",
+           "fighter_a":{"id":1116,"name":"Yair Rodríguez"},"fighter_b":{"id":112,"name":"Steve Garcia"},
+           "result":{"winner_fighter_id":112,"method":"UD"}}]}""").asJsonObject
+        assertTrue(UfCalendar.matches(fixture,row))
+        assertFalse(UfCalendar.matches(fixture.copy(start=fixture.start+22*3600000),row))
+        assertEquals("Steve Garcia",UfCalendar.card(row).single().winner)
+    }
+
+    @Test fun soccersApiSquadRetainsValidZeroAndMissingNumbers() {
+        val row = JsonParser.parseString("""{"squad":[
+          {"player":{"id":"441","name":"Bruno Fernandes"},"number":8,"position":"M"},
+          {"player":{"id":442,"name":"Another Player"},"number":null,"position":"D"}]}""").asJsonObject
+        val squad=SoccersData.squadRows(row,"21033")
+        assertEquals("8",squad.first().field("strNumber"))
+        assertEquals("Midfielders",squad.first().field("strPosition"))
+        assertEquals("",squad.last().field("strNumber"))
+    }
+
     @Test fun ageNeedsVerifiedBirthDate() {
         val event = java.time.Instant.parse("2026-12-18T20:00:00Z").toEpochMilli()
         assertEquals("30",combatAge("1996-12-18",event))

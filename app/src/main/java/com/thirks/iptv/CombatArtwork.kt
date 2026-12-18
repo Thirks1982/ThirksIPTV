@@ -56,7 +56,7 @@ private fun Portraits(bout: UfcBout, modifier: Modifier) {
                         value = EventImages.image(context,url,portrait=true)
                     }
                     photo?.let {
-                        AsyncImage(it,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
+                        AsyncImage(it,null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit,alignment=Alignment.TopCenter)
                     }
                 }
             }
@@ -75,26 +75,27 @@ internal fun CombatArtwork(event: SportEvent, heroTime: Long?, active: Boolean, 
         BoxWithConstraints(Modifier.fillMaxWidth().weight(3f).background(Brush.horizontalGradient(
             listOf(Color(0xff532329),ink,Color(0xff353a43)))), contentAlignment=Alignment.Center) {
             val hero = heroTime!=null
-            val large = maxWidth>=460.dp
+            val compact = hero && maxHeight<135.dp
+            val large = maxWidth>=460.dp && !compact
             if (backdrop!=null) AsyncImage(backdrop,null,Modifier.matchParentSize(),alpha=.24f,contentScale=ContentScale.Crop)
             if (active && main!=null) Portraits(main,Modifier.matchParentSize()
-                .padding(top=if (hero) 22.dp else 0.dp,bottom=if (hero) 32.dp else 8.dp))
+                .padding(top=if (compact) 4.dp else if (hero) 22.dp else 0.dp,bottom=if (compact) 23.dp else if (hero) 32.dp else 8.dp))
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                 0f to Color.Transparent,.57f to Color.Transparent,.87f to ink.copy(alpha=.94f),1f to ink)))
-            if (hero) {
+            if (hero && !compact) {
                 Text(event.title.substringBefore(":").uppercase(),Modifier.align(Alignment.TopCenter)
                     .background(red,RoundedCornerShape(bottomStart=8.dp,bottomEnd=8.dp)).padding(12.dp,3.dp),
                     color=Color.White,fontWeight=FontWeight.Black,style=MaterialTheme.typography.labelLarge,
                     maxLines=1,overflow=TextOverflow.Ellipsis)
             }
-            Column(Modifier.align(Alignment.BottomCenter).padding(horizontal=8.dp,vertical=if(hero) 10.dp else 3.dp),
+            Column(Modifier.align(Alignment.BottomCenter).padding(horizontal=8.dp,vertical=if(hero && !compact) 10.dp else 2.dp),
                 horizontalAlignment=Alignment.CenterHorizontally) {
                 Text(if (main==null) event.title else "${main.first}  v  ${main.second}",
                     color=Color.White,fontWeight=FontWeight.Black,textAlign=TextAlign.Center,
                     style=when { !hero -> MaterialTheme.typography.labelMedium
                         large -> MaterialTheme.typography.headlineSmall
                         else -> MaterialTheme.typography.titleMedium },
-                    maxLines=2,overflow=TextOverflow.Ellipsis)
+                    maxLines=if (compact) 1 else 2,overflow=TextOverflow.Ellipsis)
                 if (heroTime!=null) Text(listOfNotNull(kickoff(event.copy(score="",liveStatus=""),heroTime),
                     event.venue?.takeIf(String::isNotBlank)).joinToString("  ·  "),
                     style=MaterialTheme.typography.labelMedium,color=Color(0xffe0e0e4),

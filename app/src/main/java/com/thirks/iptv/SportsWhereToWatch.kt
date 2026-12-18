@@ -49,7 +49,10 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
                 WatchOptions(SportsChannelMatching.candidates(event,live,listings,rights,Epg::forChannel),listings)
             }
         } else {
-            options = WatchOptions(emptyList(),emptyList())
+            options = withContext(Dispatchers.IO) {
+                WatchOptions(emptyList(),if (event.kind=="guide") emptyList() else SportsMetadata.broadcasters(ctx,event))
+            }
+            directory = options?.listings?.isNotEmpty() == true
         }
         loading = false
     }
@@ -87,7 +90,7 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
                             Sports.liveNow(event,System.currentTimeMillis())) "Watch live" else "Watch channel",
                         play=::watch)
                 } else if (!loading) item {
-                    Text("No matching IPTV channel found.")
+                    Text(if (event.phase=="post") "Past event · historical listings" else "No matching IPTV channel found.")
                 }
                 if (loading) item { Text("Checking broadcaster listings…") }
                 if (matches.isNotEmpty()) item {
@@ -121,8 +124,8 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
                                 AsyncImage(listing.logo,null,Modifier.size(34.dp),contentScale=ContentScale.Fit)
                             Column {
                                 Text("${listing.service} · ${listing.territory}",fontWeight=FontWeight.SemiBold)
-                                Text(listOf(listing.source,listing.language,
-                                    if (listing.linear) "TV listing" else "Linear IPTV availability unverified")
+                                Text(listOf(listing.source,listing.language,listing.segment,
+                                    when { listing.streaming==true -> "Streaming service"; listing.linear -> "TV listing"; else -> "Linear IPTV availability unverified" })
                                     .filter { it.isNotBlank() }.joinToString(" · "),style=MaterialTheme.typography.labelSmall)
                             }
                         }

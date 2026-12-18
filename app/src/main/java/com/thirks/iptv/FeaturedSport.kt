@@ -38,7 +38,9 @@ internal fun featuredSport(rows: List<SportEvent>, selected: Set<String>, teams:
     val major = cards.firstOrNull { numbered.containsMatchIn(it.title) }
     val night = cards.firstOrNull { it.title.contains("Fight Night",ignoreCase=true) }
     val boxing = rows.filter { it.kind=="boxing" && (it.start>=now || it.phase=="in") && !Sports.finished(it,now) }
-        .sortedBy { it.start }.take(1)
+        .sortedWith(compareByDescending<SportEvent> { it.broadcasts.orEmpty().isNotEmpty() }
+            .thenByDescending { event -> event.fights.orEmpty().any { !it.title.isNullOrBlank() } }
+            .thenBy { it.start }).take(1)
     val featuredCards = listOfNotNull(night,major).distinctBy { it.id }.ifEmpty { cards.take(1) } + boxing
     val leagues = if (explicitSelection) selected else selected.ifEmpty { Sports.homeLeagues.keys }
     val favourites = teams.map(SportIdentity::team).toSet()
@@ -208,7 +210,7 @@ internal fun SportBanner(events: List<SportEvent>, now: Long, active: Boolean, h
             items(events,key={it.id}) { event ->
                 var focused by remember { mutableStateOf(false) }
                 val shape=RoundedCornerShape(21.dp)
-                Box(Modifier.width(width).height(if(wide) 248.dp else 282.dp).then(homeFocus("sport:${event.id}"))
+                Box(Modifier.width(width).height(if(wide) 156.dp else 282.dp).then(homeFocus("sport:${event.id}"))
                     .onFocusChanged { focused=it.isFocused }.focusLift(focused,1.012f).clip(shape)
                     .background(Color(0xff151a22)).border(if(focused) 3.dp else 1.dp,
                         if(focused) Color.White else Color(0x40ffffff),shape).clickable { open(event) }) {

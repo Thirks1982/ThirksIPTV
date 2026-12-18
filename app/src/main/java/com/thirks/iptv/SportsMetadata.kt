@@ -55,6 +55,7 @@ internal object SportsMetadata {
         val league = when(event.kind) {
             "football" -> Sports.dbLeague(event.leagueSlug) ?: return null
             "ufc" -> "4443"
+            "boxing" -> "4445"
             else -> return null
         }
         val id = SportIdentity.event(ctx,event,"tsdb")?.substringAfter(':')?.toLongOrNull()
@@ -123,7 +124,10 @@ internal object SportsMetadata {
     fun broadcasters(ctx: Context, target: SportEvent): List<EventBroadcast> {
         val policy = SportPolicy.read(ctx)
         return policy.order(SportField.TV).flatMap { source ->
-            if (source == ESPN) target.broadcasts.orEmpty()
+            if (source==SOCCER) SoccersData.broadcasters(ctx,target)
+            else if (source==UFCAL) UfCalendar.detail(ctx,target).broadcasts.orEmpty().filter { it.source==UFCAL }
+            else if (source==BOXER && target.id.startsWith("boxerbook:")) Boxerbook.detail(ctx,target).broadcasts.orEmpty().filter { it.source==BOXER }
+            else if (source == ESPN) target.broadcasts.orEmpty().filter { it.source==ESPN }
             else {
                 if (!SportIdentity.validTime(target.start)) return@flatMap emptyList()
                 val verified = if (target.id.startsWith("tsdb:")) target else event(ctx,target,artwork=true)
@@ -131,7 +135,7 @@ internal object SportsMetadata {
                 val data = lookup(ctx,"lookuptv.php?id=$id",3600000L,persistEmpty=true) ?: return@flatMap emptyList()
                 tvRows(data,id)
             }
-        }.distinctBy { listOf(it.territory.lowercase(),it.service.lowercase(),it.linear.toString(),it.language) }
+        }.distinctBy { listOf(it.territory.lowercase(),it.service.lowercase(),it.linear.toString(),it.language,it.segment,it.streaming.toString()) }
     }
 
     internal fun espnBroadcasts(row: JsonObject): List<EventBroadcast> =
@@ -140,7 +144,7 @@ internal object SportsMetadata {
             val service = it.child("media").field("shortName")
             if (territory.isBlank() || service.isBlank()) null else EventBroadcast(
                 territory, service, ESPN, it.child("type").field("shortName").equals("TV",true),
-                language=it.field("lang"))
+                language=it.field("lang"), streaming=it.child("type").field("shortName").equals("STREAMING",true))
         }.distinct()
 
     internal fun espnTvRows(target: SportEvent, row: JsonObject?): List<EventBroadcast> {
@@ -158,7 +162,8 @@ internal object SportsMetadata {
     }.map {
         val service = it.field("strChannel")
         EventBroadcast(it.field("strCountry"),service,DB,SportsChannelMatching.isLinearService(service),
-            logo=it.field("strLogo"), language=it.field("strLanguage"))
+            logo=it.field("strLogo"), language=it.field("strLanguage"),
+            segment=cardGroup(it.field("strCardSegment")).orEmpty(),streaming=SportsChannelMatching.isStreamingService(service))
     }.distinct()
 
     fun rights(ctx: Context, event: SportEvent): List<CompetitionBroadcastRight> {
@@ -189,10 +194,16 @@ internal object SportsMetadata {
     /** Roster is loaded only when the team Squad tab is opened. */
     fun squad(ctx: Context, teamId: String): List<JsonObject> {
         if (teamId.toLongOrNull()==null) return emptyList()
-        return lookup(ctx,"lookup_all_players.php?id=$teamId")?.rows("player")?.filter {
-            it.field("idTeam")==teamId && it.field("strSport").let { sport -> sport.isBlank() || sport=="Soccer" }
-        }.orEmpty()
+        val root = lookup(ctx,"lookup_all_players.php?id=$teamId") ?: return emptyList()
+        return squadRows(root,teamId)
     }
+
+    internal fun squadRows(root: JsonObject, teamId: String): List<JsonObject> =
+        (root.rows("player") + root.rows("players")).filter {
+            it.field("idPlayer").toLongOrNull()?.let { id -> id>0 } == true &&
+                it.field("strPlayer").isNotBlank() && it.field("idTeam")==teamId &&
+                it.field("strSport") in setOf("","Soccer")
+        }.groupBy { it.field("idPlayer") }.values.mapNotNull { it.distinct().singleOrNull() }
 
     fun playerByTsdbId(ctx: Context, id: String): JsonObject? {
         if (id.toLongOrNull()==null) return null

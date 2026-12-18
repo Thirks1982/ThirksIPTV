@@ -11,7 +11,9 @@ data class EventBroadcast(
     val source: String,
     val linear: Boolean,
     val logo: String = "",
-    val language: String = ""
+    val language: String = "",
+    val segment: String = "",
+    val streaming: Boolean? = null
 )
 
 internal data class CompetitionBroadcastRight(
@@ -71,6 +73,8 @@ internal object SportsChannelMatching {
         else -> clean.replace(Regex("""^bt sport ([1-4])$"""), "tnt sports $1")
     }
 
+    fun isStreamingService(name: String) = Regex("""(?i)\+|\b(?:dazn|netflix|prime video|paramount|peacock|tiktok|youtube|u-next|fight pass)\b""").containsMatchIn(name)
+
     fun isLinearService(name: String): Boolean =
         !blockedService.containsMatchIn(name) && linear.matches(serviceName(name))
 
@@ -109,7 +113,7 @@ internal object SportsChannelMatching {
     }
 
     fun guideMatch(event: SportEvent, programme: Prog): Boolean {
-        if (!SportIdentity.validTime(event.start) || programme.stop<=programme.start ||
+        if (event.startTimeKnown==false || !SportIdentity.validTime(event.start) || programme.stop<=programme.start ||
             programme.start >= event.start+Sports.duration(event) || programme.stop<=event.start ||
             programme.start < event.start-90*60_000L ||
             excluded.containsMatchIn(programme.title)) return false
@@ -144,7 +148,7 @@ internal object SportsChannelMatching {
             if (guide.any { it.start<=event.start && it.stop>event.start && matchup.containsMatchIn(it.title) })
                 return@mapNotNull null
             if (broadcaster!=null) return@mapNotNull SportsChannelMatch(c,ChannelEvidence.Broadcaster,
-                "${broadcaster.service} · ${broadcaster.source}",region,broadcaster.logo)
+                listOf(broadcaster.service,broadcaster.source,broadcaster.segment).filter(String::isNotBlank).joinToString(" · "),region,broadcaster.logo)
             val right = rights.firstOrNull { listingMatch(c,it.listing,region) }
             if (right!=null) return@mapNotNull SportsChannelMatch(c,ChannelEvidence.Rights,
                 "${event.league} · ${right.firstYear}–${right.lastYear} · ${right.listing.source}",region)
