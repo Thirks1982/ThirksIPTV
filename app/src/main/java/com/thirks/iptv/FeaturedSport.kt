@@ -2,6 +2,8 @@ package com.thirks.iptv
 
 import android.content.Context
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.BitmapDrawable
+import coil.memory.MemoryCache
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -67,22 +69,47 @@ internal object EventImages {
     private val matches = boundedSportsMap<String,Pair<Long,SportEvent>>(96)
     private var lastLookup = 0L
 
-    suspend fun resolve(ctx: Context, e: SportEvent): SportEvent? = metadata.withLock {
-        val key = listOf(e.id,e.leagueSlug,e.start,e.home,e.away,e.venue,e.title).joinToString("|")
+    private fun identity(e: SportEvent) =
+        listOf(e.id,e.kind,e.leagueSlug,e.start,e.home,e.away,e.venue,e.title).joinToString("|")
+
+    fun known(e: SportEvent): SportEvent? = matches[identity(e)]
+        ?.takeIf { freshSports(System.currentTimeMillis(),it.first,3600000L) }?.second
+
+    fun memory(ctx: Context, urls: List<String>): Drawable? {
+        for (url in urls) {
+            val bitmap = ctx.imageLoader.memoryCache?.get(MemoryCache.Key("sport:$url"))?.bitmap ?: continue
+            if (bitmap.width>=240 && bitmap.height>=100) return BitmapDrawable(ctx.resources,bitmap)
+        }
+        return null
+    }
+
+    suspend fun resolve(ctx: Context, e: SportEvent): SportEvent? {
+        known(e)?.let { return it }
+        val key=identity(e)
         val now=System.currentTimeMillis()
-        matches[key]?.takeIf { freshSports(now,it.first,3600000L) }?.let { return it.second }
         if (freshSports(now,misses[key] ?: 0,900000L)) return null
-        delay((1500L - (now-lastLookup)).coerceIn(0L,1500L))
-        lastLookup=System.currentTimeMillis()
-        val row=withContext(Dispatchers.IO) { runCatching { SportsMetadata.event(ctx,e) }.getOrNull() }
-        if (row==null) misses[key]=now else matches[key]=now to row
-        row
+        val disk=withContext(Dispatchers.IO) { runCatching { SportsMetadata.event(ctx,e,cacheOnly=true) }.getOrNull() }
+        if (disk!=null) {
+            matches[key]=now to disk
+            return disk
+        }
+        delay(300)
+        return metadata.withLock {
+            known(e)?.let { return it }
+            if (freshSports(now,misses[key] ?: 0,900000L)) return null
+            delay((1500L - (System.currentTimeMillis()-lastLookup)).coerceIn(0L,1500L))
+            lastLookup=System.currentTimeMillis()
+            val row=withContext(Dispatchers.IO) { runCatching { SportsMetadata.event(ctx,e) }.getOrNull() }
+            if (row==null) misses[key]=now else matches[key]=now to row
+            row
+        }
     }
 
     suspend fun image(ctx: Context, url: String, portrait: Boolean = false): Drawable? =
         downloads[(url.hashCode() and Int.MAX_VALUE)%downloads.size].withLock {
             if (freshSports(System.currentTimeMillis(),misses[url] ?: 0,900000L)) return null
             val request=homeImageRequest(ctx,url).diskCacheKey(url)
+                .memoryCacheKey(if (portrait) "fighter:$url" else "sport:$url")
                 .size(if (portrait) 480 else 1280, if (portrait) 480 else 1000).build()
             val result=ctx.imageLoader.execute(request) as? SuccessResult
             val image=result?.drawable?.takeIf { it.intrinsicWidth >= (if (portrait) 48 else 240) && it.intrinsicHeight >= (if (portrait) 48 else 100) }
@@ -97,24 +124,22 @@ internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolea
     val ctx=LocalContext.current.applicationContext
     val policy=remember(event) { SportPolicy.read(ctx) }
     val safe = !hideScores || (event.phase=="pre" && event.start>System.currentTimeMillis())
-    var loaded by remember(event.id,event.start,event.title,event.leagueSlug,event.home,event.away,event.venue,shape,safe,policy) {
-        mutableStateOf<Pair<String,Drawable>?>(null)
+    val existing=remember(event,shape,policy) { artChoices(event,shape,policy) }
+    // Read Coil synchronously only for memory hits. Disk and provider work stay off the UI thread.
+    val sources=listOf(SportField.Thumb,SportField.Banner,SportField.Poster).map { policy.allows(it,DB) }
+    var loaded by remember(event.id,event.start,event.title,event.leagueSlug,event.home,event.away,event.venue,shape,safe,sources,existing) {
+        val cached=if (safe) EventImages.known(event)?.let { artChoices(it,shape,policy) }.orEmpty() else emptyList()
+        mutableStateOf(if (safe) EventImages.memory(ctx,cached+existing) else null)
     }
     var club by remember(event.id,event.homeId,event.home,policy,shape) { mutableStateOf<Drawable?>(null) }
     LaunchedEffect(event,active,shape,safe,policy) {
         if (!active || !safe || listOf(SportField.Thumb,SportField.Banner,SportField.Poster).none { policy.allows(it,DB) }) return@LaunchedEffect
-        delay(300)
-        val existing=artChoices(event,shape,policy)
-        val preferred=when(shape) {
-            SportShape.Landscape -> event.thumbnail
-            SportShape.Strip -> event.banner
-            SportShape.Portrait -> event.poster
-        }
-        val extra=if (preferred !in existing && !event.id.startsWith("tsdb:") && SportIdentity.validTime(event.start)) EventImages.resolve(ctx,event) else null
+        if (loaded!=null) return@LaunchedEffect
+        val extra=if (existing.isEmpty() && !event.id.startsWith("tsdb:") && SportIdentity.validTime(event.start)) EventImages.resolve(ctx,event) else null
         val choices=artChoices(extra ?: event,shape,policy) + existing
         for (url in choices.distinct()) {
             val image=EventImages.image(ctx,url) ?: continue
-            loaded=url to image
+            loaded=image
             return@LaunchedEffect
         }
         if (event.kind=="football" && policy.allows(SportField.Team,DB) && policy.allows(SportField.Banner,DB)) {
@@ -126,7 +151,7 @@ internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolea
         }
     }
     Box(modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xff171c26)),contentAlignment=Alignment.Center) {
-        val art=loaded?.second
+        val art=loaded
         if (event.kind=="ufc" && (art==null || (heroTime!=null && billedBouts(event).isNotEmpty()))) {
             CombatArtwork(event,heroTime,active,art)
             return@Box
@@ -145,12 +170,23 @@ internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolea
                 ))))
                 if (safe) club?.let { AsyncImage(it,null,Modifier.matchParentSize(),alpha=.48f,contentScale=ContentScale.Crop) }
                 Box(Modifier.matchParentSize().background(Color(0x65080c14)))
-                Box(Modifier.padding(bottom=if (caption!=null && !wideHero) 96.dp else 0.dp)) {
-                    Badges(event,if (shape==SportShape.Strip) 36.dp else 52.dp)
-                }
+                if (caption==null) Badges(event,if (shape==SportShape.Strip) 36.dp else 52.dp)
             }
         }
         caption?.invoke(this)
+        if (art==null && caption!=null) {
+            BoxWithConstraints(Modifier.align(Alignment.CenterEnd)
+                .fillMaxWidth(if (wideHero) .52f else 1f).fillMaxHeight()
+                .padding(bottom=if (wideHero) 0.dp else 106.dp),contentAlignment=Alignment.Center) {
+                val size=minOf(maxWidth*.38f,maxHeight*.83f,156.dp)
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(maxWidth*.035f)) {
+                    Crest(event.home,event.homeBadge,size)
+                    Text("V",color=Color.White.copy(alpha=.85f),fontWeight=FontWeight.Bold,
+                        style=MaterialTheme.typography.titleMedium)
+                    Crest(event.away,event.awayBadge,size)
+                }
+            }
+        }
     }
 }
 
@@ -178,7 +214,7 @@ internal fun SportBanner(events: List<SportEvent>, now: Long, active: Boolean, h
                         val shade=if(wide) Brush.horizontalGradient(0f to Color(0xff10141d),.38f to Color(0xf010141d),.8f to Color.Transparent)
                             else Brush.verticalGradient(0f to Color.Transparent,.6f to Color(0xbb10141d),1f to Color(0xff10141d))
                         Box(Modifier.matchParentSize().background(shade))
-                        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(if(wide) .57f else 1f)
+                        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(if(wide) .49f else 1f)
                             .padding(if(wide) 22.dp else 15.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                             Text(if (event.kind=="ufc") "UFC" else event.league, color=Color.White,
                                 modifier=Modifier.background(Color(0x553d495e),RoundedCornerShape(8.dp)).padding(6.dp,3.dp),

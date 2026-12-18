@@ -44,7 +44,7 @@ internal object SportsMetadata {
         return player
     }
 
-    fun event(ctx: Context, event: SportEvent): SportEvent? {
+    fun event(ctx: Context, event: SportEvent, cacheOnly: Boolean = false): SportEvent? {
         val league = when(event.kind) {
             "football" -> Sports.dbLeague(event.leagueSlug) ?: return null
             "ufc" -> "4443"
@@ -53,8 +53,8 @@ internal object SportsMetadata {
         val id = SportIdentity.event(ctx,event,"tsdb")?.substringAfter(':')?.toLongOrNull()
         val day = Instant.ofEpochMilli(event.start).atZone(ZoneOffset.UTC).toLocalDate()
         val schedule = "eventsday.php?d=$day&l=$league"
-        val root = lookup(ctx,schedule,3600000L,cacheOnly=id!=null)
-            ?: id?.let { lookup(ctx,"lookupevent.php?id=$it",3600000L) }
+        val root = lookup(ctx,schedule,3600000L,cacheOnly=cacheOnly || id!=null)
+            ?: id?.let { lookup(ctx,"lookupevent.php?id=$it",3600000L,cacheOnly) }
         val rows = root?.rows("events").orEmpty()
             .filter { it.field("idLeague")==league }
             .mapNotNull { Sports.parseTsdb(it,event.kind)?.copy(leagueSlug=event.leagueSlug) }
