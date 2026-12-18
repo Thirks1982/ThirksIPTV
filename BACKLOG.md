@@ -757,3 +757,7 @@ User approved defaults: goal alerts ON; red card alerts ON; penalty, kick-off, h
 - [x] On-demand UFCalendar fight cards and results, profiles, histories, comparisons, UFC rankings, fight statistics, rounds and scorecards where supplied. Boxerbook schedules, recent results, attributed cards, profiles, histories and heavyweight rankings.
 - [ ] Verify authenticated coverage and remote layout on the owner's device. Check TV and mobile presentation, spoiler controls, unsupported records and playback routing. Confirm provider entitlements and missing match data against selected competitions.
 - [ ] Extend coverage of historical events, untouched boxing divisions, verified portraits with credits, provider-qualified player match stats, independent club manager and honours validation, and permitted fight reports. See SPORTS_DATA.md for current limits.
+
+
+### Football Focus — configurable polling
+User approved selectable polling. Proposed options 15, 30 (default), 60, 120 and 300 seconds, persisted between sessions. Apply to live scores and goal/red-card detection only, shared bulk polling where supported. Adaptive polling enabled by default: slow at half-time (never faster than selected interval), stop when no followed matches live or Focus ends, back off on errors and respect provider quotas regardless of selected interval. Other data uses existing cache/on-demand policies. No continuous limited-tier enrichment polling. Planning only.
