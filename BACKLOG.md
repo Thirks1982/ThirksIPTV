@@ -616,6 +616,8 @@ Approved preferred defaults:
 
 ### 7F — Home and artwork
 
+- [x] 0.23.23 · Include next Fight Night alongside next numbered event. Restore verified ESPN face-offs from older snapshots and keep portraits in front of event art.
+
 - [x] 0.23.22 · Lead with live favourites, then next up across sports. Render a responsive face-off with up to two confirmed supporting bouts when official art is unavailable. Use cached verified home club banners or stadium images, colours and crests for football.
 
 - [x] 0.23.20 · Reorder or hide Featured Sport in Customise Home. Show the next numbered UFC card (otherwise the next Fight Night) and up to three selected football fixtures, prioritising live matches and favourites. Open existing details on selection. Keep the full future UFC schedule in Sports Centre.

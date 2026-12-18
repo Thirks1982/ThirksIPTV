@@ -31,9 +31,11 @@ import kotlinx.coroutines.sync.withLock
 private val numbered = Regex("""(?i)\bUFC\s+\d+\b""")
 
 internal fun featuredSport(rows: List<SportEvent>, selected: Set<String>, teams: List<String>, now: Long): List<SportEvent> {
-    val cards = rows.filter { it.kind == "ufc" && it.start >= now && it.phase != "post" &&
+    val cards = rows.filter { it.kind == "ufc" && (it.start >= now || it.phase=="in") && !Sports.finished(it,now) &&
         !(it.id.startsWith("tsdb:") && !SportIdentity.validTime(it.start)) }.sortedBy { it.start }
-    val major = cards.firstOrNull { numbered.containsMatchIn(it.title) } ?: cards.firstOrNull()
+    val major = cards.firstOrNull { numbered.containsMatchIn(it.title) }
+    val night = cards.firstOrNull { it.title.contains("Fight Night",ignoreCase=true) }
+    val featuredCards = listOfNotNull(night,major).distinctBy { it.id }.ifEmpty { cards.take(1) }
     val leagues = selected.ifEmpty { Sports.homeLeagues.keys }
     val favourites = teams.map(SportIdentity::team).toSet()
     fun favourite(e: SportEvent) = SportIdentity.team(e.home) in favourites || SportIdentity.team(e.away) in favourites
@@ -41,7 +43,7 @@ internal fun featuredSport(rows: List<SportEvent>, selected: Set<String>, teams:
         .thenBy { it.start }.thenByDescending { it.kind=="football" && favourite(it) }
     val football = upcomingFootball(rows.filter { it.leagueSlug in leagues || (it.phase=="in" && favourite(it)) },now)
         .sortedWith(order).take(3)
-    return (football + listOfNotNull(major)).sortedWith(order)
+    return (football + featuredCards).sortedWith(order)
 }
 
 internal enum class SportShape { Landscape, Strip, Portrait }
@@ -125,8 +127,8 @@ internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolea
     }
     Box(modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xff171c26)),contentAlignment=Alignment.Center) {
         val art=loaded?.second
-        if (art==null && event.kind=="ufc") {
-            CombatArtwork(event,heroTime,active)
+        if (event.kind=="ufc" && (art==null || (heroTime!=null && billedBouts(event).isNotEmpty()))) {
+            CombatArtwork(event,heroTime,active,art)
             return@Box
         }
         Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(

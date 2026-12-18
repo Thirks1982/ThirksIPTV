@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 
 // ESPN lists the headliner last. Trust the reversed order only when the title confirms it.
-// Missing slots (including older cached cards without billing) must never promote a prelim.
+// Older ESPN snapshots already store this order but lack explicit billing numbers.
 internal fun billedBouts(event: SportEvent): List<UfcBout> {
     val fights = event.fights.orEmpty()
     fun matches(name: String, label: String): Boolean {
@@ -31,12 +31,16 @@ internal fun billedBouts(event: SportEvent): List<UfcBout> {
         (matches(it.first,event.home) && matches(it.second,event.away)) ||
             (matches(it.first,event.away) && matches(it.second,event.home))
     } ?: return emptyList()
-    if (main.billing != 1) return emptyList()
+    val legacy = event.id.startsWith("ufc-espn:") && fights.all { it.billing==null } && fights.first()==main
+    if (!legacy && main.billing != 1) return emptyList()
     val used = mutableSetOf<String>()
     return (1..3).mapNotNull { rank ->
-        val bout = fights.singleOrNull { it.billing==rank } ?: return@mapNotNull null
+        val bout = (if (legacy) fights.getOrNull(rank-1) else fights.singleOrNull { it.billing==rank })
+            ?: return@mapNotNull null
+        if (bout.group in listOf("Prelims","Early prelims") ||
+            bout.status.orEmpty().contains(Regex("(?i)cancel|postpon"))) return@mapNotNull null
         val names = listOf(bout.first,bout.second).map(SportIdentity::canonical)
-        bout.takeIf { names[0]!=names[1] && names.none { it in used || it in setOf("","tba","tbc","tbd","unknown") } }
+        bout.takeIf { names[0]!=names[1] && names.none { it in used || it.endsWith(" tba") || it in setOf("","tba","tbc","tbd","unknown") } }
             ?.also { used.addAll(names) }
     }.takeIf { it.firstOrNull()==main }.orEmpty()
 }
@@ -52,7 +56,7 @@ private fun Portraits(bout: UfcBout, modifier: Modifier) {
                         value = EventImages.image(context,url,portrait=true)
                     }
                     photo?.let {
-                        AsyncImage(it,null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit,alignment=Alignment.BottomCenter)
+                        AsyncImage(it,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
                     }
                 }
             }
@@ -61,7 +65,7 @@ private fun Portraits(bout: UfcBout, modifier: Modifier) {
 }
 
 @Composable
-internal fun CombatArtwork(event: SportEvent, heroTime: Long?, active: Boolean) {
+internal fun CombatArtwork(event: SportEvent, heroTime: Long?, active: Boolean, backdrop: Drawable?) {
     val bouts = remember(event) { billedBouts(event) }
     val main = bouts.firstOrNull()
     val supporting = if (heroTime!=null) bouts.drop(1) else emptyList()
@@ -72,9 +76,11 @@ internal fun CombatArtwork(event: SportEvent, heroTime: Long?, active: Boolean) 
             listOf(Color(0xff532329),ink,Color(0xff353a43)))), contentAlignment=Alignment.Center) {
             val hero = heroTime!=null
             val large = maxWidth>=460.dp
-            if (active && main!=null) Portraits(main,Modifier.matchParentSize())
+            if (backdrop!=null) AsyncImage(backdrop,null,Modifier.matchParentSize(),alpha=.24f,contentScale=ContentScale.Crop)
+            if (active && main!=null) Portraits(main,Modifier.matchParentSize()
+                .padding(top=if (hero) 22.dp else 0.dp,bottom=if (hero) 32.dp else 8.dp))
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                0f to ink.copy(alpha=.65f),.34f to Color.Transparent,1f to ink)))
+                0f to Color.Transparent,.57f to Color.Transparent,.87f to ink.copy(alpha=.94f),1f to ink)))
             if (hero) {
                 Text(event.title.substringBefore(":").uppercase(),Modifier.align(Alignment.TopCenter)
                     .background(red,RoundedCornerShape(bottomStart=8.dp,bottomEnd=8.dp)).padding(12.dp,3.dp),
@@ -99,9 +105,9 @@ internal fun CombatArtwork(event: SportEvent, heroTime: Long?, active: Boolean) 
             horizontalArrangement=Arrangement.spacedBy(4.dp)) {
             for (bout in supporting) Box(Modifier.weight(1f).fillMaxHeight()
                 .background(Color(0xff292c33),RoundedCornerShape(8.dp)),contentAlignment=Alignment.Center) {
-                if (active) Portraits(bout,Modifier.matchParentSize())
-                Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent,ink))))
-                Text("${bout.first} v ${bout.second}",Modifier.align(Alignment.BottomCenter).padding(3.dp),
+                if (active) Portraits(bout,Modifier.matchParentSize().padding(bottom=15.dp))
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(.52f to Color.Transparent,.82f to ink)))
+                Text("${bout.first.substringAfterLast(' ')} v ${bout.second.substringAfterLast(' ')}",Modifier.align(Alignment.BottomCenter).padding(3.dp),
                     color=Color.White,textAlign=TextAlign.Center,style=MaterialTheme.typography.labelSmall,
                     fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
             }

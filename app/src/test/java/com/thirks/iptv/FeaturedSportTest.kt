@@ -11,7 +11,7 @@ class FeaturedSportTest {
     @Test fun majorAndSelectedFixturesOnly() {
         val major=fight.copy(id="ufc-espn:2",title="UFC 350",start=now+1000000)
         val rows=listOf(game,fight,major,game.copy(id="2",leagueSlug="eng.2"),game.copy(id="3",phase="post"))
-        assertEquals(listOf(game,major),featuredSport(rows,setOf("eng.1"),emptyList(),now))
+        assertEquals(listOf(game,fight,major),featuredSport(rows,setOf("eng.1"),emptyList(),now))
         assertEquals(listOf(fight),featuredSport(listOf(fight),emptySet(),emptyList(),now))
     }
 
@@ -39,7 +39,19 @@ class FeaturedSportTest {
         assertEquals(listOf(main,third),billedBouts(card.copy(fights=listOf(main,second.copy(first="TBA"),third))))
         assertTrue(billedBouts(card.copy(home="Wrong")).isEmpty())
         assertTrue(billedBouts(card.copy(fights=listOf(main,main))).isEmpty())
-        assertTrue(billedBouts(card.copy(fights=listOf(main.copy(billing=null)))).isEmpty())
+        assertTrue(billedBouts(card.copy(id="mma:1",fights=listOf(main.copy(billing=null)))).isEmpty())
+    }
+
+    @Test fun legacyEspnVanKapeRestoresSixPortraitsOnlyInConfirmedOrder() {
+        fun bout(a:String,b:String,x:Int,y:Int) = UfcBout(a,b,"https://cdn/$x","https://cdn/$y",null,null,null)
+        val saved=listOf(bout("Manel Kape","Joshua Van",4236504,5120301),
+            bout("Carlos Prates","Michael Morales",4294832,4869426),
+            bout("Gable Steveson","Terrance Chatman",5214652,5397621))
+        val event=fight.copy(title="UFC 336: Van vs. Kape",home="Van",away="Kape",fights=saved)
+        assertEquals(saved,billedBouts(event))
+        assertTrue(billedBouts(event.copy(fights=saved.reversed())).isEmpty())
+        assertTrue(billedBouts(event.copy(fights=saved+saved.first())).isEmpty())
+        assertEquals(saved.take(2),billedBouts(event.copy(fights=saved.take(2)+saved.last().copy(group="Prelims"))))
     }
 
     @Test fun layoutPreferencesAndMissingVariants() {
