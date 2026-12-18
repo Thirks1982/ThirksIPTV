@@ -713,3 +713,11 @@ Supersedes proposed one-match-only limit: allow following individual matches, te
 
 ### Football Focus Mode — approved defaults (18 December 2026)
 Owner approved Combined follow scope (any combination of selected matches, teams and leagues; no implicit follow-all), goal alerts enabled, red-card alerts enabled, 60-second polling subject to provider limits/backoff, 10-second notification duration. Retain pinned main game and Return to main game media-control shortcut, landscape incident banner in player controls region, explicit Flip to game via 7G, shared deduplicated scoreboard polling, no automatic channel switching. Implement after 7G and 7D.1; current phase scope unchanged.
+
+### Phase 7D.1 implementation and acceptance
+- [x] Sports Centre Overview, Live now, My Teams, Football and UFC navigation. Boxing remains deferred to 7E.
+- [x] Cached featured carousel, configurable rows, personalised team views, date and week fixture navigation, and country based competition directory.
+- [x] Competition detail overview, cached standings, fixtures and results, teams, and dated linear TV rights where verified. Unsupported bracket structures stay hidden.
+- [x] Match artwork and crests, score hiding, existing incidents, statistics, ratings, horizontal opposing lineups and substitutes, and 7G Where to watch integration. H2H stays hidden where no verified data is supplied.
+- [ ] Owner device acceptance on TV and mobile, including remote focus, return position, artwork, spoiler hiding, playback and VPN. Live match channel acceptance is pending because no live fixture was available. This is pending, not passed.
+- [ ] Phase 7D.2 team and player profiles. UFC and Boxing expansion remains in 7E. Football Focus Mode remains a separate enhancement.

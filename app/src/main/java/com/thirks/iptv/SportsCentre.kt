@@ -1,6 +1,8 @@
 package com.thirks.iptv
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -42,7 +44,7 @@ import java.util.Date
 import java.util.Locale
 
 private enum class SportsSection(val label: String) {
-    Dashboard("Overview"), MyTeams("My Teams"), Live("Live"), Fixtures("Fixtures"), Results("Results"), Competitions("Competitions"), Ufc("UFC")
+    Dashboard("Overview"), Live("Live now"), MyTeams("My Teams"), Competitions("Football"), Ufc("UFC")
 }
 
 private enum class MatchStatus { Upcoming, Live, Final }
@@ -94,6 +96,17 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
     var manageTeams by remember { mutableStateOf(false) }
     var showFilters by remember { mutableStateOf(false) }
     var showTables by remember { mutableStateOf(false) }
+    var competition by rememberSaveable { mutableStateOf<String?>(null) }
+    var centreTab by rememberSaveable { mutableStateOf("Overview") }
+    var myTeamsTab by rememberSaveable { mutableStateOf("Overview") }
+    var weekOffset by rememberSaveable { mutableIntStateOf(0) }
+    var calendarDay by rememberSaveable { mutableLongStateOf(0L) }
+    var featuredIndex by rememberSaveable { mutableIntStateOf(0) }
+    var carouselPaused by remember { mutableStateOf(false) }
+    val rowNames = listOf("Featured Sport", "Live now", "My Teams", "Coming up", "Your competitions", "Upcoming UFC", "Recent results")
+    var rowOrder by remember { mutableStateOf(preferences.getString("rowOrder", null)?.split("|")?.filter { it in rowNames }?.let { (it + rowNames).distinct() } ?: rowNames) }
+    var hiddenRows by remember { mutableStateOf(preferences.getStringSet("hiddenRows", emptySet()).orEmpty().toSet()) }
+    var editRows by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf<SportEvent?>(null) }
     var findChannels by remember { mutableStateOf(false) }
 
@@ -128,6 +141,12 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
         }
     }
 
+    LaunchedEffect(section, carouselPaused, picked) {
+        while (section == SportsSection.Dashboard && !carouselPaused && picked == null) {
+            delay(5000L)
+            featuredIndex++
+        }
+    }
     val events = remember(rows, teamRows, now) {
         Sports.dedupeFixtures(rows + teamRows).filter { it.start >= now - 30 * 86400000L }
     }
@@ -144,13 +163,20 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
     val shown = remember(events, selected, section, selectedTeam, favourites) {
         events.filter { match ->
             (if (section == SportsSection.Ufc) match.kind == "ufc"
-             else match.kind == "football" && (selected.isEmpty() || match.competitionKey() in selected)) &&
+             else (match.kind == "football" || (section == SportsSection.Dashboard || section == SportsSection.Live) && match.kind == "ufc") && (match.kind == "ufc" || section == SportsSection.MyTeams || selected.isEmpty() || match.competitionKey() in selected)) &&
                 when {
                     section == SportsSection.MyTeams && selectedTeam == null -> favourites.any { Sports.forTeam(match, it) }
-                    selectedTeam != null && (section == SportsSection.MyTeams || section == SportsSection.Fixtures) -> Sports.forTeam(match, selectedTeam)
+                    selectedTeam != null && (section == SportsSection.MyTeams) -> Sports.forTeam(match, selectedTeam)
                     else -> true
                 }
         }.sortedBy { it.start }
+    }
+    val rights by produceState<List<CompetitionBroadcastRight>>(emptyList(), competition, centreTab, events) {
+        value = emptyList()
+        if (competition != null && centreTab == "TV rights") {
+            val event = events.firstOrNull { it.kind == "football" && it.competitionKey() == competition && it.start >= now }
+            if (event != null) value = withContext(Dispatchers.IO) { SportsMetadata.rights(ctx, event) }
+        }
     }
     val fmt = remember { SimpleDateFormat("EEE d MMM · HH:mm", Locale.UK) }
     var restoreCard by remember { mutableStateOf<String?>(null) }
@@ -179,6 +205,7 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
                     if (item != section) {
                         section = item
                         team = null
+                        competition = null
                     }
                 }
             }
@@ -190,8 +217,8 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
         ) {
             CentreControl(if (selected.isEmpty()) "All competitions" else "${selected.size} competitions", selected = selected.isNotEmpty()) { showFilters = true }
             if (section == SportsSection.MyTeams) CentreControl("Edit teams") { manageTeams = true }
-            if (section == SportsSection.Competitions) CentreControl("League tables") { showTables = true }
-            if (section == SportsSection.Fixtures && team != null) CentreControl("Clear team filter") { team = null }
+            if (section == SportsSection.Dashboard) CentreControl("Customise rows") { editRows = true }
+            if (section == SportsSection.MyTeams && team != null) CentreControl("All my teams") { team = null }
             CentreControl("Refresh") { if (!refreshing) revision++ }
         }
 
@@ -229,23 +256,127 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
                 val focusTarget = restoreCard.takeIf { picked == null }
                 val restored = { restoreCard = null }
                 when (section) {
-                    SportsSection.Dashboard -> {
-                        val featured = liveMatches.sortedByDescending { match -> favourites.any { Sports.forTeam(match, it) } }.take(2)
-                        matchGroup("Featured live", featured, MatchStatus.Live, fmt, hideScores, focusTarget, restored, open, featured = true)
-                        val prioritized = fixtures.sortedByDescending { match -> favourites.any { Sports.forTeam(match, it) } }
-                        matchGroup("Upcoming fixtures", prioritized.take(12), MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open)
-                        matchGroup("Recent results", results.take(9), MatchStatus.Final, fmt, hideScores, focusTarget, restored, open)
+                    SportsSection.Dashboard -> rowOrder.filter { it !in hiddenRows }.forEach { row ->
+                        when (row) {
+                            "Featured Sport" -> {
+                                val featured = (liveMatches + fixtures).sortedWith(compareByDescending<SportEvent> { it.centreStatus(now) == MatchStatus.Live && favourites.any { club -> Sports.forTeam(it, club) } }.thenBy { it.start }).take(3)
+                                if (featured.isNotEmpty()) {
+                                    item("carousel-controls", span = { GridItemSpan(maxLineSpan) }) { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        CentreControl("Previous feature") { featuredIndex--; carouselPaused = true }
+                                        CentreControl("Next feature") { featuredIndex++; carouselPaused = true }
+                                        if (carouselPaused) CentreControl("Resume carousel") { carouselPaused = false }
+                                    } }
+                                    val event = featured[Math.floorMod(featuredIndex, featured.size)]
+                                    matchGroup("Featured Sport", listOf(event), event.centreStatus(now) ?: MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open, featured = true)
+                                }
+                            }
+                            "Live now" -> if (liveMatches.isNotEmpty()) matchGroup(row, liveMatches.take(6), MatchStatus.Live, fmt, hideScores, focusTarget, restored, open)
+                            "My Teams" -> matchGroup(row, (liveMatches + fixtures).filter { e -> favourites.any { Sports.forTeam(e,it) } }.take(6), MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open)
+                            "Coming up" -> matchGroup(row, fixtures.take(9), MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open)
+                            "Your competitions" -> item("competition-row", span = { GridItemSpan(maxLineSpan) }) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    competitions.filter { it.key in selected }.forEach { league -> CentreControl(league.name, badge = league.badge) { competition = league.key; section = SportsSection.Competitions } }
+                                }
+                            }
+                            "Upcoming UFC" -> matchGroup(row, events.filter { it.kind == "ufc" && it.centreStatus(now) == MatchStatus.Upcoming }.take(4), MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open)
+                            "Recent results" -> matchGroup(row, results.take(6), MatchStatus.Final, fmt, hideScores, focusTarget, restored, open)
+                        }
                     }
-                    SportsSection.MyTeams, SportsSection.Competitions -> {
-                        if (liveMatches.isNotEmpty()) matchGroup("Live now", liveMatches, MatchStatus.Live, fmt, hideScores, focusTarget, restored, open)
-                        matchGroup("Upcoming fixtures", fixtures, MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open)
-                        if (section == SportsSection.Competitions || results.isNotEmpty()) {
-                            matchGroup("Recent results", results, MatchStatus.Final, fmt, hideScores, focusTarget, restored, open)
+                    SportsSection.MyTeams -> {
+                        item("my-tabs", span = { GridItemSpan(maxLineSpan) }) { Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("Overview", "Fixtures & results", "Teams").forEach { name -> CentreControl(name, selected = myTeamsTab == name) { myTeamsTab = name } }
+                        } }
+                        when (myTeamsTab) {
+                            "Teams" -> {
+                                favourites.forEach { club -> item("team:$club", span = { GridItemSpan(maxLineSpan) }) {
+                                    val clubMatches = events.filter { Sports.forTeam(it,club) }
+                                    val next = clubMatches.firstOrNull { it.centreStatus(now) == MatchStatus.Upcoming }
+                                    val last = clubMatches.lastOrNull { it.centreStatus(now) == MatchStatus.Final }
+                                    val position = Sports.tables.values.flatten().firstOrNull { Sports.teamMatches(it.team,club) }
+                                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        CentreControl(club, Modifier.fillMaxWidth(), badge = clubMatches.firstNotNullOfOrNull { if (Sports.teamMatches(it.home,club)) it.homeBadge else if (Sports.teamMatches(it.away,club)) it.awayBadge else null }) { team = club; myTeamsTab = "Fixtures & results" }
+                                        position?.let { Text("League position ${it.pos} · ${it.points} points", color = centreMuted) }
+                                        next?.let { Text("Next · ${Sports.display(it)} · ${fmt.format(Date(it.start))}", color = centreMuted) }
+                                        last?.let { Text(if (hideScores) "Latest result hidden" else "Latest · ${Sports.display(it)} · ${it.score}", color = centreMuted) }
+                                    }
+                                } }
+                            }
+                            "Fixtures & results" -> {
+                                item("week-nav", span = { GridItemSpan(maxLineSpan) }) { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    CentreControl("Previous week") { weekOffset-- }; CentreControl("Today") { weekOffset = 0; calendarDay = 0L }; CentreControl("Choose date") {
+                                        val date = java.util.Calendar.getInstance().apply { timeInMillis = if (calendarDay > 0) calendarDay else now }
+                                        android.app.DatePickerDialog(ctx, { _, year, month, day -> calendarDay = java.util.Calendar.getInstance().apply { set(year,month,day,12,0,0) }.timeInMillis; weekOffset = 0 }, date.get(java.util.Calendar.YEAR), date.get(java.util.Calendar.MONTH), date.get(java.util.Calendar.DAY_OF_MONTH)).show()
+                                    }; CentreControl("Next week") { weekOffset++ }
+                                } }
+                                val start = (if (calendarDay > 0) calendarDay else now) + weekOffset * 7L * 86400000L
+                                val window = shown.filter { it.start in (start - 7L * 86400000L)..(start + 7L * 86400000L) }
+                                matchGroup("Fixtures", window.filter { it.centreStatus(now) != MatchStatus.Final }, MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open)
+                                matchGroup("Results", window.filter { it.centreStatus(now) == MatchStatus.Final }, MatchStatus.Final, fmt, hideScores, focusTarget, restored, open)
+                            }
+                            else -> {
+                                if (liveMatches.isNotEmpty()) matchGroup("Live now", liveMatches, MatchStatus.Live, fmt, hideScores, focusTarget, restored, open, featured = true)
+                                matchGroup("Next fixtures", fixtures.take(8), MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open)
+                                matchGroup("Recent results", results.take(6), MatchStatus.Final, fmt, hideScores, focusTarget, restored, open)
+                            }
                         }
                     }
                     SportsSection.Live -> matchGroup(null, liveMatches, MatchStatus.Live, fmt, hideScores, focusTarget, restored, open)
-                    SportsSection.Fixtures -> matchGroup(null, fixtures, MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open)
-                    SportsSection.Results -> matchGroup(null, results, MatchStatus.Final, fmt, hideScores, focusTarget, restored, open)
+                    SportsSection.Competitions -> {
+                        if (competition == null) {
+                            item("directory-title", span = { GridItemSpan(maxLineSpan) }) { Text("Browse competitions by country", style = MaterialTheme.typography.titleLarge) }
+                            competitions.groupBy { it.key.substringBefore('.').let { code -> mapOf("eng" to "England", "sco" to "Scotland", "esp" to "Spain", "ger" to "Germany", "uefa" to "Europe")[code] ?: code.uppercase(Locale.UK) } }.toSortedMap().forEach { (country, leagues) ->
+                                item("country:$country", span = { GridItemSpan(maxLineSpan) }) { Text(country, style = MaterialTheme.typography.titleMedium) }
+                                leagues.sortedWith(compareByDescending<CentreCompetition> { it.key in selected }.thenBy { it.name }).forEach { league -> item("league:${league.key}") {
+                                    CentreControl(league.name, Modifier.fillMaxWidth(), badge = league.badge) { competition = league.key; centreTab = "Overview" }
+                                } }
+                            }
+                        } else {
+                            val league = competitions.firstOrNull { it.key == competition }
+                            val leagueMatches = events.filter { it.kind == "football" && it.competitionKey() == competition }
+                            item("competition-head", span = { GridItemSpan(maxLineSpan) }) { Column {
+                                CentreControl("← All competitions") { competition = null }
+                                Row(verticalAlignment = Alignment.CenterVertically) { league?.badge?.let { Crest(league.name,it,72.dp) }; Text(league?.name.orEmpty(), style = MaterialTheme.typography.headlineMedium) }
+                                leagueMatches.firstOrNull { it.centreStatus(now) != MatchStatus.Final }?.let { SportImage(it, SportShape.Landscape, hideScores, true, Modifier.fillMaxWidth().height(150.dp)) }
+                                Row(Modifier.horizontalScroll(rememberScrollState())) { listOf("Overview", "Standings", "Fixtures & results", "Teams", "TV rights").forEach { name -> CentreControl(name, selected = centreTab == name) { centreTab = name } } }
+                            } }
+                            when (centreTab) {
+                                "Overview" -> {
+                                    val next = leagueMatches.firstOrNull { it.centreStatus(now) != MatchStatus.Final }
+                                    if (next != null) matchGroup("Featured match", listOf(next), next.centreStatus(now) ?: MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open, featured = true)
+                                    matchGroup("Upcoming fixtures", leagueMatches.filter { it.centreStatus(now) == MatchStatus.Upcoming }.take(6), MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open)
+                                }
+                                "Fixtures & results" -> {
+                                    item("week-nav", span = { GridItemSpan(maxLineSpan) }) { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { CentreControl("Previous week") { weekOffset-- }; CentreControl("Today") { weekOffset = 0; calendarDay = 0L }; CentreControl("Choose date") {
+                                        val date = java.util.Calendar.getInstance().apply { timeInMillis = if (calendarDay > 0) calendarDay else now }
+                                        android.app.DatePickerDialog(ctx, { _, year, month, day -> calendarDay = java.util.Calendar.getInstance().apply { set(year,month,day,12,0,0) }.timeInMillis; weekOffset = 0 }, date.get(java.util.Calendar.YEAR), date.get(java.util.Calendar.MONTH), date.get(java.util.Calendar.DAY_OF_MONTH)).show()
+                                    }; CentreControl("Next week") { weekOffset++ } } }
+                                    val start = (if (calendarDay > 0) calendarDay else now) + weekOffset * 7L * 86400000L
+                                    val window = leagueMatches.filter { it.start in (start - 7L * 86400000L)..(start + 7L * 86400000L) }
+                                    matchGroup("Fixtures", window.filter { it.centreStatus(now) != MatchStatus.Final }, MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open)
+                                    matchGroup("Results", window.filter { it.centreStatus(now) == MatchStatus.Final }, MatchStatus.Final, fmt, hideScores, focusTarget, restored, open)
+                                }
+                                "Teams" -> leagueMatches.flatMap { listOf(it.home to it.homeBadge, it.away to it.awayBadge) }.distinctBy { it.first }.forEach { (club,badge) -> item("club:$club") { CentreControl(club, Modifier.fillMaxWidth(), badge = badge) { team = club; section = SportsSection.MyTeams; myTeamsTab = "Fixtures & results" } } }
+                                "Standings" -> {
+                                    val table = Sports.tables[league?.name].orEmpty()
+                                    if (table.isEmpty()) item("table-empty", span = { GridItemSpan(maxLineSpan) }) { CentreControl("Load available standings") { showTables = true } }
+                                    table.forEach { standing -> item("standing:${standing.pos}:${standing.team}", span = { GridItemSpan(maxLineSpan) }) {
+                                        CentreControl("${standing.pos}. ${standing.team}     P ${standing.played}  W ${standing.win}  D ${standing.draw}  L ${standing.loss}  GD ${standing.gd}  Pts ${standing.points}", Modifier.fillMaxWidth(), badge = standing.badge) {
+                                            team = standing.team; section = SportsSection.MyTeams; myTeamsTab = "Fixtures & results"
+                                        }
+                                    } }
+                                }
+                                "TV rights" -> {
+                                    if (rights.isEmpty()) item("rights-empty", span = { GridItemSpan(maxLineSpan) }) { Text("No verified dated linear TV rights available. Select a match for event broadcaster and channel options.") }
+                                    rights.forEach { right -> item("right:${right.listing.territory}:${right.listing.service}") {
+                                        Surface(color = Color(0xAA222630), shape = RoundedCornerShape(9.dp)) { Column(Modifier.padding(12.dp)) {
+                                            Text(right.listing.service, fontWeight = FontWeight.Bold)
+                                            Text("${SportsChannelMatching.territory(right.listing.territory)} · ${right.firstYear}–${right.lastYear} · Competition rights, fixture unconfirmed", color = centreMuted)
+                                        } }
+                                    } }
+                                }
+                            }
+                        }
+                    }
                     SportsSection.Ufc -> {
                         if (liveMatches.isNotEmpty()) matchGroup("Live cards", liveMatches, MatchStatus.Live, fmt, hideScores, focusTarget, restored, open, featured = true)
                         matchGroup("Upcoming fight cards", fixtures, MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open)
@@ -300,6 +431,15 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
         },
         confirmButton = { CentreControl("Close") { showFilters = false } }
     )
+    if (editRows) AlertDialog(onDismissRequest = { editRows = false }, title = { Text("Overview rows") }, text = {
+        LazyColumn(Modifier.heightIn(max = 450.dp)) {
+            items(rowOrder) { name -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CentreControl("↑", Modifier.width(42.dp)) { val index = rowOrder.indexOf(name); if (index > 0) { rowOrder = rowOrder.toMutableList().also { it.add(index - 1, it.removeAt(index)) }; preferences.edit().putString("rowOrder", rowOrder.joinToString("|")).apply() } }
+                CentreControl("↓", Modifier.width(42.dp)) { val index = rowOrder.indexOf(name); if (index < rowOrder.lastIndex) { rowOrder = rowOrder.toMutableList().also { it.add(index + 1, it.removeAt(index)) }; preferences.edit().putString("rowOrder", rowOrder.joinToString("|")).apply() } }
+                CentreControl(name, Modifier.weight(1f), selected = name !in hiddenRows) { hiddenRows = if (name in hiddenRows) hiddenRows - name else hiddenRows + name; preferences.edit().putStringSet("hiddenRows", hiddenRows).apply() }
+            } }
+        }
+    }, confirmButton = { CentreControl("Done") { editRows = false } })
     if (manageTeams) SportsTeamPicker(favourites, { manageTeams = false }) { next ->
         favourites = next
         if (team != null && !next.contains(team)) team = null
@@ -311,9 +451,9 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
         Surface(Modifier.fillMaxSize().padding(12.dp), color = Theme.panel, shape = RoundedCornerShape(12.dp)) {
             Column(Modifier.padding(12.dp)) {
                 CentreControl("Back to Competitions") { showTables = false }
-                TablesScreen { club ->
+                TablesScreen(initialLeague = competitions.firstOrNull { it.key == competition }?.name ?: "Premier League") { club ->
                     team = club
-                    section = SportsSection.Fixtures
+                    section = SportsSection.MyTeams
                     showTables = false
                 }
             }
@@ -345,7 +485,7 @@ private fun LazyGridScope.matchGroup(
     if (title != null) item(title, span = { GridItemSpan(maxLineSpan) }) {
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
     }
-    if (matches.isEmpty()) item("empty:$status", span = { GridItemSpan(maxLineSpan) }) {
+    if (matches.isEmpty()) item("empty:$title:$status", span = { GridItemSpan(maxLineSpan) }) {
         val message = when (status) {
             MatchStatus.Upcoming -> "No upcoming fixtures."
             MatchStatus.Live -> "No matches live."
@@ -353,7 +493,7 @@ private fun LazyGridScope.matchGroup(
         }
         Text(message, color = centreMuted, style = MaterialTheme.typography.bodyMedium)
     }
-    items(matches, key = { "match:${it.id}" }, span = {
+    items(matches, key = { "match:$title:$status:${it.id}" }, span = {
         GridItemSpan(if (featured) (maxLineSpan + 1) / 2 else 1)
     }) { match ->
         CentreMatchCard(match, status, format.format(Date(match.start)), hideScores,

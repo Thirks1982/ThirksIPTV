@@ -1275,12 +1275,12 @@ object Sports {
 }
 
 @Composable
-fun TablesScreen(onTeam:(String)->Unit = {}) {
+fun TablesScreen(initialLeague:String = "Premier League", onTeam:(String)->Unit = {}) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var rev by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
-    var selectedLeague by remember { mutableStateOf("Premier League") }
+    var selectedLeague by remember(initialLeague) { mutableStateOf(initialLeague) }
     var showFullTable by remember(selectedLeague) { mutableStateOf(true) }
 
     fun load() {
@@ -1509,13 +1509,14 @@ fun TablesScreen(onTeam:(String)->Unit = {}) {
             Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
                 listOf(Color(0xFF252A30), Color(0xFF16191D)))).padding(if(tv) 22.dp else 12.dp),
                 verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                SportImage(current, SportShape.Landscape, ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false), true, Modifier.fillMaxWidth().height(if(tv) 190.dp else 120.dp))
                 Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(12.dp), false).padding(9.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Crest(current.home,current.homeBadge,34.dp)
+                    Crest(current.home,current.homeBadge,58.dp)
                     Text(current.home,Modifier.weight(1f),fontWeight=FontWeight.Bold,maxLines=2)
-                    Text(details?.score.orEmpty().ifBlank { current.score }.ifBlank { "v" },
+                    Text(if (ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false)) "–" else details?.score.orEmpty().ifBlank { current.score }.ifBlank { "v" },
                         style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
                     Text(current.away,Modifier.weight(1f),fontWeight=FontWeight.Bold,maxLines=2,textAlign=androidx.compose.ui.text.style.TextAlign.End)
-                    Crest(current.away,current.awayBadge,34.dp)
+                    Crest(current.away,current.awayBadge,58.dp)
                 }
                 Text(listOfNotNull(current.league,current.liveStatus,current.venue,centre?.referee).filter { it.isNotBlank() }.joinToString("  ·  "),
                     color=Color(0xffa4ddd9),style=MaterialTheme.typography.labelMedium,maxLines=2)
@@ -1538,11 +1539,11 @@ fun TablesScreen(onTeam:(String)->Unit = {}) {
                 else if (more && !busy) Text("No enhanced data available. Check provider diagnostics.")
                 if (stale) Text("Update failed · Showing the last available match details",color=Color(0xffffd477))
                 val tabs = listOf("Overview", "Line-ups", "Stats", "Incidents") +
-                    if (centre?.reports?.isNotEmpty() == true) listOf("Players") else emptyList()
+                    if (centre?.reports?.isNotEmpty() == true) listOf("Ratings") else emptyList()
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     tabs.forEach { name -> FilterChip(selected=section==name,onClick={section=name},label={Text(name)}) }
                 }
-                val incidents = details?.incidents.orEmpty().ifEmpty {
+                val incidents = if (ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false)) emptyList() else details?.incidents.orEmpty().ifEmpty {
                     if (SportPolicy.read(ctx).allows(SportField.Incidents,ESPN))
                         current.keyIncidents.orEmpty().ifEmpty { current.scorers.orEmpty() } else emptyList()
                 }
@@ -1558,7 +1559,7 @@ fun TablesScreen(onTeam:(String)->Unit = {}) {
                         if (incidents.isEmpty()) item { Text(message) }
                         items(incidents) { MatchIncidentRow(it) }
                     }
-                    "Players" -> if (centre != null) CentreSection(centre,current,section,revision) { section="Players" }
+                    "Ratings" -> if (centre != null) CentreSection(centre,current,"Players",revision) { section="Ratings" }
                     else -> MatchOverview(centre, incidents, message, Modifier.weight(1f))
                 }
             }
