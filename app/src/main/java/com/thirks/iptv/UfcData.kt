@@ -175,7 +175,7 @@ internal object UfcData {
             val names=name.substringAfter(": ","").split(Regex("(?i) +vs?\\.? +"),limit=2)
             SportEvent("ufc-espn:"+e.field("id"),names.first().ifBlank { "TBC" },names.getOrNull(1) ?: "TBC",
                 name,name,"ufc",start,venue=e.rows("competitions").firstOrNull()?.child("venue")?.field("fullName"),phase=if(state.field("state")=="in") "in" else "pre",
-                leagueSlug="ufc", bouts=fights.map { it.summary() }, fights=fights,
+                broadcasts=SportsMetadata.espnBroadcasts(e), leagueSlug="ufc", bouts=fights.map { it.summary() }, fights=fights,
                 eventArtwork=e.child("image").field("href").ifBlank { e.field("image") },
                 homeBadge=fights.firstOrNull()?.firstImage, awayBadge=fights.firstOrNull()?.secondImage)
         }.sortedBy { it.start }

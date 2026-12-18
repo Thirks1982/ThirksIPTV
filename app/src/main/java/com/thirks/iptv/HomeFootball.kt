@@ -88,7 +88,7 @@ private fun MatchHero(e: SportEvent, now: Long, find: () -> Unit, details: () ->
             if (!e.venue.isNullOrBlank()) Text(e.venue, color = Color(0xFFE0E6F0),
                 style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RemoteButton(onClick = find) { Text("Find channels") }
+                RemoteButton(onClick = find) { Text("Where to watch") }
                 if (e.kind == "ufc") RemoteButton(onClick = details) { Text("Fight card") }
                 if (e.kind=="football") {
                     RemoteButton(onClick = details) { Text("Match details") }
@@ -263,12 +263,12 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
             if (fixtures.isEmpty() && slug!="ufc") TvCommand(onClick = { editing = true }, modifier = homeFocus("teams")) { Text("Follow teams") }
         }
     }
-    centre?.let { event ->
-        val find = { centre = null; picked = event }
+    centre?.takeIf { picked==null }?.let { event ->
+        val find = { picked = event }
         if (event.kind == "ufc") UfcFightDetails(rows.firstOrNull { it.id == event.id } ?: event, find) { centre = null }
         else MatchDetailsDialog(event, find) { centre = null }
     }
-    picked?.let { event -> FixtureChannels(event, live, { selectedId=null; play(event,it) }) { picked = null } }
+    picked?.let { event -> FixtureChannels(event, live, { selectedId=null; centre=null; play(event,it) }) { picked = null } }
     if (editing) AlertDialog(onDismissRequest = { editing = false }, title = { Text("Follow teams") },
         text = {
             val options = (teams + all.flatMap { listOf(it.home, it.away) } + Sports.presetTeams).distinct().sorted()
@@ -313,7 +313,7 @@ internal fun MiniMatchPane(event:SportEvent, live:List<Channel>, play:(SportEven
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 if (event.kind=="football") RemoteButton(onClick={details=true}) { Text("Match details") }
-                RemoteButton(onClick={channels=true}) { Text("Find channels") }
+                RemoteButton(onClick={channels=true}) { Text("Where to watch") }
                 RemoteButton(onClick=home) { Text("Back to Home") }
             }
         }

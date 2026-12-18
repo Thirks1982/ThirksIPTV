@@ -32,7 +32,7 @@ internal enum class SportField(val label: String, vararg val sources: String) {
     Banner("Event banners", DB),
     Poster("Event posters", DB),
     Boxing("Boxing · later stage", DB),
-    TV("TV broadcasters · later stage", DB, ESPN);
+    TV("TV broadcasters", DB, ESPN);
 
     val key get() = "source_$name"
 }

@@ -1,0 +1,193 @@
+package com.thirks.iptv
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.text.DateFormat
+import java.util.Date
+
+private data class WatchOptions(
+    val matches: List<SportsChannelMatch>,
+    val listings: List<EventBroadcast>
+)
+
+@Composable
+internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel) -> Unit, close: () -> Unit) {
+    val ctx = LocalContext.current.applicationContext
+    val quality = remember(ctx) { LiveQuality(ctx) }
+    val event = remember(e) { Sports.broadcastEvent(e) }
+    val hideScores = remember(ctx) { ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false) }
+    var international by rememberSaveable(e.id) { mutableStateOf(false) }
+    var comparison by rememberSaveable(e.id) { mutableStateOf(false) }
+    var directory by rememberSaveable(e.id) { mutableStateOf(false) }
+    var details by rememberSaveable(e.id) { mutableStateOf(false) }
+    var options by remember(event,live) { mutableStateOf<WatchOptions?>(null) }
+    var loading by remember(event,live) { mutableStateOf(true) }
+    LaunchedEffect(event,live) {
+        if (!Sports.finished(event,System.currentTimeMillis())) {
+            withContext(Dispatchers.Default) {
+                SportsChannelMatching.candidates(event,live,emptyList(),emptyList(),Epg::forChannel)
+            }.let { options = WatchOptions(it.filter { match -> match.evidence==ChannelEvidence.Guide },emptyList()) }
+
+            options = withContext(Dispatchers.IO) {
+                val listings = if (event.kind=="guide") emptyList() else SportsMetadata.broadcasters(ctx,event)
+                val rights = SportsMetadata.rights(ctx,event)
+                WatchOptions(SportsChannelMatching.candidates(event,live,listings,rights,Epg::forChannel),listings)
+            }
+        } else {
+            options = WatchOptions(emptyList(),emptyList())
+        }
+        loading = false
+    }
+    if (details) {
+        MatchDetailsDialog(e) { details = false }
+        return
+    }
+    val matches = remember(options,quality) {
+        SportsChannelMatching.rank(options?.matches.orEmpty(),quality)
+            .distinctBy { LiveIdentity.source(it.channel) }.take(40)
+    }
+    val recommended = matches.firstOrNull()
+    val shown = if (comparison) matches else remember(matches,quality) {
+        matches.distinctBy { quality.key(it.channel) to it.territory }
+    }
+    val alternatives = shown.drop(1)
+    val local = alternatives.filter { it.territory in setOf("UK","") }
+    val overseas = alternatives.filter { it.territory !in setOf("UK","") }
+    val listings = options?.listings.orEmpty()
+    fun watch(c: Channel) { play(c); close() }
+    AlertDialog(
+        onDismissRequest = close,
+        containerColor = Theme.panel,
+        title = { Text("Where to watch") },
+        text = {
+            LazyColumn(Modifier.heightIn(max=440.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                item {
+                    Text(if (event.kind=="football") "${event.home} v ${event.away}" else event.title,
+                        style=MaterialTheme.typography.titleSmall)
+                }
+                if (recommended!=null) item {
+                    Text("Recommended",fontWeight=FontWeight.Bold,color=Theme.accent)
+                    WatchChannel(recommended,quality,comparison,hideScores,
+                        if (recommended.evidence<=ChannelEvidence.Broadcaster &&
+                            Sports.liveNow(event,System.currentTimeMillis())) "Watch live" else "Watch channel",
+                        play=::watch)
+                } else if (!loading) item {
+                    Text("No matching IPTV channel found.")
+                }
+                if (loading) item { Text("Checking broadcaster listings…") }
+                if (matches.isNotEmpty()) item {
+                    TvCommand(onClick={ comparison=!comparison }) {
+                        Text(if (comparison) "Hide quality comparison" else "Compare channel quality")
+                    }
+                }
+                if (local.isNotEmpty()) {
+                    item { Text("Alternative channels",fontWeight=FontWeight.Bold,color=Theme.accent) }
+                    items(local,key={ LiveIdentity.source(it.channel) }) {
+                        WatchChannel(it,quality,comparison,hideScores,play=::watch)
+                    }
+                }
+                if (overseas.isNotEmpty()) item {
+                    TvCommand(onClick={ international=!international }) {
+                        Text(if (international) "Hide international alternatives" else "International alternatives (${overseas.size})")
+                    }
+                }
+                if (international) items(overseas,key={ LiveIdentity.source(it.channel) }) {
+                    WatchChannel(it,quality,comparison,hideScores,play=::watch)
+                }
+                if (listings.isNotEmpty()) item {
+                    TvCommand(onClick={ directory=!directory }) {
+                        Text(if (directory) "Hide broadcasters" else "Event broadcasters (${listings.size})")
+                    }
+                }
+                if (directory) items(listings) { listing ->
+                    Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            if (listing.logo.startsWith("https://"))
+                                AsyncImage(listing.logo,null,Modifier.size(34.dp),contentScale=ContentScale.Fit)
+                            Column {
+                                Text("${listing.service} · ${listing.territory}",fontWeight=FontWeight.SemiBold)
+                                Text(listOf(listing.source,listing.language,
+                                    if (listing.linear) "TV listing" else "Linear IPTV availability unverified")
+                                    .filter { it.isNotBlank() }.joinToString(" · "),style=MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        matches.filter { it.evidence<=ChannelEvidence.Broadcaster &&
+                            SportsChannelMatching.listingMatch(it.channel,listing,it.territory) }.forEach {
+                            WatchChannel(it,quality,comparison,hideScores,play=::watch)
+                        }
+                    }
+                }
+                if (event.kind=="football") item {
+                    TvCommand(onClick={ details=true }) { Text("Match details") }
+                }
+            }
+        },
+        confirmButton={ TvCommand(onClick=close) { Text("Close") } }
+    )
+}
+
+@Composable
+private fun WatchChannel(
+    match: SportsChannelMatch,
+    quality: LiveQuality,
+    comparison: Boolean,
+    hideScores: Boolean,
+    action: String? = null,
+    play: (Channel) -> Unit
+) {
+    val c = match.channel
+    val observed = remember(c,quality) { quality.result(c) }
+    Column(verticalArrangement=Arrangement.spacedBy(3.dp)) {
+        TvCommand(onClick={ play(c) },modifier=Modifier.fillMaxWidth()) {
+            if (!c.logo.startsWith("https://") && match.logo?.startsWith("https://")==true) {
+                AsyncImage(match.logo,null,Modifier.size(28.dp),contentScale=ContentScale.Fit)
+            } else ChannelLogo(c,Modifier.size(28.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(listOfNotNull(action,LiveIdentity.displayName(c)).joinToString(" · "))
+        }
+        val region = match.territory.ifBlank { "Region unknown" }
+        Text("${match.evidence.label} · $region",style=MaterialTheme.typography.labelMedium)
+        if (!hideScores || match.evidence!=ChannelEvidence.Guide)
+            Text(match.reason,style=MaterialTheme.typography.labelSmall)
+        if (comparison) {
+            val height = observed?.height?.takeIf { it>0 }
+            val advertisedHeight = LiveIdentity.advertisedHeight(c).takeIf { it>0 }
+            Text("Resolution · " + (height?.let { "observed ${it}p" }
+                ?: advertisedHeight?.let { "advertised ${it}p" } ?: "unknown"),
+                style=MaterialTheme.typography.labelMedium)
+            val format = observed?.format.orEmpty()
+            val labels = LiveIdentity.labels(c)
+            val hdr = Regex("""(?i)\b(?:HDR10\+?|HDR|HLG|Dolby Vision|SDR)\b""").find(format)?.value
+            val fps = Regex("""(?i)\b\d+(?:\.\d+)? fps\b""").find(format)?.value
+            val advertisedHdr = labels.firstOrNull { it.startsWith("HDR") || it=="HLG" }
+            val advertisedFps = labels.firstOrNull { it.endsWith("FPS") }
+            Text("HDR · " + (hdr ?: advertisedHdr?.let { "advertised $it" } ?: "unknown") +
+                "   FPS · " + (fps ?: advertisedFps?.let { "advertised $it" } ?: "unknown"),
+                style=MaterialTheme.typography.labelSmall)
+            if (observed!=null) {
+                Text(listOfNotNull("Last session ${observed.outcome.lowercase()}",
+                    observed.startupMs?.let { "${it} ms startup" },
+                    "${observed.bufferingMs} ms buffering",
+                    observed.dropped?.let { "$it dropped frames" }).joinToString(" · "),
+                    style=MaterialTheme.typography.labelSmall)
+                Text("Last session · " + DateFormat.getDateTimeInstance().format(Date(observed.observedAt)),
+                    style=MaterialTheme.typography.labelSmall)
+            } else Text("Reliability unknown · No playback observation",style=MaterialTheme.typography.labelSmall)
+        }
+    }
+}

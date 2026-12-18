@@ -12,7 +12,7 @@ import java.time.ZoneOffset
 internal object SportsMetadata {
     private fun encode(name: String) = URLEncoder.encode(name,"UTF-8")
 
-    @Synchronized private fun lookup(ctx: Context, path: String, ttl: Long = 7*SPORTS_DAY, cacheOnly: Boolean = false): JsonObject? {
+    @Synchronized private fun lookup(ctx: Context, path: String, ttl: Long = 7*SPORTS_DAY, cacheOnly: Boolean = false, persistEmpty: Boolean = false): JsonObject? {
         val file = File(ctx.cacheDir,"sport_static_${java.util.UUID.nameUUIDFromBytes(path.toByteArray())}.json")
         val cached = runCatching {
             check(file.length() in 1..1048576L)
@@ -21,13 +21,13 @@ internal object SportsMetadata {
         if (cached != null && freshSports(System.currentTimeMillis(),file.lastModified(),ttl)) return cached
         if (cacheOnly) return null
         return runCatching { Sports.tsdbApi(path,ttl) }.getOrNull()?.also { result ->
-            if (result.entrySet().any { it.value.isJsonArray && it.value.asJsonArray.size()>0 }) {
+            if ((persistEmpty && result.has("tvevent") && !result.has("error") && !result.has("errors")) || result.entrySet().any { it.value.isJsonArray && it.value.asJsonArray.size()>0 }) {
                 runCatching {
                     writeSportsCache(file,result.toString())
                     trimSportsCache(ctx.cacheDir,"sport_static_",96)
                 }
             }
-        } ?: cached
+        } ?: cached.takeUnless { persistEmpty }
     }
 
     fun player(ctx: Context, report: PlayerReport): JsonObject? {
@@ -97,38 +97,55 @@ internal object SportsMetadata {
     }.mapNotNull { Sports.parseTsdb(it,"boxing")?.copy(leagueSlug="boxing") }
         .groupBy { it.id }.values.mapNotNull { it.distinct().singleOrNull() }
 
-    data class Broadcast(val territory:String,val service:String,val source:String)
-
-    fun broadcasters(ctx:Context, target:SportEvent, espnEvent:JsonObject? = null):List<Broadcast> {
-        val policy=SportPolicy.read(ctx)
+    fun broadcasters(ctx: Context, target: SportEvent): List<EventBroadcast> {
+        val policy = SportPolicy.read(ctx)
         return policy.order(SportField.TV).flatMap { source ->
-            if (source==ESPN) espnTvRows(target,espnEvent)
+            if (source == ESPN) target.broadcasts.orEmpty()
             else {
-                val verified=if (target.id.startsWith("tsdb:")) target else event(ctx,target)
-                val id=verified?.id?.removePrefix("tsdb:")?.toLongOrNull() ?: return@flatMap emptyList()
-                val data=lookup(ctx,"lookuptv.php?id=$id",3600000L) ?: return@flatMap emptyList()
+                if (!SportIdentity.validTime(target.start)) return@flatMap emptyList()
+                val verified = if (target.id.startsWith("tsdb:")) target else event(ctx,target,artwork=true)
+                val id = verified?.id?.removePrefix("tsdb:")?.toLongOrNull() ?: return@flatMap emptyList()
+                val data = lookup(ctx,"lookuptv.php?id=$id",3600000L,persistEmpty=true) ?: return@flatMap emptyList()
                 tvRows(data,id)
             }
-        }.distinctBy { it.territory.lowercase() to it.service.lowercase() }
+        }.distinctBy { listOf(it.territory.lowercase(),it.service.lowercase(),it.linear.toString(),it.language) }
     }
 
-    internal fun espnTvRows(target:SportEvent, row:JsonObject?):List<Broadcast> {
-        val prefix=when(target.kind) {
+    internal fun espnBroadcasts(row: JsonObject): List<EventBroadcast> =
+        row.rows("competitions").flatMap { it.rows("geoBroadcasts") }.mapNotNull {
+            val territory = it.field("region")
+            val service = it.child("media").field("shortName")
+            if (territory.isBlank() || service.isBlank()) null else EventBroadcast(
+                territory, service, ESPN, it.child("type").field("shortName").equals("TV",true),
+                language=it.field("lang"))
+        }.distinct()
+
+    internal fun espnTvRows(target: SportEvent, row: JsonObject?): List<EventBroadcast> {
+        val prefix = when(target.kind) {
             "football" -> "espn:"
             "ufc" -> "ufc-espn:"
             else -> return emptyList()
         }
-        if (row==null || row.field("id").isBlank() || target.id!=prefix+row.field("id")) return emptyList()
-        return row.rows("competitions").flatMap { it.rows("geoBroadcasts") }.mapNotNull {
-            val territory=it.field("region")
-            val service=it.child("media").field("shortName")
-            if (territory.isBlank() || service.isBlank()) null else Broadcast(territory,service,ESPN)
-        }.distinct()
+        return if (row!=null && row.field("id").isNotBlank() && target.id==prefix+row.field("id"))
+            espnBroadcasts(row) else emptyList()
     }
 
-    internal fun tvRows(root:JsonObject,id:Long) = root.rows("tvevent").filter {
+    internal fun tvRows(root: JsonObject, id: Long) = root.rows("tvevent").filter {
         it.field("idEvent").toLongOrNull()==id && it.field("strCountry").isNotBlank() && it.field("strChannel").isNotBlank()
-    }.map { Broadcast(it.field("strCountry"),it.field("strChannel"),DB) }.distinct()
+    }.map {
+        val service = it.field("strChannel")
+        EventBroadcast(it.field("strCountry"),service,DB,SportsChannelMatching.isLinearService(service),
+            logo=it.field("strLogo"), language=it.field("strLanguage"))
+    }.distinct()
+
+    fun rights(ctx: Context, event: SportEvent): List<CompetitionBroadcastRight> {
+        if (event.kind!="football" || !SportPolicy.read(ctx).allows(SportField.TV,DB) ||
+            !SportIdentity.validTime(event.start)) return emptyList()
+        val league = Sports.dbLeague(event.leagueSlug) ?: return emptyList()
+        val row = lookup(ctx,"lookupleague.php?id=$league")?.rows("leagues")
+            ?.singleOrNull { it.field("idLeague")==league } ?: return emptyList()
+        return SportsChannelMatching.datedRights(event,row.field("strTvRights"))
+    }
 
     fun cachedClubArt(ctx: Context, event: SportEvent, shape: SportShape): List<String> {
         val id = if (event.id.startsWith("tsdb:")) event.homeId

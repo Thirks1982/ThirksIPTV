@@ -65,7 +65,8 @@ data class SportEvent(
     val fights: List<UfcBout>? = null,
     val keyIncidents: List<String>? = null,
     val homeId: String? = null, val awayId: String? = null,
-    val banner: String? = null, val thumbnail: String? = null, val poster: String? = null
+    val banner: String? = null, val thumbnail: String? = null, val poster: String? = null,
+    val broadcasts: List<EventBroadcast>? = null
 )
 
 data class Standing(
@@ -307,6 +308,7 @@ object Sports {
 
         return SportEvent(
             id = "espn:$eventId",
+            broadcasts = SportsMetadata.espnBroadcasts(o),
             homeId=homeComp.obj("team")?.s("id"), awayId=awayComp.obj("team")?.s("id"),
             home = homeName,
             away = awayName,
@@ -1177,29 +1179,10 @@ object Sports {
         ).distinct().filter { it.length > 2 }
     }
 
-    private val keywords = mapOf(
-        "football" to Regex("(?i)premier league|champions league|championship|efl|sky sports (main event|premier|football|efl)|tnt sports|bt sport|prime video|amazon|mutv|football|soccer|viaplay|espn|dazn"),
-        "ufc" to Regex("(?i)ufc|fight|dazn|box office|ppv|tnt sports|bt sport|espn|combat"),
-        "boxing" to Regex("(?i)boxing|fight|dazn|box office|ppv|sky sports (box|main)|tnt sports|bt sport|espn|combat"),
-        "guide" to Regex("(?i)sport|espn|sky|tnt|dazn|premier|football")
-    )
+    internal fun listedFixture(e: SportEvent, text: String): Boolean = fixtureMatch(e,text)
 
-    /** Guide matches require both teams; general sports channels are explicitly unverified. */
-    fun channelsFor(e: SportEvent, live: List<Channel>): List<Pair<Channel, String>> {
-        val from=e.start-90*60000L
-        val to=e.start + if (e.kind=="ufc") 6*3600000L else 90*60000L
-        val result=ArrayList<Triple<Channel,Int,String>>()
-        val known=channelsOf(e).orEmpty().toSet()
-        for(c in live) {
-            if(c.url.isBlank() || c.name.trim().startsWith("#") || Regex("""^[\s#=*_\-]+$""").matches(c.name)) continue
-            if(c in known) { result+=Triple(c,120,"Listed in provider guide"); continue }
-            if(replay.containsMatchIn(c.name+" "+c.group)) continue
-            val p=Epg.forChannel(c).filter { it.start in from..to && !replay.containsMatchIn(it.title) && fixtureMatch(e,it.title+" "+it.desc) }.minByOrNull { kotlin.math.abs(it.start-e.start) }
-            if(p!=null) { result+=Triple(c,110,"Guide match: "+p.title.take(60)); continue }
-            if(fixtureMatch(e,c.name)) result+=Triple(c,90,"Both teams in channel name • time unverified")
-        }
-        return result.sortedWith(compareByDescending<Triple<Channel,Int,String>>{it.second}.thenBy{it.first.name}).distinctBy{it.first.streamId.ifBlank{it.first.name}}.take(40).map{it.first to it.third}
-    }
+    internal fun broadcastEvent(e: SportEvent): SportEvent =
+        e.matchId?.let { id -> (events + fixtureHistory).firstOrNull { it.id==id } } ?: e
 
     // ---- League tables (Premier League, Championship, League One) ----
     private lateinit var tableFile: File
@@ -1289,75 +1272,6 @@ object Sports {
     }
 
     fun isMineTeam(name: String) = myTeams.any { teamMatches(name, it) }
-}
-
-@Composable
-internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel) -> Unit, close: () -> Unit) {
-        val ctx = LocalContext.current
-        var showDetails by remember(e.id) { mutableStateOf(false) }
-        if (showDetails) {
-            MatchDetailsDialog(e) { showDetails = false }
-            return
-        }
-        val match by produceState(e, e) {
-            if (e.kind == "football") while (true) {
-                val now = System.currentTimeMillis()
-                if (now >= e.start && now < e.start + 4*3600000L) {
-                    value = withContext(Dispatchers.IO) {
-                        Sports.liveMatch(ctx,e,false).first
-                    }
-                    if (value.phase == "post") break
-                }
-                kotlinx.coroutines.delay(FootballData.interval(ctx))
-            }
-        }
-        val matches by produceState<List<Pair<Channel, String>>?>(null, e, live) {
-            value = withContext(Dispatchers.Default) {
-                Sports.channelsFor(e, live)
-            }
-        }
-        AlertDialog(
-            onDismissRequest = { close() },
-            title = { Text(Sports.display(match)) },
-            text = {
-                val m = matches
-                LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (e.kind == "football") item {
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                            TvCommand(onClick = { showDetails = true }) { Text("Match details") }
-                            NotifyButton(match)
-                        }
-                    }
-                    match.savedAt?.let { stamp ->
-                        item { Text("Saved score · " + SimpleDateFormat("d MMM HH:mm", Locale.UK).format(java.util.Date(stamp))) }
-                    }
-                    if (!match.scorers.isNullOrEmpty()) {
-                        item { Text("Goals", color = Theme.accent, fontWeight = FontWeight.Bold) }
-                        items(match.scorers.orEmpty()) { goal -> Text(goal) }
-                    } else if (match.phase == "in") {
-                        item { Text(if (match.score == "0 - 0") "No goals yet" else "Scorers unavailable") }
-                    }
-                    if (!e.bouts.isNullOrEmpty()) item { Text(e.league,color=Theme.accent) }
-                    item { Text("Channels", color = Theme.accent, fontWeight = FontWeight.Bold) }
-                    when {
-                        m == null -> item { Text("Searching your channels…") }
-                        m.isEmpty() -> item { Text("No matching channel found. Try closer to kick-off or refresh the EPG.") }
-                        else -> items(m) { (c, why) ->
-                            TextButton(onClick = { play(c); close() }) {
-                                ChannelLogo(c, Modifier.size(38.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Column { Text(c.name); Text(why, color = Color(0xFF8FA3B5), style = MaterialTheme.typography.labelSmall) }
-                            }
-                        }
-                    }
-                    if (!e.bouts.isNullOrEmpty()) {
-                        item { Text("Fight card",color=Theme.accent,fontWeight=FontWeight.Bold) }
-                        items(e.bouts) { bout -> Text(bout,Modifier.focusable().padding(vertical=5.dp)) }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { close() }) { Text("Close") } }
-        )
 }
 
 @Composable
@@ -1606,7 +1520,7 @@ fun TablesScreen(onTeam:(String)->Unit = {}) {
                 Text(listOfNotNull(current.league,current.liveStatus,current.venue,centre?.referee).filter { it.isNotBlank() }.joinToString("  ·  "),
                     color=Color(0xffa4ddd9),style=MaterialTheme.typography.labelMedium,maxLines=2)
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically) {
-                    if (find!=null) TvCommand(onClick=find) { Text("Find channels") }
+                    if (find!=null) TvCommand(onClick=find) { Text("Where to watch") }
                     NotifyButton(current)
                     TextButton(onClick={more=false; manual=false; revision++},enabled=!busy){Text(if(busy) "Updating…" else "Refresh")}
                     if (FootballData.usesApi(ctx)) {

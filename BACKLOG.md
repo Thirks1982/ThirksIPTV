@@ -631,8 +631,9 @@ Approved preferred defaults:
 - [ ] Owner testing on Fire TV and mobile before 7G. Check order and visibility after restart, selected competitions, focus return, spoiler hiding, correct art after scrolling, missing images, cold and warm Home, VPN and playback. Confirm a mismatched UFC time never supplies artwork. Boxing remains deferred to 7E.
 
 ### 7G — Broadcasters and channel quality
-- [ ] Event-specific broadcasters and valid dated competition TV rights; UK priority with international alternatives. Distinguish exact EPG match, event broadcaster, competition rights and suggestions; expired rights must not imply current coverage.
-- [ ] Quality-ranked channel matching using existing passive playback measurements, match confidence, preferred region/channel, verified quality/frame rate and reliability; distinguish advertised/unknown quality, no stream probing.
+- [x] 0.23.26 · Where to watch opens from current football and UFC details, including Featured Sport. Rank overlapping guide evidence, verified event broadcasters, valid competition rights and labelled suggestions. Show recommended playback, logos, UK and expandable international alternatives.
+- [x] Compare passive playback quality and last-session reliability. Respect merged channel preferences within equivalent evidence. Keep streaming listings separate from linear channel availability. Accept only unambiguous dated rights for named linear feeds and omit uncertain season boundary years.
+- [ ] Owner acceptance on phone and TV. Check guide and broadcaster ranking, remembered variants, quality comparison, international expansion, back navigation and spoiler-free display before 7D.1.
 
 Audit existing implementation before each stage. Preserve shared Home/Sports cache, competition selections, spoiler-free behaviour, mobile/remote navigation, VPN and single-connection playback. Load biographies and historical details on demand. No extra enhanced polling or unnecessary dependencies. 7C begins with research-only comparison and no APK; implement preferences/data changes only after comparison review. Each implementation stage requires essential checks, one signed APK and owner testing before advancing.
 

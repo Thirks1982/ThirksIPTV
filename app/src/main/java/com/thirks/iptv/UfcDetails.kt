@@ -71,7 +71,7 @@ internal fun UfcFightDetails(event: SportEvent, find: () -> Unit, close: () -> U
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth().focusRestorer().focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TvCommand(onClick = close) { Text("Back") }
-                    TvCommand(onClick = find) { Text("Find channels") }
+                    TvCommand(onClick = find) { Text("Where to watch") }
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
