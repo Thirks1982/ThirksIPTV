@@ -616,6 +616,8 @@ Approved preferred defaults:
 
 ### 7F — Home and artwork
 
+- [ ] Deferred after 0.23.25 mobile testing · Investigate why Fulham v Brighton and Brighton v Ipswich showed crests while adjacent My Teams cards showed official thumbnails. Check provider coverage, matching and cache reuse before changing fallback behaviour. Keep both teams identifiable on narrow cards and review crest proportions alongside official artwork.
+
 - [x] 0.23.25 · Match AFC Bournemouth to Bournemouth. Recover missing football artwork with a dated TheSportsDB fixture search, retaining verified IDs, cached responses and ESPN scheduling.
 
 - [x] 0.23.24 · Scale Featured Sport crests to the available card space, keep them clear of the caption shade and restore known art before delayed provider work.
