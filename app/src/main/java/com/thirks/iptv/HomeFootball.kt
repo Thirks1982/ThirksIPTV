@@ -105,6 +105,7 @@ private fun MatchHero(e: SportEvent, now: Long, find: () -> Unit, details: () ->
 @Composable
 internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Unit, layout:HomeLayout, wide:Boolean, active:Boolean, ufcOnly: Boolean, navigation: HomeNavigation, featured:Boolean, onDialog: (Boolean) -> Unit) {
     val ctx = LocalContext.current
+    val compact=compactHomeTv()
     var catalogue by remember { mutableStateOf(Sports.catalogue) }
     LaunchedEffect(active) {
         if (!active || ufcOnly || featured) return@LaunchedEffect
@@ -204,11 +205,14 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
     val filters: @Composable () -> Unit = {
         LazyRow(state = homeRowState("filters"), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items((mapOf("mine" to "My Teams") + options).toList(), key = { it.first }) { (id, label) ->
-                TvCommand({
+                val choose = {
                     slug = id
                     navigation.footballFilter = id
                     selectedId = null
-                }, homeFocus("filter:$id")) {
+                }
+                if(compact) CompactTvControl(onClick=choose,modifier=homeFocus("filter:$id"),selected=slug==id) {
+                    Text(label)
+                } else TvCommand(choose, homeFocus("filter:$id")) {
                     Text(if (slug == id) "✓ $label" else label)
                 }
             }
@@ -228,10 +232,14 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
         Column(Modifier.fillMaxWidth(), verticalArrangement=Arrangement.spacedBy(6.dp)) {
             if (fixtures.isNotEmpty()) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val cardWidth = if(wide) ((maxWidth-30.dp)/4).coerceIn(166.dp,270.dp) else 182.dp
+                    val cardWidth = if(compact) homeTvLandscapeWidth else if(wide) ((maxWidth-30.dp)/4).coerceIn(166.dp,270.dp) else 182.dp
                     key(slug) {
-                        LazyRow(state = homeRowState("fixtures:$slug"), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(3.dp)) {
+                        LazyRow(state = homeRowState("fixtures:$slug"), horizontalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 10.dp),
+                            contentPadding = PaddingValues(if(compact) 2.dp else 3.dp)) {
                             items(fixtures, key = { it.id }) { e ->
+                                if(compact) {
+                                    CompactHomeSportCard(e,now,active && !dialog,hideScores,homeFocus("event:${e.id}")) { selectedId=e.id }
+                                } else {
                                 var focused by remember { mutableStateOf(false) }
                                 val shape = RoundedCornerShape(14.dp)
                                 Column(Modifier.width(cardWidth).then(homeFocus("event:${e.id}")).onFocusChanged {
@@ -244,6 +252,7 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
                                     Text(if (ufcOnly) e.title else e.home + " v " + e.away, color = Color.White, style = MaterialTheme.typography.labelMedium,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(kickoff(if (hideScores) e.copy(score="") else e, now), color = if(e.phase=="in" && e.savedAt==null) Color(0xFF77FFBE) else Color(0xFFCFEAFF), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
                                 }
                             }
                         }
@@ -269,7 +278,7 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
         if (failed && !loading) Text("Incomplete schedule · " + failures.joinToString { options[it] ?: it },
             color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
         if (failed || fixtures.isEmpty() && !loading) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (failed || fixtures.isEmpty()) RemoteButton(onClick = { if (!loading) retry++ }, modifier = homeFocus("retry")) { Text(if (loading) "Refreshing…" else "Retry") }
+            if (failed || fixtures.isEmpty()) HomeCommand(onClick = { if (!loading) retry++ }, modifier = homeFocus("retry")) { Text(if (loading) "Refreshing…" else "Retry") }
             if (fixtures.isEmpty() && slug!="ufc") TvCommand(onClick = { editing = true }, modifier = homeFocus("teams")) { Text("Follow teams") }
         }
     }

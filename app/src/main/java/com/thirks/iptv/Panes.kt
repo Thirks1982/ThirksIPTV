@@ -284,7 +284,12 @@ private val blue: Color get() = Theme.accent
 }
 
 @Composable private fun Section(title: String, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Text(title, modifier=Modifier.padding(start=4.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = Color.White); content() }
+    val compact=compactHomeTv()
+    Column(verticalArrangement = Arrangement.spacedBy(if(compact) 3.dp else 8.dp)) {
+        Text(title, modifier=Modifier.padding(start=4.dp), style = if(compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold, color = Color.White)
+        content()
+    }
 }
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable internal fun Modifier.homeActions(item:Channel, continuing:Boolean=false, open:()->Unit):Modifier {
@@ -331,11 +336,12 @@ internal fun Modifier.selectWithHold(open: () -> Unit, holdLabel: String, hold: 
     }.combinedClickable(onClick = open, onLongClickLabel = holdLabel, onLongClick = hold)
 
 @Composable private fun CardRow(list: List<Channel>, poster: Boolean, width: Int, action: (Channel) -> Unit, focus: (Channel) -> Unit) {
-    LazyRow(state = homeRowState(), contentPadding = PaddingValues(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val compact=compactHomeTv()
+    LazyRow(state = homeRowState(), contentPadding = PaddingValues(horizontal = if(compact) 2.dp else 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 8.dp)) {
         items(list) { c ->
-            Box(Modifier.width(width.dp)) {
-                MediaCard(c, poster, onFocused = focus, home = true, modifier = homeFocus(Library.id(c))) { action(c) }
+            Box(Modifier.width(if(compact && poster) homeTvPosterWidth else width.dp)) {
+                MediaCard(c, poster, onFocused = focus, home = true, modifier = homeFocus(Library.id(c)),compactCatalogue=compact) { action(c) }
             }
         }
     }
@@ -343,17 +349,19 @@ internal fun Modifier.selectWithHold(open: () -> Unit, holdLabel: String, hold: 
 
 @Composable private fun ContinueRow(list: List<WatchProgress>, series:List<Channel>, wide:Boolean, active:Boolean, action: (Channel) -> Unit, focus: (Channel) -> Unit) {
     val ctx=androidx.compose.ui.platform.LocalContext.current
+    val compact=compactHomeTv()
     val parents=remember(list,series) { val ids=list.mapNotNull{it.item.seriesId.takeIf{v->v.isNotBlank()}}.toSet();series.filter{it.seriesId in ids}.associateBy{it.seriesId} }
-    LazyRow(state = homeRowState(), contentPadding = PaddingValues(4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyRow(state = homeRowState(), contentPadding = PaddingValues(if(compact) 2.dp else 4.dp), horizontalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 12.dp)) {
         items(list, key = { Library.id(it.item) }) { w ->
             var focused by remember { mutableStateOf(false) }
             val shape = RoundedCornerShape(12.dp)
-            Column(Modifier.width(if (wide) 252.dp else 208.dp)
+            Column(Modifier.width(if(compact) homeTvLandscapeWidth else if (wide) 252.dp else 208.dp)
                 .then(homeFocus(Library.id(w.item))).onFocusChanged {
                     focused = it.isFocused
                     if (focused) focus(w.item)
-                }.focusLift(wide && focused).clip(shape)
-                .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color(0x24FFFFFF), shape)
+                }.then(if(compact) Modifier.compactTvFocus(focused,control=true)
+                    else Modifier.focusLift(wide && focused).clip(shape)
+                        .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color(0x24FFFFFF), shape))
                 .homeActions(w.item, continuing = true) { action(w.item) }) {
                 val parent=parents[w.item.seriesId]
                 val source = Store.state.xtream
@@ -375,9 +383,10 @@ internal fun Modifier.selectWithHold(open: () -> Unit, holdLabel: String, hold: 
                     AsyncImage(image, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
                     Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
                         listOf(Color.Transparent, Color(0x42191920), Color(0xF0191920)))))
-                    Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(if(compact) 6.dp else 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(if(compact) 3.dp else 5.dp)) {
                         Text(cleanPosterTitle(w.item.name), color = Color.White, maxLines = 2,
+                            style=if(compact) MaterialTheme.typography.labelLarge else LocalTextStyle.current,
                             overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                         Text("${fmtTime((w.dur - w.pos).coerceAtLeast(0L))} remaining",
                             color = homeMuted, style = MaterialTheme.typography.labelSmall)
@@ -428,6 +437,7 @@ private object HomeCache {
     guideSources: (Channel) -> List<Channel>, onGuideVisible: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
+    val compact=compactHomeTv()
     var layout by remember(context) { mutableStateOf(HomeLayout.load(context)) }
     DisposableEffect(context) {
         val prefs = context.getSharedPreferences("home_football", 0)
@@ -685,8 +695,9 @@ private object HomeCache {
         }
     }
     LazyColumn(Modifier.fillMaxSize(), state = scroll,
-        contentPadding = PaddingValues(start = if (wide) 16.dp else 4.dp, end = if (wide) 16.dp else 4.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(if (wide) 18.dp else 16.dp)) {
+        contentPadding = PaddingValues(start = if(compact) 6.dp else if (wide) 16.dp else 4.dp,
+            end = if(compact) 6.dp else if (wide) 16.dp else 4.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if(compact) 7.dp else if (wide) 18.dp else 16.dp)) {
         for (section in visibleRows) item(section.name, contentType = section) {
             HomeRowScope(navigation, section.name) {
                 when (section) {
@@ -751,7 +762,7 @@ private object HomeCache {
         item("customise") {
             HomeRowScope(navigation, "customise") {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    RemoteButton(onClick = { customise = true }, modifier = homeFocus("edit")) { Text("Customise Home") }
+                    HomeCommand(onClick = { customise = true }, modifier = homeFocus("edit")) { Text("Customise Home") }
                 }
             }
         }

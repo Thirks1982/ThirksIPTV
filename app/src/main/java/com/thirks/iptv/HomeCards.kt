@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,6 +37,18 @@ import kotlinx.coroutines.withContext
 internal val homeGlass = Color(0xE626262D)
 internal val homeMuted = Color(0xFFC6C6CF)
 
+// Only TV Home uses these values; mobile and wide touch layouts retain their original sizing.
+@Composable internal fun compactHomeTv():Boolean = isTelevision(LocalContext.current)
+
+@Composable internal fun HomeCommand(onClick:()->Unit, modifier:Modifier=Modifier,
+    content:@Composable RowScope.()->Unit) {
+    if(compactHomeTv()) CompactTvControl(onClick=onClick,modifier=modifier,content=content)
+    else RemoteButton(onClick=onClick,modifier=modifier,content=content)
+}
+internal val homeTvLandscapeWidth get() = (170 * Theme.tvScale).dp
+internal val homeTvPosterWidth get() = (CompactTvLayout.cataloguePosterWidth - 6.dp).coerceAtLeast(64.dp)
+
+
 @Composable
 internal fun HomeProgress(progress: () -> Float, modifier: Modifier = Modifier) {
     LinearProgressIndicator(
@@ -49,6 +62,7 @@ internal fun HomeProgress(progress: () -> Float, modifier: Modifier = Modifier) 
 @Composable
 internal fun BoxScope.HomeHeroArtwork(urls: List<String>, wide: Boolean, active: Boolean) {
     val context = LocalContext.current
+    val compact=compactHomeTv()
     var index by remember(urls) { mutableIntStateOf(0) }
     var previous by remember { mutableStateOf<MemoryCache.Key?>(null) }
     val url = urls.getOrNull(index)
@@ -65,10 +79,12 @@ internal fun BoxScope.HomeHeroArtwork(urls: List<String>, wide: Boolean, active:
             onError = { if (active && index < urls.lastIndex) index++ })
     }
     Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
-        0f to Color(0xF51A1A20), 0.32f to Color(0xC91A1A20),
-        0.62f to Color(0x351A1A20), 1f to Color(0x081A1A20)
+        0f to (if(compact) Color(0xFA0A131F) else Color(0xF51A1A20)),
+        0.32f to (if(compact) Color(0xE0101C2B) else Color(0xC91A1A20)),
+        0.62f to (if(compact) Color(0x70101C2B) else Color(0x351A1A20)),
+        1f to (if(compact) Color(0x240A131F) else Color(0x081A1A20))
     )).background(Brush.verticalGradient(
-        0.54f to Color.Transparent, 1f to Color(0xD91A1A20)
+        0.54f to Color.Transparent, 1f to (if(compact) Color(0xEA0A131F) else Color(0xD91A1A20))
     )))
 }
 
@@ -77,6 +93,7 @@ internal fun HomeRecentChannels(
     channels: List<Channel>, wide: Boolean, active: Boolean, quality: LiveQuality,
     playing: Channel?, guideRevision: Int, guideSources: (Channel) -> List<Channel>, open: (Channel) -> Unit
 ) {
+    val compact=compactHomeTv()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
@@ -85,8 +102,8 @@ internal fun HomeRecentChannels(
             delay(30_000)
         }
     }
-    LazyRow(state = homeRowState(), contentPadding = PaddingValues(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyRow(state = homeRowState(), contentPadding = PaddingValues(if(compact) 2.dp else 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 12.dp)) {
         items(channels, key = quality::key) { channel ->
             val schedule by produceState(emptyList<Prog>(), channel, guideRevision, active) {
                 if (active) {
@@ -103,15 +120,18 @@ internal fun HomeRecentChannels(
             val name = remember(channel) { LiveIdentity.displayName(channel) }
             var focused by remember { mutableStateOf(false) }
             val shape = RoundedCornerShape(12.dp)
-            Column(Modifier.width(if (wide) 236.dp else 205.dp)
+            Column(Modifier.width(if(compact) homeTvLandscapeWidth else if (wide) 236.dp else 205.dp)
                 .then(homeFocus(quality.key(channel))).onFocusChanged { focused = it.isFocused }
-                .focusLift(wide && focused).clip(shape).background(homeGlass)
-                .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color(0x24FFFFFF), shape)
-                .clickable { open(channel) }.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                .then(if(compact) Modifier.compactTvFocus(focused,control=true)
+                    else Modifier.focusLift(wide && focused).clip(shape).background(homeGlass)
+                        .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color(0x24FFFFFF), shape))
+                .clickable { open(channel) }.padding(if(compact) 6.dp else 12.dp),
+                verticalArrangement = Arrangement.spacedBy(if(compact) 3.dp else 6.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ChannelLogo(channel, Modifier.size(34.dp))
+                    ChannelLogo(channel, Modifier.size(if(compact) 25.dp else 34.dp))
                     Column {
                         Text(name, color = Color.White, fontWeight = FontWeight.SemiBold,
+                            style=if(compact) MaterialTheme.typography.labelLarge else LocalTextStyle.current,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(label, color = homeMuted, style = MaterialTheme.typography.labelSmall,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -136,6 +156,7 @@ internal fun HomeFeatured(
     open: (Channel) -> Unit, customise: () -> Unit, live: () -> Unit
 ) {
     val context = LocalContext.current
+    val compact=compactHomeTv()
     val selected = titles.getOrNull(index)
     val channel = selected?.first
     val urls = remember(heroArt, cinematic.backdrop, tileArt, channel) {
@@ -143,24 +164,24 @@ internal fun HomeFeatured(
             .filter { it.startsWith("http") }.distinct()
     }
     Column(Modifier.fillMaxWidth().onFocusChanged { onFocus(it.hasFocus) }.focusGroup(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        val shape = RoundedCornerShape(17.dp)
-        Box(Modifier.fillMaxWidth().heightIn(min = if (wide) 218.dp else 208.dp)
-            .clip(shape).background(Color(0xFF202027)).border(1.dp, Color(0x20FFFFFF), shape)) {
+        verticalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 8.dp)) {
+        val shape = RoundedCornerShape(if(compact) 12.dp else 17.dp)
+        Box(Modifier.fillMaxWidth().heightIn(min = if(compact) (154 * Theme.tvScale).dp else if (wide) 218.dp else 208.dp)
+            .clip(shape).background(if(compact) Color(0xFF111D2B) else Color(0xFF202027)).border(1.dp, Color(0x20FFFFFF), shape)) {
             HomeHeroArtwork(urls, wide, active)
             Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(if (wide) 0.64f else 0.92f)
-                .padding(horizontal = if (wide) 22.dp else 16.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                .padding(horizontal = if(compact) 12.dp else if (wide) 22.dp else 16.dp, vertical = if(compact) 8.dp else 16.dp),
+                verticalArrangement = Arrangement.spacedBy(if(compact) 3.dp else 6.dp)) {
                 if (selected != null) Text(selected.second, color = homeMuted, style = MaterialTheme.typography.labelSmall)
                 val title = channel?.let { cleanPosterTitle(it.name) } ?: "Home"
-                val titleStyle = if (wide) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineMedium
+                val titleStyle = if(compact) MaterialTheme.typography.headlineSmall else if (wide) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineMedium
                 val titleText: @Composable () -> Unit = {
                     Text(title, style = titleStyle, fontWeight = FontWeight.Bold, color = Color.White,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 if (wide && cinematic.logo.isNotBlank()) {
                     var logoLoaded by remember(cinematic.logo) { mutableStateOf(false) }
-                    Box(Modifier.fillMaxWidth(0.84f).height(54.dp), contentAlignment = Alignment.CenterStart) {
+                    Box(Modifier.fillMaxWidth(0.84f).height(if(compact) (36 * Theme.tvScale).dp else 54.dp), contentAlignment = Alignment.CenterStart) {
                         if (!logoLoaded) titleText()
                         val image = remember(context, cinematic.logo) {
                             homeImageRequest(context, cinematic.logo, 180).build()
@@ -174,17 +195,17 @@ internal fun HomeFeatured(
                 if (channel == null) {
                     Text(if (loading && count > 0) "Loading library…" else "$count items in your library",
                         color = homeMuted, maxLines = 1)
-                    RemoteButton(live, homeFocus("live")) { Text("Watch live") }
+                    HomeCommand(live, homeFocus("live")) { Text("Watch live") }
                 } else {
                     val rating = channel.rating.takeIf { (it.toDoubleOrNull() ?: 0.0) > 0 }
                     if (rating != null) Text("★ $rating", color = homeMuted, style = MaterialTheme.typography.labelLarge)
                     val synopsis = cinematic.overview.ifBlank { channel.plot }
                     if (wide && synopsis.isNotBlank()) Text(synopsis, color = homeMuted,
                         style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        RemoteButton({ play(channel) }, homeFocus("play")) { Text("▶ Watch now") }
-                        RemoteButton({ open(channel) }, homeFocus("details")) { Text("Details") }
-                        RemoteButton(customise, homeFocus("edit")) { Text("Customise Home") }
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 8.dp)) {
+                        HomeCommand({ play(channel) }, homeFocus("play")) { Text("▶ Watch now") }
+                        HomeCommand({ open(channel) }, homeFocus("details")) { Text("Details") }
+                        HomeCommand(customise, homeFocus("edit")) { Text("Customise Home") }
                     }
                 }
                 if (!wide && titles.size > 1) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -195,10 +216,10 @@ internal fun HomeFeatured(
             }
         }
         if (wide && titles.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val tileWidth = ((maxWidth - 44.dp) / 4).coerceIn(118.dp, 225.dp)
+            val tileWidth = if(compact) homeTvLandscapeWidth else ((maxWidth - 44.dp) / 4).coerceIn(118.dp, 225.dp)
             val width = with(LocalDensity.current) { tileWidth.roundToPx() }
-            LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(4.dp)) {
+            LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 12.dp),
+                contentPadding = PaddingValues(if(compact) 2.dp else 4.dp)) {
                 items(titles.size, key = { Library.id(titles[it].first) }) { i ->
                     val tile = titles[i]
                     val item = tile.first
@@ -207,10 +228,10 @@ internal fun HomeFeatured(
                     Box(Modifier.width(tileWidth).aspectRatio(16f / 9f)
                         .then(homeFocus("title:" + Library.id(item)))
                         .onFocusChanged { focused = it.isFocused; if (focused) select(i) }
-                        .focusLift(focused).clip(tileShape).background(homeGlass)
-                        .border(if (focused) 3.dp else 1.dp, when {
+                        .focusLift(focused && !compact).clip(tileShape).background(homeGlass)
+                        .border(if (focused) (if(compact) 2.dp else 3.dp) else 1.dp, when {
                             focused -> Color.White
-                            index == i -> Color(0xBFFFFFFF)
+                            index == i -> if(compact) Color(0xFF6385A3) else Color(0xBFFFFFFF)
                             else -> Color(0x26FFFFFF)
                         }, tileShape).homeActions(item) { select(i); open(item) }) {
                         val url = tile.third.ifBlank { if (index == i) tileArt else item.logo }
@@ -220,7 +241,7 @@ internal fun HomeFeatured(
                         AsyncImage(image, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
                         Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                             listOf(Color.Transparent, Color(0xE9191920)))))
-                        Text(cleanPosterTitle(item.name), Modifier.align(Alignment.BottomStart).padding(10.dp),
+                        Text(cleanPosterTitle(item.name), Modifier.align(Alignment.BottomStart).padding(if(compact) 6.dp else 10.dp),
                             color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 2,
                             overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                     }

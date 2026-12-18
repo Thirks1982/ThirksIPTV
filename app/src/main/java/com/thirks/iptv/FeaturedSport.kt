@@ -194,14 +194,60 @@ internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolea
     }
 }
 
+/** Compact Home-only card: data-first football, aspect-safe combat artwork.
+ * Keep the existing event destination, identity, and spoiler policy.
+ */
+@Composable
+internal fun CompactHomeSportCard(event:SportEvent, now:Long, active:Boolean, hideScores:Boolean,
+                                 modifier:Modifier=Modifier,open:()->Unit) {
+    var focused by remember(event.id) { mutableStateOf(false) }
+    val status=kickoff(if(hideScores) event.copy(score="",liveStatus="") else event,now)
+    Column(modifier.width(homeTvLandscapeWidth)
+        .onFocusChanged { focused=it.isFocused }.compactTvFocus(focused,control=true)
+        .clickable(onClick=open).padding(6.dp),
+        verticalArrangement=Arrangement.spacedBy(3.dp)) {
+        if(event.kind=="football") {
+            Text(event.league,color=homeMuted,style=MaterialTheme.typography.labelSmall,
+                maxLines=1,overflow=TextOverflow.Ellipsis)
+            listOf(event.home to event.homeBadge,event.away to event.awayBadge).forEach { (name,badge) ->
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                    Crest(name,badge,(23 * Theme.tvScale).dp)
+                    Text(name,color=Color.White,fontWeight=FontWeight.SemiBold,
+                        style=MaterialTheme.typography.labelLarge,maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
+            }
+        } else {
+            // Strip selects aspect-safe art. A compact fallback shows the headliner;
+            // the complete fight card remains in the original details destination.
+            SportImage(event,SportShape.Strip,hideScores,active,
+                Modifier.fillMaxWidth().height((56 * Theme.tvScale).dp))
+            Text(event.title,color=Color.White,fontWeight=FontWeight.SemiBold,
+                style=MaterialTheme.typography.labelLarge,maxLines=2,overflow=TextOverflow.Ellipsis)
+        }
+        Text(status,color=if(event.phase=="in" && event.savedAt==null) Color(0xFF77FFBE) else homeMuted,
+            style=MaterialTheme.typography.labelSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
+    }
+}
+
 @Composable
 internal fun SportBanner(events: List<SportEvent>, now: Long, active: Boolean, hideScores: Boolean, open: (SportEvent)->Unit) {
     if (events.isEmpty()) {
         Spacer(Modifier.height(1.dp))
         return
     }
-    Text("Featured Sport",Modifier.padding(start=4.dp,bottom=5.dp),style=MaterialTheme.typography.titleMedium,
+    val compact=compactHomeTv()
+    Text("Featured Sport",Modifier.padding(start=4.dp,bottom=if(compact) 3.dp else 5.dp),style=MaterialTheme.typography.titleMedium,
         fontWeight=FontWeight.SemiBold,color=Color.White)
+    if(compact) {
+        LazyRow(state=homeRowState("featured-sport"),horizontalArrangement=Arrangement.spacedBy(CompactTvLayout.gap),
+            contentPadding=PaddingValues(2.dp)) {
+            items(events,key={it.id}) { event ->
+                CompactHomeSportCard(event,now,active,hideScores,homeFocus("sport:${event.id}")) { open(event) }
+            }
+        }
+        return
+    }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val wide=maxWidth>=600.dp
         val width=maxWidth * (if (events.size==1) .99f else if (wide) .72f else .91f)

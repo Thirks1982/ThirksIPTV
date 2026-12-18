@@ -233,10 +233,10 @@ fun cleanPosterTitle(name: String): String {
 @Composable fun MediaCard(c: Channel, poster: Boolean, onFocused: ((Channel)->Unit)?=null, home:Boolean=false, displayName:String?=null, modifier: Modifier = Modifier, compactCatalogue:Boolean=false, action: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val tv=isTelevision(LocalContext.current)
-    val compact=tv && compactCatalogue && poster && !home
+    val compact=tv && compactCatalogue && poster
     Column(modifier.fillMaxWidth().padding(if(compact) 2.dp else if(tv) 5.dp else 3.dp).onFocusChanged { focused=it.isFocused;if(focused) onFocused?.invoke(c) }.focusLift(tv && focused && !compact)
         .then(when {
-            compact -> Modifier.compactTvFocus(focused)
+            compact -> Modifier.compactTvFocus(focused,control=home)
             home -> {
                 val shape = RoundedCornerShape(12.dp)
                 Modifier.clip(shape).background(homeGlass)
