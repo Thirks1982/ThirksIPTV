@@ -145,6 +145,7 @@ internal object SportIdentity {
         .replace(Regex("\\p{M}+"),"").replace(Regex("[^\\p{L}\\p{N}]+")," ").trim()
     fun team(name: String) = when (val n = canonical(name).removeSuffix(" fc")) {
         "man utd", "man united" -> "manchester united"
+        "afc bournemouth" -> "bournemouth"
         "man city" -> "manchester city"
         "tottenham" -> "tottenham hotspur"
         "newcastle" -> "newcastle united"

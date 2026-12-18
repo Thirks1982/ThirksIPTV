@@ -44,7 +44,14 @@ internal object SportsMetadata {
         return player
     }
 
-    fun event(ctx: Context, event: SportEvent, cacheOnly: Boolean = false): SportEvent? {
+    internal fun matchingEvents(event: SportEvent, league: String, root: JsonObject): List<SportEvent> =
+        (root.rows("events") + root.rows("event"))
+            .filter { it.field("idLeague")==league }
+            .mapNotNull { Sports.parseTsdb(it,event.kind)?.copy(leagueSlug=event.leagueSlug) }
+            .filter { SportIdentity.same(event,it) }
+
+    fun event(ctx: Context, event: SportEvent, cacheOnly: Boolean = false, artwork: Boolean = false): SportEvent? {
+        if (!SportIdentity.validTime(event.start)) return null
         val league = when(event.kind) {
             "football" -> Sports.dbLeague(event.leagueSlug) ?: return null
             "ufc" -> "4443"
@@ -53,12 +60,25 @@ internal object SportsMetadata {
         val id = SportIdentity.event(ctx,event,"tsdb")?.substringAfter(':')?.toLongOrNull()
         val day = Instant.ofEpochMilli(event.start).atZone(ZoneOffset.UTC).toLocalDate()
         val schedule = "eventsday.php?d=$day&l=$league"
-        val root = lookup(ctx,schedule,3600000L,cacheOnly=cacheOnly || id!=null)
-            ?: id?.let { lookup(ctx,"lookupevent.php?id=$it",3600000L,cacheOnly) }
-        val rows = root?.rows("events").orEmpty()
-            .filter { it.field("idLeague")==league }
-            .mapNotNull { Sports.parseTsdb(it,event.kind)?.copy(leagueSlug=event.leagueSlug) }
-        val candidate = SportIdentity.unique(event,rows) ?: return null
+        val daily = lookup(ctx,schedule,3600000L,cacheOnly=cacheOnly || id!=null)
+        val matches = daily?.let { matchingEvents(event,league,it) }.orEmpty()
+        if (matches.size>1) return null
+
+        // The day feed can be truncated. Try one dated search only for missing football art.
+        // A saved ID takes precedence for network lookups, even when the day cache is partial.
+        val candidate = matches.singleOrNull() ?: run {
+            val search = artwork && event.kind=="football" && event.home.isNotBlank() && event.away.isNotBlank()
+            val result = if (search && (daily!=null || cacheOnly || id!=null)) {
+                val pair = encode("${event.home} vs ${event.away}".replace(' ','_'))
+                lookup(ctx,"searchevents.php?e=$pair&d=$day",3600000L,cacheOnly=cacheOnly || id!=null)
+            } else null
+            val found = result?.let { matchingEvents(event,league,it) }.orEmpty()
+            if (found.size>1) return null
+            found.singleOrNull() ?: id?.let {
+                lookup(ctx,"lookupevent.php?id=$it",3600000L,cacheOnly)
+                    ?.let { root -> matchingEvents(event,league,root).singleOrNull() }
+            }
+        } ?: return null
         if (id != null && candidate.id != "tsdb:$id") return null
         if (!SportIdentity.link(ctx,event,candidate)) return null
         return candidate

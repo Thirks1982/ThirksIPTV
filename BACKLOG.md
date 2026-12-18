@@ -616,6 +616,8 @@ Approved preferred defaults:
 
 ### 7F — Home and artwork
 
+- [x] 0.23.25 · Match AFC Bournemouth to Bournemouth. Recover missing football artwork with a dated TheSportsDB fixture search, retaining verified IDs, cached responses and ESPN scheduling.
+
 - [x] 0.23.24 · Scale Featured Sport crests to the available card space, keep them clear of the caption shade and restore known art before delayed provider work.
 
 - [x] 0.23.23 · Include next Fight Night alongside next numbered event. Restore verified ESPN face-offs from older snapshots and keep portraits in front of event art.

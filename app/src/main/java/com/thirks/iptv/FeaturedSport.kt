@@ -88,7 +88,7 @@ internal object EventImages {
         val key=identity(e)
         val now=System.currentTimeMillis()
         if (freshSports(now,misses[key] ?: 0,900000L)) return null
-        val disk=withContext(Dispatchers.IO) { runCatching { SportsMetadata.event(ctx,e,cacheOnly=true) }.getOrNull() }
+        val disk=withContext(Dispatchers.IO) { runCatching { SportsMetadata.event(ctx,e,cacheOnly=true,artwork=true) }.getOrNull() }
         if (disk!=null) {
             matches[key]=now to disk
             return disk
@@ -99,7 +99,7 @@ internal object EventImages {
             if (freshSports(now,misses[key] ?: 0,900000L)) return null
             delay((1500L - (System.currentTimeMillis()-lastLookup)).coerceIn(0L,1500L))
             lastLookup=System.currentTimeMillis()
-            val row=withContext(Dispatchers.IO) { runCatching { SportsMetadata.event(ctx,e) }.getOrNull() }
+            val row=withContext(Dispatchers.IO) { runCatching { SportsMetadata.event(ctx,e,artwork=true) }.getOrNull() }
             if (row==null) misses[key]=now else matches[key]=now to row
             row
         }

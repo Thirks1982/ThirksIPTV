@@ -9,6 +9,18 @@ class SportsProvidersTest {
     private val match = SportEvent("espn:1","Brentford","Newcastle United","Match","Premier League",
         "football",time,leagueSlug="eng.1")
 
+    @Test fun datedArtworkSearchRequiresUniqueMatchingFixture() {
+        val game=match.copy(home="AFC Bournemouth",away="Coventry City")
+        val row="""{"idLeague":"4328","idEvent":"123","strHomeTeam":"Bournemouth","strAwayTeam":"Coventry City","strTimestamp":"2027-01-16T22:00:00","strThumb":"https://example.org/thumb"}"""
+        fun matches(rows:String)=SportsMetadata.matchingEvents(game,"4328",
+            JsonParser.parseString("""{"event":[$rows]}""").asJsonObject)
+        assertEquals("https://example.org/thumb",matches(row).single().thumbnail)
+        assertNull(matches("$row,$row").singleOrNull())
+        assertTrue(matches(row.replace("4328","4329")).isEmpty())
+        assertTrue(matches(row.replace("22:00","21:00")).isEmpty())
+        assertTrue(matches(row.replace("Coventry City","Coventry United")).isEmpty())
+    }
+
     @Test fun rejectMidnightPlaceholderAndKeepEspnTime() {
         val card = match.copy(kind="ufc",leagueSlug="ufc",title="UFC Fight Night: Rodriguez vs. Garcia",
             id="ufc-espn:600062421",venue="American Airlines Center")
