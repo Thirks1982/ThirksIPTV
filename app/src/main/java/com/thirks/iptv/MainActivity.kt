@@ -230,11 +230,13 @@ fun cleanPosterTitle(name: String): String {
     repeat(5) { title=title.replace(vodPrefix,"").trim() }
     return title.replace(Regex("""\s*\((?:19|20)\d{2}\)\s*$"""),"").trim().ifBlank { name }
 }
-@Composable fun MediaCard(c: Channel, poster: Boolean, onFocused: ((Channel)->Unit)?=null, home:Boolean=false, displayName:String?=null, modifier: Modifier = Modifier, action: () -> Unit) {
+@Composable fun MediaCard(c: Channel, poster: Boolean, onFocused: ((Channel)->Unit)?=null, home:Boolean=false, displayName:String?=null, modifier: Modifier = Modifier, compactCatalogue:Boolean=false, action: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val tv=isTelevision(LocalContext.current)
-    Column(modifier.fillMaxWidth().padding(if(tv) 5.dp else 3.dp).onFocusChanged { focused=it.isFocused;if(focused) onFocused?.invoke(c) }.focusLift(tv && focused)
+    val compact=tv && compactCatalogue && poster && !home
+    Column(modifier.fillMaxWidth().padding(if(compact) 2.dp else if(tv) 5.dp else 3.dp).onFocusChanged { focused=it.isFocused;if(focused) onFocused?.invoke(c) }.focusLift(tv && focused && !compact)
         .then(when {
+            compact -> Modifier.compactTvFocus(focused)
             home -> {
                 val shape = RoundedCornerShape(12.dp)
                 Modifier.clip(shape).background(homeGlass)
@@ -242,7 +244,7 @@ fun cleanPosterTitle(name: String): String {
             }
             poster && !focused -> Modifier
             else -> Modifier.glass(RoundedCornerShape(12.dp), focused, Color.Transparent)
-        }).then(if(home) Modifier.homeActions(c,open=action) else Modifier.clickable(onClick=action)).padding(if (home && poster) 6.dp else if (poster) 4.dp else 10.dp)) {
+        }).then(if(home) Modifier.homeActions(c,open=action) else Modifier.clickable(onClick=action)).padding(if(compact) 3.dp else if (home && poster) 6.dp else if (poster) 4.dp else 10.dp)) {
         if(poster) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f/3f).clip(RoundedCornerShape(10.dp)).background(navy), contentAlignment=Alignment.Center) {
                 Text(c.name.take(2).uppercase(), color=muted, style=MaterialTheme.typography.headlineMedium)
@@ -255,11 +257,11 @@ fun cleanPosterTitle(name: String): String {
         } else {
             ChannelLogo(c,Modifier.fillMaxWidth().height(48.dp))
         }
-        Text(displayName ?: if(poster) cleanPosterTitle(c.name) else LiveIdentity.displayName(c), color=Color.White, fontWeight=FontWeight.SemiBold, maxLines=2, overflow=TextOverflow.Ellipsis, modifier=Modifier.padding(top=6.dp))
+        Text(displayName ?: if(poster) cleanPosterTitle(c.name) else LiveIdentity.displayName(c), color=Color.White, fontWeight=FontWeight.SemiBold, maxLines=2, minLines=if(compact) 2 else 1, overflow=TextOverflow.Ellipsis, style=if(compact) MaterialTheme.typography.labelLarge else LocalTextStyle.current, modifier=Modifier.padding(top=if(compact) 3.dp else 6.dp))
         val year = c.releaseYear?.takeIf { it.length==4 } ?: Regex("""\(((?:19|20)\d{2})\)\s*$""").find(c.name)?.groupValues?.get(1).orEmpty()
         val quality = if(c.type=="movie") remember(c,MovieQuality.revision){ MovieQuality.summary(c) } else Regex("""(?i)^\s*(4K|8K|UHD|FHD|HD|SD|1080P|2160P)\b""").find(c.name)?.value?.uppercase().orEmpty()
         val detail = if(poster) listOf(year,quality,c.rating.takeIf { it.isNotBlank() && it!="0" && it!="0.0" }?.let { "★ $it" }.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ") else c.group.ifBlank { c.type.uppercase() }
-        if(detail.isNotBlank()) Text(detail, color=muted, maxLines=1, overflow=TextOverflow.Ellipsis, style=MaterialTheme.typography.labelSmall)
+        if(detail.isNotBlank()) Text(detail, color=muted, maxLines=if(compact) 2 else 1, overflow=TextOverflow.Ellipsis, style=MaterialTheme.typography.labelSmall)
     }
 }
 private fun navLabel(tab:String)=if(tab=="Series") "TV shows" else tab
@@ -1472,9 +1474,19 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             else -> ""
         }
         Box(Modifier.fillMaxSize()) {
-            ScreenArtwork(homeArt, showHomeArt, homeActive, screenArt, tvLayout, isDetail)
+            ScreenArtwork(homeArt, showHomeArt, homeActive, screenArt, tvLayout, isDetail, artworkBrowse)
         Column(Modifier.fillMaxSize().padding(12.dp)) {
-            if(wide && !full) {
+            if(artworkBrowse) {
+                CompactCatalogueHeader(
+                    title=navLabel(tab),state=catalogue,index=catalogueIndex,query=query,
+                    onMenu={more=true},onQuery={query=it;catalogue.returnFocusId=null},
+                    onCategory={category=null},onGroups={
+                        groupType=if(tab=="Movies") "movie" else "series"
+                        groupQuery="";groupReturn=tab;tab="Manage Groups"
+                    },
+                    clock={HeaderClock(true)}
+                )
+            } else if(wide && !full) {
                 var headerIdle by remember(tab){mutableStateOf(false)}
                 LaunchedEffect(tab,headerFocused,more,Theme.fadeHeader) {
                     headerIdle=false
@@ -1863,14 +1875,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 val recent=remember(tick,playing){Library.recent()}
                 if(tab=="Home" && recent.isNotEmpty()) { Text("Recently watched",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold); androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(recent) { c -> Box(Modifier.width(150.dp)) { MediaCard(c,c.type!="live") { if(c.type=="movie") movieDetails=c else if(c.type=="live") selectLive(c, false) else play(c) } } } } }
                 if(tab=="Home" && watch.isNotEmpty()) { Text("Watchlist",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold); androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(watch) { c -> Box(Modifier.width(120.dp)) { MediaCard(c,true) { select(if(c.type=="series") "Series" else "Movies"); category="＋" } } } } } }
-                Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { if(tab!="Home" && !(tvLayout && tab in listOf("Movies","Series"))) Text(navLabel(tab), style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold); Spacer(Modifier.weight(1f)); IconButton(onClick={searchOpen=!searchOpen; if(!searchOpen) query=""}) { Icon(if(searchOpen) Icons.Filled.Close else Icons.Filled.Search, contentDescription=if(searchOpen) "Close search" else "Search", tint=blue) }; if(tab in listOf("Movies","Series") && episodes==null) IconButton(onClick={groupType=if(tab=="Movies") "movie" else "series";groupQuery="";groupReturn=tab;tab="Manage Groups"}) { Icon(Icons.Filled.Settings,contentDescription="Manage groups",tint=blue) } }
-                if(searchOpen) ProviderField(query,{query=it},"Search channels and titles")
+                if(!artworkBrowse) Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { if(tab!="Home" && !(tvLayout && tab in listOf("Movies","Series"))) Text(navLabel(tab), style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold); Spacer(Modifier.weight(1f)); IconButton(onClick={searchOpen=!searchOpen; if(!searchOpen) query=""}) { Icon(if(searchOpen) Icons.Filled.Close else Icons.Filled.Search, contentDescription=if(searchOpen) "Close search" else "Search", tint=blue) }; if(tab in listOf("Movies","Series") && episodes==null) IconButton(onClick={groupType=if(tab=="Movies") "movie" else "series";groupQuery="";groupReturn=tab;tab="Manage Groups"}) { Icon(Icons.Filled.Settings,contentDescription="Manage groups",tint=blue) } }
+                if(searchOpen && !artworkBrowse) ProviderField(query,{query=it},"Search channels and titles")
                 fun open(c:Channel) { if(c.type=="movie" || c.type=="episode") movieDetails=c else if(c.type=="series") scope.launch { resumeEpisode=null;openItem=c; try { episodes=withContext(Dispatchers.IO){Store.client()?.episodes(c.seriesId).orEmpty()} } catch(e:Exception){status="Could not load episodes"} } else play(c) }
                 if(episodes==null && (tab=="Movies" || tab=="Series")) {
                     val kind=if(tab=="Movies") "movie" else "series"
                     CatalogueGrid(catalogue,catalogueIndex,kind,if(kind=="movie") movieCatalogue else visibleSeries,
                         category,{category=it},query,fav,watch,showAllQuality,{showAllQuality=!showAllQuality},
-                        { if(artworkBrowse) browseSelection=it })
+                        { if(artworkBrowse) browseSelection=it },compactTv=artworkBrowse)
                     if(status=="Could not load episodes") Text(status)
                 } else {
                 val list=remember(tab,tick,episodes,query,fav) { (episodes ?: when(tab) { "Favourites"->liveRows(Store.visible("live").filter(::isLiveFavourite)) + Store.state.channels.filter { it.type != "live" && it.name in fav }; "Catch-up"->Store.visible("live").filter{it.archiveDays>0}; else->Store.visible("live") }).filter{it.name.contains(query,true)} }
@@ -2055,7 +2067,7 @@ private fun HeaderClock(tvLayout: Boolean) {
 @Composable
 private fun BoxScope.ScreenArtwork(
     homeArtwork: androidx.compose.runtime.State<List<String>>, showHomeArt: Boolean, homeActive: Boolean,
-    detailArt: String, tvLayout: Boolean, isDetail: Boolean
+    detailArt: String, tvLayout: Boolean, isDetail: Boolean, compactCatalogue:Boolean=false
 ) {
     val ctx = LocalContext.current
     val homeArt = if (showHomeArt) homeArtwork.value else emptyList()
@@ -2080,7 +2092,7 @@ private fun BoxScope.ScreenArtwork(
                     0f to Color(0x7507101D), 0.25f to Color.Transparent,
                     0.53f to Color(0x3607101D), 0.83f to Color(0xDA07101D), 1f to Color(0xFA07101D))))
         } else {
-            val shades = if (isDetail) listOf(0.44f, 0.64f, 0.86f) else listOf(0.72f, 0.83f, 0.95f)
+            val shades = if (isDetail) listOf(0.44f, 0.64f, 0.86f) else if(compactCatalogue) listOf(0.84f,0.89f,0.97f) else listOf(0.72f, 0.83f, 0.95f)
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(shades.map { Theme.base.copy(alpha = it) })))
         }
     }

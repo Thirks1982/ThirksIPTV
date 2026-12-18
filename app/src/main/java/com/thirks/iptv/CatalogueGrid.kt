@@ -9,9 +9,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.flow.first
 
 internal class CatalogueState {
     var source by mutableStateOf(CatalogueSource.ALL)
@@ -24,6 +28,7 @@ internal class CatalogueState {
     var mappingRevision by mutableIntStateOf(0)
     val grid=LazyGridState()
     val categoryScroll=androidx.compose.foundation.lazy.LazyListState()
+    var returnFocusId by mutableStateOf<String?>(null)
     val manifests=mutableStateMapOf<String,List<StCat>>()
 
     val pages=mutableStateMapOf<StCat,CataloguePage>()
@@ -41,7 +46,7 @@ internal fun watchTitleKey(c:Channel):String = when(c.type) {
 internal fun ColumnScope.CatalogueGrid(
     state:CatalogueState, index:CatalogueIndex, kind:String, provider:List<Channel>, category:String?, choose:(String?)->Unit,
     query:String, favourites:Set<String>, watch:List<Channel>, showAll:Boolean, toggleQuality:()->Unit,
-    focus:(Channel)->Unit
+    focus:(Channel)->Unit, compactTv:Boolean=false
 ) {
     val scope=rememberCoroutineScope()
     val urls=remember { Addons.saved() }
@@ -76,7 +81,6 @@ internal fun ColumnScope.CatalogueGrid(
             } }
         }
     }
-    fun load(cat:StCat) { scope.launch { index.page(cat) } }
     val cats=remember(urls,state.manifests.toMap()) {
         Stremio.sorted(urls.flatMap { state.manifests[it].orEmpty() }).distinct()
     }
@@ -170,75 +174,124 @@ internal fun ColumnScope.CatalogueGrid(
         }
     }
     fun select(group:String?,cat:StCat?=null) {
+        state.returnFocusId=null
         state.selected=cat
         choose(group)
         scope.launch { state.grid.scrollToItem(0) }
     }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-        CatalogueSource.values().forEach { option ->
-            FilterChip(selected=source==option,onClick={ state.source=option; select(null) },label={Text(option.label)})
-        }
-        TextButton(enabled=!index.running,onClick={index.request++}) { Text("Refresh catalogues") }
-    }
-    if(enabled && !searching) {
-        val exhausted=remember(snapshot) { mutableStateMapOf<StCat,Boolean>() }
-        val candidates=if(selected!=null) listOf(selected) else cats
-        val next=candidates.filter {
-            snapshot[it]?.let { page -> !page.ended && !page.failed }==true &&
-                it !in state.loading && it !in exhausted
-        }.minByOrNull { snapshot[it]?.skip ?: 0 }
-        val page=snapshot[next]
-        var confirmed by remember(next,page) { mutableStateOf(false) }
-        var retryPreview by remember(next,page) { mutableIntStateOf(0) }
-        var failedPreview by remember(next,page) { mutableStateOf(false) }
-        LaunchedEffect(next,page,retryPreview) {
-            if(next!=null && page!=null) {
-                val more=index.hasMore(next,page)
-                confirmed=more==true
-                failedPreview=more==null
-                if(more==false) exhausted[next]=true
+    if(!compactTv) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            CatalogueSource.values().forEach { option ->
+                FilterChip(selected=source==option,onClick={ state.source=option; select(null) },label={Text(option.label)})
             }
+            TextButton(enabled=!index.running,onClick={index.request++}) { Text("Refresh catalogues") }
         }
-        Row {
-            candidates.firstOrNull { snapshot[it]?.failed==true && it !in state.loading }?.let { failed ->
-                TextButton(onClick={load(failed)}) { Text("Retry · ${failed.name}") }
-            }
-            if(next!=null && confirmed) TextButton(onClick={load(next)}) { Text("Load more · ${next.name}") }
-            if(failedPreview) TextButton(onClick={failedPreview=false;retryPreview++}) { Text("Retry next page") }
+        if(enabled && !searching) Row {
+            CataloguePagination(state,index,cats,selected,snapshot,compactTv,scope)
         }
     }
-    LazyRow(state=state.categoryScroll,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+    LazyRow(state=state.categoryScroll,horizontalArrangement=Arrangement.spacedBy(if(compactTv) CompactTvLayout.gap else 6.dp),verticalAlignment=Alignment.CenterVertically) {
         if(kind=="movie" && source!=CatalogueSource.ADDONS) item {
-            FilterChip(selected=showAll,onClick=toggleQuality,label={Text(if(showAll) "Restore quality filters" else "Show all qualities")})
+            CatalogueFilter(compactTv,showAll,if(showAll) "Restore quality filters" else "Show all qualities",toggleQuality)
         }
         items(listOf(null to "All","★" to "★ Favourites","＋" to "＋ Watchlist","history" to "History","new" to "Recently added")) { (id,label) ->
-            FilterChip(selected=category==id && selected==null,onClick={select(id)},label={Text(label)})
+            CatalogueFilter(compactTv,category==id && selected==null,label) { select(id) }
         }
         items(categories) { g ->
-            FilterChip(selected=category==g,onClick={select(g)},label={Text(g.ifBlank{"Uncategorised"})})
+            CatalogueFilter(compactTv,category==g,g.ifBlank{"Uncategorised"}) { select(g) }
         }
         if(enabled) items(cats) { cat ->
-            FilterChip(selected=selected==cat,onClick={select(null,cat)},label={Text("${cat.addon} · ${cat.name}")})
+            CatalogueFilter(compactTv,selected==cat,"${cat.addon} · ${cat.name}") { select(null,cat) }
         }
     }
     val pending=if(searching) pendingSearch>0 else enabled && (state.loading.isNotEmpty() || index.running)
     val failed=if(searching) failedSearch>0 else enabled && (index.errors.isNotEmpty() || snapshot.values.any { it.failed })
     if(index.running) Text("Catalogues · ${index.completed} complete · ${index.total-index.completed} outstanding",style=MaterialTheme.typography.labelSmall)
     if(index.errors.isNotEmpty()) Text("Unavailable · "+index.errors.distinct().joinToString(" · "),modifier=Modifier.horizontalScroll(rememberScrollState()))
-    Text("${visible.size} results"+(if(pending) " · Loading Add ons…" else "")+
-        (if(failed) " · Some sources unavailable" else ""),style=MaterialTheme.typography.labelSmall)
+    val resultText="${visible.size} results"+(if(pending) " · Loading Add ons…" else "")+
+        (if(failed) " · Some sources unavailable" else "")
+    if(compactTv) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement=Arrangement.spacedBy(CompactTvLayout.gap),verticalAlignment=Alignment.CenterVertically) {
+            Text(resultText,style=MaterialTheme.typography.labelSmall)
+            if(enabled && !searching) CataloguePagination(state,index,cats,selected,snapshot,compactTv,scope)
+        }
+    } else Text(resultText,style=MaterialTheme.typography.labelSmall)
     LaunchedEffect(visible.isEmpty(),category,source,selected,query) {
         visible.getOrNull(state.grid.firstVisibleItemIndex)?.let { focus(it.first.card(it.second)) }
     }
-    LazyVerticalGrid(columns=GridCells.Adaptive(Theme.posterWidth.dp),state=state.grid,modifier=Modifier.weight(1f),contentPadding=PaddingValues(vertical=6.dp)) {
-        items(visible) { (group,row) ->
+    val restoreId=state.returnFocusId.takeIf { compactTv }
+    val restoreIndex=if(restoreId==null) -1 else visible.indexOfFirst { Library.id(it.second.channel)==restoreId }
+    val restoreFocus=remember { FocusRequester() }
+    LaunchedEffect(restoreId,restoreIndex,visible.isNotEmpty()) {
+        if(restoreId!=null && visible.isNotEmpty()) {
+            if(restoreIndex>=0) {
+                state.grid.scrollToItem(restoreIndex)
+                val placed=withTimeoutOrNull(1000) {
+                    snapshotFlow { state.grid.layoutInfo.visibleItemsInfo.any { it.index==restoreIndex } }.first { it }
+                }==true
+                if(placed) {
+                    withFrameNanos { }
+                    runCatching { restoreFocus.requestFocus() }
+                }
+            }
+            state.returnFocusId=null
+        }
+    }
+    val posterWidth=if(compactTv) CompactTvLayout.cataloguePosterWidth else Theme.posterWidth.dp
+    LazyVerticalGrid(columns=GridCells.Adaptive(posterWidth),state=state.grid,modifier=Modifier.weight(1f),
+        contentPadding=PaddingValues(vertical=if(compactTv) 2.dp else 6.dp)) {
+        itemsIndexed(visible) { position,(group,row) ->
             val card=remember(group,row) { group.card(row) }
-            MediaCard(card.copy(name=row.channel.name),true,onFocused={ focus(card) },displayName=card.name) {
+            MediaCard(card.copy(name=row.channel.name),true,onFocused={ focus(card) },displayName=card.name,
+                modifier=if(position==restoreIndex) Modifier.focusRequester(restoreFocus) else Modifier,
+                compactCatalogue=compactTv) {
+                if(compactTv) state.returnFocusId=Library.id(row.channel)
                 state.detail=TitleDetails(group,row)
             }
         }
-
     }
+}
+
+// Keep source discovery/pagination identical in both layouts; only the position changes.
+@Composable private fun CataloguePagination(
+    state:CatalogueState,index:CatalogueIndex,cats:List<StCat>,selected:StCat?,
+    snapshot:Map<StCat,CataloguePage>,compactTv:Boolean,scope:CoroutineScope
+) {
+    fun load(cat:StCat) { scope.launch { index.page(cat) } }
+    val exhausted=remember(snapshot) { mutableStateMapOf<StCat,Boolean>() }
+    val candidates=if(selected!=null) listOf(selected) else cats
+    val next=candidates.filter {
+        snapshot[it]?.let { page -> !page.ended && !page.failed }==true &&
+            it !in state.loading && it !in exhausted
+    }.minByOrNull { snapshot[it]?.skip ?: 0 }
+    val page=snapshot[next]
+    var confirmed by remember(next,page) { mutableStateOf(false) }
+    var retryPreview by remember(next,page) { mutableIntStateOf(0) }
+    var failedPreview by remember(next,page) { mutableStateOf(false) }
+    LaunchedEffect(next,page,retryPreview) {
+        if(next!=null && page!=null) {
+            val more=index.hasMore(next,page)
+            confirmed=more==true
+            failedPreview=more==null
+            if(more==false) exhausted[next]=true
+        }
+    }
+    candidates.firstOrNull { snapshot[it]?.failed==true && it !in state.loading }?.let { failed ->
+        CatalogueAction(compactTv,"Retry · ${failed.name}") { load(failed) }
+    }
+    if(next!=null && confirmed) CatalogueAction(compactTv,"Load more · ${next.name}") { load(next) }
+    if(failedPreview) CatalogueAction(compactTv,"Retry next page") { failedPreview=false;retryPreview++ }
+}
+
+@Composable private fun CatalogueFilter(compactTv:Boolean, selected:Boolean,label:String,onClick:()->Unit) {
+    if(compactTv) CompactTvControl(onClick=onClick,selected=selected) { Text(label) }
+    else FilterChip(selected=selected,onClick=onClick,label={Text(label)})
+}
+
+@Composable private fun CatalogueAction(compactTv:Boolean,label:String,onClick:()->Unit) {
+    if(compactTv) CompactTvControl(onClick=onClick) { Text(label) }
+    else TextButton(onClick=onClick) { Text(label) }
 }
 
 /** Materialise the same visible groups for browsing, Home and library entry points.
