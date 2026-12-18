@@ -616,6 +616,8 @@ Approved preferred defaults:
 
 ### 7F — Home and artwork
 
+- [x] 0.23.22 · Lead with live favourites, then next up across sports. Render a responsive face-off with up to two confirmed supporting bouts when official art is unavailable. Use cached verified home club banners or stadium images, colours and crests for football.
+
 - [x] 0.23.20 · Reorder or hide Featured Sport in Customise Home. Show the next numbered UFC card (otherwise the next Fight Night) and up to three selected football fixtures, prioritising live matches and favourites. Open existing details on selection. Keep the full future UFC schedule in Sports Centre.
 - [x] Load validated artwork asynchronously in Home and Sports Centre. Prefer thumbnails for landscape cards, banners for strips and posters for portrait layouts. Keep variants separate, reuse metadata and image caches, respect provider preferences and fall back to crests or fighter portraits.
 - [ ] Owner testing on Fire TV and mobile before 7G. Check order and visibility after restart, selected competitions, focus return, spoiler hiding, correct art after scrolling, missing images, cold and warm Home, VPN and playback. Confirm a mismatched UFC time never supplies artwork. Boxing remains deferred to 7E.

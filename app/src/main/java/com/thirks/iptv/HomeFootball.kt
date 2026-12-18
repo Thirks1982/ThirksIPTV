@@ -33,7 +33,7 @@ internal fun upcomingFootball(rows: List<SportEvent>, now: Long): List<SportEven
             !it.liveStatus.contains(Regex("(?i)postpon|cancel|abandon"))
     })
 
-private fun clubColour(raw: String?, fallback: Color): Color {
+internal fun clubColour(raw: String?, fallback: Color): Color {
     val hex = raw.orEmpty().removePrefix("#")
     return if (hex.length == 6 && hex.toIntOrNull(16) != null)
         Color(0xff000000L or hex.toLong(16)) else fallback

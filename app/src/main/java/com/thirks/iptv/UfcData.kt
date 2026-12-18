@@ -61,7 +61,7 @@ internal object UfcData {
                 UfcBout(first.field("name"), second.field("name"), first.field("logo"), second.field("logo"),
                     cardGroup(fight.field("card"), fight.field("segment"), fight.field("type"))
                         ?: "Main card".takeIf { fight.field("is_main") == "true" },
-                    fight.field("category"), fight.child("status").field("long"))
+                    fight.field("category"), fight.child("status").field("long"), 1.takeIf { fight.field("is_main")=="true" })
             }
             SportEvent(id="mma:"+main.field("id"), home=a.field("name").ifBlank { "TBC" },
                 away=b.field("name").ifBlank { "TBC" },title=name,league=name,kind="ufc",
@@ -147,10 +147,10 @@ internal object UfcData {
             if (!promotion.containsMatchIn(name) || state.field("state")=="post" ||
                 state.field("name") in listOf("STATUS_CANCELED","STATUS_POSTPONED")) return@mapNotNull null
             val start=runCatching { format.parse(e.field("date"))?.time }.getOrNull() ?: return@mapNotNull null
-            val fights = e.rows("competitions").asReversed().mapNotNull { fight ->
+            val fights = e.rows("competitions").asReversed().mapIndexedNotNull { index, fight ->
                 val competitors = fight.rows("competitors")
                 val fighters = competitors.map { it.child("athlete") }
-                if (fighters.size != 2 || fighters.any { it.field("displayName").isBlank() }) return@mapNotNull null
+                if (fighters.size != 2 || fighters.any { it.field("displayName").isBlank() }) return@mapIndexedNotNull null
                 fun photo(index: Int): String {
                     val athlete = fighters[index]
                     if (athlete.field("displayName").contains("TBA", true)) return ""
@@ -168,7 +168,9 @@ internal object UfcData {
                 UfcBout(fighters[0].field("displayName"), fighters[1].field("displayName"),
                     photo(0), photo(1),
                     group, division,
-                    fight.child("status").child("type").field("shortDetail"))
+                    fight.child("status").child("type").field("shortDetail"),
+                    (index+1).takeUnless { fight.child("status").child("type").field("name") in
+                        setOf("STATUS_CANCELED","STATUS_CANCELLED","STATUS_POSTPONED") })
             }
             val names=name.substringAfter(": ","").split(Regex("(?i) +vs?\\.? +"),limit=2)
             SportEvent("ufc-espn:"+e.field("id"),names.first().ifBlank { "TBC" },names.getOrNull(1) ?: "TBC",

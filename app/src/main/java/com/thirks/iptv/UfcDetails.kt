@@ -25,7 +25,7 @@ import coil.compose.AsyncImage
 data class UfcBout(
     val first: String, val second: String,
     val firstImage: String?, val secondImage: String?,
-    val group: String?, val division: String?, val status: String?
+    val group: String?, val division: String?, val status: String?, val billing: Int? = null
 ) {
     fun summary() = listOf("$first v $second", division.orEmpty(), status.orEmpty())
         .filter { it.isNotBlank() }.joinToString(" · ")
@@ -40,25 +40,6 @@ internal fun cardGroup(vararg labels: String): String? {
         }
     }
     return null
-}
-
-@Composable
-internal fun FighterPair(event: SportEvent, compact: Boolean = false) {
-    val main = event.fights?.firstOrNull { bout ->
-        fun matches(name: String, opponent: String) =
-            name.endsWith(opponent.trim().removeSuffix(" 2"), ignoreCase = true)
-        (matches(bout.first, event.home) && matches(bout.second, event.away)) ||
-            (matches(bout.first, event.away) && matches(bout.second, event.home))
-    }
-    val first = main?.firstImage?.takeIf { it.isNotBlank() } ?: event.homeBadge
-    val second = main?.secondImage?.takeIf { it.isNotBlank() } ?: event.awayBadge
-    if (!first.isNullOrBlank() || !second.isNullOrBlank()) {
-        val size = if (compact) 68 else 94
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            FighterImage(first, size)
-            FighterImage(second, size)
-        }
-    }
 }
 
 @Composable

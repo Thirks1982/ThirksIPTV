@@ -8,7 +8,7 @@ import java.net.URLEncoder
 import java.time.Instant
 import java.time.ZoneOffset
 
-/** Only called from explicit detail actions, never while populating a Home row. */
+/** Shared static metadata and matched event artwork cache. */
 internal object SportsMetadata {
     private fun encode(name: String) = URLEncoder.encode(name,"UTF-8")
 
@@ -109,6 +109,23 @@ internal object SportsMetadata {
     internal fun tvRows(root:JsonObject,id:Long) = root.rows("tvevent").filter {
         it.field("idEvent").toLongOrNull()==id && it.field("strCountry").isNotBlank() && it.field("strChannel").isNotBlank()
     }.map { Broadcast(it.field("strCountry"),it.field("strChannel"),DB) }.distinct()
+
+    fun cachedClubArt(ctx: Context, event: SportEvent, shape: SportShape): List<String> {
+        val id = if (event.id.startsWith("tsdb:")) event.homeId
+            else SportIdentity.mappedTeam(ctx,event,event.homeId,"tsdb")
+        val league = Sports.dbLeague(event.leagueSlug)
+        val paths = listOfNotNull(id?.let { "lookupteam.php?id=$it" }, "searchteams.php?t=${encode(event.home)}")
+        for (path in paths) {
+            val team = lookup(ctx,path,cacheOnly=true)?.rows("teams")?.singleOrNull {
+                it.field("strSport")=="Soccer" && SportIdentity.team(it.field("strTeam"))==SportIdentity.team(event.home) &&
+                    (if (id!=null) it.field("idTeam")==id else league!=null && it.field("idLeague")==league)
+            } ?: continue
+            val fields = listOf("strBanner","strStadiumThumb")
+            return (if (shape==SportShape.Strip) fields else fields.reversed())
+                .map { team.field(it) }.filter { it.startsWith("https://") }
+        }
+        return emptyList()
+    }
 
     fun info(ctx: Context, event: SportEvent, field: SportField, home: Boolean): String {
         val policy = SportPolicy.read(ctx)

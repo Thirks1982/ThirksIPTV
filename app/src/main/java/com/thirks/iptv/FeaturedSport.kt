@@ -36,11 +36,12 @@ internal fun featuredSport(rows: List<SportEvent>, selected: Set<String>, teams:
     val major = cards.firstOrNull { numbered.containsMatchIn(it.title) } ?: cards.firstOrNull()
     val leagues = selected.ifEmpty { Sports.homeLeagues.keys }
     val favourites = teams.map(SportIdentity::team).toSet()
-    val football = upcomingFootball(rows.filter { it.leagueSlug in leagues },now)
-        .sortedWith(compareByDescending<SportEvent> { it.phase=="in" }.thenByDescending {
-            SportIdentity.team(it.home) in favourites || SportIdentity.team(it.away) in favourites
-        }.thenBy { it.start })
-    return listOfNotNull(major) + football.take(3)
+    fun favourite(e: SportEvent) = SportIdentity.team(e.home) in favourites || SportIdentity.team(e.away) in favourites
+    val order = compareByDescending<SportEvent> { it.phase=="in" && favourite(it) }
+        .thenBy { it.start }.thenByDescending { it.kind=="football" && favourite(it) }
+    val football = upcomingFootball(rows.filter { it.leagueSlug in leagues || (it.phase=="in" && favourite(it)) },now)
+        .sortedWith(order).take(3)
+    return (football + listOfNotNull(major)).sortedWith(order)
 }
 
 internal enum class SportShape { Landscape, Strip, Portrait }
@@ -57,7 +58,7 @@ internal fun artChoices(e: SportEvent, shape: SportShape, policy: SportPolicy): 
 }
 
 // Serialise metadata only. Coil owns the image memory and disk caches.
-private object EventImages {
+internal object EventImages {
     private val metadata = Mutex()
     private val downloads = Array(8) { Mutex() }
     private val misses = boundedSportsMap<String,Long>(128)
@@ -76,25 +77,28 @@ private object EventImages {
         row
     }
 
-    suspend fun image(ctx: Context, url: String): Drawable? =
+    suspend fun image(ctx: Context, url: String, portrait: Boolean = false): Drawable? =
         downloads[(url.hashCode() and Int.MAX_VALUE)%downloads.size].withLock {
             if (freshSports(System.currentTimeMillis(),misses[url] ?: 0,900000L)) return null
-            val request=homeImageRequest(ctx,url).size(1280,1000).diskCacheKey(url).build()
+            val request=homeImageRequest(ctx,url).diskCacheKey(url)
+                .size(if (portrait) 480 else 1280, if (portrait) 480 else 1000).build()
             val result=ctx.imageLoader.execute(request) as? SuccessResult
-            val image=result?.drawable?.takeIf { it.intrinsicWidth>=240 && it.intrinsicHeight>=100 }
+            val image=result?.drawable?.takeIf { it.intrinsicWidth >= (if (portrait) 48 else 240) && it.intrinsicHeight >= (if (portrait) 48 else 100) }
             if (image==null) misses[url]=System.currentTimeMillis()
             image
         }
 }
 
 @Composable
-internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolean, active: Boolean, modifier: Modifier) {
+internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolean, active: Boolean, modifier: Modifier,
+                        heroTime: Long? = null, wideHero: Boolean = false, caption: (@Composable BoxScope.() -> Unit)? = null) {
     val ctx=LocalContext.current.applicationContext
     val policy=remember(event) { SportPolicy.read(ctx) }
     val safe = !hideScores || (event.phase=="pre" && event.start>System.currentTimeMillis())
     var loaded by remember(event.id,event.start,event.title,event.leagueSlug,event.home,event.away,event.venue,shape,safe,policy) {
         mutableStateOf<Pair<String,Drawable>?>(null)
     }
+    var club by remember(event.id,event.homeId,event.home,policy,shape) { mutableStateOf<Drawable?>(null) }
     LaunchedEffect(event,active,shape,safe,policy) {
         if (!active || !safe || listOf(SportField.Thumb,SportField.Banner,SportField.Poster).none { policy.allows(it,DB) }) return@LaunchedEffect
         delay(300)
@@ -109,18 +113,42 @@ internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolea
         for (url in choices.distinct()) {
             val image=EventImages.image(ctx,url) ?: continue
             loaded=url to image
-            break
+            return@LaunchedEffect
+        }
+        if (event.kind=="football" && policy.allows(SportField.Team,DB) && policy.allows(SportField.Banner,DB)) {
+            val urls=withContext(Dispatchers.IO) { SportsMetadata.cachedClubArt(ctx,event,shape) }
+            for (url in urls) {
+                club=EventImages.image(ctx,url) ?: continue
+                break
+            }
         }
     }
     Box(modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xff171c26)),contentAlignment=Alignment.Center) {
         val art=loaded?.second
-        if (art!=null) {
-            val ratio=art.intrinsicWidth.toFloat()/art.intrinsicHeight.coerceAtLeast(1)
-            if (ratio<1f) AsyncImage(art,null,Modifier.matchParentSize(),alpha=.22f,contentScale=ContentScale.Crop)
-            AsyncImage(art,null,Modifier.fillMaxSize(),contentScale=
-                if (shape==SportShape.Landscape && ratio in 1.5f..2.1f) ContentScale.Crop else ContentScale.Fit)
-        } else if (event.kind=="ufc") FighterPair(event,shape!=SportShape.Portrait)
-        else Badges(event,if (shape==SportShape.Strip) 36.dp else 52.dp)
+        if (art==null && event.kind=="ufc") {
+            CombatArtwork(event,heroTime,active)
+            return@Box
+        }
+        Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(
+            if (wideHero) .64f else 1f
+        ),contentAlignment=Alignment.Center) {
+            if (art!=null) {
+                val ratio=art.intrinsicWidth.toFloat()/art.intrinsicHeight.coerceAtLeast(1)
+                if (ratio<1f) AsyncImage(art,null,Modifier.matchParentSize(),alpha=.22f,contentScale=ContentScale.Crop)
+                AsyncImage(art,null,Modifier.fillMaxSize(),contentScale=
+                    if (shape==SportShape.Landscape && ratio in 1.5f..2.1f && caption==null) ContentScale.Crop else ContentScale.Fit)
+            } else {
+                Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(
+                    clubColour(event.homeColour,Color(0xff215478)),clubColour(event.awayColour,Color(0xff583a65))
+                ))))
+                if (safe) club?.let { AsyncImage(it,null,Modifier.matchParentSize(),alpha=.48f,contentScale=ContentScale.Crop) }
+                Box(Modifier.matchParentSize().background(Color(0x65080c14)))
+                Box(Modifier.padding(bottom=if (caption!=null && !wideHero) 96.dp else 0.dp)) {
+                    Badges(event,if (shape==SportShape.Strip) 36.dp else 52.dp)
+                }
+            }
+        }
+        caption?.invoke(this)
     }
 }
 
@@ -140,24 +168,24 @@ internal fun SportBanner(events: List<SportEvent>, now: Long, active: Boolean, h
             items(events,key={it.id}) { event ->
                 var focused by remember { mutableStateOf(false) }
                 val shape=RoundedCornerShape(21.dp)
-                Box(Modifier.width(width).height(if(wide) 224.dp else 202.dp).then(homeFocus("sport:${event.id}"))
+                Box(Modifier.width(width).height(if(wide) 248.dp else 282.dp).then(homeFocus("sport:${event.id}"))
                     .onFocusChanged { focused=it.isFocused }.focusLift(focused,1.012f).clip(shape)
                     .background(Color(0xff151a22)).border(if(focused) 3.dp else 1.dp,
                         if(focused) Color.White else Color(0x40ffffff),shape).clickable { open(event) }) {
-                    SportImage(event,SportShape.Landscape,hideScores,active,Modifier.align(Alignment.CenterEnd)
-                        .fillMaxHeight().fillMaxWidth(if(wide) .66f else 1f))
-                    val shade=if(wide) Brush.horizontalGradient(0f to Color(0xff10141d),.38f to Color(0xf010141d),.8f to Color.Transparent)
-                        else Brush.verticalGradient(0f to Color.Transparent,.6f to Color(0xbb10141d),1f to Color(0xff10141d))
-                    Box(Modifier.matchParentSize().background(shade))
-                    Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(if(wide) .57f else 1f)
-                        .padding(if(wide) 22.dp else 15.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                        Text(if (event.kind=="ufc") "UFC" else event.league, color=Color.White,
-                            modifier=Modifier.background(Color(0x553d495e),RoundedCornerShape(8.dp)).padding(6.dp,3.dp),
-                            style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        Text(if(event.kind=="football") "${event.home} v ${event.away}" else event.title,color=Color.White,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis,
-                            style=if(wide) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium)
-                        Text(kickoff(if(hideScores) event.copy(score="") else event,now),color=Color(0xffdee6f0),
-                            style=MaterialTheme.typography.labelLarge,maxLines=1)
+                    SportImage(event,SportShape.Landscape,hideScores,active,Modifier.fillMaxSize(),now,wide) {
+                        val shade=if(wide) Brush.horizontalGradient(0f to Color(0xff10141d),.38f to Color(0xf010141d),.8f to Color.Transparent)
+                            else Brush.verticalGradient(0f to Color.Transparent,.6f to Color(0xbb10141d),1f to Color(0xff10141d))
+                        Box(Modifier.matchParentSize().background(shade))
+                        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(if(wide) .57f else 1f)
+                            .padding(if(wide) 22.dp else 15.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                            Text(if (event.kind=="ufc") "UFC" else event.league, color=Color.White,
+                                modifier=Modifier.background(Color(0x553d495e),RoundedCornerShape(8.dp)).padding(6.dp,3.dp),
+                                style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            Text(if(event.kind=="football") "${event.home} v ${event.away}" else event.title,color=Color.White,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis,
+                                style=if(wide) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium)
+                            Text(kickoff(if(hideScores) event.copy(score="",liveStatus="") else event,now),color=Color(0xffdee6f0),
+                                style=MaterialTheme.typography.labelLarge,maxLines=1)
+                        }
                     }
                 }
             }
