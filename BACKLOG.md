@@ -721,3 +721,11 @@ Owner approved Combined follow scope (any combination of selected matches, teams
 - [x] Match artwork and crests, score hiding, existing incidents, statistics, ratings, horizontal opposing lineups and substitutes, and 7G Where to watch integration. H2H stays hidden where no verified data is supplied.
 - [ ] Owner device acceptance on TV and mobile, including remote focus, return position, artwork, spoiler hiding, playback and VPN. Live match channel acceptance is pending because no live fixture was available. This is pending, not passed.
 - [ ] Phase 7D.2 team and player profiles. UFC and Boxing expansion remains in 7E. Football Focus Mode remains a separate enhancement.
+
+### Phase 7D.2 implementation and acceptance
+- [x] Team detail tabs, verified club artwork and metadata, combined fixtures and results, cached standings and selectable opponents, competitions and favourites.
+- [x] On-demand squad and reusable athlete profile screens with verified portraits, available statistics, career facts and biography. Unsupported data remains unavailable.
+- [x] Interactive opposing lineups use cached portraits, match ratings and a focus preview without network requests on focus.
+- [x] Shared Manage countries & competitions in Football and Sports Centre, country selection, individual selection, Select all, Clear all, search, persistence, backup scope and consistent Home and Sports visibility. Favourite team fixtures remain accessible after hiding a competition.
+- [ ] Device acceptance on TV and mobile, especially focus return, roster identity, portrait fallback, selection persistence, spoiler hiding and playback/VPN. Live-match acceptance remains pending because no live fixture was available.
+- [ ] UFC and Boxing profile data and hubs remain in 7E. Football Focus Mode remains a separate enhancement.

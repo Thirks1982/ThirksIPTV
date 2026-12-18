@@ -32,13 +32,13 @@ import kotlinx.coroutines.sync.withLock
 
 private val numbered = Regex("""(?i)\bUFC\s+\d+\b""")
 
-internal fun featuredSport(rows: List<SportEvent>, selected: Set<String>, teams: List<String>, now: Long): List<SportEvent> {
+internal fun featuredSport(rows: List<SportEvent>, selected: Set<String>, teams: List<String>, now: Long, explicitSelection: Boolean = false): List<SportEvent> {
     val cards = rows.filter { it.kind == "ufc" && (it.start >= now || it.phase=="in") && !Sports.finished(it,now) &&
         !(it.id.startsWith("tsdb:") && !SportIdentity.validTime(it.start)) }.sortedBy { it.start }
     val major = cards.firstOrNull { numbered.containsMatchIn(it.title) }
     val night = cards.firstOrNull { it.title.contains("Fight Night",ignoreCase=true) }
     val featuredCards = listOfNotNull(night,major).distinctBy { it.id }.ifEmpty { cards.take(1) }
-    val leagues = selected.ifEmpty { Sports.homeLeagues.keys }
+    val leagues = if (explicitSelection) selected else selected.ifEmpty { Sports.homeLeagues.keys }
     val favourites = teams.map(SportIdentity::team).toSet()
     fun favourite(e: SportEvent) = SportIdentity.team(e.home) in favourites || SportIdentity.team(e.away) in favourites
     val order = compareByDescending<SportEvent> { it.phase=="in" && favourite(it) }

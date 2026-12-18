@@ -43,7 +43,8 @@ internal data class HomeLayout(
     val position: String = "Below featured",
     val competitions: Set<String> = emptySet(),
     val order: List<HomeRow> = HomeRow.entries.toList(),
-    val hidden: Set<HomeRow> = emptySet()
+    val hidden: Set<HomeRow> = emptySet(),
+    val selectionCustom: Boolean = false
 ) {
     fun heading(slug: String, label: String?) = when (slug) {
         "selected" -> "Fixtures"
@@ -53,7 +54,7 @@ internal data class HomeLayout(
         else -> label?.let { "$it fixtures" } ?: "Fixtures"
     }
 
-    fun includes(slug: String) = competitions.isEmpty() || slug in competitions
+    fun includes(slug: String) = (!selectionCustom && competitions.isEmpty()) || slug in competitions
     fun visible(row: HomeRow) = row !in hidden
 
     fun save(ctx: Context) {
@@ -61,6 +62,7 @@ internal data class HomeLayout(
             .putString("rows", order.joinToString(",") { it.name })
             .putStringSet("hidden_rows", hidden.map { it.name }.toSet())
             .putStringSet("competitions", competitions)
+            .putBoolean("competition_selection_custom", true)
             .apply()
     }
 
@@ -69,10 +71,10 @@ internal data class HomeLayout(
             val prefs = ctx.getSharedPreferences("home_football", 0)
             return fromPreferences(
                 prefs.getString("position", null),
-                prefs.getStringSet("competitions", emptySet()).orEmpty().toSet(),
+                SportsCompetitionPrefs.selected(ctx),
                 prefs.getString("rows", null),
                 prefs.getStringSet("hidden_rows", emptySet()).orEmpty()
-            )
+            ).copy(selectionCustom = true)
         }
 
         internal fun fromPreferences(position: String?, competitions: Set<String>, rows: String?, hidden: Set<String>): HomeLayout {
@@ -110,7 +112,7 @@ internal fun CustomiseHome(layout: HomeLayout, close: () -> Unit, save: (HomeLay
     var hidden by remember { mutableStateOf(layout.hidden) }
     var selected by remember { mutableStateOf(layout.competitions) }
     var catalogue by remember { mutableStateOf(Sports.catalogue) }
-    var search by remember { mutableStateOf("") }
+    var manageCompetitions by remember { mutableStateOf(false) }
     val showFootball = HomeRow.Teams !in hidden || HomeRow.Sport !in hidden
     LaunchedEffect(showFootball) {
         if (showFootball) {
@@ -133,6 +135,7 @@ internal fun CustomiseHome(layout: HomeLayout, close: () -> Unit, save: (HomeLay
         }
     }
 
+    if (manageCompetitions) ManageSportsCompetitions(choices, selected, { manageCompetitions = false }, { selected = it }, persist = false)
     AlertDialog(
         onDismissRequest = close,
         modifier = Modifier.widthIn(max = 650.dp).fillMaxWidth(0.94f),
@@ -171,16 +174,7 @@ internal fun CustomiseHome(layout: HomeLayout, close: () -> Unit, save: (HomeLay
                     if (showFootball) {
                         item("football-settings") {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Football competitions", color = Theme.accent, fontWeight = FontWeight.Bold)
-                                Text("Selections apply to Home and Sports Centre.", style = MaterialTheme.typography.bodySmall)
-                                SettingsChip(selected.isEmpty(), { selected = emptySet() }) { Text("All competitions") }
-                                OutlinedTextField(search, { search = it }, label = { Text("Search competitions") }, singleLine = true)
-                            }
-                        }
-                        items(choices.toList().filter { it.first.contains(search, true) || it.second.contains(search, true) },
-                            key = { "league:${it.first}" }) { (id, label) ->
-                            SettingsChip(id in selected, { selected = if (id in selected) selected - id else selected + id }) {
-                                Text(label)
+                                TextButton(onClick = { manageCompetitions = true }) { Text("Manage countries & competitions · ${selected.size} selected") }
                             }
                         }
                     }
@@ -189,7 +183,7 @@ internal fun CustomiseHome(layout: HomeLayout, close: () -> Unit, save: (HomeLay
         },
         confirmButton = {
             SettingsButton(onClick = {
-                val updated = layout.copy(order = order, hidden = hidden, competitions = selected)
+                val updated = layout.copy(order = order, hidden = hidden, competitions = selected, selectionCustom = true)
                 updated.save(ctx)
                 save(updated)
             }) { Text("Save") }

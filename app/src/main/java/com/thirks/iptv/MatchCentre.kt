@@ -206,32 +206,55 @@ internal fun MatchLineups(event: SportEvent, centre: MatchCentreData?, fallback:
     val home = squads.firstOrNull { Sports.teamMatches(it.name, event.home) }
     val away = squads.firstOrNull { Sports.teamMatches(it.name, event.away) }
     val ordered = if (home != null && away != null && home != away) listOf(home, away) else squads
+    var preview by remember(event.id) { mutableStateOf<SquadMember?>(null) }
+    var profile by remember(event.id) { mutableStateOf<AthleteReference?>(null) }
+    val report = centre?.reports?.firstOrNull { it.id.isNotBlank() && it.id==preview?.id }
     LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Text("Line-ups", style = MaterialTheme.typography.titleMedium) }
-        if (ordered.size >= 2 && ordered.take(2).all { squad ->
-                squad.starters.isNotEmpty() && squad.starters.all { it.row > 0 }
-            }) {
-            item { OpposingPitch(ordered[0], ordered[1]) }
-        } else if (fallback.isNotEmpty()) {
-            items(fallback) { Text(it, Modifier.focusable().padding(5.dp)) }
-        } else {
-            item { Text("Line-ups are unavailable for this match.") }
-        }
+        if (ordered.size >= 2 && ordered.take(2).all { squad -> squad.starters.isNotEmpty() && squad.starters.all { it.row > 0 } }) {
+            item { BoxWithConstraints {
+                val pitch: @Composable (Modifier) -> Unit = { area -> OpposingPitch(ordered[0], ordered[1], centre?.reports.orEmpty(), area,
+                    onPreview = { preview=it }, onOpen = { member ->
+                        val match=centre?.reports?.firstOrNull { it.id.isNotBlank() && it.id==member.id }
+                        profile=AthleteReference(member.id,member.name,ordered.firstOrNull { member in it.starters }?.name.orEmpty(),
+                            photo=match?.photo.orEmpty(),rating=match?.rating,summary=match?.summary.orEmpty(),apiFootballId=true)
+                    }) }
+                if (maxWidth >= 780.dp) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pitch(Modifier.weight(1f)); PlayerPitchPreview(preview,report,Modifier.width(180.dp))
+                } else Column { pitch(Modifier.fillMaxWidth()); PlayerPitchPreview(preview,report,Modifier.fillMaxWidth()) }
+            } }
+        } else if (fallback.isNotEmpty()) items(fallback) { Text(it, Modifier.focusable().padding(5.dp)) }
+        else item { Text("Line-ups are unavailable for this match.") }
         ordered.forEach { squad ->
             if (squad.bench.isNotEmpty()) {
                 item { Text("${squad.name} substitutes", fontWeight = FontWeight.SemiBold) }
-                items(squad.bench) { player -> Text("${player.number}  ${player.name}") }
+                items(squad.bench) { player -> TextButton(onClick={
+                    val match=centre?.reports?.firstOrNull { it.id.isNotBlank() && it.id==player.id }
+                    profile=AthleteReference(player.id,player.name,squad.name,photo=match?.photo.orEmpty(),rating=match?.rating,summary=match?.summary.orEmpty(),apiFootballId=true)
+                }) { Text("${player.number}  ${player.name}") } }
             }
+        }
+    }
+    profile?.let { AthleteProfile(it,{profile=null}) }
+}
+
+@Composable
+private fun PlayerPitchPreview(member: SquadMember?, report: PlayerReport?, modifier: Modifier) {
+    Row(modifier.glass(RoundedCornerShape(10.dp),false).padding(8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        AsyncImage(report?.photo,member?.name,Modifier.size(48.dp).clip(CircleShape))
+        Column { Text(member?.name ?: "Focus a player",fontWeight=FontWeight.SemiBold)
+            report?.rating?.let { Text("Rating $it") }
+            report?.summary?.takeIf { it.isNotBlank() }?.let { Text(it,style=MaterialTheme.typography.bodySmall) }
         }
     }
 }
 
 @Composable
-private fun OpposingPitch(home: Squad, away: Squad) {
+private fun OpposingPitch(home: Squad, away: Squad, reports: List<PlayerReport>, modifier: Modifier, onPreview: (SquadMember) -> Unit, onOpen: (SquadMember) -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
-    Column(Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
-        .glass(shape, focused).focusable().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier.onFocusChanged { focused = it.isFocused }
+        .glass(shape, focused).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("${home.name}  ${home.formation}", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
             Text("${away.name}  ${away.formation}", Modifier.weight(1f), fontWeight = FontWeight.SemiBold,
@@ -262,13 +285,17 @@ private fun OpposingPitch(home: Squad, away: Squad) {
                                 horizontalAlignment = Alignment.CenterHorizontally) {
                                 line.sortedBy { it.column }.forEach { player ->
                                     val light = index == 0
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Box(Modifier.size(if (wide) 25.dp else 19.dp)
-                                            .background(if (light) Color(0xFFF3F2EF) else Color(0xFF344359), CircleShape),
+                                    Column(Modifier.onFocusChanged { if (it.isFocused) onPreview(player) }.clickable { onOpen(player) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                                        val report = reports.firstOrNull { it.id.isNotBlank() && it.id==player.id }
+                                        Box(Modifier.size(if (wide) 28.dp else 22.dp)
+                                            .background(if (light) Color(0xFFF3F2EF) else Color(0xFF344359), CircleShape)
+                                            .border(2.dp, if (light) Color.White else Color(0xFF8499B8), CircleShape),
                                             contentAlignment = Alignment.Center) {
-                                            Text(player.number, color = if (light) Color(0xFF152824) else Color.White,
+                                            if (!report?.photo.isNullOrBlank()) AsyncImage(report?.photo,player.name,Modifier.fillMaxSize().clip(CircleShape))
+                                            else Text(player.number, color = if (light) Color(0xFF152824) else Color.White,
                                                 style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                                         }
+                                        report?.rating?.let { Text(it.toString(), style=MaterialTheme.typography.labelSmall) }
                                         Text(player.name.substringAfter(' '), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                             style = MaterialTheme.typography.labelSmall, modifier = Modifier.fillMaxWidth())

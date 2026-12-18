@@ -418,7 +418,7 @@ object Sports {
         ensureTeamsLoaded(ctx)
         val now = System.currentTimeMillis()
         val interval = FootballData.interval(ctx)
-        val chosen = ctx.getSharedPreferences("home_football", 0).getStringSet("competitions", emptySet()).orEmpty().toSet()
+        val chosen = SportsCompetitionPrefs.selected(ctx)
         val selectionState = ctx.getSharedPreferences("sports_cache", 0)
         val changed = (lastCentreSelection ?: selectionState.getStringSet("selection", null)) != chosen
         if (!isActive()) return saved
@@ -432,7 +432,7 @@ object Sports {
             return saved
         }
 
-        val targets = chosen.ifEmpty { homeLeagues.keys }.filter { it.matches(Regex("[a-zA-Z0-9._-]+")) }
+        val targets = chosen.filter { it.matches(Regex("[a-zA-Z0-9._-]+")) }
         val failures = mutableSetOf<String>()
         val refreshed = targets.flatMap { slug ->
             if (!isActive()) return saved
@@ -1433,7 +1433,7 @@ fun TablesScreen(initialLeague:String = "Premier League", onTeam:(String)->Unit 
     }
 }
 
-@Composable internal fun MatchDetailsDialog(e:SportEvent,find:(()->Unit)?=null,close:()->Unit) {
+@Composable internal fun MatchDetailsDialog(e:SportEvent,find:(()->Unit)?=null,onTeam:((String)->Unit)?=null,onCompetition:((String)->Unit)?=null,close:()->Unit) {
     val ctx=LocalContext.current
     var revision by remember(e.id){mutableStateOf(0)}
     var current by remember(e.id) { mutableStateOf(e) }
@@ -1528,9 +1528,9 @@ fun TablesScreen(initialLeague:String = "Premier League", onTeam:(String)->Unit 
                         TextButton(onClick={more=true; manual=false; revision++},enabled=!busy && FootballData.quotaState(ctx)<95) { Text("More info") }
                         if (enhancedAt>0) TextButton(onClick={more=true; manual=true; revision++},enabled=!busy && FootballData.quotaState(ctx)<95) { Text("Refresh enhanced") }
                     }
-                    TextButton(onClick={loadInfo(SportField.Competition,true)},enabled=!loadingInfo){Text("Competition info")}
-                    TextButton(onClick={loadInfo(SportField.Team,true)},enabled=!loadingInfo){Text(current.home)}
-                    TextButton(onClick={loadInfo(SportField.Team,false)},enabled=!loadingInfo){Text(current.away)}
+                    TextButton(onClick={ if (onCompetition!=null) onCompetition(current.leagueSlug) else loadInfo(SportField.Competition,true) },enabled=!loadingInfo){Text("Competition info")}
+                    TextButton(onClick={ if (onTeam!=null) onTeam(current.home) else loadInfo(SportField.Team,true) },enabled=!loadingInfo){Text(current.home)}
+                    TextButton(onClick={ if (onTeam!=null) onTeam(current.away) else loadInfo(SportField.Team,false) },enabled=!loadingInfo){Text(current.away)}
                     TextButton(onClick=close){Text("Close")}
                 }
                 if (loadingInfo || info.isNotBlank()) Text(if(loadingInfo) "Loading…" else info,maxLines=2)

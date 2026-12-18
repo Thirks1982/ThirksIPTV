@@ -110,7 +110,7 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
         catalogue = withContext(Dispatchers.IO) { HomeDiagnostics.track { Sports.loadCatalogue(ctx) } }
     }
     val schedules = remember(catalogue, layout.competitions) {
-        catalogue.filterKeys { layout.includes(it) && (layout.competitions.isNotEmpty() || it in Sports.homeLeagues) }
+        catalogue.filterKeys { layout.includes(it) && (layout.selectionCustom || layout.competitions.isNotEmpty() || it in Sports.homeLeagues) }
     }
     val options = remember(schedules) { mapOf("selected" to "Fixtures", "live" to "Live now") + schedules }
     var slug by remember(layout.competitions) {
@@ -206,7 +206,7 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
     }
     if (featured) {
         val highlights = remember(rows,layout.competitions,teams,now) {
-            featuredSport(rows,layout.competitions,teams,now)
+            featuredSport(rows,layout.competitions,teams,now,layout.selectionCustom)
         }
         Column(Modifier.fillMaxWidth()) {
             SportBanner(highlights,now,active && !dialog,hideScores) { centre=it }

@@ -431,7 +431,7 @@ private object HomeCache {
     DisposableEffect(context) {
         val prefs = context.getSharedPreferences("home_football", 0)
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key in setOf("competitions", "rows", "hidden_rows", "position")) {
+            if (key == null || key in setOf("competitions", "competition_selection_custom", "rows", "hidden_rows", "position")) {
                 layout = HomeLayout.load(context)
             }
         }

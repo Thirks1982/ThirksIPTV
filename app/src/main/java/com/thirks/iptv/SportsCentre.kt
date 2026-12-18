@@ -72,12 +72,11 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
     val preferences = remember(ctx) { ctx.getSharedPreferences("sports_ui", 0) }
     var section by rememberSaveable { mutableStateOf(SportsSection.Dashboard) }
     val selectionPrefs = remember(ctx) { ctx.getSharedPreferences("home_football", 0) }
-    var selected by remember { mutableStateOf(selectionPrefs.getStringSet("competitions", emptySet()).orEmpty().toSet()) }
+    var selected by remember { mutableStateOf(SportsCompetitionPrefs.selected(ctx)) }
     var catalogue by remember { mutableStateOf(Sports.catalogue) }
-    var search by rememberSaveable { mutableStateOf("") }
     DisposableEffect(selectionPrefs) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
-            if (key == "competitions") selected = prefs.getStringSet(key, emptySet()).orEmpty().toSet()
+            if (key == "competitions" || key == "competition_selection_custom") selected = SportsCompetitionPrefs.selected(ctx)
         }
         selectionPrefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { selectionPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
@@ -95,6 +94,7 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
     var revision by remember { mutableIntStateOf(0) }
     var manageTeams by remember { mutableStateOf(false) }
     var showFilters by remember { mutableStateOf(false) }
+    var providers by remember { mutableStateOf(false) }
     var showTables by remember { mutableStateOf(false) }
     var competition by rememberSaveable { mutableStateOf<String?>(null) }
     var centreTab by rememberSaveable { mutableStateOf("Overview") }
@@ -163,7 +163,7 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
     val shown = remember(events, selected, section, selectedTeam, favourites) {
         events.filter { match ->
             (if (section == SportsSection.Ufc) match.kind == "ufc"
-             else (match.kind == "football" || (section == SportsSection.Dashboard || section == SportsSection.Live) && match.kind == "ufc") && (match.kind == "ufc" || section == SportsSection.MyTeams || selected.isEmpty() || match.competitionKey() in selected)) &&
+             else (match.kind == "football" || (section == SportsSection.Dashboard || section == SportsSection.Live) && match.kind == "ufc") && (match.kind == "ufc" || section == SportsSection.MyTeams || match.competitionKey() in selected)) &&
                 when {
                     section == SportsSection.MyTeams && selectedTeam == null -> favourites.any { Sports.forTeam(match, it) }
                     selectedTeam != null && (section == SportsSection.MyTeams) -> Sports.forTeam(match, selectedTeam)
@@ -215,10 +215,14 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            CentreControl(if (selected.isEmpty()) "All competitions" else "${selected.size} competitions", selected = selected.isNotEmpty()) { showFilters = true }
+            CentreControl("Manage countries & competitions · ${selected.size} selected") { showFilters = true }
             if (section == SportsSection.MyTeams) CentreControl("Edit teams") { manageTeams = true }
             if (section == SportsSection.Dashboard) CentreControl("Customise rows") { editRows = true }
             if (section == SportsSection.MyTeams && team != null) CentreControl("All my teams") { team = null }
+            CentreControl(if (hideScores) "Spoilers hidden" else "Hide scores") {
+                hideScores = !hideScores; preferences.edit().putBoolean("hideScores",hideScores).apply()
+            }
+            CentreControl("Sports data providers") { providers = true }
             CentreControl("Refresh") { if (!refreshing) revision++ }
         }
 
@@ -390,47 +394,11 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
         }
     }
 
-    var providers by remember { mutableStateOf(false) }
     if (providers) ProviderSettings { changed ->
         providers=false
         if (changed) revision++
     }
-    if (showFilters) AlertDialog(
-        onDismissRequest = { showFilters = false },
-        title = { Text("Competition filter") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Hide scores while browsing", Modifier.weight(1f))
-                    Switch(checked = hideScores, onCheckedChange = {
-                        hideScores = it
-                        preferences.edit().putBoolean("hideScores", it).apply()
-                    })
-                }
-                CentreControl("Sports data providers",Modifier.fillMaxWidth()) {
-                    showFilters=false
-                    providers=true
-                }
-                LazyColumn(Modifier.heightIn(max = 280.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    item {
-                        CentreControl("All competitions", Modifier.fillMaxWidth(), selected.isEmpty()) {
-                            selectionPrefs.edit().putStringSet("competitions", emptySet()).apply()
-                        }
-                    }
-                    item {
-                        OutlinedTextField(search, { search = it }, label = { Text("Search competitions") }, singleLine = true)
-                    }
-                    items(competitions.filter { it.name.contains(search, true) || it.key.contains(search, true) }, key = { it.key }) { league ->
-                        CentreControl(league.name, Modifier.fillMaxWidth(), league.key in selected, badge = league.badge) {
-                            val next = if (league.key in selected) selected - league.key else selected + league.key
-                            selectionPrefs.edit().putStringSet("competitions", next).apply()
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { CentreControl("Close") { showFilters = false } }
-    )
+    if (showFilters) ManageSportsCompetitions(catalogue, selected, { showFilters = false }, { selected = it })
     if (editRows) AlertDialog(onDismissRequest = { editRows = false }, title = { Text("Overview rows") }, text = {
         LazyColumn(Modifier.heightIn(max = 450.dp)) {
             items(rowOrder) { name -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -459,6 +427,10 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
             }
         }
     }
+    team?.let { selectedClub -> TeamDetails(selectedClub, events, close = { team = null },
+        openMatch = { match -> team = null; open(match) },
+        openCompetition = { key -> competition = key; section = SportsSection.Competitions; team = null },
+        favouritesChanged = { favourites = it }) }
     picked?.let { original ->
         val match = if (original.kind == "ufc") rows.firstOrNull { it.id == original.id } ?: original else original
         if (findChannels) {
@@ -467,7 +439,10 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
             }
         } else if (match.kind == "ufc") {
             UfcFightDetails(match, find = { findChannels = true }, close = closeMatch)
-        } else MatchDetailsDialog(match, find = { findChannels = true }, close = closeMatch)
+        } else MatchDetailsDialog(match, find = { findChannels = true },
+            onTeam = { club -> picked = null; team = club },
+            onCompetition = { key -> picked = null; competition = key; section = SportsSection.Competitions },
+            close = closeMatch)
     }
 }
 

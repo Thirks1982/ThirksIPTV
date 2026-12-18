@@ -147,6 +147,35 @@ internal object SportsMetadata {
         return SportsChannelMatching.datedRights(event,row.field("strTvRights"))
     }
 
+    /** Explicit team-page lookup, requiring one unique matched identity in the competition. */
+    fun teamPage(ctx: Context, event: SportEvent, name: String): JsonObject? {
+        val home = SportIdentity.team(event.home)==SportIdentity.team(name)
+        val away = SportIdentity.team(event.away)==SportIdentity.team(name)
+        if (!home && !away) return null
+        val side = if (home) event.homeId else event.awayId
+        val source = event.id.substringBefore(':')
+        val league = Sports.dbLeague(event.leagueSlug)
+        val mapped = if (source=="tsdb") side else side?.let { SportIdentity.lookup(ctx,"team:football:$source:$it:tsdb") }
+        val path = mapped?.let { "lookupteam.php?id=$it" } ?: "searchteams.php?t=${encode(name)}"
+        return lookup(ctx,path)?.rows("teams")?.filter {
+            it.field("strSport")=="Soccer" && SportIdentity.team(it.field("strTeam"))==SportIdentity.team(name) &&
+                (if (mapped!=null) it.field("idTeam")==mapped else league!=null && it.field("idLeague")==league)
+        }?.singleOrNull()
+    }
+
+    /** Roster is loaded only when the team Squad tab is opened. */
+    fun squad(ctx: Context, teamId: String): List<JsonObject> {
+        if (teamId.toLongOrNull()==null) return emptyList()
+        return lookup(ctx,"lookup_all_players.php?id=$teamId")?.rows("player")?.filter {
+            it.field("idTeam")==teamId && it.field("strSport").let { sport -> sport.isBlank() || sport=="Soccer" }
+        }.orEmpty()
+    }
+
+    fun playerByTsdbId(ctx: Context, id: String): JsonObject? {
+        if (id.toLongOrNull()==null) return null
+        return lookup(ctx,"lookupplayer.php?id=$id")?.rows("players")?.singleOrNull { it.field("idPlayer")==id }
+    }
+
     fun cachedClubArt(ctx: Context, event: SportEvent, shape: SportShape): List<String> {
         val id = if (event.id.startsWith("tsdb:")) event.homeId
             else SportIdentity.mappedTeam(ctx,event,event.homeId,"tsdb")
