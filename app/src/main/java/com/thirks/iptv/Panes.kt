@@ -73,7 +73,7 @@ private val blue: Color get() = Theme.accent
                             onFav: (Channel) -> Unit, onChannelSelect: (Channel) -> Unit, onChannelActions: (Channel) -> Unit, onClosePreview: () -> Unit, previewPlaying: Boolean, onTogglePreview: () -> Unit, preview: @Composable (Modifier) -> Unit, channelKey: (Channel) -> String, programmes: (Channel) -> List<Prog>,
                             qualitySources: (Channel) -> List<Channel>, qualityResult: (Channel) -> LiveQuality.Result?, isPlayingSource: (Channel) -> Boolean,
                             returnFocus: String?, onFocusRestored: () -> Unit,
-                            previewCommands: @Composable RowScope.() -> Unit, top: @Composable () -> Unit) {
+                            previewAlert: @Composable () -> Unit, previewCommands: @Composable RowScope.() -> Unit, top: @Composable () -> Unit) {
     val tv=isTelevision(LocalContext.current)
     // grp: null = not chosen yet, "*" = all, "★" = favourites. Hoisted to MainActivity so exiting full-screen playback can reset it to Groups.
     var q by rememberSaveable { mutableStateOf("") }
@@ -208,6 +208,7 @@ private val blue: Color get() = Theme.accent
                 Column(Modifier.weight(if(tv) 1.35f else 1.65f).fillMaxHeight(),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                     if(tv) Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).clip(RoundedCornerShape(10.dp)).background(Color(0xAA000000))) { preview(Modifier.matchParentSize()) }
                     else preview(Modifier.weight(1f).fillMaxWidth())
+                    previewAlert()
                     Row(Modifier.horizontalScroll(rememberScrollState()), content = previewCommands)
                     chan?.let { c ->
                         Text(LiveIdentity.displayName(c), color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)

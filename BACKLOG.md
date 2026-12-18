@@ -761,3 +761,12 @@ User approved defaults: goal alerts ON; red card alerts ON; penalty, kick-off, h
 
 ### Football Focus — configurable polling
 User approved selectable polling. Proposed options 15, 30 (default), 60, 120 and 300 seconds, persisted between sessions. Apply to live scores and goal/red-card detection only, shared bulk polling where supported. Adaptive polling enabled by default: slow at half-time (never faster than selected interval), stop when no followed matches live or Focus ends, back off on errors and respect provider quotas regardless of selected interval. Other data uses existing cache/on-demand policies. No continuous limited-tier enrichment polling. Planning only.
+
+
+### Phase 7H implementation · 0.23.31
+
+- [x] Launch Football Focus from Sports Centre and the Live TV player. Follow any combination of matches, teams and competitions. Pin a separate main match and remember followed competitions by default.
+- [x] Show compact Dark Glass incident banners for 10 seconds. Goals, red cards and the goalscorer are enabled by default. Penalties, kick-off, half-time and full-time are off by default. Match scores appear only for explicit Focus selections.
+- [x] Persist 15, 30, 60, 120 and 300-second score polling with a 30-second default. Use shared ESPN league scoreboards, slow at half-time, wait for scheduled kick-off when idle and respect provider backoff and quota signals. Team discovery uses cached fixtures and selected competitions. Limited-tier enrichment remains on demand.
+- [x] Use Where to watch for explicit flips and channel alternatives. Keep a persistent return command and the pinned channel's working playback settings. Wait for the retired stream to release before switching. Return is manual.
+- [ ] Device acceptance on Fire TV and mobile. Check remote focus as alerts appear and expire, in-session polling changes, unavailable and failed switches, return to main game, and VPN and single-connection behaviour.

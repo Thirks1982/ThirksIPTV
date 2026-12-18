@@ -68,7 +68,7 @@ private val centreLive = Color(0xFFFFA6A1)
 
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
+internal fun SportsCentre(live: List<Channel>, onFootballFocus: () -> Unit, play: (Channel) -> Unit) {
     val ctx = LocalContext.current
     val preferences = remember(ctx) { ctx.getSharedPreferences("sports_ui", 0) }
     var section by rememberSaveable { mutableStateOf(SportsSection.Dashboard) }
@@ -235,6 +235,7 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
                 hideScores = !hideScores; preferences.edit().putBoolean("hideScores",hideScores).apply()
             }
             CentreControl("Sports data providers") { providers = true }
+            CentreControl("Football Focus") { onFootballFocus() }
             CentreControl("Refresh") { if (!refreshing) revision++ }
         }
 

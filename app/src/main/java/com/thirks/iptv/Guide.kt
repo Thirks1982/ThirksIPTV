@@ -27,7 +27,7 @@ import kotlinx.coroutines.delay
     tv:Boolean=false,playing:Channel?=null,onPreview:(Channel)->Unit=play,onStopPreview:()->Unit={},
     preview:@Composable (Modifier)->Unit={ mod -> Box(mod,contentAlignment=Alignment.Center){Text("Press OK to watch")} },
     groupCommand:@Composable ()->Unit={},isFavourite:(Channel)->Boolean = { false },onFavourite:(Channel)->Unit={},onManageGroups:()->Unit={},
-    programmes:(Channel)->List<Prog> = { Epg.forChannel(it) }, previewCommands:@Composable RowScope.()->Unit = {},
+    programmes:(Channel)->List<Prog> = { Epg.forChannel(it) }, previewAlert:@Composable ()->Unit = {}, previewCommands:@Composable RowScope.()->Unit = {},
     onChannelActions: (Channel) -> Unit = {}, channelKey: (Channel) -> String = LiveIdentity::source,
     guideTarget: String? = null, onGuideTargetReached: () -> Unit = {}
 ){
@@ -76,6 +76,7 @@ import kotlinx.coroutines.delay
                 }
                 Column(Modifier.fillMaxWidth(0.27f).widthIn(max=260.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).clip(RoundedCornerShape(8.dp)).background(Color(0xCC000000))) { preview(Modifier.matchParentSize()) }
+                    previewAlert()
                     Row(Modifier.horizontalScroll(rememberScrollState()), content = previewCommands)
                     Text(playing?.let(LiveIdentity::displayName) ?: "OK to preview",color=Color.LightGray,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
                 }

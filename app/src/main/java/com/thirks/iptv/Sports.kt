@@ -329,6 +329,58 @@ object Sports {
         )
     }
 
+    internal fun focusLeague(event: SportEvent) = summarySlug(event)
+
+    internal fun focusScoreboard(slug: String, date: String): List<FocusMatch> {
+        require(slug.matches(Regex("[a-zA-Z0-9._-]+")) && date.matches(Regex("[0-9]{8}")))
+        check(SportsRequests.withinQuota(ESPN) && SportsRequests.ready(ESPN))
+        val root = fetchJson("https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/scoreboard?dates=$date&limit=100")
+        check(root.get("events")?.isJsonArray == true)
+        val raw = root.list("events")
+        val rows = raw.mapNotNull { parseFocusMatch(it, catalogue[slug] ?: slug, slug) }
+        check(raw.isEmpty() || rows.isNotEmpty() || raw.all {
+            it.list("competitions").firstOrNull()?.obj("status")?.obj("type")?.s("name") in
+                setOf("STATUS_POSTPONED", "STATUS_CANCELED", "STATUS_ABANDONED")
+        })
+        return rows
+    }
+
+    internal fun parseFocusMatch(raw: JsonObject, league: String, slug: String): FocusMatch? {
+        val event = parseEspnEvent(raw, league, slug) ?: return null
+        val competition = raw.list("competitions").firstOrNull() ?: return null
+        val status = competition.obj("status") ?: raw.obj("status")
+        val state = status?.obj("type")
+        val halfTime = state?.s("name") == "STATUS_HALFTIME" ||
+            state?.s("description").orEmpty().replace(" ", "").equals("halftime", true) ||
+            event.liveStatus.equals("HT", true)
+        val clock = status?.s("displayClock").orEmpty()
+        val withClock = event.copy(liveStatus = when {
+            halfTime -> "HT"
+            event.phase == "in" && clock.isNotBlank() -> clock
+            else -> event.liveStatus
+        })
+        val plays = competition.list("details").mapNotNull { play ->
+            val text = play.obj("type")?.s("text").orEmpty().lowercase(Locale.ROOT)
+            if (play.s("shootout") == "true") return@mapNotNull null
+            val kind = when {
+                text.contains("disallow") || text.contains("overturned goal") || text.contains("goal overturned") ->
+                    FocusIncident.Correction
+                play.s("redCard") == "true" || text.contains("red card") || text.contains("second yellow") ->
+                    FocusIncident.Red
+                play.s("scoringPlay") == "true" -> FocusIncident.Goal
+                play.s("penaltyKick") == "true" || text.contains("penalty awarded") || text.contains("penalty missed") ||
+                    text.contains("penalty saved") -> FocusIncident.Penalty
+                else -> return@mapNotNull null
+            }
+            FocusPlay(play.s("id"), kind, play.obj("clock")?.s("displayValue").orEmpty(),
+                play.obj("team")?.s("id").orEmpty(),
+                play.list("athletesInvolved").firstOrNull()?.s("displayName").orEmpty())
+        }
+        val shootout = state?.s("name").orEmpty().contains("shootout", true) ||
+            state?.s("description").orEmpty().contains("shootout", true)
+        return FocusMatch(withClock, plays, halfTime, shootout)
+    }
+
     private fun centreFile(ctx: Context) = File(ctx.filesDir, "sports_v3.json")
 
     fun cachedCentre(ctx: Context): List<SportEvent> = synchronized(centreCacheLock) {

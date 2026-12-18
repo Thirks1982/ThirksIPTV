@@ -304,6 +304,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var avBadges by remember { mutableStateOf<List<String>>(emptyList()) }
     var category by remember { mutableStateOf<String?>(null) }; var more by remember { mutableStateOf(false) }
     val liveQuality = remember(CloudSync.applied) { LiveQuality(ctx) }
+    val footballFocus = remember { FootballFocusSession(ctx) }
+    var focusPlayback by remember { mutableStateOf<FocusPlaybackConfig?>(null) }
     val homeNavigation = remember { HomeNavigation() }
     var homeGuideVisible by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(if(openSettings) "Settings" else "Home") }; var tick by remember { mutableStateOf(0) }
@@ -361,7 +363,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var allowRecovery by remember { mutableStateOf(true) }
     // Audio recovery starts on SurfaceView but can still be compared with TextureView.
     var recoveryTexture by remember(fallbackReason) { mutableStateOf<Boolean?>(null) }
-    val useTexture=if(fallbackReason==null) textureMode else recoveryTexture ?: false
+    val useTexture=if(fallbackReason==null) focusPlayback?.texture ?: textureMode else recoveryTexture ?: false
     // Fire TV workaround: hand the running decoder to SurfaceView after its first frame.
     var surfaceGeneration by remember(player) { mutableIntStateOf(0) }
     var pendingPrepare by remember(player) { mutableStateOf<(() -> Unit)?>(null) }
@@ -370,6 +372,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     fun changeSurface(texture:Boolean) {
         startingOnTexture = false
         if(fallbackReason!=null) recoveryTexture=texture
+        focusPlayback = focusPlayback?.copy(texture = texture)
         textureMode=texture
         cachePrefs.edit().putBoolean("texture",texture).apply()
     }
@@ -463,7 +466,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var vpnWait by remember { mutableStateOf<VpnWait?>(null) }
     var locations by remember { mutableStateOf(false) }
     var directAllowed by remember { mutableStateOf(false) }
+    val mediaHandoff = remember { MediaHandoff() }
+    var focusDrain by remember { mutableStateOf(false) }
     fun holdForVpn(wait:VpnWait) {
+        mediaHandoff.retire(focusDrain)
         pendingPrepare = null
         startingOnTexture = false
         liveQuality.finish()
@@ -489,53 +495,80 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         playbackForbidden = false
         playbackError = ""; timedOut = false; providerReport=""; providerCheckId++
         pendingPrepare = null
-        val url = try { StreamUrl.resolve(c, Store.state.xtream, liveFormat) } catch (_: Exception) {
+        val url = try { StreamUrl.resolve(c, Store.state.xtream, focusPlayback?.format ?: liveFormat) } catch (_: Exception) {
             playbackError = "Invalid stream address. Refresh the catalogue and retry."; return
         }
-        try {
-        native.stop(); player.stop(); player.clearMediaItems()
-        StreamStats.reset()
-        liveQuality.start(c)
-        val start = if (c.type=="live") 0L else position ?: Library.resumeFrom(c)
-        resumedFrom=start
-        if(engine=="native") {
-            requestDiagnostic="Android Native | ${c.type}"; playbackState=Player.STATE_BUFFERING; wantsPlay=autoplay
-            val onState:(Int,Boolean)->Unit={ state,active -> playbackState=state; wantsPlay=active }
-            val onError:(String)->Unit={ message -> liveQuality.finish(failed = true); playbackError=message; lastPlaybackDiagnostic=message }
-            native.open(url,streamAgent,silentTest,audioLanguage,start,autoplay,onState,onError)
-            return
+        val ticket = mediaHandoff.retire(focusDrain)
+        startingOnTexture = false
+        native.stop()
+        player.stop()
+        player.clearMediaItems()
+
+        fun prepare() {
+            try {
+                StreamStats.reset()
+                liveQuality.start(c)
+                val start = if (c.type=="live") 0L else position ?: Library.resumeFrom(c)
+                resumedFrom=start
+                if(engine=="native") {
+                    requestDiagnostic="Android Native | ${c.type}"; playbackState=Player.STATE_BUFFERING; wantsPlay=autoplay
+                    val onState:(Int,Boolean)->Unit={ state,active -> playbackState=state; wantsPlay=active }
+                    val onError:(String)->Unit={ message -> liveQuality.finish(failed = true); playbackError=message; lastPlaybackDiagnostic=message }
+                    native.open(url,streamAgent,silentTest,audioLanguage,start,autoplay,onState,onError)
+                    return
+                }
+                redirectTrace.clear()
+                http.setUserAgent(streamAgent.trim().ifBlank { null })
+                requestDiagnostic = "Format: " + (if(url.substringBefore('?').endsWith(".m3u8",true)) "HLS" else if(url.substringBefore('?').endsWith(".ts",true)) "MPEG-TS" else "Auto/other") + " | User-Agent: " + if(streamAgent.isBlank()) "Default" else "Custom"
+                requestDiagnostic += " | Client: $networkClient"
+                val upstream: androidx.media3.datasource.DataSource.Factory = if(networkClient=="okhttp") androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(okClient).setUserAgent(streamAgent.trim().ifBlank { null }) else http
+                val item=MediaItem.fromUri(url)
+                val sourceFactory=DefaultMediaSourceFactory(ctx).setDataSourceFactory(mediaHandoff.track(if(cacheEnabled && c.type!="live") PlayerMemory.cachedFactory(ctx,upstream) else upstream, ticket))
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(audioLanguage.ifBlank { null }).setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,silentTest).build()
+                player.setMediaSource(sourceFactory.createMediaSource(item), start)
+                player.playWhenReady = autoplay
+                startingOnTexture = fireTv && !(focusPlayback?.texture ?: textureMode)
+                if (startingOnTexture) {
+                    surfaceGeneration++
+                    pendingPrepare = {
+                        if (needsVpn && !VpnGuard.ready()) holdForVpn(VpnWait(c,position,autoplay))
+                        else player.prepare()
+                    }
+                } else player.prepare()
+            } catch (e: Exception) { CrashDiagnostics.record("Playback setup", e); liveQuality.finish(failed = true); playbackError = "Playback setup failed (${e.javaClass.simpleName})." }
         }
-        redirectTrace.clear()
-        http.setUserAgent(streamAgent.trim().ifBlank { null })
-        requestDiagnostic = "Format: " + (if(url.substringBefore('?').endsWith(".m3u8",true)) "HLS" else if(url.substringBefore('?').endsWith(".ts",true)) "MPEG-TS" else "Auto/other") + " | User-Agent: " + if(streamAgent.isBlank()) "Default" else "Custom"
-        requestDiagnostic += " | Client: $networkClient"
-        val upstream: androidx.media3.datasource.DataSource.Factory = if(networkClient=="okhttp") androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(okClient).setUserAgent(streamAgent.trim().ifBlank { null }) else http
-        val item=MediaItem.fromUri(url)
-        val sourceFactory=DefaultMediaSourceFactory(ctx).setDataSourceFactory(if(cacheEnabled && c.type!="live") PlayerMemory.cachedFactory(ctx,upstream) else upstream)
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(audioLanguage.ifBlank { null }).setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,silentTest).build()
-        player.setMediaSource(sourceFactory.createMediaSource(item), start)
-        player.playWhenReady = autoplay
-        startingOnTexture = fireTv && !textureMode
-        if (startingOnTexture) {
-            surfaceGeneration++
-            pendingPrepare = {
-                if (needsVpn && !VpnGuard.ready()) holdForVpn(VpnWait(c,position,autoplay))
-                else player.prepare()
+        if (!focusDrain) {
+            prepare()
+        } else {
+            liveQuality.finish()
+            playbackState = Player.STATE_BUFFERING
+            wantsPlay = autoplay
+            scope.launch {
+                val released = mediaHandoff.awaitRelease(ticket)
+                if (!mediaHandoff.current(ticket) || playing != c) return@launch
+                when {
+                    !released -> playbackError = "Previous stream did not close in time. Retry or return to the main game."
+                    needsVpn && !VpnGuard.ready() -> holdForVpn(VpnWait(c, position, autoplay))
+                    else -> {
+                        focusDrain = false
+                        prepare()
+                    }
+                }
             }
-        } else player.prepare()
-        } catch (e: Exception) { CrashDiagnostics.record("Playback setup", e); liveQuality.finish(failed = true); playbackError = "Playback setup failed (${e.javaClass.simpleName})." }
+        }
     }
     val canChangeFormat=playing?.type=="live" && StreamUrl.canChangeFormat(playing,Store.state.xtream)
     fun changeFormat(format:String) {
-        if(format==liveFormat) return
+        if(format==(focusPlayback?.format ?: liveFormat)) return
+        focusPlayback = focusPlayback?.copy(format = format)
         liveFormat=format
         cachePrefs.edit().putString("live_format",format).apply()
         if(canChangeFormat) retryPlayback(autoplay=wantsPlay || timedOut || playbackError.isNotBlank())
     }
-    fun cycleFormat() = changeFormat(when(liveFormat) { "m3u8" -> "ts"; "ts" -> "auto"; else -> "m3u8" })
+    fun cycleFormat() = changeFormat(when(focusPlayback?.format ?: liveFormat) { "m3u8" -> "ts"; "ts" -> "auto"; else -> "m3u8" })
     val surfaceLabel=if(nativeActive || !useTexture) "SurfaceView" else "TextureView"
     val bufferLabel=if(standardBuffer) "Standard Media3" else "Custom"
-    val formatLabel=when(liveFormat) {"m3u8"->"HLS";"ts"->"MPEG-TS";else->"Original"}
+    val formatLabel=when(focusPlayback?.format ?: liveFormat) {"m3u8"->"HLS";"ts"->"MPEG-TS";else->"Original"}
     fun togglePlayback() = PlayerControls.togglePlay(transport)
     fun prepareOnOutput(view: PlayerView, generation: Int) {
         if (generation != surfaceGeneration || activeView[0] !== view || view.player !== player) return
@@ -680,12 +713,13 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var liveChan by remember { mutableStateOf<Channel?>(null) }
     fun resetLiveNav() { /* Keep browsing selection when returning from playback. */ }
     fun savePosNow() { val c = playing; if (c != null && c.type != "live" && transport.duration > 0) try { Library.savePos(c, transport.currentPosition, transport.duration) } catch (e: Exception) { CrashDiagnostics.record("Save playback position", e) } }
-    fun stopPlayback() { startingOnTexture=false; pendingPrepare=null; liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); okClient.dispatcher.cancelAll(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; engine=preferredEngine; fallbackReason=null; full=false; playbackForbidden=false; playbackError=""; timedOut=false; resetLiveNav() }
+    fun stopPlayback() { mediaHandoff.retire(focusDrain); focusPlayback=null; startingOnTexture=false; pendingPrepare=null; liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); okClient.dispatcher.cancelAll(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; engine=preferredEngine; fallbackReason=null; full=false; playbackForbidden=false; playbackError=""; timedOut=false; resetLiveNav() }
     val latestStop by rememberUpdatedState(newValue = { stopPlayback() })
     DisposableEffect(player, owner) {
         StreamStats.attach(player)
         owner?.stopPlayback = { latestStop() }
         onDispose {
+            mediaHandoff.retire(focusDrain)
             liveQuality.finish()
             pendingPrepare = null
             owner?.stopPlayback=null
@@ -720,11 +754,11 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             }
         }
     }
-    fun play(requested: Channel, startOver:Boolean=false, position:Long?=null, exact:Boolean=false) {
+    fun play(requested: Channel, startOver:Boolean=false, position:Long?=null, exact:Boolean=false, focusConfig: FocusPlaybackConfig?=null, focusTransfer: Boolean=false) {
         val visible = if(requested.type=="live") Store.visible("live") else emptyList()
         val c = if(!exact && visible.any { it.url == requested.url }) liveQuality.preferred(requested, eligible(requested)) else requested
         if (c.type == "live" && c.url.isNotBlank() && Library.showRecentLive(liveQuality.key(c))) tick++
-        if(c.url.isNotBlank()) { homeMatch=null; if(c.type=="live" && playing?.let { liveQuality.sameSource(it, c) } == true && playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; onSuccessfulSource=null; savePosNow(); player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).build(); PlayerOptions.setSpeed(player, 1f); engine=preferredEngine; fallbackReason=null; allowRecovery=true; vpnWait=null; directAllowed=false; playing=c; playbackState=Player.STATE_IDLE; retryPlayback(position ?: if(startOver) 0L else null); Library.addRecent(c); if(c.type!="live") full=true } }
+        if(c.url.isNotBlank()) { homeMatch=null; if(c.type=="live" && playing?.let { liveQuality.sameSource(it, c) } == true && playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; onSuccessfulSource=null; savePosNow(); player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).build(); PlayerOptions.setSpeed(player, 1f); focusDrain=focusDrain || focusTransfer; focusPlayback=focusConfig; engine=focusConfig?.engine ?: preferredEngine; fallbackReason=null; allowRecovery=true; vpnWait=null; directAllowed=false; playing=c; playbackState=Player.STATE_IDLE; retryPlayback(position ?: if(startOver) 0L else null); Library.addRecent(c); if(c.type!="live") full=true } }
     fun suspendStream(c:Channel,location:String?=null) {
         val pos=if(c.type=="live") 0L else transport.currentPosition.takeIf { it>0 } ?: resumedFrom
         savePosNow()
@@ -960,6 +994,133 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         liveQuality.setFavourite(c, !isLiveFavourite(c))
         tick++
     }
+    var focusSetup by remember { mutableStateOf(false) }
+    var focusWatch by remember { mutableStateOf<Pair<SportEvent, Boolean>?>(null) }
+    var focusMainAttempt by remember { mutableStateOf<Pair<SportEvent, Channel>?>(null) }
+    var focusError by remember { mutableStateOf(false) }
+    val focusForeground = MovieProbe.foreground.value
+    val focusPlaying by rememberUpdatedState(playing != null)
+    LaunchedEffect(focusForeground, footballFocus.active, footballFocus.selection) {
+        if (!focusForeground || !footballFocus.active) {
+            footballFocus.clearAlerts()
+            return@LaunchedEffect
+        }
+        val ledger = FocusIncidentLedger()
+        FootballFocusScores.monitor(ctx.applicationContext, footballFocus.selection, { footballFocus.seconds }) { matches, waiting ->
+            footballFocus.waiting = waiting
+            footballFocus.liveCount = matches.count { it.event.phase == "in" }
+            matches.forEach { match ->
+                val alerts = ledger.update(match, footballFocus.incidents)
+                if (focusPlaying) alerts.forEach(footballFocus::enqueue)
+            }
+        }
+    }
+    LaunchedEffect(footballFocus.alert, playing != null) {
+        if (playing == null) footballFocus.clearAlerts()
+        else if (footballFocus.alert != null) {
+            delay(10_000L)
+            footballFocus.dismiss()
+        }
+    }
+    fun focusConfig() = FocusPlaybackConfig(engine, focusPlayback?.format ?: liveFormat, useTexture)
+    fun focusSwitch(c: Channel, config: FocusPlaybackConfig? = null): Boolean {
+        if (c.type != "live" || c.url.isBlank() ||
+            runCatching { StreamUrl.resolve(c, Store.state.xtream, config?.format ?: liveFormat) }.getOrNull().isNullOrBlank()) {
+            focusError = true
+            return false
+        }
+        val main = footballFocus.main
+        val current = playing
+        if (main?.channel != null && current != null && liveQuality.sameSource(main.channel, current) &&
+            liveQuality.isPlayingSource(current)) {
+            footballFocus.main = main.copy(config = focusConfig())
+        }
+        play(c, exact = true, focusConfig = config, focusTransfer = true)
+        full = true
+        return true
+    }
+    fun returnToFocusMain() {
+        val main = footballFocus.main ?: return
+        val channel = main.channel?.let { saved -> Store.visible("live").firstOrNull { liveQuality.sameSource(saved, it) } }
+        val failedMain = channel != null && playing?.let { liveQuality.sameSource(it, channel) } == true &&
+            (timedOut || playbackError.isNotBlank()) && vpnWait == null
+        if (channel == null || failedMain) focusWatch = main.event to true
+        else if (!focusSwitch(channel, main.config)) focusWatch = main.event to true
+    }
+    val renderedLive = playing?.takeIf { it.type == "live" && liveQuality.isPlayingSource(it) }
+    LaunchedEffect(renderedLive, focusMainAttempt) {
+        val attempt = focusMainAttempt ?: return@LaunchedEffect
+        val main = footballFocus.main ?: return@LaunchedEffect
+        val current = renderedLive ?: return@LaunchedEffect
+        if (sameFocusMatch(main.event, attempt.first) && liveQuality.sameSource(current, attempt.second)) {
+            footballFocus.main = main.copy(channel = current, config = focusConfig())
+            focusMainAttempt = null
+        }
+    }
+    if (focusSetup) {
+        val fixtures by produceState(emptyList<SportEvent>()) {
+            value = withContext(Dispatchers.IO) {
+                val now = System.currentTimeMillis()
+                (FootballFocusScores.recent(now) + Sports.cachedCentre(ctx))
+                    .filter { it.kind == "football" && !Sports.finished(it, now) }
+                    .distinctBy(::footballFocusMatchId).sortedBy(SportEvent::start).take(1500)
+            }
+        }
+        val focusCompetitions by produceState(Sports.catalogue) {
+            value = withContext(Dispatchers.IO) { Sports.cachedCatalogue(ctx) }
+        }
+        val leagues = focusCompetitions + fixtures.filter { it.leagueSlug.isNotBlank() }.associate { it.leagueSlug to it.league }
+        FootballFocusSetup(footballFocus.active, footballFocus.selection, fixtures, leagues,
+            footballFocus.main, renderedLive != null, footballFocus.seconds, footballFocus.incidents,
+            footballFocus.showScorer, footballFocus.rememberLeagues, footballFocus.waiting, footballFocus.liveCount,
+            footballFocus::setInterval, footballFocus::setOptions, footballFocus::setScorer, footballFocus::setRemember,
+            save = { footballFocus.start(it); focusSetup = false },
+            pin = { event ->
+                if (event == null) footballFocus.main = null
+                else if (footballFocus.main?.event?.let { sameFocusMatch(it, event) } != true) {
+                    footballFocus.main = FocusMainGame(event)
+                }
+                focusMainAttempt = null
+            }, bind = {
+                renderedLive?.let { current ->
+                    footballFocus.main = footballFocus.main?.copy(channel = current, config = focusConfig())
+                    focusMainAttempt = null
+                }
+            }, findMain = { footballFocus.main?.let { focusWatch = it.event to true } },
+            stop = { footballFocus.stop(); focusMainAttempt = null; focusSetup = false },
+            close = { focusSetup = false })
+    }
+    focusWatch?.let { (event, isMain) ->
+        FixtureChannels(event, Store.visible("live"), play = { channel ->
+            if (focusSwitch(channel)) {
+                if (isMain) focusMainAttempt = event to channel
+                else focusMainAttempt = null
+                focusSetup = false
+            }
+        }, close = { focusWatch = null })
+    }
+    if (focusError) AlertDialog(onDismissRequest = { focusError = false },
+        title = { Text("Channel unavailable") },
+        text = { Text("Choose another channel in Where to watch, or return to the main game.") },
+        confirmButton = { TextButton(onClick = { focusError = false }) { Text("Close") } })
+
+    @Composable fun FocusPlayerBanner() {
+        footballFocus.alert?.let { FootballFocusBanner(it, footballFocus.showScorer) }
+    }
+    @Composable fun FocusPlayerCommands() {
+        if (footballFocus.active && footballFocus.main != null) {
+            TvCommand(onClick = ::returnToFocusMain) { Text("Return to main game") }
+        }
+        if (footballFocus.active) {
+            val event = footballFocus.flipEvent
+            TvCommand(onClick = { if (event != null) focusWatch = event to false }, enabled = event != null) {
+                Text("Flip to game")
+            }
+        }
+        if (playing?.type == "live" || footballFocus.active) {
+            TvCommand(onClick = { focusSetup = true }) { Text("Football Focus") }
+        }
+    }
     var liveMenu by remember { mutableStateOf<LiveChannelMenu?>(null) }
     var guideTarget by remember { mutableStateOf<String?>(null) }
     var liveReturnFocus by remember { mutableStateOf<String?>(null) }
@@ -1185,7 +1346,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
         LaunchedEffect(controls) { delay(250); runCatching { if (controls) (if (seekMode && seekableNow) seekFocus else exitFocus).requestFocus() else rootFocus.requestFocus() } }
 
-        LaunchedEffect(interaction, controls, playbackError, timedOut, playbackState,wantsPlay,showOptions,showDiagnostics,showTracks,liveMenu) { if (controls && wantsPlay && liveMenu == null && !showOptions && !showDiagnostics && !showTracks && playbackError.isEmpty() && !timedOut && playbackState == Player.STATE_READY) { delay(6500); controls=false } }
+        LaunchedEffect(interaction, controls, playbackError, timedOut, playbackState,wantsPlay,showOptions,showDiagnostics,showTracks,liveMenu,focusSetup,focusWatch) { if (controls && wantsPlay && liveMenu == null && !focusSetup && focusWatch == null && !showOptions && !showDiagnostics && !showTracks && playbackError.isEmpty() && !timedOut && playbackState == Player.STATE_READY) { delay(6500); controls=false } }
         LaunchedEffect(playbackError, timedOut, playbackState) { if (playbackError.isNotEmpty() || timedOut || playbackState == Player.STATE_IDLE) controls=true }
         Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(rootFocus).onPreviewKeyEvent { e ->
             if (e.type != KeyEventType.KeyDown) false else if (transportKey(e)) true else when(e.key) {
@@ -1211,7 +1372,11 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 )
             })
             if (seekNote.isNotEmpty()) Text(seekNote, color=Color.White, style=MaterialTheme.typography.headlineSmall, modifier=Modifier.align(Alignment.Center).background(Color(0x99000000), RoundedCornerShape(12.dp)).padding(horizontal=18.dp, vertical=10.dp))
-            if (controls || playbackError.isNotEmpty() || timedOut) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal=18.dp,vertical=if(compactPlayer) 8.dp else 12.dp).glass(RoundedCornerShape(if(compactPlayer) 14.dp else 26.dp), tint=if(compactPlayer) Theme.base.copy(alpha=0.88f) else Color(0xD908111D)).padding(horizontal=if(compactPlayer) 10.dp else 18.dp,vertical=if(compactPlayer) 5.dp else 12.dp),verticalArrangement=Arrangement.spacedBy(if(compactPlayer) 2.dp else 4.dp)) {
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .padding(horizontal=18.dp,vertical=if(compactPlayer) 8.dp else 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FocusPlayerBanner()
+            if (controls || playbackError.isNotEmpty() || timedOut) Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(if(compactPlayer) 14.dp else 26.dp), tint=if(compactPlayer) Theme.base.copy(alpha=0.88f) else Color(0xD908111D)).padding(horizontal=if(compactPlayer) 10.dp else 18.dp,vertical=if(compactPlayer) 5.dp else 12.dp),verticalArrangement=Arrangement.spacedBy(if(compactPlayer) 2.dp else 4.dp)) {
                 val mediaTitle=playing?.let { if(it.type in listOf("movie","series","episode","addon","stremio")) cleanPosterTitle(it.name) else LiveIdentity.displayName(it) }.orEmpty()
                 if(compactPlayer) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     PlayerVpnShield()
@@ -1241,6 +1406,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement=Arrangement.spacedBy(if(compactPlayer) 5.dp else 8.dp)) {
                     if(playing?.type=="live") { MediaCommand(onClick={step(-1);interaction++}){Text("Previous")}; MediaCommand(onClick={step(1);interaction++}){Text("Next")} }
                     MediaCommand(onClick={togglePlayback();interaction++}, modifier=Modifier.focusRequester(exitFocus)){Icon(if(wantsPlay) Icons.Filled.Pause else Icons.Filled.PlayArrow,contentDescription=null,modifier=Modifier.size(20.dp));Spacer(Modifier.width(5.dp));Text(if(wantsPlay) "Pause" else "Play")}
+                    FocusPlayerCommands()
                     if (seekableNow) { MediaCommand(onClick={seekNote=PlayerControls.seekBy(transport,-PlayerControls.SKIP_MS);interaction++}){Text("−10s")}; MediaCommand(onClick={seekNote=PlayerControls.seekBy(transport,PlayerControls.SKIP_MS);interaction++}){Text("+10s")} }
                     MediaCommand(onClick={locations=true;interaction++}){Text("VPN · "+(VpnGuard.currentName ?: "Location"))}
                     playing?.takeIf { it.type == "live" }?.let { LivePlayerCommands(it) }
@@ -1266,6 +1432,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     if(embedded==null && playing?.type=="movie") MediaCommand(onClick={val c=playing; stopPlayback(); movieDetails=c}){Text("Return to details")}
                     if(playing?.type=="episode" && episodes!=null) MediaCommand(onClick={stopPlayback(); tab="Series"}){Text("Return to details")}
                 }
+            }
             }
         }
     }
@@ -1332,12 +1499,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             PlayerVpnShield()
                             Text(LiveIdentity.displayName(c),color=Color.White,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
                         }
+                        FocusPlayerBanner()
                         AvBadgeRow(avBadges)
                         PlaybackStatus()
                         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
                             if(c.type=="live") RemoteButton(onClick={step(-1)}) { Text("‹ Ch") }
                             RemoteButton(onClick={togglePlayback()}) { Text(if(wantsPlay) "Pause" else "Play") }
                             if(c.type=="live") RemoteButton(onClick={step(1)}) { Text("Ch ›") }
+                            FocusPlayerCommands()
                             if (c.type == "live") LivePlayerCommands(c)
                             RemoteButton(onClick={playbackMenu=true}) { Text("Options") }
                             RemoteButton(onClick={locations=true}) { Text("VPN location") }
@@ -1583,7 +1752,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 })},tick,busy,{work{Store.refreshEpg()}},{selectLive(it, true)},
                     tv=tvLayout,playing=playing?.takeIf{it.type=="live"},onPreview={c->selectLive(c, false)},onStopPreview={stopPlayback()},
                     preview={mod->if(playing?.type=="live") VideoSurface(mod) else Box(mod,contentAlignment=Alignment.Center){Text("OK to preview",style=MaterialTheme.typography.labelMedium,color=muted)}},
-                    groupCommand={TvCommand(onClick={showGroups=true}){Text("Groups: "+when(category){null->"All";"★"->"Favourites";else->category.orEmpty().ifBlank{"Uncategorised"}},maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.widthIn(max=180.dp))}},isFavourite=::isLiveFavourite,onFavourite=::toggleLiveFavourite,programmes=::liveGuide,onChannelActions=::channelActions,channelKey=liveQuality::key,guideTarget=guideTarget,onGuideTargetReached={guideTarget=null; liveReturnFocus=null},previewCommands={ playing?.takeIf { it.type == "live" }?.let { LivePlayerCommands(it) } },onManageGroups={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"})
+                    groupCommand={TvCommand(onClick={showGroups=true}){Text("Groups: "+when(category){null->"All";"★"->"Favourites";else->category.orEmpty().ifBlank{"Uncategorised"}},maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.widthIn(max=180.dp))}},isFavourite=::isLiveFavourite,onFavourite=::toggleLiveFavourite,programmes=::liveGuide,onChannelActions=::channelActions,channelKey=liveQuality::key,guideTarget=guideTarget,onGuideTargetReached={guideTarget=null; liveReturnFocus=null},previewAlert={ FocusPlayerBanner() }, previewCommands={ playing?.takeIf { it.type == "live" }?.let { FocusPlayerCommands(); LivePlayerCommands(it) } },onManageGroups={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"})
             }
 
             @Composable fun ColumnScope.GroupsPane() {
@@ -1815,7 +1984,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         key(movie) { MovieDetailsScreen(movie, ::closeDetails, { play(movie); full=true }, { watch = Library.watch() }, { k -> trailerKey = k to movie.name }, onArtworkChanged={detailArt=it},openTitle=::openRelated, playVideo={id,name -> trailerKey=id to name}, canInspect=canInspect, agent=streamAgent, onStartOver={play(movie,true);full=true}) }
                     }
                     "Settings" -> appSettings()
-                    "Sports Centre" -> SportsCentre(remember(tick) { Store.visible("live") }) { play(it) }
+                    "Sports Centre" -> SportsCentre(remember(tick) { Store.visible("live") }, onFootballFocus = { focusSetup = true }) { play(it) }
                     "LiveRecent" -> {
                         val tabFocus = remember { FocusRequester() }
                         LiveSwitch(Modifier.focusRequester(tabFocus))
@@ -1849,7 +2018,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             listOf(source) + options.filterNot { it == source }
                         }, qualityResult=liveQuality::result, isPlayingSource=liveQuality::hasCurrentFormat,
                         returnFocus=liveReturnFocus, onFocusRestored={liveReturnFocus=null},
-                        previewCommands={ playing?.takeIf { it.type == "live" }?.let { LivePlayerCommands(it) } }) {
+                        previewAlert={ FocusPlayerBanner() }, previewCommands={ playing?.takeIf { it.type == "live" }?.let { FocusPlayerCommands(); LivePlayerCommands(it) } }) {
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) { LiveSwitch(); OutlinedButton(onClick={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"}) { Text("⚙  Manage groups") } } }
                     "Catch-up" -> CatchUpScreen(remember(tick){Store.visible("live")}) { play(it) }
                     "Home" -> HomePane()
