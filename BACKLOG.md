@@ -729,3 +729,10 @@ Owner approved Combined follow scope (any combination of selected matches, teams
 - [x] Shared Manage countries & competitions in Football and Sports Centre, country selection, individual selection, Select all, Clear all, search, persistence, backup scope and consistent Home and Sports visibility. Favourite team fixtures remain accessible after hiding a competition.
 - [ ] Device acceptance on TV and mobile, especially focus return, roster identity, portrait fallback, selection persistence, spoiler hiding and playback/VPN. Live-match acceptance remains pending because no live fixture was available.
 - [ ] UFC and Boxing profile data and hubs remain in 7E. Football Focus Mode remains a separate enhancement.
+
+### Phase 7E implementation and acceptance
+- [x] UFC and Boxing Sports Centre hubs with Overview, Upcoming events, Past events and Fighters. Rankings remain hidden without a verified ranking provider.
+- [x] UFC structured cards, selectable bouts, available verified results, on-demand Tale of the tape and reusable fighter profiles. Boxing lists a headliner only when both participants match the event title. Unverified undercards and result fields remain hidden.
+- [x] Boxing added to curated Featured Sport, Sports Centre Overview and Live now through shared persistent on-entry cache. Official art takes priority over the existing face-off fallback. Reuse 7G Where to watch.
+- [ ] Owner TV and mobile acceptance, including combat card coverage, focus return, artwork, spoilers, Where to watch, playback and VPN. Football live-match acceptance remains pending because no live fixture was available.
+- [ ] Phase 7D.2 requires further refinement of team/player depth and device interaction after owner testing. Football Focus Mode and wider football refinements remain separate.

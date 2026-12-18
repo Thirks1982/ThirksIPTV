@@ -44,7 +44,7 @@ import java.util.Date
 import java.util.Locale
 
 private enum class SportsSection(val label: String) {
-    Dashboard("Overview"), Live("Live now"), MyTeams("My Teams"), Competitions("Football"), Ufc("UFC")
+    Dashboard("Overview"), Live("Live now"), MyTeams("My Teams"), Competitions("Football"), Ufc("UFC"), Boxing("Boxing")
 }
 
 private enum class MatchStatus { Upcoming, Live, Final }
@@ -89,6 +89,9 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
     var favourites by remember { mutableStateOf(Sports.myTeams) }
     var rows by remember { mutableStateOf(Sports.events) }
     var teamRows by remember { mutableStateOf(emptyList<SportEvent>()) }
+    var combatRows by remember { mutableStateOf(emptyList<SportEvent>()) }
+    var combatTab by rememberSaveable { mutableStateOf("Overview") }
+    var fighter by remember { mutableStateOf<AthleteReference?>(null) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var refreshing by remember { mutableStateOf(true) }
     var revision by remember { mutableIntStateOf(0) }
@@ -103,13 +106,20 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
     var calendarDay by rememberSaveable { mutableLongStateOf(0L) }
     var featuredIndex by rememberSaveable { mutableIntStateOf(0) }
     var carouselPaused by remember { mutableStateOf(false) }
-    val rowNames = listOf("Featured Sport", "Live now", "My Teams", "Coming up", "Your competitions", "Upcoming UFC", "Recent results")
+    val rowNames = listOf("Featured Sport", "Live now", "My Teams", "Coming up", "Your competitions", "Upcoming UFC", "Upcoming Boxing", "Recent results")
     var rowOrder by remember { mutableStateOf(preferences.getString("rowOrder", null)?.split("|")?.filter { it in rowNames }?.let { (it + rowNames).distinct() } ?: rowNames) }
     var hiddenRows by remember { mutableStateOf(preferences.getStringSet("hiddenRows", emptySet()).orEmpty().toSet()) }
     var editRows by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf<SportEvent?>(null) }
     var findChannels by remember { mutableStateOf(false) }
 
+    LaunchedEffect(Unit) {
+        combatRows = withContext(Dispatchers.IO) { CombatData.cached(ctx) }
+        combatRows = withContext(Dispatchers.IO) { CombatData.load(ctx,boxing=true,pastUfc=false) }
+    }
+    LaunchedEffect(section) {
+        if (section == SportsSection.Ufc) combatRows = withContext(Dispatchers.IO) { CombatData.load(ctx,boxing=false,pastUfc=true) }
+    }
     LaunchedEffect(favourites, team) {
         teamRows = withContext(Dispatchers.IO) {
             (favourites + listOfNotNull(team)).distinct().flatMap { Sports.cachedFixtures(ctx, it) }
@@ -147,8 +157,8 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
             featuredIndex++
         }
     }
-    val events = remember(rows, teamRows, now) {
-        Sports.dedupeFixtures(rows + teamRows).filter { it.start >= now - 30 * 86400000L }
+    val events = remember(rows, teamRows, combatRows, now) {
+        Sports.dedupeFixtures(rows + teamRows + combatRows).filter { it.start >= now - (if (it.kind in setOf("ufc","boxing")) 90L else 30L) * 86400000L }
     }
     val competitions = remember(events, catalogue) {
         val supplied = events.filter { it.league.isNotBlank() && it.competitionKey().isNotBlank() }
@@ -162,8 +172,8 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
     val selectedTeam = team
     val shown = remember(events, selected, section, selectedTeam, favourites) {
         events.filter { match ->
-            (if (section == SportsSection.Ufc) match.kind == "ufc"
-             else (match.kind == "football" || (section == SportsSection.Dashboard || section == SportsSection.Live) && match.kind == "ufc") && (match.kind == "ufc" || section == SportsSection.MyTeams || match.competitionKey() in selected)) &&
+            (if (section == SportsSection.Ufc || section == SportsSection.Boxing) match.kind == if (section == SportsSection.Ufc) "ufc" else "boxing"
+             else (match.kind == "football" || (section == SportsSection.Dashboard || section == SportsSection.Live) && match.kind in setOf("ufc","boxing")) && (match.kind in setOf("ufc","boxing") || section == SportsSection.MyTeams || match.competitionKey() in selected)) &&
                 when {
                     section == SportsSection.MyTeams && selectedTeam == null -> favourites.any { Sports.forTeam(match, it) }
                     selectedTeam != null && (section == SportsSection.MyTeams) -> Sports.forTeam(match, selectedTeam)
@@ -204,6 +214,7 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
                 CentreControl(item.label, selected = item == section) {
                     if (item != section) {
                         section = item
+                        combatTab = "Overview"
                         team = null
                         competition = null
                     }
@@ -283,6 +294,7 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
                                 }
                             }
                             "Upcoming UFC" -> matchGroup(row, events.filter { it.kind == "ufc" && it.centreStatus(now) == MatchStatus.Upcoming }.take(4), MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open)
+                            "Upcoming Boxing" -> matchGroup(row, events.filter { it.kind == "boxing" && it.centreStatus(now) == MatchStatus.Upcoming }.take(4), MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open)
                             "Recent results" -> matchGroup(row, results.take(6), MatchStatus.Final, fmt, hideScores, focusTarget, restored, open)
                         }
                     }
@@ -381,10 +393,25 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
                             }
                         }
                     }
-                    SportsSection.Ufc -> {
-                        if (liveMatches.isNotEmpty()) matchGroup("Live cards", liveMatches, MatchStatus.Live, fmt, hideScores, focusTarget, restored, open, featured = true)
-                        matchGroup("Upcoming fight cards", fixtures, MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open)
-                        if (results.isNotEmpty()) matchGroup("Recent cards", results, MatchStatus.Final, fmt, hideScores, focusTarget, restored, open)
+                    SportsSection.Ufc, SportsSection.Boxing -> {
+                        item("combat-tabs", span = { GridItemSpan(maxLineSpan) }) { Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                            listOf("Overview","Upcoming events","Past events","Fighters").forEach { label -> CentreControl(label,selected=combatTab==label) { combatTab=label } }
+                        } }
+                        when (combatTab) {
+                            "Fighters" -> {
+                                val names = shown.flatMap { event -> event.fights.orEmpty().flatMap { listOf(it.first to it.firstImage,it.second to it.secondImage) }.ifEmpty { listOf(event.home to event.homeBadge,event.away to event.awayBadge) } }
+                                    .filter { it.first.isNotBlank() && it.first !in setOf("TBC","TBA") }.distinctBy { it.first }
+                                if (names.isEmpty()) item("no-fighters", span = { GridItemSpan(maxLineSpan) }) { Text("Verified fighter listings unavailable.") }
+                                names.forEach { (name,photo) -> item("fighter:$name") { CentreControl(name,Modifier.fillMaxWidth(),badge=photo) { fighter=AthleteReference("",name,"",sport=if(section==SportsSection.Boxing) "boxing" else "ufc",photo=photo.orEmpty()) } } }
+                            }
+                            "Upcoming events" -> matchGroup(null, fixtures, MatchStatus.Upcoming, fmt, hideScores, focusTarget, restored, open)
+                            "Past events" -> matchGroup(null, results, MatchStatus.Final, fmt, hideScores, focusTarget, restored, open)
+                            else -> {
+                                if (liveMatches.isNotEmpty()) matchGroup("Live events",liveMatches,MatchStatus.Live,fmt,hideScores,focusTarget,restored,open,featured=true)
+                                matchGroup("Coming up",fixtures.take(9),MatchStatus.Upcoming,fmt,hideScores,focusTarget,restored,open)
+                                if (results.isNotEmpty()) matchGroup("Recent events",results.take(6),MatchStatus.Final,fmt,hideScores,focusTarget,restored,open)
+                            }
+                        }
                     }
                 }
                 if (liveMatches.isEmpty() && fixtures.isEmpty() && results.isEmpty() && refreshing) {
@@ -431,13 +458,14 @@ internal fun SportsCentre(live: List<Channel>, play: (Channel) -> Unit) {
         openMatch = { match -> team = null; open(match) },
         openCompetition = { key -> competition = key; section = SportsSection.Competitions; team = null },
         favouritesChanged = { favourites = it }) }
+    fighter?.let { AthleteProfile(it,{fighter=null}) }
     picked?.let { original ->
-        val match = if (original.kind == "ufc") rows.firstOrNull { it.id == original.id } ?: original else original
+        val match = if (original.kind in setOf("ufc","boxing")) events.firstOrNull { it.id == original.id } ?: original else original
         if (findChannels) {
             FixtureChannels(match, live, play) {
                 findChannels = false
             }
-        } else if (match.kind == "ufc") {
+        } else if (match.kind in setOf("ufc","boxing")) {
             UfcFightDetails(match, find = { findChannels = true }, close = closeMatch)
         } else MatchDetailsDialog(match, find = { findChannels = true },
             onTeam = { club -> picked = null; team = club },

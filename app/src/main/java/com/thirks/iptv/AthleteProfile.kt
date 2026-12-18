@@ -35,10 +35,11 @@ internal data class AthleteReference(
 @Composable
 internal fun AthleteProfile(reference: AthleteReference, close: () -> Unit, openTeam: (String) -> Unit = {}) {
     val ctx = LocalContext.current
-    var tab by rememberSaveable(reference.id) { mutableStateOf("Overview") }
-    val profile by produceState<JsonObject?>(null, reference.id) {
+    var tab by rememberSaveable(reference.name,reference.sport) { mutableStateOf("Overview") }
+    val profile by produceState<JsonObject?>(null, reference.id,reference.name,reference.sport) {
         value = withContext(Dispatchers.IO) {
             if (reference.apiFootballId) SportsMetadata.player(ctx,PlayerReport(reference.id,reference.team,reference.name,reference.photo,reference.rating,reference.summary))
+            else if (reference.sport in setOf("ufc","boxing") && reference.id.isBlank()) SportsMetadata.fighter(ctx,reference.name,reference.sport)
             else SportsMetadata.playerByTsdbId(ctx,reference.id)
         }
     }
@@ -46,7 +47,9 @@ internal fun AthleteProfile(reference: AthleteReference, close: () -> Unit, open
     val biography = profile?.field("strDescriptionEN").orEmpty()
     val facts = listOf("Nationality" to profile?.field("strNationality").orEmpty(),
         "Born" to profile?.field("dateBorn").orEmpty(), "Position" to profile?.field("strPosition").orEmpty(),
-        "Height" to profile?.field("strHeight").orEmpty())
+        "Height" to profile?.field("strHeight").orEmpty(), "Weight" to profile?.field("strWeight").orEmpty(),
+        "Reach" to profile?.field("strReach").orEmpty(), "Record" to profile?.field("strRecord").orEmpty(),
+        "Honours" to profile?.field("strHonours").orEmpty())
     val tabs = if (reference.sport=="football") listOf("Overview","Statistics","Career","Recent matches","Biography")
         else listOf("Overview","Statistics","Fight history","Upcoming fights","Biography")
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -76,7 +79,8 @@ internal fun AthleteProfile(reference: AthleteReference, close: () -> Unit, open
                         "Statistics" -> {
                             if (reference.rating!=null) item { Column { Text("Match rating · ${reference.rating}"); LinearProgressIndicator(progress = { (reference.rating.toFloat()/10f).coerceIn(0f,1f) }, modifier=Modifier.fillMaxWidth()) } }
                             if (reference.summary.isNotBlank()) item { Text(reference.summary) }
-                            if (reference.rating==null && reference.summary.isBlank()) item { Text("Verified statistics unavailable.") }
+                            if (reference.sport!="football") facts.filter { it.first in setOf("Record","Height","Weight","Reach") && it.second.isNotBlank() }.forEach { (label,value) -> item(label) { Text("$label · $value") } }
+                            if (reference.rating==null && reference.summary.isBlank() && facts.none { it.first=="Record" && it.second.isNotBlank() }) item { Text("Verified statistics unavailable.") }
                         }
                         "Career" -> {
                             val clubs = profile?.field("strTeam").orEmpty().ifBlank { reference.team }
@@ -85,6 +89,14 @@ internal fun AthleteProfile(reference: AthleteReference, close: () -> Unit, open
                             profile?.field("dateSigned").orEmpty().takeIf { it.isNotBlank() }?.let { item { Text("Signed · $it") } }
                         }
                         "Recent matches" -> item { Text("Verified player match history unavailable.") }
+                        "Fight history", "Upcoming fights" -> {
+                            val now = System.currentTimeMillis()
+                            val events = CombatData.cached(ctx).filter { event -> event.kind==reference.sport &&
+                                (event.fights.orEmpty().any { it.first.equals(reference.name,true) || it.second.equals(reference.name,true) } || event.home.equals(reference.name,true) || event.away.equals(reference.name,true)) &&
+                                (if (tab=="Upcoming fights") event.start>=now else event.start<now) }.sortedBy { it.start }
+                            if (events.isEmpty()) item { Text("Verified ${tab.lowercase()} unavailable.") }
+                            items(events) { event -> Text(event.title) }
+                        }
                         "Biography" -> item { Text(biography.ifBlank { "Verified biography unavailable." }) }
                         else -> item { Text("Verified data unavailable.") }
                     }

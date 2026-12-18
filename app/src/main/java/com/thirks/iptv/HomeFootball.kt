@@ -132,6 +132,13 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val mine = slug == "mine"
     var rows by remember { mutableStateOf(Sports.events) }
+    var boxingRows by remember { mutableStateOf(emptyList<SportEvent>()) }
+    LaunchedEffect(active,featured) {
+        if (active && featured) {
+            boxingRows = withContext(Dispatchers.IO) { CombatData.cached(ctx).filter { it.kind=="boxing" } }
+            boxingRows = withContext(Dispatchers.IO) { CombatData.load(ctx,boxing=true,pastUfc=false).filter { it.kind=="boxing" } }
+        }
+    }
     var loading by remember { mutableStateOf(true) }
     var incomplete by remember { mutableStateOf(emptySet<String>()) }
     val leagues = schedules.keys + layout.competitions
@@ -205,8 +212,8 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
         }
     }
     if (featured) {
-        val highlights = remember(rows,layout.competitions,teams,now) {
-            featuredSport(rows,layout.competitions,teams,now,layout.selectionCustom)
+        val highlights = remember(rows,boxingRows,layout.competitions,teams,now) {
+            featuredSport(rows+boxingRows,layout.competitions,teams,now,layout.selectionCustom)
         }
         Column(Modifier.fillMaxWidth()) {
             SportBanner(highlights,now,active && !dialog,hideScores) { centre=it }
@@ -265,7 +272,7 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
     }
     centre?.takeIf { picked==null }?.let { event ->
         val find = { picked = event }
-        if (event.kind == "ufc") UfcFightDetails(rows.firstOrNull { it.id == event.id } ?: event, find) { centre = null }
+        if (event.kind in setOf("ufc","boxing")) UfcFightDetails((rows+boxingRows).firstOrNull { it.id == event.id } ?: event, find) { centre = null }
         else MatchDetailsDialog(event, find) { centre = null }
     }
     picked?.let { event -> FixtureChannels(event, live, { selectedId=null; centre=null; play(event,it) }) { picked = null } }

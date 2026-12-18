@@ -139,12 +139,12 @@ internal object UfcData {
         return "MMA active"+if (used!=null && limit!=null) " · $used of $limit daily requests used" else ""
     }
 
-    internal fun espnCards(root:JsonObject):List<SportEvent> {
+    internal fun espnCards(root:JsonObject, completed:Boolean=false):List<SportEvent> {
         val format=SimpleDateFormat("yyyy-MM-dd'T'HH:mm",Locale.US).apply { timeZone=TimeZone.getTimeZone("UTC") }
         return root.rows("events").mapNotNull { e ->
             val name=e.field("name")
             val state=e.child("status").child("type")
-            if (!promotion.containsMatchIn(name) || state.field("state")=="post" ||
+            if (!promotion.containsMatchIn(name) || (!completed && state.field("state")=="post") || (completed && state.field("state")!="post") ||
                 state.field("name") in listOf("STATUS_CANCELED","STATUS_POSTPONED")) return@mapNotNull null
             val start=runCatching { format.parse(e.field("date"))?.time }.getOrNull() ?: return@mapNotNull null
             val fights = e.rows("competitions").asReversed().mapIndexedNotNull { index, fight ->
@@ -170,20 +170,26 @@ internal object UfcData {
                     group, division,
                     fight.child("status").child("type").field("shortDetail"),
                     (index+1).takeUnless { fight.child("status").child("type").field("name") in
-                        setOf("STATUS_CANCELED","STATUS_CANCELLED","STATUS_POSTPONED") })
+                        setOf("STATUS_CANCELED","STATUS_CANCELLED","STATUS_POSTPONED") },
+                    winner=competitors.singleOrNull { it.field("winner")=="true" }?.child("athlete")?.field("displayName"),
+                    method=fight.child("status").child("type").field("detail").takeIf { it.isNotBlank() && it !in setOf("Final","Scheduled") },
+                    round=fight.child("status").field("period").takeIf { it.isNotBlank() && it!="0" },
+                    time=fight.child("status").field("displayClock").takeIf { it.isNotBlank() && it!="0:00" },
+                    scheduledRounds=fight.field("scheduledRounds").takeIf { it.toIntOrNull() in 1..15 })
             }
             val names=name.substringAfter(": ","").split(Regex("(?i) +vs?\\.? +"),limit=2)
             SportEvent("ufc-espn:"+e.field("id"),names.first().ifBlank { "TBC" },names.getOrNull(1) ?: "TBC",
-                name,name,"ufc",start,venue=e.rows("competitions").firstOrNull()?.child("venue")?.field("fullName"),phase=if(state.field("state")=="in") "in" else "pre",
+                name,name,"ufc",start,venue=e.rows("competitions").firstOrNull()?.child("venue")?.field("fullName"),phase=when(state.field("state")) { "in" -> "in"; "post" -> "post"; else -> "pre" },
                 broadcasts=SportsMetadata.espnBroadcasts(e), leagueSlug="ufc", bouts=fights.map { it.summary() }, fights=fights,
                 eventArtwork=e.child("image").field("href").ifBlank { e.field("image") },
                 homeBadge=fights.firstOrNull()?.firstImage, awayBadge=fights.firstOrNull()?.secondImage)
         }.sortedBy { it.start }
     }
 
-    private fun espn(now:Long):List<SportEvent>? {
+    private fun espn(now:Long,completed:Boolean=false):List<SportEvent>? {
         val format=SimpleDateFormat("yyyyMMdd",Locale.US).apply { timeZone=TimeZone.getTimeZone("UTC") }
-        val dates=format.format(java.util.Date(now-86400000L))+"-"+format.format(java.util.Date(now+90*86400000L))
+        val dates=if (completed) format.format(java.util.Date(now-45L*86400000L))+"-"+format.format(java.util.Date(now-86400000L))
+            else format.format(java.util.Date(now-86400000L))+"-"+format.format(java.util.Date(now+90*86400000L))
         val path="mma/ufc/scoreboard?dates=$dates&limit=50"
         val cards=runCatching {
             val c=MetadataRoutes.open(URL("https://site.api.espn.com/apis/site/v2/sports/$path"))
@@ -195,7 +201,7 @@ internal object UfcData {
                     FixtureLog.add(FixtureTrace("API-MMA","ESPN · GET $path","HTTP $status",true))
                     return@runCatching null
                 }
-                c.inputStream.bufferedReader().use { espnCards(JsonParser.parseReader(it).asJsonObject) }.also {
+                c.inputStream.bufferedReader().use { espnCards(JsonParser.parseReader(it).asJsonObject,completed) }.also {
                     val bouts = it.flatMap { card -> card.fights.orEmpty() }
                     val photos = bouts.sumOf { bout -> listOf(bout.firstImage, bout.secondImage).count { url -> !url.isNullOrBlank() } }
                     FixtureLog.add(FixtureTrace("API-MMA","ESPN · GET $path",
@@ -205,6 +211,14 @@ internal object UfcData {
         }.onFailure { FixtureLog.add(FixtureTrace("API-MMA","ESPN · GET $path",FixtureLog.failure(it),true)) }.getOrNull()
         return cards
     }
+
+    fun past(ctx:Context):List<SportEvent> = SportPolicy.read(ctx).order(SportField.Cards).firstNotNullOfOrNull { source ->
+        when(source) {
+            ESPN -> espn(System.currentTimeMillis(),completed=true)
+            DB -> SportsMetadata.ufcPast(ctx)
+            else -> null
+        }?.takeIf { it.isNotEmpty() }
+    }.orEmpty()
 
     @Synchronized fun upcoming(ctx:Context,force:Boolean):List<SportEvent>? {
         val now=System.currentTimeMillis()

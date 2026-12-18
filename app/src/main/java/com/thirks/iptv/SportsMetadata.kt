@@ -89,13 +89,36 @@ internal object SportsMetadata {
         if (!SportPolicy.read(ctx).allows(SportField.Boxing,DB)) return emptyList()
         val endpoint=if (completed) "eventspastleague" else "eventsnextleague"
         val data=lookup(ctx,"$endpoint.php?id=4445",3600000L) ?: return emptyList()
-        return boxingRows(data)
+        return boxingRows(data,completed)
     }
 
-    internal fun boxingRows(root:JsonObject) = root.rows("events").filter {
+    internal fun boxingRows(root:JsonObject, completed:Boolean=false) = root.rows("events").filter {
         it.field("idLeague")=="4445" && it.field("strEvent").isNotBlank()
-    }.mapNotNull { Sports.parseTsdb(it,"boxing")?.copy(leagueSlug="boxing") }
+    }.mapNotNull { raw ->
+        val event=Sports.parseTsdb(raw,"boxing") ?: return@mapNotNull null
+        val a=SportIdentity.canonical(event.home)
+        val b=SportIdentity.canonical(event.away)
+        val title=SportIdentity.canonical(event.title)
+        val verified=a.isNotBlank() && b.isNotBlank() && a!=b && title.contains(a) && title.contains(b)
+        event.copy(leagueSlug="boxing",score="",phase=if (completed) "post" else event.phase,
+            fights=if (verified) listOf(UfcBout(event.home,event.away,null,null,"Main event",null,null,billing=1)) else null)
+    }
         .groupBy { it.id }.values.mapNotNull { it.distinct().singleOrNull() }
+
+    fun fighter(ctx: Context, name: String, sport: String): JsonObject? {
+        if (name.isBlank() || sport !in setOf("ufc","boxing")) return null
+        val matches = lookup(ctx,"searchplayers.php?p=${encode(name)}")?.rows("player").orEmpty()
+            .filter { it.field("strSport") in setOf("Fighting","Boxing") && SportIdentity.canonical(it.field("strPlayer"))==SportIdentity.canonical(name) }
+        val id = matches.singleOrNull()?.field("idPlayer")?.toLongOrNull()?.toString() ?: return null
+        return playerByTsdbId(ctx,id)
+    }
+
+    fun ufcPast(ctx: Context): List<SportEvent> {
+        if (!SportPolicy.read(ctx).allows(SportField.Cards,DB)) return emptyList()
+        val data=lookup(ctx,"eventspastleague.php?id=4443",3600000L) ?: return emptyList()
+        return data.rows("events").filter { it.field("idLeague")=="4443" }
+            .mapNotNull { Sports.parseTsdb(it,"ufc")?.copy(leagueSlug="ufc") }
+    }
 
     fun broadcasters(ctx: Context, target: SportEvent): List<EventBroadcast> {
         val policy = SportPolicy.read(ctx)

@@ -37,7 +37,9 @@ internal fun featuredSport(rows: List<SportEvent>, selected: Set<String>, teams:
         !(it.id.startsWith("tsdb:") && !SportIdentity.validTime(it.start)) }.sortedBy { it.start }
     val major = cards.firstOrNull { numbered.containsMatchIn(it.title) }
     val night = cards.firstOrNull { it.title.contains("Fight Night",ignoreCase=true) }
-    val featuredCards = listOfNotNull(night,major).distinctBy { it.id }.ifEmpty { cards.take(1) }
+    val boxing = rows.filter { it.kind=="boxing" && (it.start>=now || it.phase=="in") && !Sports.finished(it,now) }
+        .sortedBy { it.start }.take(1)
+    val featuredCards = listOfNotNull(night,major).distinctBy { it.id }.ifEmpty { cards.take(1) } + boxing
     val leagues = if (explicitSelection) selected else selected.ifEmpty { Sports.homeLeagues.keys }
     val favourites = teams.map(SportIdentity::team).toSet()
     fun favourite(e: SportEvent) = SportIdentity.team(e.home) in favourites || SportIdentity.team(e.away) in favourites
@@ -152,7 +154,7 @@ internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolea
     }
     Box(modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xff171c26)),contentAlignment=Alignment.Center) {
         val art=loaded
-        if (event.kind=="ufc" && (art==null || (heroTime!=null && billedBouts(event).isNotEmpty()))) {
+        if (event.kind in setOf("ufc","boxing") && art==null) {
             CombatArtwork(event,heroTime,active,art)
             return@Box
         }
@@ -216,7 +218,7 @@ internal fun SportBanner(events: List<SportEvent>, now: Long, active: Boolean, h
                         Box(Modifier.matchParentSize().background(shade))
                         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(if(wide) .49f else 1f)
                             .padding(if(wide) 22.dp else 15.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                            Text(if (event.kind=="ufc") "UFC" else event.league, color=Color.White,
+                            Text(if (event.kind=="ufc") "UFC" else if(event.kind=="boxing") "Boxing" else event.league, color=Color.White,
                                 modifier=Modifier.background(Color(0x553d495e),RoundedCornerShape(8.dp)).padding(6.dp,3.dp),
                                 style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
                             Text(if(event.kind=="football") "${event.home} v ${event.away}" else event.title,color=Color.White,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis,
