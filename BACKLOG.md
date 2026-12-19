@@ -786,3 +786,9 @@ User had overlooked existing filtered bulk visibility button. No defect reported
 
 ### Home — pin catalogues and groups (2026-12-19)
 User requests Add to Home for catalogues or groups, e.g. Cinemata Featured Movies. Create dynamic Home rows referencing stable source/catalogue/group identities, not static copied items. Proposed support Add ons catalogues, IPTV Movies/TV shows and Live TV groups; long press/context menu Add to Home, rename/reorder/hide/remove via existing Home customization, open full catalogue from heading and unified details from item. Reuse persistent catalogue caches, avoid duplicate fetches, preserve source visibility and handle unavailable sources gracefully. Proposed Dropbox sync of pinned row definitions with existing Home preferences. Include in Home development backlog; no implementation yet.
+
+### Next Home release — configurable rows (2026-12-19)
+- [ ] Extend Customise Home with independent sizing for every row, including the featured carousel, Featured Sport, My Teams, Upcoming UFC, Continue Watching, channels, Watchlist, all poster rows and newly pinned rows. Include the catalogue and group pinning request above.
+- [ ] Add an optional Favourite Channels row linked to existing Live TV favourites. Reflect changes without duplicating the list or adding a separate navigation section.
+- [ ] Proposed controls for preview: Home default size plus per-row Inherit / Small / Standard / Large. Preserve current dimensions until changed, existing order, visibility, competition choices and device density. Resize cards and artwork while keeping text legible and focus visible. Persist settings across restarts.
+- [ ] Preview with real rows before implementation. Verify remote reorder, hide, resize, pin/unpin, Back focus, empty favourites and unavailable sources on 1080p and 4K layouts. No implementation in the Midnight Blue release.
