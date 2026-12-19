@@ -782,3 +782,7 @@ User suggested filtering then hiding the filtered list as a simpler alternative 
 
 ### Manage groups — user clarification
 User had overlooked existing filtered bulk visibility button. No defect reported; no changes to existing filtered controls requested. Retain hierarchical prefix categories with bulk tick/untick in backlog as deferred usability enhancement, not urgent implementation.
+
+
+### Home — pin catalogues and groups (2026-12-19)
+User requests Add to Home for catalogues or groups, e.g. Cinemata Featured Movies. Create dynamic Home rows referencing stable source/catalogue/group identities, not static copied items. Proposed support Add ons catalogues, IPTV Movies/TV shows and Live TV groups; long press/context menu Add to Home, rename/reorder/hide/remove via existing Home customization, open full catalogue from heading and unified details from item. Reuse persistent catalogue caches, avoid duplicate fetches, preserve source visibility and handle unavailable sources gracefully. Proposed Dropbox sync of pinned row definitions with existing Home preferences. Include in Home development backlog; no implementation yet.
