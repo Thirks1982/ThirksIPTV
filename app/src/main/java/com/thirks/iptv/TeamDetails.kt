@@ -31,10 +31,14 @@ import java.util.Locale
 internal fun TeamDetails(initial: String, events: List<SportEvent>, close: () -> Unit,
                          openMatch: (SportEvent) -> Unit, openCompetition: (String) -> Unit, favouritesChanged: (List<String>) -> Unit = {}) {
     val ctx = LocalContext.current
+    val tv = isTelevision(ctx)
     var club by rememberSaveable(initial) { mutableStateOf(initial) }
     var tab by rememberSaveable(club) { mutableStateOf("Overview") }
     var athlete by remember { mutableStateOf<AthleteReference?>(null) }
-    val matches = remember(club,events) { Sports.dedupeFixtures(events.filter { Sports.forTeam(it,club) } + Sports.cachedFixtures(ctx,club)) }
+    val cached by produceState(emptyList<SportEvent>(),club) {
+        value = withContext(Dispatchers.IO) { Sports.cachedFixtures(ctx,club) }
+    }
+    val matches = remember(club,events,cached) { Sports.dedupeFixtures(events.filter { Sports.forTeam(it,club) } + cached.filter { Sports.forTeam(it,club) }) }
     val reference = (matches.filter { it.start >= System.currentTimeMillis() } + matches.sortedByDescending { it.start }).firstOrNull { it.kind=="football" && (it.homeId!=null || it.awayId!=null) } ?: matches.lastOrNull()
     val metadata by produceState<JsonObject?>(null, club,reference?.id) {
         value = if (reference == null) null else withContext(Dispatchers.IO) { SportsMetadata.teamPage(ctx,reference,club) }
@@ -79,26 +83,27 @@ internal fun TeamDetails(initial: String, events: List<SportEvent>, close: () ->
     val fmt = remember { SimpleDateFormat("EEE d MMM · HH:mm",Locale.UK) }
     val hideScores = ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false)
     Dialog(onDismissRequest=close, properties=DialogProperties(usePlatformDefaultWidth=false)) {
-        Surface(Modifier.fillMaxSize().padding(8.dp),color=Color(0xFF1E252B),shape=RoundedCornerShape(14.dp)) {
-            Column(Modifier.fillMaxSize().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        Surface(Modifier.fillMaxSize().padding(sportsDp(tv,8,6)),color=if(tv) Theme.panel else Color(0xFF1E252B),shape=RoundedCornerShape(14.dp)) {
+            Column(Modifier.fillMaxSize().padding(sportsDp(tv,12,8)),verticalArrangement=Arrangement.spacedBy(sportsDp(tv,8,4))) {
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick=close) { Text("← Sports Centre") }
-                    TextButton(onClick={ Sports.setMyTeams(ctx, if (favourite) Sports.myTeams - club else Sports.myTeams + club); favourite = !favourite; favouritesChanged(Sports.myTeams) }) { Text(if (favourite) "★ My Teams" else "☆ Add to My Teams") }
+                    DetailCommand(onClick=close) { Text("← Sports Centre") }
+                    DetailCommand(onClick={ Sports.setMyTeams(ctx, if (favourite) Sports.myTeams - club else Sports.myTeams + club); favourite = !favourite; favouritesChanged(Sports.myTeams) }) { Text(if (favourite) "★ My Teams" else "☆ Add to My Teams") }
                 }
                 Column(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(clubColour(if (reference!=null && Sports.teamMatches(reference.home,club)) reference.homeColour else reference?.awayColour,Color(0xFF294653)),Color(0xFF202830))),RoundedCornerShape(12.dp))) {
-                    if (banner.startsWith("https://")) AsyncImage(banner,null,Modifier.fillMaxWidth().height(72.dp),contentScale=ContentScale.Fit)
-                    Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                        Crest(club,badge,42.dp)
-                        Column { Text(club,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+                    if (!tv && banner.startsWith("https://")) AsyncImage(banner,null,Modifier.fillMaxWidth().height(72.dp),contentScale=ContentScale.Fit)
+                    Row(Modifier.padding(sportsDp(tv,10,6)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(sportsDp(tv,12,8))) {
+                        Crest(club,badge,sportsDp(tv,42,36))
+                        Column(Modifier.weight(1f)) { Text(club,style=if(tv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
                             standing?.takeUnless { hideScores }?.let { Text("League position ${it.pos} · ${it.points} pts") }
-                            metadata?.field("strStadium").orEmpty().takeIf { it.isNotBlank() }?.let { Text(it) }
+                            metadata?.field("strStadium").orEmpty().takeIf { it.isNotBlank() }?.let { Text(it,style=MaterialTheme.typography.bodySmall) }
                         }
+                        if(tv && banner.startsWith("https://")) AsyncImage(banner,null,Modifier.width(220.dp).height(sportsDp(tv,72,54)),contentScale=ContentScale.Fit)
                     }
                 }
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    listOf("Overview","Fixtures & results","Squad","League table","About").forEach { name -> FilterChip(tab==name,{tab=name},label={Text(name)}) }
+                    listOf("Overview","Fixtures & results","Squad","League table","About").forEach { name -> if(tv) DetailCommand(onClick={tab=name},selected=tab==name){Text(name)} else FilterChip(tab==name,{tab=name},label={Text(name)}) }
                 }
-                LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(7.dp)) {
+                LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(sportsDp(tv,7,4))) {
                     when(tab) {
                         "Overview" -> {
                             val lead = matches.firstOrNull { Sports.liveNow(it,now) } ?: upcoming.firstOrNull()
@@ -111,14 +116,15 @@ internal fun TeamDetails(initial: String, events: List<SportEvent>, close: () ->
                             if (squad.isEmpty()) item { Text("Verified squad unavailable.") }
                             squad.groupBy { it.field("strPosition").ifBlank { "Other" } }.toSortedMap().forEach { (position,players) ->
                                 item("position:$position") { Text(position,style=MaterialTheme.typography.titleMedium) }
-                                items(players.chunked(2)) { pair ->
+                                val columns=if(tv) 3 else 2
+                                items(players.chunked(columns)) { pair ->
                                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                                         pair.forEach { player ->
                                             val name=player.field("strPlayer")
                                             val photo=player.field("strCutout").ifBlank { player.field("strThumb") }
-                                            TvCommand(onClick={ athlete=AthleteReference(player.field("idPlayer"),name,club,photo=photo,soccerSeason=player.field("soccerSeason").takeIf(String::isNotBlank)) },
+                                            DetailCommand(onClick={ athlete=AthleteReference(player.field("idPlayer"),name,club,photo=photo,soccerSeason=player.field("soccerSeason").takeIf(String::isNotBlank)) },
                                                 modifier=Modifier.weight(1f)) {
-                                                AsyncImage(photo,null,Modifier.size(36.dp),contentScale=ContentScale.Fit)
+                                                AsyncImage(photo,null,Modifier.size(sportsDp(tv,36,28)),contentScale=ContentScale.Fit)
                                                 Spacer(Modifier.width(6.dp))
                                                 Column {
                                                     Text(name,maxLines=2,overflow=TextOverflow.Ellipsis)
@@ -127,7 +133,7 @@ internal fun TeamDetails(initial: String, events: List<SportEvent>, close: () ->
                                                 }
                                             }
                                         }
-                                        if (pair.size==1) Spacer(Modifier.weight(1f))
+                                        repeat(columns-pair.size) { Spacer(Modifier.weight(1f)) }
                                     }
                                 }
                             }
@@ -162,12 +168,13 @@ private fun SportEvent.competitionKeyForTeam() = leagueSlug.ifBlank { league }
 
 @Composable
 private fun MatchLink(event: SportEvent, hideScores: Boolean, fmt: SimpleDateFormat, open: () -> Unit) {
-    TextButton(onClick=open,modifier=Modifier.fillMaxWidth()) {
+    val tv = isTelevision(LocalContext.current)
+    DetailCommand(onClick=open,modifier=Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
-            Crest(event.home,event.homeBadge,30.dp)
+            Crest(event.home,event.homeBadge,sportsDp(tv,30,22))
             Text(event.home + "  v  " + event.away,Modifier.weight(1f))
             Text(if (hideScores) "–" else event.score.ifBlank { fmt.format(Date(event.start)) })
-            Crest(event.away,event.awayBadge,30.dp)
+            Crest(event.away,event.awayBadge,sportsDp(tv,30,22))
         }
     }
 }
@@ -185,5 +192,5 @@ internal fun CompactStanding(row: Standing?, selected: Boolean = false, open: ()
             textAlign=androidx.compose.ui.text.style.TextAlign.Center) }
     }
     if (row==null) Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),content=content)
-    else TvCommand(onClick=open,modifier=Modifier.fillMaxWidth(),content=content)
+    else DetailCommand(onClick=open,modifier=Modifier.fillMaxWidth(),selected=selected.takeIf { it },content=content)
 }

@@ -27,7 +27,7 @@ internal fun CombatProviderFacts(
         Surface(color=Color(0xff20252b),shape=MaterialTheme.shapes.large) {
             Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(7.dp)) {
                 Text(title,style=MaterialTheme.typography.titleMedium)
-                if (source!=null) TvCommand(onClick={uri.openUri(source)}) { Text("Data from $provider") }
+                if (source!=null) DetailCommand(onClick={uri.openUri(source)}) { Text("Data from $provider") }
                 else Text("Data from $provider",style=MaterialTheme.typography.labelSmall)
                 when {
                     rows==null -> Text("Loading…")
@@ -36,7 +36,7 @@ internal fun CombatProviderFacts(
                         items(rows) { Text(it,style=MaterialTheme.typography.bodySmall) }
                     }
                 }
-                TvCommand(onClick=close) { Text("Back") }
+                DetailCommand(onClick=close) { Text("Back") }
             }
         }
     }
@@ -60,9 +60,9 @@ internal fun NativeCombatProfile(provider: String, id: String, name: String, hid
             Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 Text(name,style=MaterialTheme.typography.titleMedium)
                 val source = if (provider==BOXER) root?.field("url")?.let(Boxerbook::sourceLink) else null
-                if (source!=null) TvCommand(onClick={uri.openUri(source)}) { Text("Data from $provider") }
+                if (source!=null) DetailCommand(onClick={uri.openUri(source)}) { Text("Data from $provider") }
                 else Text("Data from $provider",style=MaterialTheme.typography.labelSmall)
-                if (!hideScores) TvCommand(onClick={history=!history}) {
+                if (!hideScores) DetailCommand(onClick={history=!history}) {
                     Text(if(history) "Overview" else "Career history")
                 }
                 if (root==null) Text("Loading…") else {
@@ -101,7 +101,7 @@ internal fun NativeCombatProfile(provider: String, id: String, name: String, hid
                         items(facts) { Text(it,style=MaterialTheme.typography.bodySmall) }
                     }
                 }
-                TvCommand(onClick=close) { Text("Back") }
+                DetailCommand(onClick=close) { Text("Back") }
             }
         }
     }
@@ -164,7 +164,7 @@ internal fun CombatRankings(boxing: Boolean) {
         } }
     }
     if (boxing) root?.field("url")?.let(Boxerbook::sourceLink)?.let { url ->
-        TvCommand(onClick={uri.openUri(url)}) { Text("Heavyweight rankings · Data from Boxerbook") }
+        DetailCommand(onClick={uri.openUri(url)}) { Text("Heavyweight rankings · Data from Boxerbook") }
     } else Text("Official UFC rankings snapshot · UFCalendar")
     for (row in rows.take(70)) {
         val name = row.field("name").ifBlank { row.child("boxer").field("name") }.ifBlank { row.child("fighter").field("name") }

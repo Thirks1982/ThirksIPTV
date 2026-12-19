@@ -5,6 +5,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,8 +63,9 @@ internal fun cardGroup(vararg labels: String): String? {
 
 @Composable
 internal fun UfcCardContent(event: SportEvent, hideScores:Boolean=false, header:Boolean=false) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SportImage(event,if (header) SportShape.Strip else SportShape.Portrait,hideScores,true,Modifier.fillMaxWidth().height(if(header) 110.dp else 155.dp))
+    val tv=isTelevision(androidx.compose.ui.platform.LocalContext.current)
+    Column(verticalArrangement = Arrangement.spacedBy(sportsDp(tv,6,3))) {
+        SportImage(event,if (header || tv) SportShape.Strip else SportShape.Portrait,hideScores,true,Modifier.fillMaxWidth().height(if(header) sportsDp(tv,110,80) else sportsDp(tv,155,86)))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(event.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -84,6 +86,7 @@ private fun FighterImage(url: String?, size: Int) {
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 internal fun UfcFightDetails(entry: SportEvent, find: () -> Unit, close: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    val tv=isTelevision(ctx)
     val event by produceState(entry,entry) {
         value = withContext(kotlinx.coroutines.Dispatchers.IO) {
             when {
@@ -100,24 +103,32 @@ internal fun UfcFightDetails(entry: SportEvent, find: () -> Unit, close: () -> U
     val fights = event.fights.orEmpty().filter { it.first.isNotBlank() && it.second.isNotBlank() }.distinct()
     val completed = event.phase=="post"
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize().padding(12.dp), color = Color(0xFF17191D),
+        Surface(Modifier.fillMaxSize().padding(sportsDp(tv,12,6)), color = if(tv) Theme.panel else Color(0xFF17191D),
             contentColor = Color.White, shape = RoundedCornerShape(18.dp)) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.padding(sportsDp(tv,14,8)), verticalArrangement = Arrangement.spacedBy(sportsDp(tv,10,4))) {
                 Row(Modifier.fillMaxWidth().focusRestorer().focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TvCommand(onClick = close) { Text("Back") }
-                    TvCommand(onClick = find) { Text("Where to watch") }
+                    DetailCommand(onClick = close) { Text("Back") }
+                    DetailCommand(onClick = find) { Text("Where to watch") }
                 }
-                SportImage(event,SportShape.Landscape,hideScores,true,Modifier.fillMaxWidth().height(190.dp))
-                Text(event.title,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
-                Text(listOfNotNull(event.liveStatus.takeIf { it.isNotBlank() },event.venue,event.league.takeIf { it!=event.title }).joinToString(" · "),style=MaterialTheme.typography.labelMedium)
+                if(tv) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    SportImage(event,SportShape.Landscape,hideScores,true,Modifier.width(sportsDp(tv,220,210)).height(sportsDp(tv,190,100)))
+                    Column(Modifier.weight(1f)) {
+                        Text(event.title,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+                        Text(listOfNotNull(event.liveStatus.takeIf { it.isNotBlank() },event.venue,event.league.takeIf { it!=event.title }).joinToString(" · "),style=MaterialTheme.typography.labelMedium)
+                    }
+                } else {
+                    SportImage(event,SportShape.Landscape,hideScores,true,Modifier.fillMaxWidth().height(190.dp))
+                    Text(event.title,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+                    Text(listOfNotNull(event.liveStatus.takeIf { it.isNotBlank() },event.venue,event.league.takeIf { it!=event.title }).joinToString(" · "),style=MaterialTheme.typography.labelMedium)
+                }
                 Row(Modifier.fillMaxWidth().focusRestorer().focusGroup(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     (listOf("Overview",(if (completed && !hideScores) "Card & results" else "Fight card")) + listOf("Where to watch")).forEach { name ->
-                        FilterChip(selected=tab==name,onClick={tab=name},label={Text(name)})
+                        if(tv) DetailCommand(onClick={tab=name},selected=tab==name){Text(name)} else FilterChip(selected=tab==name,onClick={tab=name},label={Text(name)})
                     }
                 }
-                LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(sportsDp(tv,8,4))) {
                     event.sourceUrl?.let { url -> item("event-source") {
-                        TvCommand(onClick={ browser.openUri(url) }) { Text("Data from Boxerbook") }
+                        DetailCommand(onClick={ browser.openUri(url) }) { Text("Data from Boxerbook") }
                     } }
                     when(tab) {
                         "Overview" -> {
@@ -127,7 +138,7 @@ internal fun UfcFightDetails(entry: SportEvent, find: () -> Unit, close: () -> U
                             fights.firstOrNull()?.let { bout -> item { Text("Headliner · ${bout.first} v ${bout.second}") } }
                             if (fights.isEmpty()) item { Text("Individual bouts unavailable from this listing.") }
                         }
-                        "Where to watch" -> item { TvCommand(onClick=find) { Text("Find channels") } }
+                        "Where to watch" -> item { DetailCommand(onClick=find) { Text("Find channels") } }
                         else -> {
                             val groups = fights.groupBy { it.group ?: "Fight card" }
                             if (completed && !hideScores) event.resultReport?.let { report ->
@@ -140,14 +151,14 @@ internal fun UfcFightDetails(entry: SportEvent, find: () -> Unit, close: () -> U
                                     items(rows) { bout ->
                                         var focused by remember { mutableStateOf(false) }
                                         Row(Modifier.fillMaxWidth().onFocusChanged { focused=it.isFocused }
-                                            .glass(RoundedCornerShape(10.dp),focused).clickable { selected=bout }.padding(10.dp),
+                                            .glass(RoundedCornerShape(10.dp),focused).clickable { selected=bout }.padding(sportsDp(tv,10,5)),
                                             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                            FighterImage(bout.firstImage,44)
+                                            FighterImage(bout.firstImage,if(tv) 32 else 44)
                                             Column(Modifier.weight(1f)) { Text("${bout.first} v ${bout.second}",fontWeight=FontWeight.SemiBold)
                                                 Text(listOfNotNull(bout.title,bout.division,bout.status?.takeIf { it in setOf("cancelled","canceled","postponed") },bout.scheduledRounds?.let { "$it rounds" },
                                                     if (!hideScores && completed) boutResult(bout) else null).filter { it.isNotBlank() }.joinToString(" · "))
                                             }
-                                            FighterImage(bout.secondImage,44)
+                                            FighterImage(bout.secondImage,if(tv) 32 else 44)
                                         }
                                     }
                                 }
@@ -164,6 +175,7 @@ internal fun UfcFightDetails(entry: SportEvent, find: () -> Unit, close: () -> U
 @Composable
 private fun CombatBoutDetails(event: SportEvent, bout: UfcBout, hideScores: Boolean, close: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    val tv=isTelevision(ctx)
     var nativeAthlete by remember(bout) { mutableStateOf<Pair<String,String>?>(null) }
     var more by remember(bout) { mutableStateOf<String?>(null) }
     var athlete by remember(bout) { mutableStateOf<AthleteReference?>(null) }
@@ -174,15 +186,15 @@ private fun CombatBoutDetails(event: SportEvent, bout: UfcBout, hideScores: Bool
         }
     }
     Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false)) {
-        Surface(Modifier.fillMaxSize().padding(12.dp),color=Color(0xFF20252B),shape=RoundedCornerShape(16.dp)) {
-            Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                TvCommand(onClick=close) { Text("← Event") }
+        Surface(Modifier.fillMaxSize().padding(sportsDp(tv,12,6)),color=if(tv) Theme.panel else Color(0xFF20252B),shape=RoundedCornerShape(16.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(sportsDp(tv,16,8)),verticalArrangement=Arrangement.spacedBy(sportsDp(tv,12,5))) {
+                DetailCommand(onClick=close) { Text("← Event") }
                 Text("Tale of the tape",style=MaterialTheme.typography.headlineSmall)
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                     listOf(bout.first to (bout.firstImage to fighters.first),bout.second to (bout.secondImage to fighters.second)).forEach { (name,pair) ->
                         Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally) {
-                            FighterImage(pair.first,104)
-                            TextButton(onClick={
+                            FighterImage(pair.first,if(tv) 72 else 104)
+                            DetailCommand(onClick={
                                 val id = if (name==bout.first) bout.firstAthlete else bout.secondAthlete
                                 if (id!=null) nativeAthlete = name to id
                                 else athlete=AthleteReference(pair.second?.field("idPlayer").orEmpty(),name,"",event.kind,photo=pair.first.orEmpty())
@@ -193,13 +205,13 @@ private fun CombatBoutDetails(event: SportEvent, bout: UfcBout, hideScores: Bool
                         }
                     }
                 }
-                bout.sourceUrl?.let { url -> TvCommand(onClick={ browser.openUri(url) }) { Text("Data from Boxerbook") } }
+                bout.sourceUrl?.let { url -> DetailCommand(onClick={ browser.openUri(url) }) { Text("Data from Boxerbook") } }
                 if (!hideScores && event.phase=="post") bout.confirmation?.let { Text("Source confirmation · $it") }
                 if (bout.providerId?.startsWith("ufc:")==true && !hideScores) {
                     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                        TvCommand(onClick={more="compare"}) { Text("Compare fighters") }
+                        DetailCommand(onClick={more="compare"}) { Text("Compare fighters") }
                         if (event.phase=="post") for ((key,label) in listOf("stats" to "Fight stats","rounds" to "Rounds","scorecards" to "Scorecards")) {
-                            TvCommand(onClick={more=key}) { Text(label) }
+                            DetailCommand(onClick={more=key}) { Text(label) }
                         }
                     }
                 }

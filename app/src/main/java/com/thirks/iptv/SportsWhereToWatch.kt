@@ -28,6 +28,7 @@ private data class WatchOptions(
 @Composable
 internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel) -> Unit, close: () -> Unit) {
     val ctx = LocalContext.current.applicationContext
+    val tv=isTelevision(ctx)
     val quality = remember(ctx) { LiveQuality(ctx) }
     val links=remember(ctx){FocusChannelLinks(ctx)}
     val linkRevision=FocusChannelLinks.revision.intValue
@@ -77,10 +78,12 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
     fun watch(c: Channel) { play(c); close() }
     AlertDialog(
         onDismissRequest = close,
+        modifier = if(tv) Modifier.widthIn(max=720.dp).fillMaxWidth(.86f) else Modifier,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=!tv),
         containerColor = Theme.panel,
         title = { Text("Where to watch") },
         text = {
-            LazyColumn(Modifier.heightIn(max=440.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            LazyColumn(Modifier.heightIn(max=440.dp),verticalArrangement=Arrangement.spacedBy(sportsDp(tv,8,4))) {
                 item {
                     Text(if (event.kind=="football") "${event.home} v ${event.away}" else event.title,
                         style=MaterialTheme.typography.titleSmall)
@@ -96,7 +99,7 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
                 }
                 if (loading) item { Text("Checking broadcaster listings…") }
                 if (matches.isNotEmpty()) item {
-                    TvCommand(onClick={ comparison=!comparison }) {
+                    DetailCommand(onClick={ comparison=!comparison }) {
                         Text(if (comparison) "Hide quality comparison" else "Compare channel quality")
                     }
                 }
@@ -107,7 +110,7 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
                     }
                 }
                 if (overseas.isNotEmpty()) item {
-                    TvCommand(onClick={ international=!international }) {
+                    DetailCommand(onClick={ international=!international }) {
                         Text(if (international) "Hide international alternatives" else "International alternatives (${overseas.size})")
                     }
                 }
@@ -115,7 +118,7 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
                     WatchChannel(it,quality,comparison,hideScores,play=::watch)
                 }
                 if (listings.isNotEmpty()) item {
-                    TvCommand(onClick={ directory=!directory }) {
+                    DetailCommand(onClick={ directory=!directory }) {
                         Text(if (directory) "Hide broadcasters" else "Event broadcasters (${listings.size})")
                     }
                 }
@@ -123,7 +126,7 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
                     Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
                         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                             if (listing.logo.startsWith("https://"))
-                                AsyncImage(listing.logo,null,Modifier.size(34.dp),contentScale=ContentScale.Fit)
+                                AsyncImage(listing.logo,null,Modifier.size(sportsDp(tv,34,26)),contentScale=ContentScale.Fit)
                             Column {
                                 Text("${listing.service} · ${listing.territory}",fontWeight=FontWeight.SemiBold)
                                 Text(listOf(listing.source,listing.language,listing.segment,
@@ -138,11 +141,11 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
                     }
                 }
                 if (event.kind=="football") item {
-                    TvCommand(onClick={ details=true }) { Text("Match details") }
+                    DetailCommand(onClick={ details=true }) { Text("Match details") }
                 }
             }
         },
-        confirmButton={ TvCommand(onClick=close) { Text("Close") } }
+        confirmButton={ DetailCommand(onClick=close) { Text("Close") } }
     )
 }
 
@@ -155,18 +158,20 @@ private fun WatchChannel(
     action: String? = null,
     play: (Channel) -> Unit
 ) {
+    val tv=isTelevision(LocalContext.current)
     val c = match.channel
     val observed = remember(c,quality) { quality.result(c) }
     Column(verticalArrangement=Arrangement.spacedBy(3.dp)) {
-        TvCommand(onClick={ play(c) },modifier=Modifier.fillMaxWidth()) {
+        DetailCommand(onClick={ play(c) },modifier=Modifier.fillMaxWidth()) {
             if (!c.logo.startsWith("https://") && match.logo?.startsWith("https://")==true) {
-                AsyncImage(match.logo,null,Modifier.size(28.dp),contentScale=ContentScale.Fit)
-            } else ChannelLogo(c,Modifier.size(28.dp))
+                AsyncImage(match.logo,null,Modifier.size(sportsDp(tv,28,22)),contentScale=ContentScale.Fit)
+            } else ChannelLogo(c,Modifier.size(sportsDp(tv,28,22)))
             Spacer(Modifier.width(8.dp))
-            Text(listOfNotNull(action,LiveIdentity.displayName(c)).joinToString(" · "))
+            Text(listOfNotNull(action,LiveIdentity.displayName(c)).joinToString(" · "),Modifier.weight(1f))
+            if(tv) Text("${match.evidence.label} · ${match.territory.ifBlank { "Region unknown" }}",style=MaterialTheme.typography.labelSmall)
         }
         val region = match.territory.ifBlank { "Region unknown" }
-        Text("${match.evidence.label} · $region",style=MaterialTheme.typography.labelMedium)
+        if(!tv) Text("${match.evidence.label} · $region",style=MaterialTheme.typography.labelMedium)
         if (!hideScores || match.evidence!=ChannelEvidence.Guide)
             Text(match.reason,style=MaterialTheme.typography.labelSmall)
         if (comparison) {

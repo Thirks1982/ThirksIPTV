@@ -102,9 +102,10 @@ internal fun parseCentre(root:JsonObject): MatchCentreData {
 
 @Composable
 internal fun ComparisonRow(stat:Comparison) {
+    val tv = isTelevision(LocalContext.current)
     var focus by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().onFocusChanged { focus=it.isFocused }.glass(RoundedCornerShape(10.dp),focus)
-        .focusable().padding(10.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        .focusable().padding(sportsDp(tv,10,5)), verticalArrangement=Arrangement.spacedBy(sportsDp(tv,6,3))) {
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
             Text(stat.home.ifBlank { "—" },fontWeight=FontWeight.Bold)
             Text(stat.label)
@@ -163,8 +164,9 @@ internal fun MatchOverview(
     centre: MatchCentreData?, incidents: List<String>, emptyIncidents: String,
     modifier: Modifier = Modifier
 ) {
+    val tv = isTelevision(LocalContext.current)
     val stats = centre?.stats.orEmpty()
-    LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(sportsDp(tv,10,5))) {
         item {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val statistics: @Composable (Modifier) -> Unit = { columnModifier ->
@@ -184,7 +186,7 @@ internal fun MatchOverview(
                         incidents.take(5).forEach { MatchIncidentRow(it, compact = true) }
                     }
                 }
-                if (maxWidth >= 680.dp) {
+                if (maxWidth >= (if(tv) 540.dp else 680.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         statistics(Modifier.weight(1f))
                         timeline(Modifier.weight(1f))
@@ -202,6 +204,7 @@ internal fun MatchOverview(
 
 @Composable
 internal fun MatchLineups(event: SportEvent, centre: MatchCentreData?, fallback: List<String>, modifier: Modifier) {
+    val tv = isTelevision(LocalContext.current)
     val squads = remember(centre, fallback) { centre?.squads.orEmpty().ifEmpty { espnSquads(fallback) } }
     val home = squads.firstOrNull { Sports.teamMatches(it.name, event.home) }
     val away = squads.firstOrNull { Sports.teamMatches(it.name, event.away) }
@@ -209,7 +212,7 @@ internal fun MatchLineups(event: SportEvent, centre: MatchCentreData?, fallback:
     var preview by remember(event.id) { mutableStateOf<SquadMember?>(null) }
     var profile by remember(event.id) { mutableStateOf<AthleteReference?>(null) }
     val report = centre?.reports?.firstOrNull { it.id.isNotBlank() && it.id==preview?.id }
-    LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(sportsDp(tv,8,4))) {
         item { Text("Line-ups", style = MaterialTheme.typography.titleMedium) }
         if (ordered.size >= 2 && ordered.take(2).all { squad -> squad.starters.isNotEmpty() && squad.starters.all { it.row > 0 } }) {
             item { BoxWithConstraints {
@@ -219,8 +222,8 @@ internal fun MatchLineups(event: SportEvent, centre: MatchCentreData?, fallback:
                         profile=AthleteReference(member.id,member.name,ordered.firstOrNull { member in it.starters }?.name.orEmpty(),
                             photo=match?.photo.orEmpty(),rating=match?.rating,summary=match?.summary.orEmpty(),apiFootballId=true)
                     }) }
-                if (maxWidth >= 780.dp) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    pitch(Modifier.weight(1f)); PlayerPitchPreview(preview,report,Modifier.width(180.dp))
+                if (maxWidth >= (if(tv) 650.dp else 780.dp)) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pitch(Modifier.weight(1f)); PlayerPitchPreview(preview,report,Modifier.width(sportsDp(tv,180,145)))
                 } else Column { pitch(Modifier.fillMaxWidth()); PlayerPitchPreview(preview,report,Modifier.fillMaxWidth()) }
             } }
         } else if (fallback.isNotEmpty()) items(fallback) { Text(it, Modifier.focusable().padding(5.dp)) }
@@ -228,10 +231,10 @@ internal fun MatchLineups(event: SportEvent, centre: MatchCentreData?, fallback:
         ordered.forEach { squad ->
             if (squad.bench.isNotEmpty()) {
                 item { Text("${squad.name} substitutes", fontWeight = FontWeight.SemiBold) }
-                items(squad.bench) { player -> TextButton(onClick={
+                items(squad.bench.chunked(if(tv) 3 else 1)) { group -> Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)) { group.forEach { player -> DetailCommand(modifier=Modifier.weight(1f),onClick={
                     val match=centre?.reports?.firstOrNull { it.id.isNotBlank() && it.id==player.id }
                     profile=AthleteReference(player.id,player.name,squad.name,photo=match?.photo.orEmpty(),rating=match?.rating,summary=match?.summary.orEmpty(),apiFootballId=true)
-                }) { Text("${player.number}  ${player.name}") } }
+                }) { Text("${player.number}  ${player.name}",maxLines=2,overflow=TextOverflow.Ellipsis) } }; if(tv) repeat(3-group.size){Spacer(Modifier.weight(1f))} } }
             }
         }
     }
@@ -251,6 +254,7 @@ private fun PlayerPitchPreview(member: SquadMember?, report: PlayerReport?, modi
 
 @Composable
 private fun OpposingPitch(home: Squad, away: Squad, reports: List<PlayerReport>, modifier: Modifier, onPreview: (SquadMember) -> Unit, onOpen: (SquadMember) -> Unit) {
+    val tv=isTelevision(LocalContext.current)
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
     Column(modifier.onFocusChanged { focused = it.isFocused }
@@ -262,7 +266,7 @@ private fun OpposingPitch(home: Squad, away: Squad, reports: List<PlayerReport>,
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val wide = maxWidth >= 600.dp
-            Row(Modifier.fillMaxWidth().height(if (wide) 272.dp else 220.dp).clip(shape)
+            Row(Modifier.fillMaxWidth().height(if(wide) sportsDp(tv,272,244) else 220.dp).clip(shape)
                 .background(Color(0xFF173A31)).drawBehind {
                     val ink = Color.White.copy(alpha = 0.28f)
                     val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
@@ -285,9 +289,10 @@ private fun OpposingPitch(home: Squad, away: Squad, reports: List<PlayerReport>,
                                 horizontalAlignment = Alignment.CenterHorizontally) {
                                 line.sortedBy { it.column }.forEach { player ->
                                     val light = index == 0
-                                    Column(Modifier.onFocusChanged { if (it.isFocused) onPreview(player) }.clickable { onOpen(player) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                                    var playerFocused by remember(player.id,player.name) { mutableStateOf(false) }
+                                    Column(Modifier.onFocusChanged { playerFocused=it.isFocused; if (it.isFocused) onPreview(player) }.compactTvFocus(playerFocused).clickable { onOpen(player) }, horizontalAlignment = Alignment.CenterHorizontally) {
                                         val report = reports.firstOrNull { it.id.isNotBlank() && it.id==player.id }
-                                        Box(Modifier.size(if (wide) 28.dp else 22.dp)
+                                        Box(Modifier.size(if (wide) sportsDp(tv,28,24) else 22.dp)
                                             .background(if (light) Color(0xFFF3F2EF) else Color(0xFF344359), CircleShape)
                                             .border(2.dp, if (light) Color.White else Color(0xFF8499B8), CircleShape),
                                             contentAlignment = Alignment.Center) {

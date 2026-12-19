@@ -1353,6 +1353,7 @@ object Sports {
 @Composable
 fun TablesScreen(initialLeague:String = "Premier League", onTeam:(String)->Unit = {}) {
     val ctx = LocalContext.current
+    val tv = isTelevision(ctx)
     val scope = rememberCoroutineScope()
     var rev by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
@@ -1424,7 +1425,7 @@ fun TablesScreen(initialLeague:String = "Premier League", onTeam:(String)->Unit 
             }
         }
 
-        if (allRows.size > 8) Button(onClick = { showFullTable = !showFullTable }, modifier = Modifier.fillMaxWidth()) { Text(if (showFullTable) "Collapse league" else "Expand full league (${allRows.size} teams)") }
+        if (allRows.size > 8) DetailCommand(onClick = { showFullTable = !showFullTable }) { Text(if (showFullTable) "Collapse league" else "Expand full league (${allRows.size} teams)") }
         if (allRows.isNotEmpty() && allRows.size < Sports.expectedTeams(selectedLeague)) Text("Partial standings: ${allRows.size} of ${Sports.expectedTeams(selectedLeague)} teams available", color = Color(0xFFFFD166))
         Text(
             Sports.tablesStatus + if (Sports.tablesUpdated > 0) " · updated ${fmt.format(Sports.tablesUpdated)}" else "",
@@ -1434,6 +1435,11 @@ fun TablesScreen(initialLeague:String = "Premier League", onTeam:(String)->Unit 
 
         if (allRows.isEmpty() && !busy) {
             Text("No standings loaded yet. Tap Refresh to fetch tables.", color = muted)
+        } else if(tv) {
+            CompactStanding(null)
+            LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                items(displayedRows,key={it.team}) { row -> CompactStanding(row,Sports.isMineTeam(row.team)){onTeam(row.team)} }
+            }
         } else {
             // Header row
             Row(
@@ -1594,31 +1600,32 @@ fun TablesScreen(initialLeague:String = "Premier League", onTeam:(String)->Unit 
     androidx.compose.ui.window.Dialog(onDismissRequest=close,properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
         CompositionLocalProvider(LocalContentColor provides Color.White) {
             Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
-                listOf(Color(0xFF252A30), Color(0xFF16191D)))).padding(if(tv) 22.dp else 12.dp),
-                verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                SportImage(current, SportShape.Landscape, ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false), true, Modifier.fillMaxWidth().height(if(tv) 190.dp else 120.dp))
-                Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(12.dp), false).padding(9.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Crest(current.home,current.homeBadge,58.dp)
+                listOf(Color(0xFF252A30), Color(0xFF16191D)))).padding(sportsDp(tv,12,9)),
+                verticalArrangement=Arrangement.spacedBy(sportsDp(tv,6,4))) {
+                if(!tv) SportImage(current, SportShape.Landscape, ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false), true, Modifier.fillMaxWidth().height(120.dp))
+                Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(12.dp), false).padding(sportsDp(tv,9,6)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    if(tv) SportImage(current,SportShape.Landscape,ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false),true,Modifier.width(sportsDp(tv,140,120)).height(sportsDp(tv,90,66)))
+                    Crest(current.home,current.homeBadge,sportsDp(tv,58,38))
                     Text(current.home,Modifier.weight(1f),fontWeight=FontWeight.Bold,maxLines=2)
                     Text(if (ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false)) "–" else details?.score.orEmpty().ifBlank { current.score }.ifBlank { "v" },
                         style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
                     Text(current.away,Modifier.weight(1f),fontWeight=FontWeight.Bold,maxLines=2,textAlign=androidx.compose.ui.text.style.TextAlign.End)
-                    Crest(current.away,current.awayBadge,58.dp)
+                    Crest(current.away,current.awayBadge,sportsDp(tv,58,38))
                 }
                 Text(listOfNotNull(current.league,current.liveStatus,current.venue,centre?.referee).filter { it.isNotBlank() }.joinToString("  ·  "),
                     color=Color(0xffa4ddd9),style=MaterialTheme.typography.labelMedium,maxLines=2)
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically) {
-                    if (find!=null) TvCommand(onClick=find) { Text("Where to watch") }
+                    if (find!=null) DetailCommand(onClick=find) { Text("Where to watch") }
                     NotifyButton(current)
-                    TextButton(onClick={more=false; manual=false; revision++},enabled=!busy){Text(if(busy) "Updating…" else "Refresh")}
+                    DetailCommand(onClick={more=false; manual=false; revision++},enabled=!busy){Text(if(busy) "Updating…" else "Refresh")}
                     if (FootballData.usesApi(ctx)) {
-                        TextButton(onClick={more=true; manual=false; revision++},enabled=!busy && FootballData.quotaState(ctx)<95) { Text("More info") }
-                        if (enhancedAt>0) TextButton(onClick={more=true; manual=true; revision++},enabled=!busy && FootballData.quotaState(ctx)<95) { Text("Refresh enhanced") }
+                        DetailCommand(onClick={more=true; manual=false; revision++},enabled=!busy && FootballData.quotaState(ctx)<95) { Text("More info") }
+                        if (enhancedAt>0) DetailCommand(onClick={more=true; manual=true; revision++},enabled=!busy && FootballData.quotaState(ctx)<95) { Text("Refresh enhanced") }
                     }
-                    TextButton(onClick={ if (onCompetition!=null) onCompetition(current.leagueSlug) else loadInfo(SportField.Competition,true) },enabled=!loadingInfo){Text("Competition info")}
-                    TextButton(onClick={ if (onTeam!=null) onTeam(current.home) else loadInfo(SportField.Team,true) },enabled=!loadingInfo){Text(current.home)}
-                    TextButton(onClick={ if (onTeam!=null) onTeam(current.away) else loadInfo(SportField.Team,false) },enabled=!loadingInfo){Text(current.away)}
-                    TextButton(onClick=close){Text("Close")}
+                    DetailCommand(onClick={ if (onCompetition!=null) onCompetition(current.leagueSlug) else loadInfo(SportField.Competition,true) },enabled=!loadingInfo){Text("Competition info")}
+                    DetailCommand(onClick={ if (onTeam!=null) onTeam(current.home) else loadInfo(SportField.Team,true) },enabled=!loadingInfo){Text(current.home)}
+                    DetailCommand(onClick={ if (onTeam!=null) onTeam(current.away) else loadInfo(SportField.Team,false) },enabled=!loadingInfo){Text(current.away)}
+                    DetailCommand(onClick=close){Text("Close")}
                 }
                 if (loadingInfo || info.isNotBlank()) Text(if(loadingInfo) "Loading…" else info,maxLines=2)
                 if (quota.isNotEmpty()) Text(quota,color=Color(0xffffd477))
@@ -1628,7 +1635,7 @@ fun TablesScreen(initialLeague:String = "Premier League", onTeam:(String)->Unit 
                 val tabs = listOf("Overview", "Line-ups", "Stats", "Incidents") +
                     if (centre?.reports?.isNotEmpty() == true) listOf("Ratings") else emptyList()
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    tabs.forEach { name -> FilterChip(selected=section==name,onClick={section=name},label={Text(name)}) }
+                    tabs.forEach { name -> if(tv) DetailCommand(onClick={section=name},selected=section==name){Text(name)} else FilterChip(selected=section==name,onClick={section=name},label={Text(name)}) }
                 }
                 val incidents = if (ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false)) emptyList() else details?.incidents.orEmpty().ifEmpty {
                     if (SportPolicy.read(ctx).allows(SportField.Incidents,ESPN))
@@ -1656,14 +1663,15 @@ fun TablesScreen(initialLeague:String = "Premier League", onTeam:(String)->Unit 
 
 /** Render icons only for recognised event labels; retain the supplied incident text. */
 @Composable internal fun MatchIncidentRow(line:String, compact: Boolean = false) {
+    val tv=isTelevision(LocalContext.current)
     val event=line.lowercase(Locale.ROOT)
     val red=Regex("red card|second yellow").containsMatchIn(event)
     val yellow=!red && event.contains("yellow card")
     val sub=event.contains("substitut")
     val goal=Regex("\\bgoal\\b|penalty scored|own goal").containsMatchIn(event) && !Regex("goal kick|missed|saved|disallowed|no goal|goal attempt|goalkeeper").containsMatchIn(event)
     var focused by remember(line){mutableStateOf(false)}
-    Row(Modifier.fillMaxWidth().onFocusChanged{focused=it.isFocused}.glass(RoundedCornerShape(8.dp),focused).focusable(enabled=isTelevision(LocalContext.current)).padding(6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-        Box(Modifier.width(34.dp).height(24.dp),contentAlignment=Alignment.Center) {
+    Row(Modifier.fillMaxWidth().onFocusChanged{focused=it.isFocused}.glass(RoundedCornerShape(8.dp),focused).focusable(enabled=isTelevision(LocalContext.current)) .padding(sportsDp(tv,6,3)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(sportsDp(tv,8,5))){
+        Box(Modifier.width(sportsDp(tv,34,26)).height(sportsDp(tv,24,21)),contentAlignment=Alignment.Center) {
             when {
                 red || yellow -> Box(Modifier.width(13.dp).height(19.dp).background(if(red) Color(0xFFEF4444) else Color(0xFFFACC15),RoundedCornerShape(2.dp)))
                 sub -> Row { Icon(Icons.Filled.ArrowUpward,contentDescription="Player on",tint=Color(0xFF4ADE80),modifier=Modifier.size(16.dp));Icon(Icons.Filled.ArrowDownward,contentDescription="Player off",tint=Color(0xFFF87171),modifier=Modifier.size(16.dp)) }
