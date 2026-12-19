@@ -12,6 +12,14 @@ class SportsChannelMatchingTest {
     private val us = Channel("USA Network","https://example.org/us",country="US")
     private val programme = Prog(start-1800000,start+7200000,"Leeds United v Fulham","")
 
+    @Test fun teamFeedIsSuggestedNotConfirmed() {
+        val e=fixture.copy(home="Manchester United",away="Oxford United")
+        val feeds=listOf(Channel("EPL Manchester United","https://example.org/manu"),Channel("L1: Oxford United","https://example.org/oxford"),Channel("L1: Oxford United Highlights","https://example.org/replay"))
+        val matches=SportsChannelMatching.candidates(e,feeds,emptyList(),emptyList()){emptyList()}
+        assertEquals(feeds.take(2),matches.map{it.channel})
+        assertTrue(matches.all{it.evidence==ChannelEvidence.Suggestion})
+    }
+
     @Test fun overlappingGuideBeatsBroadcasterAndRejectsReplays() {
         val listing = EventBroadcast("UK","TNT Sports 1",DB,true)
         val rows = SportsChannelMatching.candidates(fixture,listOf(uk,us),listOf(listing),emptyList()) {

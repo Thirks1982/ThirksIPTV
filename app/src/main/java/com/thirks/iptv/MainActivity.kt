@@ -313,6 +313,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var category by remember { mutableStateOf<String?>(null) }; var more by remember { mutableStateOf(false) }
     val liveQuality = remember(CloudSync.applied) { LiveQuality(ctx) }
     val footballFocus = remember { FootballFocusSession(ctx) }
+    val focusLinks=remember(ctx){FocusChannelLinks(ctx)}
     var focusPlayback by remember { mutableStateOf<FocusPlaybackConfig?>(null) }
     val homeNavigation = remember { HomeNavigation() }
     var homeGuideVisible by remember { mutableStateOf(false) }
@@ -984,6 +985,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     }
     var focusSetup by remember { mutableStateOf(false) }
     var focusWatch by remember { mutableStateOf<Pair<SportEvent, Boolean>?>(null) }
+    var focusLink by remember { mutableStateOf<SportEvent?>(null) }
     var focusMainAttempt by remember { mutableStateOf<Pair<SportEvent, Channel>?>(null) }
     var focusError by remember { mutableStateOf(false) }
     val focusForeground = MovieProbe.foreground.value
@@ -996,10 +998,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         val ledger = FocusIncidentLedger()
         FootballFocusScores.monitor(ctx.applicationContext, footballFocus.selection, { footballFocus.seconds }) { matches, waiting ->
             footballFocus.waiting = waiting
+            footballFocus.updateMatches(matches,waiting)
             footballFocus.liveCount = matches.count { it.event.phase == "in" }
             matches.forEach { match ->
                 val alerts = ledger.update(match, footballFocus.incidents)
-                if (focusPlaying) alerts.forEach(footballFocus::enqueue)
+                if (focusPlaying) {
+                    alerts.forEach(footballFocus::enqueue)
+                    ledger.enrichedGoal?.let(footballFocus::enrichGoal)
+                }
             }
         }
     }
@@ -1036,6 +1042,38 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         else if (!focusSwitch(channel, main.config)) focusWatch = main.event to true
     }
     val renderedLive = playing?.takeIf { it.type == "live" && liveQuality.isPlayingSource(it) }
+    fun focusLinked(event:SportEvent):Boolean {
+        FocusChannelLinks.revision.intValue
+        return focusLinks.has(event,null) || focusLinks.has(event,event.home) || focusLinks.has(event,event.away)
+    }
+    fun flipToFocus(event:SportEvent) {
+        val link=focusLinks.autoLinked(event,Store.visible("live"),liveQuality)
+        if(link!=null && event.phase=="in" && focusSwitch(link)) focusSetup=false
+        else focusWatch=event to false
+    }
+    // Explicit opt-in only; never flip away from VOD or a different game. No new provider requests.
+    val autoAlert=footballFocus.alert
+    LaunchedEffect(autoAlert?.event?.let(::footballFocusMatchId),autoAlert?.event?.score,autoAlert?.kind) {
+        val alert=autoAlert ?: return@LaunchedEffect
+        val main=footballFocus.main ?: return@LaunchedEffect
+        val original=renderedLive ?: return@LaunchedEffect
+        val bound=main.channel ?: return@LaunchedEffect
+        if(!footballFocus.active || !footballFocus.autoFlip || !full || !liveQuality.sameSource(bound,original) ||
+            alert.kind!=FocusIncident.Goal || alert.event.phase!="in" || sameFocusMatch(main.event,alert.event) ||
+            focusSetup || focusWatch!=null || focusLink!=null || playbackMenu || locations || vpnWait!=null) return@LaunchedEffect
+        val live=Store.visible("live")
+        val linked=focusLinks.autoLinked(alert.event,live,liveQuality)
+        val selected=linked ?: run {
+            val confirmed=withContext(Dispatchers.Default) {
+                SportsChannelMatching.candidates(alert.event,live,alert.event.broadcasts.orEmpty(),emptyList(),Epg::forChannel)
+                    .filter{it.evidence==ChannelEvidence.Guide || it.evidence==ChannelEvidence.Broadcaster}
+            }
+            SportsChannelMatching.rank(confirmed,liveQuality).firstOrNull()?.channel
+        }
+        if(selected!=null && footballFocus.active && footballFocus.autoFlip && playing==original &&
+            footballFocus.main==main && !focusSetup && focusWatch==null && focusLink==null && !playbackMenu &&
+            !locations && vpnWait==null && !liveQuality.sameSource(original,selected)) focusSwitch(selected)
+    }
     LaunchedEffect(renderedLive, focusMainAttempt) {
         val attempt = focusMainAttempt ?: return@LaunchedEffect
         val main = footballFocus.main ?: return@LaunchedEffect
@@ -1061,6 +1099,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         FootballFocusSetup(footballFocus.active, footballFocus.selection, fixtures, leagues,
             footballFocus.main, renderedLive != null, footballFocus.seconds, footballFocus.incidents,
             footballFocus.showScorer, footballFocus.rememberLeagues, footballFocus.waiting, footballFocus.liveCount,
+            footballFocus.matches,footballFocus.autoFlip,footballFocus::saveAutoFlip,::focusLinked,{focusLink=it},{focusWatch=it to false},::flipToFocus, {focusSetup=false;returnToFocusMain()},
             footballFocus::setInterval, footballFocus::setOptions, footballFocus::setScorer, footballFocus::setRemember,
             save = { footballFocus.start(it); focusSetup = false },
             pin = { event ->
@@ -1078,6 +1117,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             stop = { footballFocus.stop(); focusMainAttempt = null; focusSetup = false },
             close = { focusSetup = false })
     }
+    focusLink?.let{event->FocusLinkDialog(event,remember(tick){Store.visible("live")},liveQuality,focusLinks){focusLink=null}}
     focusWatch?.let { (event, isMain) ->
         FixtureChannels(event, Store.visible("live"), play = { channel ->
             if (focusSwitch(channel)) {
@@ -1101,13 +1141,11 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
         if (footballFocus.active) {
             val event = footballFocus.flipEvent
-            TvCommand(onClick = { if (event != null) focusWatch = event to false }, enabled = event != null) {
+            TvCommand(onClick = { if (event != null) flipToFocus(event) }, enabled = event != null) {
                 Text("Flip to game")
             }
         }
-        if (playing?.type == "live" || footballFocus.active) {
-            TvCommand(onClick = { focusSetup = true }) { Text("Football Focus") }
-        }
+        if (playing!=null || footballFocus.active) TvCommand(onClick = { focusSetup = true }) { Text("Football Focus") }
     }
     var liveMenu by remember { mutableStateOf<LiveChannelMenu?>(null) }
     var playerChannels by remember(playing) { mutableStateOf(false) }
@@ -1385,9 +1423,9 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             DetailCommand({playbackMenu=false;full=false;resetLiveNav()},modifier=Modifier.weight(1f)){Text("Minimise")}
                             if(c.type!="live" && canVoiceSeek) DetailCommand({transport.seekTo(0);resumedFrom=0L;playbackMenu=false},modifier=Modifier.weight(1f)){Text("Start over")}
                         }
-                        if(c.type=="live" || footballFocus.active) {
+                        run {
                             if(footballFocus.active && footballFocus.main!=null) DetailCommand({playbackMenu=false;returnToFocusMain()}){Text("Return to main game")}
-                            if(footballFocus.active && footballFocus.flipEvent!=null) DetailCommand({playbackMenu=false; footballFocus.flipEvent?.let{focusWatch=it to false}}){Text("Flip to game")}
+                            if(footballFocus.active && footballFocus.flipEvent!=null) DetailCommand({playbackMenu=false; footballFocus.flipEvent?.let{flipToFocus(it)}}){Text("Flip to game")}
                             DetailCommand({playbackMenu=false;focusSetup=true}){Text("Football Focus")}
                         }
                         if(hasPlayerDetails) DetailCommand({playbackMenu=false;returnPlayerDetails()}){Text(if(embedded!=null && (playbackError.isNotBlank()||timedOut)) "Review sources" else "Return to details")}
@@ -1442,7 +1480,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         var controls by remember { mutableStateOf(true) }
         var interaction by remember { mutableStateOf(0) }
 
-        val dialogOpen=playbackMenu || playerDiagnostics || playerChannels || locations || showTracks || liveMenu!=null || focusSetup || focusWatch!=null || vpnWait!=null
+        val dialogOpen=playbackMenu || playerDiagnostics || playerChannels || locations || showTracks || liveMenu!=null || focusSetup || focusWatch!=null || focusLink!=null || vpnWait!=null
         var focusLabel by remember { mutableStateOf("") }
         var lastControl by remember { mutableStateOf("play") }
         val iconFocus=remember { mutableMapOf<String,FocusRequester>() }
@@ -1546,8 +1584,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         if(!minimal && live) {
                             MediaIcon("channels",Icons.Filled.List,"Switch channel"){playerChannels=true}
                             MediaIcon("quality",Icons.Filled.HighQuality,"Choose quality"){channel?.let{liveMenu=LiveChannelMenu(it,LiveChannelPage.Quality,true)}}
-                            MediaIcon("football",Icons.Filled.SportsSoccer,"Football Focus"){focusSetup=true}
                         }
+                        if(!minimal) MediaIcon("football",Icons.Filled.SportsSoccer,"Football Focus"){focusSetup=true}
                     }
                     @Composable fun SecondaryIcons() {
                         if(!minimal) {

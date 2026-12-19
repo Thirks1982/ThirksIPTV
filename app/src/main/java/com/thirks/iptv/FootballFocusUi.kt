@@ -27,17 +27,19 @@ internal fun FootballFocusSetup(
     active: Boolean, selection: FocusSelection, fixtures: List<SportEvent>, competitions: Map<String, String>,
     main: FocusMainGame?, canBind: Boolean, seconds: Int, incidents: Set<FocusIncident>,
     showScorer: Boolean, rememberLeagues: Boolean, providerWaiting: Boolean, liveCount: Int,
+    scores:List<FocusMatch>,autoFlip:Boolean, setAutoFlip:(Boolean)->Unit,
+    linked:(SportEvent)->Boolean, link:(SportEvent)->Unit, watch:(SportEvent)->Unit, flip:(SportEvent)->Unit, returnMain:()->Unit,
     setSeconds: (Int) -> Unit, setIncidents: (Set<FocusIncident>) -> Unit,
     setShowScorer: (Boolean) -> Unit, setRemember: (Boolean) -> Unit,
     save: (FocusSelection) -> Unit, pin: (SportEvent?) -> Unit, bind: () -> Unit,
     findMain: () -> Unit, stop: () -> Unit, close: () -> Unit
 ) {
     var draft by remember { mutableStateOf(selection) }
-    var page by remember { mutableStateOf("Matches") }
+    var page by remember { mutableStateOf(if(active) "Live scores" else "Matches") }
     var query by remember(page) { mutableStateOf("") }
     val kickoff = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     val firstAction = remember { FocusRequester() }
-    val pages = listOf("Matches", "Teams", "Competitions", "Alerts")
+    val pages = listOf("Live scores","Matches", "Teams", "Competitions", "Alerts")
     val teams = remember(fixtures) {
         (Sports.myTeams + Sports.presetTeams + fixtures.flatMap { listOf(it.home, it.away) }).distinct().sorted()
     }
@@ -57,6 +59,7 @@ internal fun FootballFocusSetup(
                 if (main != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (canBind) TvCommand(onClick = bind) { Text("Use current channel for main game") }
                     TvCommand(onClick = findMain) { Text("Where to watch main game") }
+                    if(main.channel!=null) TvCommand(onClick=returnMain){Text("Return to main game")}
                     TvCommand(onClick = { pin(null) }) { Text("Unpin") }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -67,9 +70,43 @@ internal fun FootballFocusSetup(
                         }
                     }
                 }
-                if (page != "Alerts") ProviderField(query, { query = it }, "Find " + page.lowercase(), compact = true)
+                if (page !in listOf("Alerts","Live scores")) ProviderField(query, { query = it }, "Find " + page.lowercase(), compact = true)
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     when (page) {
+                        "Live scores" -> {
+                            if(!active) item {Text("Start Football Focus to see scores and incidents for followed matches.")}
+                            else {
+                                val followed=(scores.map{it.event}+selection.matches+fixtures.filter(selection::follows))
+                                    .distinctBy(::footballFocusMatchId).sortedWith(compareBy<SportEvent>{it.phase!="in"}.thenBy{it.phase=="post"}.thenBy{it.start})
+                                if(followed.isEmpty()) item{Text("No followed fixtures available yet.")}
+                                items(followed,key=::footballFocusMatchId){event->
+                                    val match=scores.firstOrNull{sameFocusMatch(it.event,event)}
+                                    val e=match?.event ?: event
+                                    Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(8.dp),tint=Theme.base.copy(alpha=.8f)).padding(7.dp),
+                                        verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+                                            Crest(e.home,e.homeBadge,23.dp)
+                                            Text(e.home+"  "+e.score.ifBlank{"v"}+"  "+e.away,modifier=Modifier.weight(1f),fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                            Crest(e.away,e.awayBadge,23.dp)
+                                            Text(e.liveStatus.ifBlank{if(e.phase=="post")"FT" else kickoff.format(Date(e.start))},style=MaterialTheme.typography.labelSmall,color=Theme.accent)
+                                        }
+                                        Text(e.league,style=MaterialTheme.typography.labelSmall,color=Color.LightGray)
+                                        if(showScorer) {
+                                            val goals=match?.plays.orEmpty().filter{it.kind==FocusIncident.Goal && it.actor.isNotBlank()}
+                                            if(goals.isNotEmpty()) Text(goals.joinToString(" · "){listOf(it.minute,it.actor).filter(String::isNotBlank).joinToString(" ")},style=MaterialTheme.typography.labelSmall,maxLines=3,overflow=TextOverflow.Ellipsis)
+                                            else if(e.scorers.orEmpty().isNotEmpty())Text(e.scorers.orEmpty().joinToString(" · "),style=MaterialTheme.typography.labelSmall,maxLines=3,overflow=TextOverflow.Ellipsis)
+                                        }
+                                        val other=match?.plays.orEmpty().filter{it.kind==FocusIncident.Red || it.kind==FocusIncident.Penalty}
+                                        if(other.isNotEmpty()) Text(other.takeLast(4).joinToString(" · "){listOf(it.minute,it.kind.label,it.actor).filter(String::isNotBlank).joinToString(" ")},style=MaterialTheme.typography.labelSmall)
+                                        if(e.phase!="post") Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                                            DetailCommand({link(e)}){Text(if(linked(e))"Edit channel link" else "Link channel")}
+                                            DetailCommand({watch(e)}){Text("Where to watch")}
+                                            if(e.phase=="in")DetailCommand({flip(e)}){Text("Flip to game")}
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         "Matches" -> {
                             val matches = (draft.matches + listOfNotNull(main?.event) + fixtures)
                                 .distinctBy(::footballFocusMatchId).filter {
@@ -89,6 +126,7 @@ internal fun FootballFocusSetup(
                                             Text(event.league + " · " + kickoff.format(Date(event.start)), style = MaterialTheme.typography.labelSmall)
                                         }
                                     }
+                                    if(draft.follows(event)) DetailCommand({link(event)}){Text(if(linked(event))"Linked" else "Link")}
                                     TvCommand(onClick = { pin(event) }, enabled = !pinned) { Text(if (pinned) "Pinned" else "Pin main") }
                                 }
                             }
@@ -127,7 +165,7 @@ internal fun FootballFocusSetup(
                                         }
                                     }
                                 }
-                                Text("Alerts stay up for 10 seconds. Switching and returning are manual.",
+                                Text("Alerts stay up for 10 seconds. Automatic return is off.",
                                     style = MaterialTheme.typography.labelSmall)
                             }
                             items(FocusIncident.entries.filterNot { it == FocusIncident.Correction }) { option ->
@@ -137,6 +175,8 @@ internal fun FootballFocusSetup(
                                 }
                             }
                             item {
+                                PaneItem(autoFlip,{setAutoFlip(!autoFlip)}){Text("Auto-flip on followed goals · "+if(autoFlip)"On" else "Off")}
+                                Text("Only while watching the pinned main game; confirmed guide/broadcaster or linked channels only.",style=MaterialTheme.typography.labelSmall)
                                 PaneItem(showScorer, { setShowScorer(!showScorer) }) {
                                     Text("Show goalscorer" + if (showScorer) " · On" else " · Off")
                                 }

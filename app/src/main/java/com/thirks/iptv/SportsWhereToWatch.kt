@@ -29,6 +29,8 @@ private data class WatchOptions(
 internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel) -> Unit, close: () -> Unit) {
     val ctx = LocalContext.current.applicationContext
     val quality = remember(ctx) { LiveQuality(ctx) }
+    val links=remember(ctx){FocusChannelLinks(ctx)}
+    val linkRevision=FocusChannelLinks.revision.intValue
     val event = remember(e) { Sports.broadcastEvent(e) }
     val hideScores = remember(ctx) { ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false) }
     var international by rememberSaveable(e.id) { mutableStateOf(false) }
@@ -60,8 +62,8 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
         MatchDetailsDialog(e) { details = false }
         return
     }
-    val matches = remember(options,quality) {
-        SportsChannelMatching.rank(options?.matches.orEmpty(),quality)
+    val matches = remember(options,quality,linkRevision,event,live) {
+        SportsChannelMatching.rank(links.candidates(event,live,quality)+options?.matches.orEmpty(),quality)
             .distinctBy { LiveIdentity.source(it.channel) }.take(40)
     }
     val recommended = matches.firstOrNull()
@@ -71,7 +73,7 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
     val alternatives = shown.drop(1)
     val local = alternatives.filter { it.territory in setOf("UK","") }
     val overseas = alternatives.filter { it.territory !in setOf("UK","") }
-    val listings = options?.listings.orEmpty()
+    val listings = options?.listings.orEmpty().sortedBy{SportsChannelMatching.territory(it.territory)!="UK"}
     fun watch(c: Channel) { play(c); close() }
     AlertDialog(
         onDismissRequest = close,
@@ -86,7 +88,7 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
                 if (recommended!=null) item {
                     Text("Recommended",fontWeight=FontWeight.Bold,color=Theme.accent)
                     WatchChannel(recommended,quality,comparison,hideScores,
-                        if (recommended.evidence<=ChannelEvidence.Broadcaster &&
+                        if (recommended.evidence in setOf(ChannelEvidence.Guide,ChannelEvidence.Broadcaster) &&
                             Sports.liveNow(event,System.currentTimeMillis())) "Watch live" else "Watch channel",
                         play=::watch)
                 } else if (!loading) item {
@@ -129,7 +131,7 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
                                     .filter { it.isNotBlank() }.joinToString(" · "),style=MaterialTheme.typography.labelSmall)
                             }
                         }
-                        matches.filter { it.evidence<=ChannelEvidence.Broadcaster &&
+                        matches.filter { it.evidence in setOf(ChannelEvidence.Guide,ChannelEvidence.Broadcaster) &&
                             SportsChannelMatching.listingMatch(it.channel,listing,it.territory) }.forEach {
                             WatchChannel(it,quality,comparison,hideScores,play=::watch)
                         }

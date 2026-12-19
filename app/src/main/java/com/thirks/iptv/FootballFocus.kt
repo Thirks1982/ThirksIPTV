@@ -58,7 +58,9 @@ internal fun focusPollDelay(seconds: Int, playing: List<FocusMatch>, failures: I
 }
 
 internal class FocusIncidentLedger {
+    private data class PendingGoal(val event:SportEvent,val play:FocusPlay?,val team:String)
     private class Baseline(var match: FocusMatch) {
+        var pending:PendingGoal?=null
         val ids = mutableSetOf<String>()
         val signatures = mutableSetOf<String>()
         val scores = mutableSetOf(match.event.score)
@@ -69,8 +71,11 @@ internal class FocusIncidentLedger {
         }
     }
     private val matches = LinkedHashMap<String, Baseline>()
+    var enrichedGoal:FocusAlert?=null
+        private set
 
     fun update(next: FocusMatch, enabled: Set<FocusIncident>): List<FocusAlert> {
+        enrichedGoal=null
         val event = next.event
         val id = footballFocusMatchId(event)
         val baseline = matches[id]
@@ -87,6 +92,27 @@ internal class FocusIncidentLedger {
             ?: if (previous.event.phase == "pre") 0 to 0 else null
         val score = focusScore(event.score)
         val fresh = next.plays.filter { baseline.unseen(it) }
+        // ESPN may publish the score before details or revise a name in place.
+        baseline.pending?.let { pending ->
+            if(event.score.isNotBlank() && pending.event.score!=event.score) baseline.pending=null
+            else if(event.score==pending.event.score && !next.shootout) {
+                val named=next.plays.filter { play ->
+                    play.kind==FocusIncident.Goal && play.actor.isNotBlank() &&
+                        (pending.team.isBlank() || play.team==pending.team) &&
+                        (if(pending.play!=null) {
+                            (pending.play.id.isNotBlank() && play.id==pending.play.id) ||
+                                (pending.play.minute.isNotBlank() && play.minute==pending.play.minute && play.team==pending.play.team)
+                        } else previous.plays.none { old ->
+                            old.kind==FocusIncident.Goal && (old.id.isNotBlank() && old.id==play.id ||
+                                old.minute==play.minute && old.team==play.team && old.actor.isNotBlank())
+                        })
+                }.distinctBy{it.signature}.singleOrNull()
+                if(named!=null) {
+                    enrichedGoal=FocusAlert(event,FocusIncident.Goal,named.minute.ifBlank{event.liveStatus},named.actor)
+                    baseline.pending=null
+                }
+            }
+        }
         baseline.match = next.copy(event = event.copy(score = event.score.ifBlank { previous.event.score }))
         val newScoreline = event.score.isNotBlank() && baseline.scores.add(event.score)
         val decrease = oldScore != null && score != null &&
@@ -105,6 +131,15 @@ internal class FocusIncidentLedger {
             val goalPlays = fresh.filter { it.kind == FocusIncident.Goal }.takeLast(goals)
             goalPlays.forEach { alert(FocusIncident.Goal, it) }
             if (goals > goalPlays.size && newScoreline) alert(FocusIncident.Goal)
+            if(goals==1 && newScoreline && FocusIncident.Goal in enabled) {
+                val play=goalPlays.singleOrNull()
+                if(play==null || play.actor.isBlank()) {
+                    val team=if(score!=null && oldScore!=null) {
+                        if(score.first>oldScore.first) event.homeId.orEmpty() else event.awayId.orEmpty()
+                    } else ""
+                    baseline.pending=PendingGoal(event,play,team)
+                }
+            }
             fresh.filter { it.kind == FocusIncident.Red || it.kind == FocusIncident.Penalty }
                 .forEach { alert(it.kind, it) }
             if (event.phase == "post" && previous.event.phase == "in") alert(FocusIncident.FullTime)

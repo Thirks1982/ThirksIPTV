@@ -19,6 +19,7 @@ class FootballFocusTest {
         assertEquals(listOf(FocusIncident.Goal), first.map { it.kind })
         val second = FocusMatch(event.copy(score = "1 - 0"), listOf(goal, red), false)
         assertEquals(listOf(FocusIncident.Red), ledger.update(second, options).map { it.kind })
+        assertEquals("Scorer",ledger.enrichedGoal?.actor)
         assertTrue(ledger.update(second.copy(plays = listOf(goal.copy(id = "changed"), red)), options).isEmpty())
     }
 
@@ -74,7 +75,7 @@ class FootballFocusTest {
                 "competitors":[{"homeAway":"home","score":"1","team":{"id":"1","displayName":"Arsenal"}},
                 {"homeAway":"away","score":"0","team":{"id":"2","displayName":"Liverpool"}}],
                 "details":[{"id":"g1","scoringPlay":true,"clock":{"displayValue":"17'"},
-                "athletesInvolved":[{"displayName":"Scorer"}]},
+                "athletesInvolved":[{"athlete":{"fullName":"Scorer"}}]},
                 {"id":"r1","type":{"text":"Second Yellow Card"},"clock":{"displayValue":"19'"}},
                 {"id":"p1","shootout":true,"scoringPlay":true}]
             }]}
@@ -82,6 +83,7 @@ class FootballFocusTest {
         val match = requireNotNull(Sports.parseFocusMatch(raw, "Premier League", "eng.1"))
         assertEquals("1 - 0", match.event.score)
         assertEquals(listOf(FocusIncident.Goal, FocusIncident.Red), match.plays.map { it.kind })
+        assertEquals("Scorer",match.plays.first().actor)
         assertTrue(match.halfTime)
     }
 }

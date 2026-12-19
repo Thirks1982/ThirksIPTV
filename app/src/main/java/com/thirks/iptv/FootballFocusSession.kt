@@ -20,6 +20,15 @@ internal class FootballFocusSession(context: Context) {
         private set
     var rememberLeagues by mutableStateOf(prefs.getBoolean("remember", true))
         private set
+    var autoFlip by mutableStateOf(prefs.getBoolean("auto_flip",false))
+        private set
+    var matches by mutableStateOf<List<FocusMatch>>(emptyList())
+        private set
+    fun saveAutoFlip(value:Boolean){autoFlip=value;prefs.edit().putBoolean("auto_flip",value).apply()}
+    fun updateMatches(rows:List<FocusMatch>,failed:Boolean){
+        val cutoff=System.currentTimeMillis()-4*60*60_000L
+        matches=(rows+matches.filter { old -> old.event.start>=cutoff && (failed || old.event.phase=="post") && rows.none{sameFocusMatch(old.event,it.event)} }).distinctBy{footballFocusMatchId(it.event)}
+    }
     var waiting by mutableStateOf(false)
     var liveCount by mutableIntStateOf(0)
     var alert by mutableStateOf<FocusAlert?>(null)
@@ -55,7 +64,7 @@ internal class FootballFocusSession(context: Context) {
     }
 
     fun start(value: FocusSelection) {
-        if (selection != value) clearAlerts()
+        if (selection != value) {clearAlerts();matches=emptyList()}
         selection = value
         persistLeagues()
         active = true
@@ -66,6 +75,7 @@ internal class FootballFocusSession(context: Context) {
         main = null
         selection = FocusSelection(leagues = if (rememberLeagues) selection.leagues else emptySet())
         liveCount = 0
+        matches=emptyList()
         waiting = false
         clearAlerts()
     }
@@ -86,6 +96,14 @@ internal class FootballFocusSession(context: Context) {
         }
         if (alert == null) show(value)
         else if (queued.size < 12) queued.addLast(value)
+    }
+
+    /** Update a still-visible or queued alert; never resurrect a dismissed goal. */
+    fun enrichGoal(value:FocusAlert) {
+        fun matches(old:FocusAlert)=old.kind==FocusIncident.Goal && old.actor.isBlank() &&
+            old.event.score==value.event.score && sameFocusMatch(old.event,value.event)
+        if(alert?.let(::matches)==true) alert=value
+        for(i in queued.indices) if(matches(queued[i]))queued[i]=value
     }
 
     fun dismiss() {

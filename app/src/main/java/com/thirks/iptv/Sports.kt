@@ -223,6 +223,21 @@ object Sports {
         )
     }
 
+    /** Athlete records vary by ESPN endpoint; only use a supplied player name, never a guessed scorer. */
+    private fun incidentActor(play:JsonObject):String {
+        fun name(raw:JsonObject?):String {
+            val a=raw ?: return ""
+            val athlete=a.obj("athlete") ?: a
+            return listOf("displayName","fullName","shortName","name").firstNotNullOfOrNull {
+                athlete.s(it).takeIf(String::isNotBlank)
+            }.orEmpty()
+        }
+        val athletes=play.list("athletesInvolved")
+        val scorer=athletes.firstOrNull { it.s("role").contains("scor",true) || it.s("type").contains("scor",true) }
+        val primary=scorer ?: athletes.firstOrNull { !it.s("role").contains("assist",true) && !it.s("type").contains("assist",true) }
+        return name(primary).ifBlank { name(play.obj("athlete")) }.ifBlank { name(play.obj("scorer")) }
+    }
+
     internal fun goals(comp: JsonObject): List<String> {
         val teams = comp.list("competitors").associate { side ->
             val team = side.obj("team")
@@ -230,8 +245,7 @@ object Sports {
         }
         return comp.list("details").mapNotNull { play ->
             if (play.s("scoringPlay") != "true" || play.s("shootout") == "true") return@mapNotNull null
-            val player = play.list("athletesInvolved").firstOrNull()?.s("displayName")
-                ?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val player = incidentActor(play).takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val note = when {
                 play.s("ownGoal") == "true" -> "(OG)"
                 play.s("penaltyKick") == "true" -> "(pen)"
@@ -249,7 +263,7 @@ object Sports {
             type.contains("second yellow", true)
         if (!goal && !red) return@mapNotNull null
         val athletes = play.list("athletesInvolved")
-        val actor = athletes.firstOrNull()?.s("displayName").orEmpty()
+        val actor = incidentActor(play)
         val assist = play.obj("assist")?.s("displayName").orEmpty()
             .ifBlank { play.obj("assistedBy")?.s("displayName").orEmpty() }
             .ifBlank { play.s("assistedBy") }.ifBlank {
@@ -367,14 +381,14 @@ object Sports {
                     FocusIncident.Correction
                 play.s("redCard") == "true" || text.contains("red card") || text.contains("second yellow") ->
                     FocusIncident.Red
-                play.s("scoringPlay") == "true" -> FocusIncident.Goal
+                play.s("scoringPlay") == "true" || text in setOf("goal","own goal","penalty goal") -> FocusIncident.Goal
                 play.s("penaltyKick") == "true" || text.contains("penalty awarded") || text.contains("penalty missed") ||
                     text.contains("penalty saved") -> FocusIncident.Penalty
                 else -> return@mapNotNull null
             }
             FocusPlay(play.s("id"), kind, play.obj("clock")?.s("displayValue").orEmpty(),
                 play.obj("team")?.s("id").orEmpty(),
-                play.list("athletesInvolved").firstOrNull()?.s("displayName").orEmpty())
+                incidentActor(play))
         }
         val shootout = state?.s("name").orEmpty().contains("shootout", true) ||
             state?.s("description").orEmpty().contains("shootout", true)
@@ -1239,6 +1253,7 @@ object Sports {
     }
 
     internal fun listedFixture(e: SportEvent, text: String): Boolean = fixtureMatch(e,text)
+    internal fun exactTeamName(a:String,b:String):Boolean = variants(a).map(SportIdentity::canonical).intersect(variants(b).map(SportIdentity::canonical).toSet()).any{it.isNotBlank()}
 
     internal fun broadcastEvent(e: SportEvent): SportEvent =
         e.matchId?.let { id -> (events + fixtureHistory).firstOrNull { it.id==id } } ?: e

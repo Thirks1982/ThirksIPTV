@@ -23,6 +23,7 @@ internal data class CompetitionBroadcastRight(
 )
 
 internal enum class ChannelEvidence(val label: String) {
+    Linked("Manually linked"),
     Guide("Confirmed · programme guide"),
     Broadcaster("Confirmed · event broadcaster"),
     Rights("Competition rights · fixture unconfirmed"),
@@ -98,11 +99,10 @@ internal object SportsChannelMatching {
         }
     }
 
-    private fun channelTerritory(channel: Channel): String {
+    internal fun channelTerritory(channel: Channel): String {
         val tag = Regex("""^\s*(?:\[)?([A-Za-z]{2,3})(?=[:| _\-\]])""")
-        return territory(channel.country.ifBlank {
-            tag.find(channel.name)?.groupValues?.get(1) ?: tag.find(channel.group)?.groupValues?.get(1).orEmpty()
-        })
+        val raw=channel.country.ifBlank {tag.find(channel.name)?.groupValues?.get(1) ?: tag.find(channel.group)?.groupValues?.get(1).orEmpty()}
+        return territory(raw).takeUnless{it in setOf("EPL","EFL","SPL","UCL","UEL","FHD","UHD","HD","SD")}.orEmpty()
     }
 
     internal fun listingMatch(c: Channel, b: EventBroadcast, region: String): Boolean {
@@ -125,6 +125,15 @@ internal object SportsChannelMatching {
             if (listed!=null && listed!=scheduled) return false
         }
         return Sports.listedFixture(event,programme.title)
+    }
+
+    /** Team-only feeds are suggestions, never proof that a fixture is broadcast. */
+    internal fun teamChannel(event:SportEvent,c:Channel):Boolean {
+        if(event.kind!="football" || excluded.containsMatchIn(c.name+" "+c.group) || timeShift.containsMatchIn(c.name))return false
+        var name=SportIdentity.canonical(LiveIdentity.displayName(c))
+        name=name.replace(Regex("""^(?:epl|efl|l1|l2|league one|league two|premier league|championship|ucl|uel|uk|gb)\s+"""),"").trim()
+        name=name.replace(Regex("""\s+(?:uk|gb|hd|fhd|uhd|4k|1080p|720p)$"""),"").trim()
+        return listOf(event.home,event.away).any{it.isNotBlank() && Sports.exactTeamName(name,it)}
     }
 
     /** Pure evidence selection. Playback preferences and measurements are applied afterwards. */
@@ -154,9 +163,10 @@ internal object SportsChannelMatching {
                 "${event.league} · ${right.firstYear}–${right.lastYear} · ${right.listing.source}",region)
             val pattern = if (event.kind in setOf("ufc","boxing")) combatSuggestions else suggestions
             val byName = Sports.listedFixture(event,c.name)
-            if (!byName && !pattern.containsMatchIn(SportIdentity.canonical(c.name))) return@mapNotNull null
+            val team = teamChannel(event,c)
+            if (!byName && !team && !pattern.containsMatchIn(SportIdentity.canonical(c.name))) return@mapNotNull null
             SportsChannelMatch(c,ChannelEvidence.Suggestion,
-                if (byName) "Event name in channel label" else "Sports channel name",region)
+                if (byName) "Event name in channel label" else if(team) "Team name in channel label" else "Sports channel name",region)
         }
     }
 
@@ -170,6 +180,7 @@ internal object SportsChannelMatching {
         val order = quality.ranked(candidates.map { it.channel }.distinct()).withIndex()
             .associate { it.value to it.index }
         return candidates.sortedWith(compareBy<SportsChannelMatch> { it.evidence }
+            .thenBy { it.evidence==ChannelEvidence.Linked && !it.reason.startsWith("Linked for this match") }
             .thenBy { it.territory!="UK" }
             .thenBy { it.territory.isNotBlank() && it.territory!="UK" }
             .thenBy { it.channel !in preferred }
