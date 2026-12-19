@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackTransportTest {
+    @Test fun voiceSeeksClampToKnownDuration() {
+        assertEquals(2_538_000L+1_800_000L,PlayerControls.voiceSeekTarget(2_538_000L+1_800_000L,10_140_000L))
+        assertEquals(0L,PlayerControls.voiceSeekTarget(-1000L,10000L))
+        assertEquals(9000L,PlayerControls.voiceSeekTarget(100000L,10000L))
+        assertNull(PlayerControls.voiceSeekTarget(1800000L,-1L))
+        assertNull(PlayerControls.voiceSeekTarget(1800000L,0L))
+    }
+
     @Test fun estimatesFinishFromRemainingTimeAndSpeed() {
         assertEquals(61000L,finishAt(1000L,90000L,30000L,1f))
         assertEquals(31000L,finishAt(1000L,90000L,30000L,2f))

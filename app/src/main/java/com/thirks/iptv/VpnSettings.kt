@@ -362,6 +362,13 @@ internal object VpnGuard {
     var switching by mutableStateOf(false)
         private set
     val currentName get()=VpnSession.active?.label
+    val canChooseLocation get()=!VpnSession.busy && !switching && !connecting
+    val canDisconnect get()=VpnSession.active!=null && !VpnSession.busy && !switching && !connecting
+    fun disconnectOwned() {
+        if(!canDisconnect) return
+        manual(true)
+        VpnSession.change(app,null)
+    }
     val status get()=VpnSession.status
     suspend fun switchTo(id:String):Boolean {
         if(switching || VpnSession.busy || !foreground) return false

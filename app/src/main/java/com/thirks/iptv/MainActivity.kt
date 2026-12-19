@@ -310,6 +310,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
 @Composable fun App(startupMs:Long=0L,openSettings:Boolean=false) {
     AlertMonitor()
     val ctx=LocalContext.current; val scope=rememberCoroutineScope()
+    remember(ctx){PlayerOptions.init(ctx)}
     var groupType by remember { mutableStateOf("live") }; var groupQuery by remember { mutableStateOf("") }; var groupReturn by remember { mutableStateOf("Settings") }
     var streamInfo by remember { mutableStateOf("") }
     var avBadges by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -661,14 +662,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 Text(playbackConnectionReport, color = muted, style = MaterialTheme.typography.labelMedium)
             }
             if (playbackError.isNotEmpty() || timedOut || playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED || recoveryNotice.startsWith("Automatic recovery limit")) {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    RemoteButton(onClick = {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DetailCommand({
                         autoRetries = 0
                         recoveryNotice = ""
                         retryPlayback(transport.currentPosition.takeIf { transport.duration > 0 })
                     }) { Text("Retry") }
                     if (failedAccount != null) {
-                        RemoteButton(onClick = { connectionRevision++ }) { Text("Refresh connections") }
+                        DetailCommand({ connectionRevision++ }) { Text("Refresh connections") }
                     }
                 }
             }
@@ -905,26 +906,6 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
     }
     DisposableEffect(owner) { onDispose { owner?.playbackRemote=null } }
-    @Composable fun PlayerMenu() {
-        val resumeFocus=remember { FocusRequester() }
-        AlertDialog(onDismissRequest={playbackMenu=false},title={Text("Playback options")},
-            text={Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                RemoteButton(onClick={changeSurface(!useTexture)},modifier=Modifier.fillMaxWidth().focusRequester(resumeFocus)) {
-                    Text("Video: $surfaceLabel")
-                }
-                RemoteButton(onClick={playbackMenu=false; locations=true}) { Text("VPN location") }
-                if(canChangeFormat) RemoteButton(onClick={cycleFormat()},modifier=Modifier.fillMaxWidth()) {
-                    Text("Live format: $formatLabel")
-                } else if(playing?.type=="live") Text("This source supplies a fixed live format.",color=muted)
-                Text("Changes are saved. Changing live format reconnects playback.",
-                    style=MaterialTheme.typography.bodySmall,color=muted)
-            }},
-            dismissButton={TextButton(onClick={playbackMenu=false;stopPlayback()}) { Text("Close player") }},
-            confirmButton={RemoteButton(onClick={playbackMenu=false}) { Text("Done") }})
-        LaunchedEffect(Unit){delay(150);runCatching{resumeFocus.requestFocus()}}
-    }
-    if(playbackMenu && playing!=null) PlayerMenu()
     var openItem by remember { mutableStateOf<Channel?>(null) }
     data class DetailOrigin(
         val tab: String, val movie: Channel?, val series: Channel?, val episodes: List<Channel>?,
@@ -1133,6 +1114,9 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
     }
     var liveMenu by remember { mutableStateOf<LiveChannelMenu?>(null) }
+    var playerChannels by remember(playing) { mutableStateOf(false) }
+    var playerDiagnostics by remember(playing) { mutableStateOf(false) }
+    var voiceSeekNote by remember(playing) { mutableStateOf("") }
     var guideTarget by remember { mutableStateOf<String?>(null) }
     var liveReturnFocus by remember { mutableStateOf<String?>(null) }
     var mergeQuery by remember { mutableStateOf("") }
@@ -1299,6 +1283,131 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             }
         }
     }
+    if(playerChannels && playing?.type=="live") {
+        val channels=remember(tick){Store.visible("live")}
+        PlayerChannelPicker(channels,playing!!,liveQuality,::isLiveFavourite,{liveNow(it)?.title},{c->
+            playerChannels=false
+            if(liveQuality.key(c)!=playing?.let(liveQuality::key)) {
+                play(c)
+                full=true
+            }
+        },{playerChannels=false})
+    }
+    fun returnPlayerDetails() {
+        if(embedded!=null) {
+            embedded.alternatives=playbackError.isNotBlank() || timedOut
+            stopPlayback()
+        } else if(playing?.type=="addon" && addonOrigin!=null) {
+            stopPlayback(); tab="Add-ons"; stremioOpen=addonOrigin
+        } else if(playing?.type=="movie") {
+            val c=playing; stopPlayback(); movieDetails=c
+        } else if(playing?.type=="episode" && episodes!=null) {
+            stopPlayback(); tab="Series"
+        }
+    }
+    val hasPlayerDetails=embedded!=null || playing?.type=="addon" && addonOrigin!=null || playing?.type=="movie" || playing?.type=="episode" && episodes!=null
+    fun playerAspect() {
+        PlayerOptions.cycleAspect()
+        if(!nativeActive) activeView[0]?.let{PlayerOptions.applyAspect(it)}
+    }
+    fun playerRetry() {
+        autoRetries=0; recoveryNotice=""
+        retryPlayback(transport.currentPosition.takeIf{transport.duration>0})
+    }
+    fun playerFavourite(c:Channel) {
+        if(c.type=="live") toggleLiveFavourite(c)
+        else {fav=if(c.name in fav) fav-c.name else fav+c.name; prefs.edit().putStringSet("names",fav).apply()}
+    }
+    val canVoiceSeek=playing?.type!="live" && (if(nativeActive) native.duration>0 else PlayerControls.canSeek(player,playing?.type))
+    val voiceEpisodeList=episodes.orEmpty()
+    val voiceEpisodeIndex=voiceEpisodeList.indexOfFirst{it.type=="episode" && it.url==playing?.url}
+    val previousVoiceEpisode=if(voiceEpisodeIndex>0) voiceEpisodeList.getOrNull(voiceEpisodeIndex-1)?.takeIf{it.type=="episode"} else null
+    val nextVoiceEpisode=if(voiceEpisodeIndex>=0) voiceEpisodeList.getOrNull(voiceEpisodeIndex+1)?.takeIf{it.type=="episode"} else null
+    if(MovieProbe.foreground.value && trailerKey==null && vpnWait==null && playbackError.isBlank() &&
+        playbackState in listOf(Player.STATE_READY,Player.STATE_BUFFERING,Player.STATE_ENDED)) playing?.let{c->
+        PlayerVoiceSession(ctx,c,transport,playbackState,canVoiceSeek,
+            previousVoiceEpisode?.let{ep->{play(ep)}},nextVoiceEpisode?.let{ep->{play(ep)}},
+            onSeek={pos->transport.seekTo(pos);voiceSeekNote="Jumped to "+PlayerControls.clock(pos)})
+    }
+    LaunchedEffect(voiceSeekNote){if(voiceSeekNote.isNotBlank()){delay(1600);voiceSeekNote=""}}
+    if(playerDiagnostics && playing!=null) {
+        LiveChannelDialog("AV information",{playerDiagnostics=false}) { first ->
+            Text(streamInfo,color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
+            playing?.fileSize?.let { Text("File size (reported) · "+formatBytes(it)) }
+            if(nativeActive) Text("Resume and buffering times can overlap.",color=muted,style=MaterialTheme.typography.labelSmall)
+            Text("HDR / Atmos source metadata · TV and soundbar output not confirmed",color=muted,style=MaterialTheme.typography.labelSmall)
+            Text("Video: $surfaceLabel"+if(nativeActive) "" else " · Buffer: $bufferLabel",color=muted)
+            if(playing?.type=="live") Text("Format: $formatLabel",color=muted)
+            if(!fireTv) DetailCommand({
+                val report=if(nativeActive) native.diagnostics() else StreamStats.report(ctx,player,streamInfo)
+                (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("AV diagnostics",report))
+            },modifier=first){Text("Copy AV diagnostics")}
+            else DetailCommand({playerDiagnostics=false},modifier=first){Text("Done")}
+        }
+    }
+    if(playbackMenu && playing!=null) {
+        val c=playing!!
+        val initial=remember{FocusRequester()}
+        AlertDialog(onDismissRequest={playbackMenu=false},
+            modifier=if(isTelevision(ctx))Modifier.fillMaxWidth(.74f).widthIn(max=720.dp) else Modifier,
+            properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=!isTelevision(ctx)),
+            title={Text("Playback options")},text={
+                Column(Modifier.fillMaxWidth().heightIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                    Text("Playback",style=MaterialTheme.typography.labelMedium,color=Theme.accent)
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                        DetailCommand({playerAspect()},modifier=Modifier.weight(1f).focusRequester(initial)){Text("Aspect: "+PlayerOptions.aspect.label)}
+                        if(!nativeActive) DetailCommand({changeSurface(!useTexture)},modifier=Modifier.weight(1f)){Text(surfaceLabel)}
+                    }
+                    if(c.type=="live") {
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                            DetailCommand({playbackMenu=false;liveMenu=LiveChannelMenu(c,LiveChannelPage.Quality,full)},modifier=Modifier.weight(1f)){Text("Quality")}
+                            if(canChangeFormat) DetailCommand({cycleFormat()},modifier=Modifier.weight(1f)){Text("Format: $formatLabel")}
+                        }
+                        if(canChangeFormat)Text("Changing format reconnects the stream.",style=MaterialTheme.typography.labelSmall,color=muted)
+                        else Text("This source supplies a fixed live format.",style=MaterialTheme.typography.labelSmall,color=muted)
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                            DetailCommand({playbackMenu=false;playerChannels=true},modifier=Modifier.weight(1f)){Text("Switch channel")}
+                            DetailCommand({playbackMenu=false;channelActions(c)},modifier=Modifier.weight(1f)){Text("Channel options")}
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                        DetailCommand({playbackMenu=false;showTracks=true},modifier=Modifier.weight(1f)){Text("Audio / CC")}
+                        DetailCommand({playbackMenu=false;playerDiagnostics=true},modifier=Modifier.weight(1f)){Text("AV info")}
+                        DetailCommand({playbackMenu=false;playerRetry()},modifier=Modifier.weight(1f)){Text("Retry")}
+                    }
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                        DetailCommand({playerFavourite(c)},modifier=Modifier.weight(1f)){Text(if(if(c.type=="live")isLiveFavourite(c) else c.name in fav) "★ Favourite" else "☆ Favourite")}
+                        DetailCommand({playbackMenu=false;full=false;resetLiveNav()},modifier=Modifier.weight(1f)){Text("Minimise")}
+                        if(c.type!="live" && canVoiceSeek) DetailCommand({transport.seekTo(0);resumedFrom=0L;playbackMenu=false},modifier=Modifier.weight(1f)){Text("Start over")}
+                    }
+                    if(c.type=="live" || footballFocus.active) {
+                        if(footballFocus.active && footballFocus.main!=null) DetailCommand({playbackMenu=false;returnToFocusMain()}){Text("Return to main game")}
+                        if(footballFocus.active && footballFocus.flipEvent!=null) DetailCommand({playbackMenu=false; footballFocus.flipEvent?.let{focusWatch=it to false}}){Text("Flip to game")}
+                        DetailCommand({playbackMenu=false;focusSetup=true}){Text("Football Focus")}
+                    }
+                    if(hasPlayerDetails) DetailCommand({playbackMenu=false;returnPlayerDetails()}){Text(if(embedded!=null && (playbackError.isNotBlank()||timedOut)) "Review sources" else "Return to details")}
+                    HorizontalDivider(color=Theme.accent.copy(alpha=.18f))
+                    Text("VPN · Built-in WireGuard",style=MaterialTheme.typography.labelMedium,color=Theme.accent)
+                    Text(VpnGuard.indicator.description+" · "+VpnGuard.status,style=MaterialTheme.typography.labelSmall,color=VpnGuard.indicator.tint)
+                    VpnGuard.currentName?.let{Text(it,style=MaterialTheme.typography.labelLarge)}
+                    Text("Playback protection: "+VpnGuard.policy(c.type),style=MaterialTheme.typography.labelSmall,color=muted)
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                        DetailCommand({playbackMenu=false;locations=true},modifier=Modifier.weight(1f),enabled=VpnGuard.canChooseLocation){Text(if(VpnGuard.currentName==null) "Connect / choose location" else "Change location")}
+                        if(VpnGuard.currentName!=null) DetailCommand({
+                            // Explicit stop before disconnect: never leave a protected stream on the direct connection.
+                            playbackMenu=false;stopPlayback();VpnGuard.disconnectOwned()
+                        },modifier=Modifier.weight(1f),enabled=VpnGuard.canDisconnect){Text("Disconnect & stop playback")}
+                    }
+                    HorizontalDivider(color=Theme.accent.copy(alpha=.18f))
+                    Text("Control layout",style=MaterialTheme.typography.labelMedium,color=Theme.accent)
+                    Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                        DetailCommand({PlayerOptions.setMinimalControls(false)},selected=!PlayerOptions.minimalControls){Text("Compact")}
+                        DetailCommand({PlayerOptions.setMinimalControls(true)},selected=PlayerOptions.minimalControls){Text("Minimal")}
+                    }
+                }
+            },confirmButton={DetailCommand({playbackMenu=false}){Text("Done")}})
+        LaunchedEffect(Unit){withFrameNanos{};runCatching{initial.requestFocus()}}
+    }
     var showContinue by remember { mutableStateOf(prefs.getBoolean("showContinue", true)) }
     val activity = ctx as? android.app.Activity
     DisposableEffect(full, activity) {
@@ -1319,21 +1428,25 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     }
     StartupUpdatePrompt(canShow=tab=="Home" && playing==null && !full && !more && trailerKey==null && movieDetails==null && episodes==null)
     trailerKey?.let { (key,title) -> TrailerPlayer(key, title) { trailerKey = null } }
+    @OptIn(ExperimentalLayoutApi::class)
     @Composable fun FullScreenPlayer() {
         val compactPlayer=isTelevision(ctx)
-        val aspectMode=PlayerOptions.aspect
-        @Composable fun MediaCommand(onClick:()->Unit,modifier:Modifier=Modifier,content:@Composable RowScope.()->Unit) { if(compactPlayer) TvCommand(onClick=onClick,modifier=modifier,content=content) else RemoteButton(onClick=onClick,modifier=modifier,content=content) }
         var controls by remember { mutableStateOf(true) }
         var interaction by remember { mutableStateOf(0) }
 
-        var showOptions by remember { mutableStateOf(false) }
-        var showDiagnostics by remember { mutableStateOf(false) }
+        val dialogOpen=playbackMenu || playerDiagnostics || playerChannels || locations || showTracks || liveMenu!=null || focusSetup || focusWatch!=null || vpnWait!=null
+        var focusLabel by remember { mutableStateOf("") }
+        var lastControl by remember { mutableStateOf("play") }
+        val iconFocus=remember { mutableMapOf<String,FocusRequester>() }
 
         val rootFocus = remember { FocusRequester() }
         val exitFocus = remember { FocusRequester() }
+        @Composable fun MediaIcon(id:String,icon:ImageVector,label:String,selected:Boolean=false,onClick:()->Unit) {
+            val requester=remember(id){if(id=="play") exitFocus else FocusRequester()}
+            SideEffect{iconFocus[id]=requester}
+            PlayerIconCommand(icon,label,{onClick();interaction++},Modifier.focusRequester(requester),selected){focusLabel=it;lastControl=id;interaction++}
+        }
         val seekFocus = remember { FocusRequester() }
-        val optCtx = androidx.compose.ui.platform.LocalContext.current
-        remember { PlayerOptions.init(optCtx) }
         var seekMode by remember { mutableStateOf(false) }      // remote left/right keep seeking while the timeline is in use
         var barFocused by remember { mutableStateOf(false) }
         var seekNote by remember { mutableStateOf("") }
@@ -1355,9 +1468,11 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 else -> { val handled = PlayerControls.mediaKey(transport, code, seekableNow, rep) { seekNote = it }; if (handled) { controls = true; interaction++ }; handled }
             }
         }
-        LaunchedEffect(controls) { delay(250); runCatching { if (controls) (if (seekMode && seekableNow) seekFocus else exitFocus).requestFocus() else rootFocus.requestFocus() } }
+        LaunchedEffect(controls,dialogOpen,PlayerOptions.minimalControls) { if(!dialogOpen){ delay(200); runCatching { if (controls) { val target=if(seekMode && seekableNow) seekFocus else if(PlayerOptions.minimalControls && lastControl !in listOf("play","options","close")) exitFocus else iconFocus[lastControl] ?: exitFocus; runCatching{target.requestFocus()}.onFailure{runCatching{exitFocus.requestFocus()}} } else rootFocus.requestFocus() } } }
 
-        LaunchedEffect(interaction, controls, playbackError, timedOut, playbackState,wantsPlay,showOptions,showDiagnostics,showTracks,liveMenu,focusSetup,focusWatch) { if (controls && wantsPlay && liveMenu == null && !focusSetup && focusWatch == null && !showOptions && !showDiagnostics && !showTracks && playbackError.isEmpty() && !timedOut && playbackState == Player.STATE_READY) { delay(6500); controls=false } }
+        LaunchedEffect(interaction,controls,playbackError,timedOut,playbackState,wantsPlay,dialogOpen) {
+            if(controls && wantsPlay && !dialogOpen && playbackError.isEmpty() && !timedOut && playbackState==Player.STATE_READY) {delay(6500);controls=false}
+        }
         LaunchedEffect(playbackError, timedOut, playbackState) { if (playbackError.isNotEmpty() || timedOut || playbackState == Player.STATE_IDLE) controls=true }
         Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(rootFocus).onPreviewKeyEvent { e ->
             if (e.type != KeyEventType.KeyDown) false else if (transportKey(e)) true else when(e.key) {
@@ -1382,68 +1497,72 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     onTap = { controls = !controls; interaction++ }
                 )
             })
-            if (seekNote.isNotEmpty()) Text(seekNote, color=Color.White, style=MaterialTheme.typography.headlineSmall, modifier=Modifier.align(Alignment.Center).background(Color(0x99000000), RoundedCornerShape(12.dp)).padding(horizontal=18.dp, vertical=10.dp))
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .padding(horizontal=18.dp,vertical=if(compactPlayer) 8.dp else 12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                FocusPlayerBanner()
-            if (controls || playbackError.isNotEmpty() || timedOut) Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(if(compactPlayer) 14.dp else 26.dp), tint=if(compactPlayer) Theme.base.copy(alpha=0.88f) else Color(0xD908111D)).padding(horizontal=if(compactPlayer) 10.dp else 18.dp,vertical=if(compactPlayer) 5.dp else 12.dp),verticalArrangement=Arrangement.spacedBy(if(compactPlayer) 2.dp else 4.dp)) {
+            if (voiceSeekNote.isNotEmpty() || seekNote.isNotEmpty()) Text(voiceSeekNote.ifBlank{seekNote}, color=Color.White, style=MaterialTheme.typography.headlineSmall, modifier=Modifier.align(Alignment.Center).background(Color(0x99000000), RoundedCornerShape(12.dp)).padding(horizontal=18.dp, vertical=10.dp))
+            val showOverlay=controls || playbackError.isNotEmpty() || timedOut
+            val minimal=PlayerOptions.minimalControls
+            if(showOverlay) {
                 val mediaTitle=playing?.let { if(it.type in listOf("movie","series","episode","addon","stremio")) cleanPosterTitle(it.name) else LiveIdentity.displayName(it) }.orEmpty()
-                if(compactPlayer) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    PlayerVpnShield()
+                Row(Modifier.align(Alignment.TopStart).fillMaxWidth(if(compactPlayer) .78f else .74f).padding(12.dp)
+                    .glass(RoundedCornerShape(10.dp),tint=Theme.base.copy(alpha=.88f)).padding(horizontal=9.dp,vertical=5.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    if(!minimal) {
+                        val vpn=VpnGuard.indicator
+                        Icon(if(vpn==VpnGuard.Indicator.Connected) Icons.Filled.VerifiedUser else Icons.Filled.Security,
+                            contentDescription=vpn.description,tint=vpn.tint,modifier=Modifier.size(19.dp))
+                    }
                     Text(mediaTitle,color=Color.White,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
                     if(playing?.type=="live") Text("LIVE",color=Theme.accent,style=MaterialTheme.typography.labelSmall)
-                    AvBadgeRow(avBadges,compact=true)
-                } else {
-                    Row(verticalAlignment=Alignment.CenterVertically) {
-                        PlayerVpnShield()
-                        Text(mediaTitle,color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-                    }
-                    AvBadgeRow(avBadges)
-                }
-                if(showDiagnostics) {
-                    Text(streamInfo,color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
-                    playing?.fileSize?.let { Text("File size (reported) · "+formatBytes(it)) }
-                    if(nativeActive) Text("Resume and buffering times can overlap.",color=muted,style=MaterialTheme.typography.labelSmall)
-                    Text("HDR / Atmos source metadata • TV and soundbar output not confirmed",color=muted,style=MaterialTheme.typography.labelSmall)
-                    Text("Video surface: $surfaceLabel"+if(nativeActive) "" else " · Buffer: $bufferLabel",color=muted)
-                    if(playing?.type=="live") Text("Format: $formatLabel",color=muted)
-                    if(!fireTv) TextButton(onClick={ val report=if(nativeActive) native.diagnostics() else StreamStats.report(ctx,player,streamInfo); (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("AV diagnostics",report)) }) { Text("Copy AV diagnostics") }
-                }
-                if ((!compactPlayer || showOptions) && resumedFrom > 30_000L && playing?.type != "live") Text("Resumed from ${fmtTime(resumedFrom)}", color=Color(0xFF9FB4CA),style=MaterialTheme.typography.labelSmall)
-                PlaybackStatus()
-                playing?.let { c -> if(c.type=="live") Text("Now: ${liveNow(c)?.title ?: "No guide data"}  |  Next: ${Epg.next(c)?.title ?: "-"}",style=if(compactPlayer) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyLarge,maxLines=if(compactPlayer) 1 else 2,overflow=TextOverflow.Ellipsis) }
-                if(!compactPlayer || playing?.type!="live") SeekBar(transport, seekableNow, playing?.type=="live", seekFocus, { barFocused = it }, { interaction++ }, Modifier.fillMaxWidth())
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement=Arrangement.spacedBy(if(compactPlayer) 5.dp else 8.dp)) {
-                    if(playing?.type=="live") { MediaCommand(onClick={step(-1);interaction++}){Text("Previous")}; MediaCommand(onClick={step(1);interaction++}){Text("Next")} }
-                    MediaCommand(onClick={togglePlayback();interaction++}, modifier=Modifier.focusRequester(exitFocus)){Icon(if(wantsPlay) Icons.Filled.Pause else Icons.Filled.PlayArrow,contentDescription=null,modifier=Modifier.size(20.dp));Spacer(Modifier.width(5.dp));Text(if(wantsPlay) "Pause" else "Play")}
-                    FocusPlayerCommands()
-                    if (seekableNow) { MediaCommand(onClick={seekNote=PlayerControls.seekBy(transport,-PlayerControls.SKIP_MS);interaction++}){Text("−10s")}; MediaCommand(onClick={seekNote=PlayerControls.seekBy(transport,PlayerControls.SKIP_MS);interaction++}){Text("+10s")} }
-                    MediaCommand(onClick={locations=true;interaction++}){Text("VPN · "+(VpnGuard.currentName ?: "Location"))}
-                    playing?.takeIf { it.type == "live" }?.let { LivePlayerCommands(it) }
-                    MediaCommand(onClick={showTracks=true;interaction++}){Text("Audio / CC")}
-                    MediaCommand(onClick={PlayerOptions.cycleAspect();if(!nativeActive) activeView[0]?.let{PlayerOptions.applyAspect(it)};interaction++}){Text("Aspect: ${PlayerOptions.aspect.label}")}
-                    MediaCommand(onClick={showDiagnostics=!showDiagnostics;interaction++}){Text(if(showDiagnostics) "Hide AV info" else "AV info")}
-                    MediaCommand(onClick={showOptions=!showOptions;interaction++}){Text(if(showOptions) "Less" else "Options")}
-                    MediaCommand(onClick={full=false; resetLiveNav()}){Text("Minimise")}
-                    MediaCommand(onClick={stopPlayback()}){Text("Close")}
-                }
-                if(showOptions) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    if(!nativeActive) {
-                        MediaCommand(onClick={changeSurface(!useTexture);interaction++}) { Text(surfaceLabel) }
-                    }
-                    if(canChangeFormat) MediaCommand(onClick={cycleFormat();interaction++}){Text("Format: $formatLabel")}
-
-                    if (resumedFrom > 30_000L && playing?.type != "live") MediaCommand(onClick={ transport.seekTo(0); resumedFrom = 0L; interaction++ }){Text("Start over")}
-                    if(embedded!=null) MediaCommand(onClick={
-                        embedded.alternatives=playbackError.isNotBlank() || timedOut
-                        stopPlayback()
-                    }){Text(if(playbackError.isNotBlank() || timedOut) "Review sources" else "Return to details")}
-                    else if(playing?.type=="addon" && addonOrigin!=null) MediaCommand(onClick={stopPlayback(); tab="Add-ons"; stremioOpen=addonOrigin}){Text("Return to details")}
-                    if(embedded==null && playing?.type=="movie") MediaCommand(onClick={val c=playing; stopPlayback(); movieDetails=c}){Text("Return to details")}
-                    if(playing?.type=="episode" && episodes!=null) MediaCommand(onClick={stopPlayback(); tab="Series"}){Text("Return to details")}
+                    if(!minimal) AvBadgeRow(avBadges,compact=true)
                 }
             }
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .padding(horizontal=if(compactPlayer) 12.dp else 8.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                FocusPlayerBanner()
+                if(showOverlay) Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(12.dp),tint=Theme.base.copy(alpha=.90f))
+                    .padding(horizontal=8.dp,vertical=5.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                    PlaybackStatus()
+                    val channel=playing
+                    val live=channel?.type=="live"
+                    if(live && channel!=null) Text("Now: ${liveNow(channel)?.title ?: "No guide data"} · Next: ${Epg.next(channel)?.title ?: "-"}",
+                        style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    if(!live) SeekBar(transport,seekableNow,false,seekFocus,{barFocused=it;if(it)focusLabel="Seek"},{interaction++},Modifier.fillMaxWidth())
+                    @Composable fun PrimaryIcons() {
+                        if(!minimal && live) MediaIcon("prev",Icons.Filled.SkipPrevious,"Previous channel"){step(-1)}
+                        else if(!minimal && seekableNow) MediaIcon("rewind",Icons.Filled.Replay10,"Rewind 10 seconds"){seekNote=PlayerControls.seekBy(transport,-PlayerControls.SKIP_MS)}
+                        MediaIcon("play",if(wantsPlay) Icons.Filled.Pause else Icons.Filled.PlayArrow,if(wantsPlay) "Pause" else "Play",selected=true){togglePlayback()}
+                        if(!minimal && live) MediaIcon("next",Icons.Filled.SkipNext,"Next channel"){step(1)}
+                        else if(!minimal && seekableNow) {
+                            MediaIcon("forward",Icons.Filled.Forward30,"Forward 30 seconds"){seekNote=PlayerControls.seekBy(transport,30_000L)}
+                            MediaIcon("restart",Icons.Filled.Replay,"Restart"){transport.seekTo(0);resumedFrom=0L}
+                        }
+                        if(!minimal && live) {
+                            MediaIcon("channels",Icons.Filled.List,"Switch channel"){playerChannels=true}
+                            MediaIcon("quality",Icons.Filled.HighQuality,"Choose quality"){channel?.let{liveMenu=LiveChannelMenu(it,LiveChannelPage.Quality,true)}}
+                            MediaIcon("football",Icons.Filled.SportsSoccer,"Football Focus"){focusSetup=true}
+                        }
+                    }
+                    @Composable fun SecondaryIcons() {
+                        if(!minimal) {
+                            channel?.let{c->MediaIcon("fav",if(if(live)isLiveFavourite(c) else c.name in fav) Icons.Filled.Star else Icons.Filled.StarBorder,"Favourite",selected=if(live)isLiveFavourite(c) else c.name in fav){playerFavourite(c)}}
+                            MediaIcon("audio",Icons.Filled.ClosedCaption,"Audio / CC"){showTracks=true}
+                            MediaIcon("av",Icons.Filled.Info,"AV info"){playerDiagnostics=true}
+                        }
+                        MediaIcon("options",Icons.Filled.Settings,"Options"){playbackMenu=true}
+                        if(!minimal) MediaIcon("mini",Icons.Filled.PictureInPictureAlt,"Minimise"){full=false;resetLiveNav()}
+                        MediaIcon("close",Icons.Filled.Close,"Close"){stopPlayback()}
+                    }
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val iconSize=if(compactPlayer)(34*Theme.tvScale).dp else 48.dp
+                        if(maxWidth>=iconSize*12+72.dp || minimal && maxWidth>=iconSize*3+16.dp) {
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                                Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){PrimaryIcons()}
+                                Spacer(Modifier.weight(1f))
+                                Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){SecondaryIcons()}
+                            }
+                        } else FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){PrimaryIcons();SecondaryIcons()}
+                    }
+                    if(compactPlayer) Text(focusLabel,style=MaterialTheme.typography.labelSmall,color=muted,maxLines=1,modifier=Modifier.height(15.dp))
+                }
             }
         }
     }
@@ -1592,6 +1711,12 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     if(section=="VPN") { VpnSettings() }
                     if(section=="Dropbox Sync & Backup") { DropboxSettings() }
                     if(section=="Playback") {
+                    Text("Player controls",style=MaterialTheme.typography.titleMedium,color=blue)
+                    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                        SettingsChip(!PlayerOptions.minimalControls,{PlayerOptions.setMinimalControls(false)}){Text("Compact")}
+                        SettingsChip(PlayerOptions.minimalControls,{PlayerOptions.setMinimalControls(true)}){Text("Minimal")}
+                    }
+                    Text("Minimal hides secondary icons; remote and voice commands remain available.",style=MaterialTheme.typography.labelSmall,color=muted)
                     Text("Preferred audio language",style=MaterialTheme.typography.titleLarge,color=blue)
                     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                         listOf("en" to "English","" to "Automatic","it" to "Italian","fr" to "French","de" to "German","es" to "Spanish","pt" to "Portuguese","hi" to "Hindi","ar" to "Arabic").forEach { (code,label) -> SettingsChip(selected=audioLanguage==code,onClick={audioLanguage=code;cachePrefs.edit().putString("audio_language",code).apply();player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).setPreferredAudioLanguage(code.ifBlank { null }).build()},label={Text(label)}) }

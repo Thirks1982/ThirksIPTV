@@ -51,6 +51,8 @@ enum class AspectMode(val label: String, val resizeMode: Int, val scaleX:Float=1
 object PlayerOptions {
     var aspect by mutableStateOf(AspectMode.Fit)
     var speed by mutableStateOf(1f)
+    var minimalControls by mutableStateOf(false)
+        private set
     private val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
     private var prefs: SharedPreferences? = null
 
@@ -59,7 +61,13 @@ object PlayerOptions {
         if (prefs != null) return
         val p = ctx.applicationContext.getSharedPreferences("thirks_player_options", Context.MODE_PRIVATE)
         prefs = p
+        minimalControls=p.getBoolean("minimal_controls",false)
         aspect = try { AspectMode.valueOf(p.getString("aspect", null) ?: "Fit") } catch (e: Exception) { AspectMode.Fit }
+    }
+
+    fun setMinimalControls(value:Boolean) {
+        minimalControls=value
+        prefs?.edit()?.putBoolean("minimal_controls",value)?.apply()
     }
 
     fun setSpeed(player: Player, value: Float) {
@@ -130,6 +138,10 @@ object PlayerControls {
         val h = s / 3600L; val m = (s % 3600L) / 60L; val sec = s % 60L
         return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, sec) else String.format(Locale.US, "%d:%02d", m, sec)
     }
+
+    /** Platform voice seeks supply an absolute position in milliseconds. */
+    fun voiceSeekTarget(position:Long,duration:Long):Long? =
+        if(duration<=0L || duration==C.TIME_UNSET) null else position.coerceIn(0L,(duration-1000L).coerceAtLeast(0L))
 
     /** A tap skips 10 s. Holding the key skips on every 6th repeat (about 300 ms) in growing steps. 0 means "do nothing on this repeat". */
     fun holdDelta(repeat: Int): Long = when {
