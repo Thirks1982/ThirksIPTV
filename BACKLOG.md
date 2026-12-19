@@ -770,3 +770,7 @@ User approved selectable polling. Proposed options 15, 30 (default), 60, 120 and
 - [x] Persist 15, 30, 60, 120 and 300-second score polling with a 30-second default. Use shared ESPN league scoreboards, slow at half-time, wait for scheduled kick-off when idle and respect provider backoff and quota signals. Team discovery uses cached fixtures and selected competitions. Limited-tier enrichment remains on demand.
 - [x] Use Where to watch for explicit flips and channel alternatives. Keep a persistent return command and the pinned channel's working playback settings. Wait for the retired stream to release before switching. Return is manual.
 - [ ] Device acceptance on Fire TV and mobile. Check remote focus as alerts appear and expire, in-session polling changes, unavailable and failed switches, return to main game, and VPN and single-connection behaviour.
+
+
+### Manage groups — hierarchical prefix categories (2026-12-19)
+User requested categorising Live TV groups by provider prefix (e.g. AR|) with tick/untick selection. Expandable category headers, bulk enable/disable, individual group checkboxes, tri-state selection and enabled/total counts. Preserve original names, IDs, ordering, existing visibility preferences and search. Recognise explicit prefixes conservatively; unrecognised groups remain accessible under Other. Remote and touch support. Proposed extension to Movies/TV shows and inclusion in 4K design review; not yet approved for those extensions. Planning only.
