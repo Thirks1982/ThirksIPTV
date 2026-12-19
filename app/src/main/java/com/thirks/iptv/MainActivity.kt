@@ -1401,8 +1401,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     HorizontalDivider(color=Theme.accent.copy(alpha=.18f))
                     Text("Control layout",style=MaterialTheme.typography.labelMedium,color=Theme.accent)
                     Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                        DetailCommand({PlayerOptions.setMinimalControls(false)},selected=!PlayerOptions.minimalControls){Text("Compact")}
-                        DetailCommand({PlayerOptions.setMinimalControls(true)},selected=PlayerOptions.minimalControls){Text("Minimal")}
+                        DetailCommand({PlayerOptions.saveMinimalControls(false)},selected=!PlayerOptions.minimalControls){Text("Compact")}
+                        DetailCommand({PlayerOptions.saveMinimalControls(true)},selected=PlayerOptions.minimalControls){Text("Minimal")}
                     }
                 }
             },confirmButton={DetailCommand({playbackMenu=false}){Text("Done")}})
@@ -1713,8 +1713,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     if(section=="Playback") {
                     Text("Player controls",style=MaterialTheme.typography.titleMedium,color=blue)
                     Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                        SettingsChip(!PlayerOptions.minimalControls,{PlayerOptions.setMinimalControls(false)}){Text("Compact")}
-                        SettingsChip(PlayerOptions.minimalControls,{PlayerOptions.setMinimalControls(true)}){Text("Minimal")}
+                        SettingsChip(!PlayerOptions.minimalControls,{PlayerOptions.saveMinimalControls(false)}){Text("Compact")}
+                        SettingsChip(PlayerOptions.minimalControls,{PlayerOptions.saveMinimalControls(true)}){Text("Minimal")}
                     }
                     Text("Minimal hides secondary icons; remote and voice commands remain available.",style=MaterialTheme.typography.labelSmall,color=muted)
                     Text("Preferred audio language",style=MaterialTheme.typography.titleLarge,color=blue)

@@ -65,7 +65,7 @@ object PlayerOptions {
         aspect = try { AspectMode.valueOf(p.getString("aspect", null) ?: "Fit") } catch (e: Exception) { AspectMode.Fit }
     }
 
-    fun setMinimalControls(value:Boolean) {
+    fun saveMinimalControls(value:Boolean) {
         minimalControls=value
         prefs?.edit()?.putBoolean("minimal_controls",value)?.apply()
     }
