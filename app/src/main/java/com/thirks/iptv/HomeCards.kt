@@ -34,8 +34,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-internal val homeGlass = Color(0xE626262D)
-internal val homeMuted = Color(0xFFC6C6CF)
+internal val homeGlass get() = if(Theme.midnight) Theme.panel else Color(0xE626262D)
+internal val homeMuted get() = if(Theme.midnight) Color(0xFFBBD0E7) else Color(0xFFC6C6CF)
 
 // Only TV Home uses these values; mobile and wide touch layouts retain their original sizing.
 @Composable internal fun compactHomeTv():Boolean = isTelevision(LocalContext.current)
@@ -80,8 +80,8 @@ internal fun BoxScope.HomeHeroArtwork(urls: List<String>, wide: Boolean, active:
     }
     Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
         0f to (if(compact) Color(0xFA0A131F) else Color(0xF51A1A20)),
-        0.32f to (if(compact) Color(0xE0101C2B) else Color(0xC91A1A20)),
-        0.62f to (if(compact) Color(0x70101C2B) else Color(0x351A1A20)),
+        0.32f to (if(Theme.midnight) Color(0xE0102B4D) else if(compact) Color(0xE0101C2B) else Color(0xC91A1A20)),
+        0.62f to (if(Theme.midnight) Color(0x5023598C) else if(compact) Color(0x70101C2B) else Color(0x351A1A20)),
         1f to (if(compact) Color(0x240A131F) else Color(0x081A1A20))
     )).background(Brush.verticalGradient(
         0.54f to Color.Transparent, 1f to (if(compact) Color(0xEA0A131F) else Color(0xD91A1A20))
@@ -230,7 +230,7 @@ internal fun HomeFeatured(
                         .onFocusChanged { focused = it.isFocused; if (focused) select(i) }
                         .focusLift(focused && !compact).clip(tileShape).background(homeGlass)
                         .border(if (focused) (if(compact) 2.dp else 3.dp) else 1.dp, when {
-                            focused -> Color.White
+                            focused -> Theme.focusOutline
                             index == i -> if(compact) Color(0xFF6385A3) else Color(0xBFFFFFFF)
                             else -> Color(0x26FFFFFF)
                         }, tileShape).homeActions(item) { select(i); open(item) }) {

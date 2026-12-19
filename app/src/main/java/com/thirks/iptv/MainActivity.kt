@@ -184,7 +184,7 @@ class MainActivity : ComponentActivity() {
         } else if(!ready) {
             MaterialTheme(colorScheme=darkColorScheme()) { LibraryLoadingScreen("Loading your library…") }
         } else {
-            MaterialTheme(typography=if(isTelevision(this)) Theme.tvTypography() else Typography(),colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Theme.accent, onSecondary=navy, secondaryContainer=Theme.accent.copy(alpha=0.35f), onSecondaryContainer=Color.White, background=Theme.base, onBackground=Color.White, surface=Theme.panel, onSurface=Color.White, surfaceVariant=Theme.panel.copy(alpha=1f), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=Theme.base, contentColor=Color.White) {
+            MaterialTheme(typography=if(isTelevision(this)) Theme.tvTypography() else Typography(),colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Theme.accent, onSecondary=navy, secondaryContainer=if(Theme.midnight) Theme.midnightSelection else Theme.accent.copy(alpha=0.35f), onSecondaryContainer=Color.White, background=Theme.base, onBackground=Color.White, surface=Theme.panel, onSurface=Color.White, surfaceVariant=Theme.panel.copy(alpha=1f), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=Theme.base, contentColor=Color.White) {
                 App(startupMs,openSettings)
                 LaunchedEffect(Unit) {
                     withFrameNanos { }
@@ -1669,7 +1669,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         }
                     }
                     if(section=="Appearance") {
-                    Text("Appearance",color=blue); Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) { listOf("aurora" to "Aurora Glass", "cinema" to "Cinema Glass", "adaptive" to "Adaptive Glass", "grey" to "Grey Glass", "dark" to "Dark Glass").forEach { (id,label) -> SettingsChip(selected=Theme.mode==id,onClick={Theme.set(id)},label={Text(label)}) } }
+                    Text("Appearance",color=blue); Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) { listOf("aurora" to "Aurora Glass", "cinema" to "Cinema Glass", "adaptive" to "Adaptive Glass", "grey" to "Grey Glass", "dark" to "Dark Glass", Theme.MIDNIGHT to "Midnight Blue").forEach { (id,label) -> SettingsChip(selected=Theme.mode==id,onClick={Theme.set(id)},label={Text(label)}) } }
                     Text("TV interface density",color=blue)
                     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Compact","Standard","Large").forEach { size -> SettingsChip(selected=Theme.tvDensity==size,onClick={Theme.changeTvDensity(size)},label={Text(size)}) } }
                     Text("Adjusts TV text and channel/guide spacing. Phone layout is unchanged.",color=muted,style=MaterialTheme.typography.bodySmall)
@@ -2081,10 +2081,15 @@ private fun BoxScope.ScreenArtwork(
             else coil.request.ImageRequest.Builder(ctx).data(screenArt).crossfade(300).build()
         }
         AsyncImage(model=image,contentDescription=null,modifier=Modifier.matchParentSize(),
+            alpha=if(Theme.midnight && !isDetail) 0.55f else 1f,
             contentScale=ContentScale.Crop,alignment=if(showHomeArt) Alignment.CenterEnd else Alignment.TopCenter,
             onSuccess={ if(showHomeArt) lastImage=it.result.memoryCacheKey },
             onError={ if(showHomeArt && homeActive && artIndex<homeArt.lastIndex) artIndex++ })
-        if (showHomeArt) {
+        if (showHomeArt && Theme.midnight) {
+            Box(Modifier.matchParentSize()
+                .background(Brush.horizontalGradient(listOf(Theme.base.copy(alpha=0.87f),Color.Transparent)))
+                .background(Brush.verticalGradient(listOf(Theme.glow.copy(alpha=0.14f),Theme.base.copy(alpha=0.94f)))))
+        } else if (showHomeArt) {
             Box(Modifier.matchParentSize()
                 .background(Brush.horizontalGradient(
                     0f to Color(0xE308101C), 0.36f to Color(0x9208101C), 0.72f to Color.Transparent))
@@ -2092,7 +2097,7 @@ private fun BoxScope.ScreenArtwork(
                     0f to Color(0x7507101D), 0.25f to Color.Transparent,
                     0.53f to Color(0x3607101D), 0.83f to Color(0xDA07101D), 1f to Color(0xFA07101D))))
         } else {
-            val shades = if (isDetail) listOf(0.44f, 0.64f, 0.86f) else if(compactCatalogue) listOf(0.84f,0.89f,0.97f) else listOf(0.72f, 0.83f, 0.95f)
+            val shades = if (isDetail) listOf(0.44f, 0.64f, 0.86f) else if(Theme.midnight) listOf(0.40f,0.56f,0.83f) else if(compactCatalogue) listOf(0.84f,0.89f,0.97f) else listOf(0.72f, 0.83f, 0.95f)
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(shades.map { Theme.base.copy(alpha = it) })))
         }
     }

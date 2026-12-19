@@ -43,12 +43,12 @@ internal fun Modifier.compactTvFocus(focused:Boolean,selected:Boolean=false,enab
     val shape=RoundedCornerShape(if(control) 9.dp else 10.dp)
     val fill=when {
         !enabled -> Theme.panel.copy(alpha=0.20f)
-        selected -> Color(0xFF304C66)
-        control -> Theme.panel.copy(alpha=0.65f)
+        selected -> if(Theme.midnight) Theme.midnightSelection else Color(0xFF304C66)
+        control -> if(Theme.midnight) Theme.panel else Theme.panel.copy(alpha=0.65f)
         else -> Color.Transparent
     }
     val outline=when {
-        focused -> Color.White
+        focused -> Theme.focusOutline
         !enabled -> Color(0x208CA8BF)
         selected || control -> Color(0x556D8BA6)
         else -> Color.Transparent

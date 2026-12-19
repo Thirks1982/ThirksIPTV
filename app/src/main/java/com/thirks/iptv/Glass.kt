@@ -24,13 +24,13 @@ import androidx.compose.ui.unit.dp
  */
 fun Modifier.glass(shape: Shape = RoundedCornerShape(20.dp), focused: Boolean = false, tint: Color = Color.Transparent): Modifier = this
     .clip(shape)
-    .background(tint, shape)
-    .background(Brush.verticalGradient(if(Theme.mode=="dark") listOf(Color(0x1CFFFFFF), Color(0x0AFFFFFF), Color(0x05FFFFFF)) else listOf(Color(0x23FFFFFF), Color(0x0DFFFFFF), Color(0x06FFFFFF))), shape)
+    .background(if (Theme.midnight && tint == Color.Transparent) Theme.panel.copy(alpha=0.84f) else tint, shape)
+    .background(Brush.verticalGradient(if(Theme.midnight) listOf(Color(0x1484C5FF),Color(0x03265080)) else if(Theme.mode=="dark") listOf(Color(0x1CFFFFFF), Color(0x0AFFFFFF), Color(0x05FFFFFF)) else listOf(Color(0x23FFFFFF), Color(0x0DFFFFFF), Color(0x06FFFFFF))), shape)
     .background(if (focused) Theme.accent.copy(alpha=if(Theme.mode=="dark") 0.12f else 0.18f) else Color.Transparent, shape)
     .border(
         if (focused) 2.dp else 1.dp,
         if (focused) Brush.linearGradient(listOf(Color.White, Theme.accent.copy(alpha=0.9f)))
-        else Brush.linearGradient(if(Theme.mode=="dark") listOf(Color(0x45FFFFFF), Color(0x18FFFFFF), Color(0x26FFFFFF)) else listOf(Color(0x58FFFFFF), Color(0x12FFFFFF))),
+        else Brush.linearGradient(if(Theme.midnight) listOf(Color(0x3879B2DE),Color(0x1279B2DE)) else if(Theme.mode=="dark") listOf(Color(0x45FFFFFF), Color(0x18FFFFFF), Color(0x26FFFFFF)) else listOf(Color(0x58FFFFFF), Color(0x12FFFFFF))),
         shape)
 
 /** Small layer-only animation: no remeasure, no bitmap blur, and no animated shadows. */
@@ -40,12 +40,12 @@ fun Modifier.glass(shape: Shape = RoundedCornerShape(20.dp), focused: Boolean = 
 }
 
 /** Native, size-aware gradients; no raster texture, blur or enlarged background bitmap. */
-fun Modifier.glassBackdrop(): Modifier = if(Theme.mode!="dark") legacyGlassBackdrop() else this.drawWithCache {
+fun Modifier.glassBackdrop(): Modifier = if(Theme.mode!="dark" && !Theme.midnight) legacyGlassBackdrop() else this.drawWithCache {
     val dark=Theme.mode=="dark"
     val background=if(dark) Brush.linearGradient(
         colors=listOf(Color(0xFF090B0F),Color(0xFF1B2028),Color(0xFF101319),Color(0xFF080A0E)),
         start=Offset.Zero,end=Offset(size.width,size.height)
-    ) else Brush.linearGradient(listOf(Theme.base,Theme.panel.copy(alpha=1f),Theme.base),end=Offset(size.width,size.height))
+    ) else Brush.linearGradient(listOf(Color(0xFF0C1E38),Color(0xFF102B4D),Theme.base),end=Offset(size.width,size.height))
     val radius=(size.maxDimension*0.85f).coerceAtLeast(1f)
     val center=Offset(size.width*0.82f,0f)
     val light=Brush.radialGradient(listOf(if(dark) Color(0x243E495A) else Theme.glow.copy(alpha=0.26f),Color.Transparent),center=center,radius=radius)
