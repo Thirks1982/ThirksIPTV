@@ -182,7 +182,16 @@ class MainActivity : ComponentActivity() {
         if(failed) {
             StartupRecoveryScreen { openSettings=it; failed=false; attempt++ }
         } else if(!ready) {
-            MaterialTheme(colorScheme=darkColorScheme()) { LibraryLoadingScreen("Loading your library…") }
+            MaterialTheme(colorScheme=darkColorScheme(primary=Theme.accent,background=Theme.base,onBackground=Color.White)) {
+                Box(Modifier.fillMaxSize().glassBackdrop(),contentAlignment=Alignment.Center) {
+                    Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark),contentDescription="ThirksIPTV",modifier=Modifier.size(76.dp))
+                        Text("ThirksIPTV",style=MaterialTheme.typography.headlineSmall,color=Color.White,fontWeight=FontWeight.SemiBold)
+                        LinearProgressIndicator(modifier=Modifier.width(160.dp).height(3.dp),color=Theme.accent,trackColor=Theme.panel)
+                        Text("Loading your library…",style=MaterialTheme.typography.bodySmall,color=homeMuted)
+                    }
+                }
+            }
         } else {
             MaterialTheme(typography=if(isTelevision(this)) Theme.tvTypography() else Typography(),colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Theme.accent, onSecondary=navy, secondaryContainer=if(Theme.midnight) Theme.midnightSelection else Theme.accent.copy(alpha=0.35f), onSecondaryContainer=Color.White, background=Theme.base, onBackground=Color.White, surface=Theme.panel, onSurface=Color.White, surfaceVariant=Theme.panel.copy(alpha=1f), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=Theme.base, contentColor=Color.White) {
                 App(startupMs,openSettings)
@@ -1819,6 +1828,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             }
 
             @Composable fun ColumnScope.HomePane() {
+                val visibleLive=remember(tick){Store.visible("live")}
+                val pages=movieState.pages.toMap()+seriesState.pages.toMap()
+                val loadedCats=(movieState.manifests.values.flatten()+seriesState.manifests.values.flatten()).distinct()
+                val availablePages=remember(pages,loadedCats) { loadedCats.associateWith { pages[it] ?: CataloguePage() } }
+                val homeSources=remember(movieCatalogue,visibleSeries,visibleLive,availablePages) {
+                    HomeSources(movieCatalogue,visibleSeries,visibleLive,availablePages)
+                }
+                val favouriteChannels=remember(tick,fav,visibleLive){liveRows(visibleLive.filter(::isLiveFavourite))}
                 HomeScreen(Store.state.channels.size, remember(tick,playing,movieState.byId,seriesState.byId){
                     Library.recent().filter { !Store.hideChannelPlaceholders() || !Store.isChannelPlaceholder(it) }
                         .mapNotNull { c ->
@@ -1867,7 +1884,15 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     active=homeActive, navigationFocused=wide && headerFocused,
                     catalogueLoading=movieState.homeRows==null || seriesState.homeRows==null,
                     navigation=homeNavigation, liveQuality=liveQuality, playing=playing, guideRevision=tick,
-                    guideSources=::eligible, onGuideVisible={ homeGuideVisible=it })
+                    guideSources=::eligible, onGuideVisible={ homeGuideVisible=it },homeSources=homeSources,favouriteLive=favouriteChannels,onPinOpen={ pin ->
+                        if(pin.kind=="addon") homeSources.catalogue(pin)?.let { cat ->
+                            val dest=if(cat.type=="movie") "Movies" else "Series"
+                            select(dest);catalogues.getValue(dest).source=CatalogueSource.ADDONS;catalogues.getValue(dest).selected=cat
+                        } else homeSources.group(pin)?.let { group ->
+                            if(pin.kind=="live") { select("Live TV");liveRecent=false;guideMode=false;liveGrp=group }
+                            else { val dest=if(pin.kind=="movie") "Movies" else "Series";select(dest);catalogues.getValue(dest).source=CatalogueSource.IPTV;catalogues.getValue(dest).selected=null;category=group }
+                        }
+                    })
             }
 
             val browsePane: @Composable ColumnScope.() -> Unit = {

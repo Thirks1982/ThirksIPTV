@@ -232,7 +232,7 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
         Column(Modifier.fillMaxWidth(), verticalArrangement=Arrangement.spacedBy(6.dp)) {
             if (fixtures.isNotEmpty()) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val cardWidth = if(compact) homeTvLandscapeWidth else if(wide) ((maxWidth-30.dp)/4).coerceIn(166.dp,270.dp) else 182.dp
+                    val cardWidth = if(compact) homeTvLandscapeWidth else (if(wide) ((maxWidth-30.dp)/4).coerceIn(166.dp,270.dp) else 182.dp)*LocalHomeSize.current.scale
                     key(slug) {
                         LazyRow(state = homeRowState("fixtures:$slug"), horizontalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 10.dp),
                             contentPadding = PaddingValues(if(compact) 2.dp else 3.dp)) {
@@ -248,7 +248,7 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
                                     .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color(0x26FFFFFF), shape)
                                     .clickable { selectedId = e.id }.padding(horizontal=8.dp,vertical=if(wide) 7.dp else 10.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    SportImage(e, SportShape.Landscape, hideScores, active && !dialog, Modifier.fillMaxWidth().height(84.dp))
+                                    SportImage(e, SportShape.Landscape, hideScores, active && !dialog, Modifier.fillMaxWidth().height(84.dp*LocalHomeSize.current.scale))
                                     Text(if (ufcOnly) e.title else e.home + " v " + e.away, color = Color.White, style = MaterialTheme.typography.labelMedium,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(kickoff(if (hideScores) e.copy(score="") else e, now), color = if(e.phase=="in" && e.savedAt==null) Color(0xFF77FFBE) else Color(0xFFCFEAFF), style = MaterialTheme.typography.labelSmall, maxLines = 1)

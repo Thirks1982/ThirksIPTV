@@ -212,7 +212,7 @@ internal fun CompactHomeSportCard(event:SportEvent, now:Long, active:Boolean, hi
             listOf(event.home to event.homeBadge,event.away to event.awayBadge).forEach { (name,badge) ->
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
                     horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                    Crest(name,badge,(23 * Theme.tvScale).dp)
+                    Crest(name,badge,(23 * Theme.tvScale * LocalHomeSize.current.scale).dp)
                     Text(name,color=Color.White,fontWeight=FontWeight.SemiBold,
                         style=MaterialTheme.typography.labelLarge,maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
@@ -221,7 +221,7 @@ internal fun CompactHomeSportCard(event:SportEvent, now:Long, active:Boolean, hi
             // Strip selects aspect-safe art. A compact fallback shows the headliner;
             // the complete fight card remains in the original details destination.
             SportImage(event,SportShape.Strip,hideScores,active,
-                Modifier.fillMaxWidth().height((56 * Theme.tvScale).dp))
+                Modifier.fillMaxWidth().height((56 * Theme.tvScale * LocalHomeSize.current.scale).dp))
             Text(event.title,color=Color.White,fontWeight=FontWeight.SemiBold,
                 style=MaterialTheme.typography.labelLarge,maxLines=2,overflow=TextOverflow.Ellipsis)
         }
@@ -256,7 +256,7 @@ internal fun SportBanner(events: List<SportEvent>, now: Long, active: Boolean, h
             items(events,key={it.id}) { event ->
                 var focused by remember { mutableStateOf(false) }
                 val shape=RoundedCornerShape(21.dp)
-                Box(Modifier.width(width).height(if(wide) 156.dp else 282.dp).then(homeFocus("sport:${event.id}"))
+                Box(Modifier.width(width*LocalHomeSize.current.scale).height((if(wide) 156.dp else 282.dp)*LocalHomeSize.current.scale).then(homeFocus("sport:${event.id}"))
                     .onFocusChanged { focused=it.isFocused }.focusLift(focused,1.012f).clip(shape)
                     .background(Color(0xff151a22)).border(if(focused) 3.dp else 1.dp,
                         if(focused) Color.White else Color(0x40ffffff),shape).clickable { open(event) }) {

@@ -49,6 +49,7 @@ internal fun ColumnScope.CatalogueGrid(
     focus:(Channel)->Unit, compactTv:Boolean=false
 ) {
     val scope=rememberCoroutineScope()
+    val context=androidx.compose.ui.platform.LocalContext.current
     val urls=remember { Addons.saved() }
     val enabled=state.source!=CatalogueSource.IPTV
     val term=query.trim()
@@ -204,6 +205,8 @@ internal fun ColumnScope.CatalogueGrid(
             CatalogueFilter(compactTv,selected==cat,"${cat.addon} · ${cat.name}") { select(null,cat) }
         }
     }
+    val pin=if(searching) null else selected?.let(::homeCataloguePin) ?: category?.takeIf { it in categories }?.let{homeGroupPin(kind,it)}
+    var pinned by remember(pin) { mutableStateOf(pin!=null && HomeLayout.load(context).pins.any{it.id==pin.id}) }
     val pending=if(searching) pendingSearch>0 else enabled && (state.loading.isNotEmpty() || index.running)
     val failed=if(searching) failedSearch>0 else enabled && (index.errors.isNotEmpty() || snapshot.values.any { it.failed })
     if(index.running) Text("Catalogues · ${index.completed} complete · ${index.total-index.completed} outstanding",style=MaterialTheme.typography.labelSmall)
@@ -214,9 +217,10 @@ internal fun ColumnScope.CatalogueGrid(
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement=Arrangement.spacedBy(CompactTvLayout.gap),verticalAlignment=Alignment.CenterVertically) {
             Text(resultText,style=MaterialTheme.typography.labelSmall)
+            if(pin!=null) CompactTvControl(onClick={pinHome(context,pin);pinned=true},enabled=!pinned){Text(if(pinned) "Added to Home" else "+ Add to Home")}
             if(enabled && !searching) CataloguePagination(state,index,cats,selected,snapshot,compactTv,scope)
         }
-    } else Text(resultText,style=MaterialTheme.typography.labelSmall)
+    } else Row(verticalAlignment=Alignment.CenterVertically) { Text(resultText,style=MaterialTheme.typography.labelSmall,modifier=Modifier.weight(1f)); if(pin!=null) TextButton(onClick={pinHome(context,pin);pinned=true},enabled=!pinned){Text(if(pinned) "Added to Home" else "Add to Home")} }
     LaunchedEffect(visible.isEmpty(),category,source,selected,query) {
         visible.getOrNull(state.grid.firstVisibleItemIndex)?.let { focus(it.first.card(it.second)) }
     }

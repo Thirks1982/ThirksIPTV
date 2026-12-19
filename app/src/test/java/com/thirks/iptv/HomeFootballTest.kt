@@ -5,6 +5,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HomeFootballTest {
+    @Test fun homeSizeInheritanceAndPinnedOrder() {
+        val pin=HomePin("pin:test","movie","Test catalogue")
+        val layout=HomeLayout(defaultSize=HomeSize.Large,sizes=mapOf(pin.id to HomeSize.Small),pins=listOf(pin),slotOrder=listOf(pin.id,HomeRow.Featured.name))
+        assertEquals(HomeSize.Small,layout.sizeFor(pin.id))
+        assertEquals(HomeSize.Large,layout.sizeFor(HomeRow.Featured.name))
+        assertEquals(listOf(pin.id,HomeRow.Featured.name),layout.slots.take(2))
+    }
+
     @Test fun cinematicHomeDefaultsAndHeadings() {
         val layout = HomeLayout()
         assertEquals("Below featured",layout.position)
@@ -22,7 +30,7 @@ class HomeFootballTest {
         assertEquals(listOf(HomeRow.Featured, HomeRow.Sport, HomeRow.Teams), legacy.order.take(3))
         assertEquals(setOf("eng.1"), legacy.competitions)
         val hidden = HomeLayout.fromPreferences("Hidden", emptySet(), null, emptySet())
-        assertEquals(setOf(HomeRow.Sport, HomeRow.Teams, HomeRow.Ufc), hidden.hidden)
+        assertEquals(setOf(HomeRow.Sport, HomeRow.Teams, HomeRow.Ufc, HomeRow.FavouriteLive), hidden.hidden)
     }
 
     @Test fun savedHomeOrderKeepsHiddenRowsAndAddsMissingSections() {

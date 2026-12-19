@@ -340,7 +340,7 @@ internal fun Modifier.selectWithHold(open: () -> Unit, holdLabel: String, hold: 
     LazyRow(state = homeRowState(), contentPadding = PaddingValues(horizontal = if(compact) 2.dp else 4.dp),
         horizontalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 8.dp)) {
         items(list) { c ->
-            Box(Modifier.width(if(compact && poster) homeTvPosterWidth else width.dp)) {
+            Box(Modifier.width(if(compact && poster) homeTvPosterWidth else if(compact && !poster) homeTvLandscapeWidth else (width * LocalHomeSize.current.scale).dp)) {
                 MediaCard(c, poster, onFocused = focus, home = true, modifier = homeFocus(Library.id(c)),compactCatalogue=compact) { action(c) }
             }
         }
@@ -355,7 +355,7 @@ internal fun Modifier.selectWithHold(open: () -> Unit, holdLabel: String, hold: 
         items(list, key = { Library.id(it.item) }) { w ->
             var focused by remember { mutableStateOf(false) }
             val shape = RoundedCornerShape(12.dp)
-            Column(Modifier.width(if(compact) homeTvLandscapeWidth else if (wide) 252.dp else 208.dp)
+            Column(Modifier.width(if(compact) homeTvLandscapeWidth else (if (wide) 252.dp else 208.dp)*LocalHomeSize.current.scale)
                 .then(homeFocus(Library.id(w.item))).onFocusChanged {
                     focused = it.isFocused
                     if (focused) focus(w.item)
@@ -434,7 +434,8 @@ private object HomeCache {
 @Composable internal fun HomeScreen(count: Int, recent: List<Channel>, cont: List<WatchProgress>, watch: List<Channel>, live: List<Channel>, libraryMovies: List<Channel>, series: List<Channel>,
                            onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit, wide:Boolean=false, onHomeArt: (List<String>) -> Unit, onFixturePlay: (SportEvent,Channel) -> Unit, active: Boolean, navigationFocused: Boolean, catalogueLoading: Boolean,
     navigation: HomeNavigation, liveQuality: LiveQuality, playing: Channel?, guideRevision: Int,
-    guideSources: (Channel) -> List<Channel>, onGuideVisible: (Boolean) -> Unit
+    guideSources: (Channel) -> List<Channel>, onGuideVisible: (Boolean) -> Unit,
+    homeSources:HomeSources, favouriteLive:List<Channel>, onPinOpen:(HomePin)->Unit
 ) {
     val context = LocalContext.current
     val compact=compactHomeTv()
@@ -442,7 +443,7 @@ private object HomeCache {
     DisposableEffect(context) {
         val prefs = context.getSharedPreferences("home_football", 0)
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key in setOf("competitions", "competition_selection_custom", "rows", "hidden_rows", "position")) {
+            if (key == null || key in setOf("competitions", "competition_selection_custom", "rows", "hidden_rows", "position","default_size","row_sizes","pinned_rows","slot_order","hidden_pins")) {
                 layout = HomeLayout.load(context)
             }
         }
@@ -509,7 +510,15 @@ private object HomeCache {
     val trendingMovies=content.movies
     val trendingSeries=content.series
     val added=content.added
-    val featuredList=content.featured
+    val cachedFeaturedState=remember(homeSources.movies,watched,metadataKey,Store.state.active,Store.state.xtream,Store.state.playlistUrl){mutableStateOf(emptyList<Triple<Channel,String,String>>())}
+    LaunchedEffect(cachedFeaturedState) {
+        cachedFeaturedState.value=withContext(Dispatchers.IO){FeaturedLineup.restore(context,homeSources.movies,watched)}
+    }
+    val cachedFeatured=cachedFeaturedState.value
+    val featuredList=if(catalogueLoading && cachedFeatured.isNotEmpty()) cachedFeatured else content.featured.ifEmpty { cachedFeatured }
+    LaunchedEffect(content.featured,catalogueLoading) {
+        if(!catalogueLoading && content.featured.isNotEmpty()) withContext(Dispatchers.IO){FeaturedLineup.save(context,content.featured)}
+    }
     val savedFeatured = navigation.featuredItem
     val savedIndex = remember(featuredList, savedFeatured) {
         featuredList.indexOfFirst { Library.id(it.first) == savedFeatured }
@@ -632,7 +641,15 @@ private object HomeCache {
         }
         LaunchedEffect(urls, active) { if (active) onHomeArt(urls) }
     }
-    if (customise) CustomiseHome(layout, { customise = false }) {
+    val pinChoices by produceState(emptyList<HomePin>(),customise,homeSources) {
+        if(customise) value=withContext(Dispatchers.Default){homeSources.choices()}
+    }
+    val pinCardsState=remember(layout.pins,layout.hiddenPins,homeSources){mutableStateOf(emptyMap<String,List<Channel>>())}
+    LaunchedEffect(pinCardsState) {
+        pinCardsState.value=withContext(Dispatchers.Default){layout.pins.filterNot{it.id in layout.hiddenPins}.associate { it.id to homeSources.cards(it) }}
+    }
+    val pinCards=pinCardsState.value
+    if (customise) CustomiseHome(layout,pinChoices, { customise = false }) {
         layout = it
         customise = false
     }
@@ -655,7 +672,7 @@ private object HomeCache {
             }
         }
     }
-    val visibleRows = remember(layout, unfinished.isNotEmpty(), recentLive.isNotEmpty(), watch.isNotEmpty(),
+    val visibleRows = remember(layout, unfinished.isNotEmpty(), recentLive.isNotEmpty(), favouriteLive.isNotEmpty(), watch.isNotEmpty(),
         trendingMovieCards.isNotEmpty(), trendingSeriesCards.isNotEmpty(), addedCards.isNotEmpty(),
         addedShows.value.isNotEmpty(), recentMovies.isNotEmpty(), recentSeries.isNotEmpty(),
         movieCards.isNotEmpty(), seriesCards.isNotEmpty()) {
@@ -664,6 +681,7 @@ private object HomeCache {
                 HomeRow.Featured, HomeRow.Sport, HomeRow.Teams, HomeRow.Ufc -> true
                 HomeRow.Continue -> unfinished.isNotEmpty()
                 HomeRow.RecentLive -> recentLive.isNotEmpty()
+                HomeRow.FavouriteLive -> favouriteLive.isNotEmpty()
                 HomeRow.Watchlist -> watch.isNotEmpty()
                 HomeRow.TrendingMovies -> trendingMovieCards.isNotEmpty()
                 HomeRow.TrendingShows -> trendingSeriesCards.isNotEmpty()
@@ -676,8 +694,9 @@ private object HomeCache {
             }
         }
     }
+    val displaySlots=layout.slots.filter { id -> visibleRows.any{it.name==id} || layout.pins.any{it.id==id && id !in layout.hiddenPins} }
     val rowKeys by rememberUpdatedState(
-        visibleRows.map { it.name } + (if (count == 0) listOf("connect") else emptyList()) + "customise"
+        displaySlots + (if (count == 0) listOf("connect") else emptyList()) + "customise"
     )
     val restoreTarget = remember { navigation.lastFocus }
     LaunchedEffect(restoreTarget) {
@@ -698,9 +717,26 @@ private object HomeCache {
         contentPadding = PaddingValues(start = if(compact) 6.dp else if (wide) 16.dp else 4.dp,
             end = if(compact) 6.dp else if (wide) 16.dp else 4.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(if(compact) 7.dp else if (wide) 18.dp else 16.dp)) {
-        for (section in visibleRows) item(section.name, contentType = section) {
-            HomeRowScope(navigation, section.name) {
+        for (slot in displaySlots) item(slot, contentType = "home-row") {
+            val section=HomeRow.entries.firstOrNull{it.name==slot}
+            HomeRowScope(navigation, slot, layout.sizeFor(slot)) {
                 when (section) {
+                    null -> {
+                        val pin=layout.pins.firstOrNull{it.id==slot}
+                        if(pin!=null) Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                            val cards=pinCards[slot].orEmpty()
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                                Text(pin.label,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                                if(cards.isNotEmpty()) HomeCommand(onClick={onPinOpen(pin)},modifier=homeFocus("view-all")){Text("View all")}
+                            }
+                            if(cards.isEmpty()) Text("No items available",color=homeMuted,style=MaterialTheme.typography.bodySmall)
+                            else if(pin.kind=="live") CardRow(cards,false,170,onPlay,focusRow)
+                            else CardRow(cards,true,146,onOpen,focusRow)
+                        }
+                    }
+                    HomeRow.FavouriteLive -> Section(section.label) {
+                        CardRow(favouriteLive,false,170,onPlay,focusRow)
+                    }
                     HomeRow.Featured -> HomeFeatured(
                         count, snapshot == null || catalogueLoading, featuredList, heroIndex, featuredScroll,
                         cinematic, heroArt, tileArt, wide, heroActive, ::selectHero,

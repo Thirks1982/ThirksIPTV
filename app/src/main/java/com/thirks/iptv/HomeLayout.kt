@@ -2,6 +2,8 @@ package com.thirks.iptv
 
 import android.content.Context
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -36,7 +38,8 @@ internal enum class HomeRow(val label: String) {
     RecentMovies("Recently watched movies"),
     RecentShows("Recently watched TV shows & add-ons"),
     Movies("Movies"),
-    Shows("TV shows")
+    Shows("TV shows"),
+    FavouriteLive("Favourite Channels")
 }
 
 internal data class HomeLayout(
@@ -44,8 +47,18 @@ internal data class HomeLayout(
     val competitions: Set<String> = emptySet(),
     val order: List<HomeRow> = HomeRow.entries.toList(),
     val hidden: Set<HomeRow> = emptySet(),
-    val selectionCustom: Boolean = false
+    val selectionCustom: Boolean = false,
+    val defaultSize: HomeSize = HomeSize.Standard,
+    val sizes: Map<String, HomeSize> = emptyMap(),
+    val pins: List<HomePin> = emptyList(),
+    val slotOrder: List<String> = emptyList(),
+    val hiddenPins: Set<String> = emptySet()
 ) {
+    val slots: List<String> get() {
+        val all = order.map { it.name } + pins.map { it.id }
+        return (slotOrder.filter { it in all } + all).distinct()
+    }
+    fun sizeFor(id: String) = sizes[id] ?: defaultSize
     fun heading(slug: String, label: String?) = when (slug) {
         "selected" -> "Fixtures"
         "mine" -> "My teams"
@@ -63,6 +76,11 @@ internal data class HomeLayout(
             .putStringSet("hidden_rows", hidden.map { it.name }.toSet())
             .putStringSet("competitions", competitions)
             .putBoolean("competition_selection_custom", true)
+            .putString("default_size",defaultSize.name)
+            .putStringSet("row_sizes",sizes.map { "${it.key}=${it.value.name}" }.toSet())
+            .putString("pinned_rows",com.google.gson.Gson().toJson(pins))
+            .putString("slot_order",slots.joinToString(","))
+            .putStringSet("hidden_pins",hiddenPins)
             .apply()
     }
 
@@ -74,7 +92,15 @@ internal data class HomeLayout(
                 SportsCompetitionPrefs.selected(ctx),
                 prefs.getString("rows", null),
                 prefs.getStringSet("hidden_rows", emptySet()).orEmpty()
-            ).copy(selectionCustom = true)
+            ).copy(selectionCustom = true,
+                defaultSize = HomeSize.entries.firstOrNull { it.name == prefs.getString("default_size",null) } ?: HomeSize.Standard,
+                sizes = prefs.getStringSet("row_sizes",emptySet()).orEmpty().mapNotNull { entry ->
+                    HomeSize.entries.firstOrNull { it.name == entry.substringAfter('=') }?.let { entry.substringBefore('=') to it }
+                }.toMap(),
+                pins = runCatching { com.google.gson.Gson().fromJson(prefs.getString("pinned_rows","[]"),Array<HomePin>::class.java).orEmpty().toList() }.getOrDefault(emptyList()),
+                slotOrder = prefs.getString("slot_order","").orEmpty().split(',').filter { it.isNotBlank() },
+                hiddenPins = prefs.getStringSet("hidden_pins",emptySet()).orEmpty()
+            )
         }
 
         internal fun fromPreferences(position: String?, competitions: Set<String>, rows: String?, hidden: Set<String>): HomeLayout {
@@ -100,15 +126,23 @@ internal data class HomeLayout(
             val hiddenRows = if (rows == null && position == "Hidden") sports.toSet()
                 else defaults.filter { it.name in hidden || (it == HomeRow.Sport &&
                     rows?.split(',')?.contains(it.name) != true && "Teams" in hidden && "Ufc" in hidden) }.toSet()
-            return HomeLayout(position ?: "Below featured", competitions, order, hiddenRows)
+            return HomeLayout(position ?: "Below featured", competitions, order, hiddenRows + if (rows?.split(',')?.contains(HomeRow.FavouriteLive.name) == true) emptySet() else setOf(HomeRow.FavouriteLive))
         }
     }
 }
 
 @Composable
-internal fun CustomiseHome(layout: HomeLayout, close: () -> Unit, save: (HomeLayout) -> Unit) {
+internal fun CustomiseHome(layout: HomeLayout, choicesForPins: List<HomePin>, close: () -> Unit, save: (HomeLayout) -> Unit) {
     val ctx = LocalContext.current
-    var order by remember { mutableStateOf(layout.order) }
+    var order by remember { mutableStateOf(layout.slots) }
+    var pins by remember { mutableStateOf(layout.pins) }
+    var hiddenPins by remember { mutableStateOf(layout.hiddenPins) }
+    var defaultSize by remember { mutableStateOf(layout.defaultSize) }
+    var sizes by remember { mutableStateOf(layout.sizes) }
+    var adding by remember { mutableStateOf(false) }
+    var previewId by remember { mutableStateOf(HomeRow.Featured.name) }
+    var renaming by remember { mutableStateOf<HomePin?>(null) }
+    var renameText by remember { mutableStateOf("") }
     var hidden by remember { mutableStateOf(layout.hidden) }
     var selected by remember { mutableStateOf(layout.competitions) }
     var catalogue by remember { mutableStateOf(Sports.catalogue) }
@@ -126,7 +160,7 @@ internal fun CustomiseHome(layout: HomeLayout, close: () -> Unit, save: (HomeLay
         catalogue + (seen - catalogue.keys).toList().sortedBy { it.second }.toMap()
     }
 
-    fun move(row: HomeRow, offset: Int) {
+    fun move(row: String, offset: Int) {
         val from = order.indexOf(row)
         val to = from + offset
         if (to in order.indices) order = order.toMutableList().apply {
@@ -136,40 +170,96 @@ internal fun CustomiseHome(layout: HomeLayout, close: () -> Unit, save: (HomeLay
     }
 
     if (manageCompetitions) ManageSportsCompetitions(choices, selected, { manageCompetitions = false }, { selected = it }, persist = false)
+    if (adding) {
+        var query by remember { mutableStateOf("") }
+        AlertDialog(onDismissRequest={adding=false},title={Text("Add catalogue or group")},
+            text={ Column {
+                SettingsButton(onClick={ showTvEditor(ctx,query,"Filter catalogues and groups",false,false) { query=it } }) { Text(query.ifBlank { "Filter list" }) }
+                LazyColumn(Modifier.heightIn(max=340.dp)) {
+                    items(choicesForPins.filter { c -> pins.none { it.id==c.id } && c.label.contains(query,true) },key={it.id}) { pin ->
+                        SettingsButton(onClick={pins=pins+pin;order=order+pin.id;adding=false}) { Text(pin.label) }
+                    }
+                }
+                if(choicesForPins.none { c -> pins.none { it.id==c.id } && c.label.contains(query,true) }) Text("No matching available groups or catalogues")
+            } },confirmButton={TextButton(onClick={adding=false}){Text("Close")}})
+    }
+    renaming?.let { pin ->
+        AlertDialog(onDismissRequest={renaming=null},title={Text("Rename row")},
+            text={SettingsButton(onClick={showTvEditor(ctx,renameText,"Row name",false,false){renameText=it.take(100)}}){Text(renameText)}},
+            confirmButton={TextButton(onClick={pins=pins.map { if(it.id==pin.id) it.copy(label=renameText.trim().ifBlank { pin.label }) else it };renaming=null}) { Text("Save") }},
+            dismissButton={TextButton(onClick={renaming=null}){Text("Cancel")}})
+    }
     AlertDialog(
         onDismissRequest = close,
-        modifier = Modifier.widthIn(max = 650.dp).fillMaxWidth(0.94f),
+        modifier = Modifier.widthIn(max = 900.dp).fillMaxWidth(0.94f),
         properties = DialogProperties(usePlatformDefaultWidth = false),
         title = { Text("Customise Home") },
         text = {
             BoxWithConstraints {
-                val singleLine = maxWidth >= 460.dp
+                val singleLine = maxWidth >= 560.dp
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 430.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(order, key = { it.name }) { row ->
+                    item("default-size") {
+                        Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                            Text("Default card size")
+                            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                            HomeSize.entries.forEach { size -> CompactTvControl(onClick={defaultSize=size},selected=defaultSize==size){Text(size.label)} }
+                            }
+                        }
+                    }
+                    item("size-preview") {
+                        val size=sizes[previewId] ?: defaultSize
+                        val landscape=previewId in listOf(HomeRow.Featured.name,HomeRow.Continue.name,HomeRow.RecentLive.name,HomeRow.FavouriteLive.name,HomeRow.Sport.name,HomeRow.Teams.name,HomeRow.Ufc.name) || pins.any{it.id==previewId && it.kind=="live"}
+                        Text("Size preview · "+(HomeRow.entries.firstOrNull{it.name==previewId}?.label ?: pins.firstOrNull{it.id==previewId}?.label ?: "Home"),style=MaterialTheme.typography.labelSmall)
+                        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                            repeat(3) {
+                                Box(Modifier.width((if(landscape) 170.dp else 96.dp)*size.scale).height((if(landscape) 24.dp else 36.dp)*size.scale).compactTvFocus(false,control=true))
+                            }
+                        }
+                    }
+                    item("add-pin") {
+                        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                            CompactTvControl(onClick={adding=true}){Text("+ Add catalogue or group")}
+                            CompactTvControl(onClick={
+                                defaultSize=HomeSize.Standard;sizes=emptyMap()
+                                order=HomeRow.entries.map{it.name}+pins.map{it.id}
+                                hidden=setOf(HomeRow.FavouriteLive);hiddenPins=emptySet()
+                            }){Text("Reset layout")}
+                        }
+                    }
+                    items(order, key = { it }) { id ->
+                        val row=HomeRow.entries.firstOrNull { it.name==id }
+                        val pin=pins.firstOrNull { it.id==id }
+                        val isHidden=if(row!=null) row in hidden else id in hiddenPins
+                        val options=listOf<HomeSize?>(null)+HomeSize.entries
+                        val current=options.indexOf(sizes[id]).coerceAtLeast(0)
+                        fun resize(delta:Int) {
+                            previewId=id
+                            val value=options[(current+delta+options.size)%options.size]
+                            sizes=if(value==null) sizes-id else sizes+(id to value)
+                        }
                         val controls: @Composable () -> Unit = {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
-                                TvCommand({ hidden = if (row in hidden) hidden - row else hidden + row }) {
-                                    Text(if (row in hidden) "Show" else "Hide")
+                                CompactTvControl(onClick={resize(-1)}) { Text("‹") }
+                                Text(sizes[id]?.label ?: "Default",Modifier.width(52.dp),style=MaterialTheme.typography.labelMedium)
+                                CompactTvControl(onClick={resize(1)}) { Text("›") }
+                                CompactTvControl(onClick={
+                                    if(row!=null) hidden=if(isHidden) hidden-row else hidden+row
+                                    else hiddenPins=if(isHidden) hiddenPins-id else hiddenPins+id
+                                }) { Text(if(isHidden) "Show" else "Hide") }
+                                CompactTvControl(onClick={move(id,-1)},enabled=id!=order.first()){Text("↑")}
+                                CompactTvControl(onClick={move(id,1)},enabled=id!=order.last()){Text("↓")}
+                                if(pin!=null) {
+                                    CompactTvControl(onClick={renaming=pin;renameText=pin.label}){Text("Rename")}
+                                    CompactTvControl(onClick={pins=pins-pin;order=order-id;sizes=sizes-id;hiddenPins=hiddenPins-id}){Text("Remove")}
                                 }
-                                TvCommand({ move(row, -1) }, enabled = row != order.first()) { Text("↑ Up") }
-                                TvCommand({ move(row, 1) }, enabled = row != order.last()) { Text("↓ Down") }
                             }
                         }
-                        val label: @Composable (Modifier) -> Unit = { modifier ->
-                            Text(row.label, modifier, fontWeight = FontWeight.Medium)
-                        }
-                        if (singleLine) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                label(Modifier.weight(1f))
-                                controls()
-                            }
-                        } else Column {
-                            label(Modifier)
+                        if(singleLine) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            Text(row?.label ?: pin?.label.orEmpty(),Modifier.weight(1f),maxLines=2)
                             controls()
-                        }
+                        } else Column { Text(row?.label ?: pin?.label.orEmpty());controls() }
                     }
                     if (showFootball) {
                         item("football-settings") {
@@ -183,7 +273,7 @@ internal fun CustomiseHome(layout: HomeLayout, close: () -> Unit, save: (HomeLay
         },
         confirmButton = {
             SettingsButton(onClick = {
-                val updated = layout.copy(order = order, hidden = hidden, competitions = selected, selectionCustom = true)
+                val updated = layout.copy(order = order.mapNotNull { id -> HomeRow.entries.firstOrNull { it.name==id } }, hidden = hidden, competitions = selected, selectionCustom = true,defaultSize=defaultSize,sizes=sizes,pins=pins,slotOrder=order,hiddenPins=hiddenPins)
                 updated.save(ctx)
                 save(updated)
             }) { Text("Save") }
@@ -216,11 +306,14 @@ internal class HomeNavigation {
     }
 }
 
+internal enum class HomeSize(val label:String,val scale:Float) { Small("Small",0.78f), Standard("Standard",1f), Large("Large",1.28f), XL("XL",1.65f) }
+internal val LocalHomeSize=staticCompositionLocalOf { HomeSize.Standard }
+
 private val LocalHomeRow = staticCompositionLocalOf<Pair<HomeNavigation, String>?> { null }
 
 @Composable
-internal fun HomeRowScope(navigation: HomeNavigation, row: String, content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalHomeRow provides (navigation to row), content = content)
+internal fun HomeRowScope(navigation: HomeNavigation, row: String, size:HomeSize=HomeSize.Standard, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalHomeRow provides (navigation to row), LocalHomeSize provides size, content = content)
 }
 
 @Composable

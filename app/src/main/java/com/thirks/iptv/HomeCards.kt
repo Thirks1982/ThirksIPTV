@@ -45,8 +45,8 @@ internal val homeMuted get() = if(Theme.midnight) Color(0xFFBBD0E7) else Color(0
     if(compactHomeTv()) CompactTvControl(onClick=onClick,modifier=modifier,content=content)
     else RemoteButton(onClick=onClick,modifier=modifier,content=content)
 }
-internal val homeTvLandscapeWidth get() = (170 * Theme.tvScale).dp
-internal val homeTvPosterWidth get() = (CompactTvLayout.cataloguePosterWidth - 6.dp).coerceAtLeast(64.dp)
+internal val homeTvLandscapeWidth: androidx.compose.ui.unit.Dp @Composable get() = (170 * Theme.tvScale * LocalHomeSize.current.scale).dp
+internal val homeTvPosterWidth: androidx.compose.ui.unit.Dp @Composable get() = ((CompactTvLayout.cataloguePosterWidth - 6.dp)*LocalHomeSize.current.scale).coerceAtLeast(64.dp)
 
 
 @Composable
@@ -120,7 +120,7 @@ internal fun HomeRecentChannels(
             val name = remember(channel) { LiveIdentity.displayName(channel) }
             var focused by remember { mutableStateOf(false) }
             val shape = RoundedCornerShape(12.dp)
-            Column(Modifier.width(if(compact) homeTvLandscapeWidth else if (wide) 236.dp else 205.dp)
+            Column(Modifier.width(if(compact) homeTvLandscapeWidth else (if (wide) 236.dp else 205.dp)*LocalHomeSize.current.scale)
                 .then(homeFocus(quality.key(channel))).onFocusChanged { focused = it.isFocused }
                 .then(if(compact) Modifier.compactTvFocus(focused,control=true)
                     else Modifier.focusLift(wide && focused).clip(shape).background(homeGlass)
@@ -166,7 +166,7 @@ internal fun HomeFeatured(
     Column(Modifier.fillMaxWidth().onFocusChanged { onFocus(it.hasFocus) }.focusGroup(),
         verticalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 8.dp)) {
         val shape = RoundedCornerShape(if(compact) 12.dp else 17.dp)
-        Box(Modifier.fillMaxWidth().heightIn(min = if(compact) (154 * Theme.tvScale).dp else if (wide) 218.dp else 208.dp)
+        Box(Modifier.fillMaxWidth().heightIn(min = (if(compact) (154 * Theme.tvScale).dp else if (wide) 218.dp else 208.dp)*LocalHomeSize.current.scale)
             .clip(shape).background(if(compact) Color(0xFF111D2B) else Color(0xFF202027)).border(1.dp, Color(0x20FFFFFF), shape)) {
             HomeHeroArtwork(urls, wide, active)
             Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(if (wide) 0.64f else 0.92f)
@@ -216,7 +216,7 @@ internal fun HomeFeatured(
             }
         }
         if (wide && titles.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val tileWidth = if(compact) homeTvLandscapeWidth else ((maxWidth - 44.dp) / 4).coerceIn(118.dp, 225.dp)
+            val tileWidth = if(compact) homeTvLandscapeWidth else ((maxWidth - 44.dp) / 4).coerceIn(118.dp, 225.dp)*LocalHomeSize.current.scale
             val width = with(LocalDensity.current) { tileWidth.roundToPx() }
             LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 12.dp),
                 contentPadding = PaddingValues(if(compact) 2.dp else 4.dp)) {
