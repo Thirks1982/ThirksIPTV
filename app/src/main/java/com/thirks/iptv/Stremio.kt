@@ -12,10 +12,10 @@ import java.util.concurrent.ConcurrentHashMap
 
 data class StAddon(val url: String, val name: String, val version: String, val description: String, val manifest: JsonObject)
 data class StCat(val addonUrl: String, val addon: String, val type: String, val id: String, val name: String, val search: Boolean, val searchOnly: Boolean, val pagination:Boolean = false)
-data class StVideo(val id: String, val title: String, val season: Int, val episode: Int)
+data class StVideo(val id: String, val title: String, val season: Int, val episode: Int, val thumbnail:String?=null, val runtime:String?=null)
 data class StMeta(val id: String, val type: String, val name: String, val poster: String = "", val background: String = "",
                   val description: String = "", val rating: String = "", val year: String = "", val genres: String = "",
-                  val videos: List<StVideo> = emptyList(), val trailer: String = "", val imdbId:String = "", val tmdbId:String = "")
+                  val videos: List<StVideo> = emptyList(), val trailer: String = "", val imdbId:String = "", val tmdbId:String = "", val runtime:String?=null, val director:String?=null)
 data class StSource(val addon: String, val name: String, val detail: String, val url: String, val playable: Boolean, val note: String, val advertisedSize:Long?=null)
 
 /** Stremio add-on client. Reuses Addons for storage and the hardened HTTPS-only fetch (no redirects, 200 only). */
@@ -148,13 +148,13 @@ object Stremio {
         fun int(v: JsonObject, k: String) = v.get(k)?.takeIf { it.isJsonPrimitive }?.asString?.toDoubleOrNull()?.toInt() ?: 0
         val vids = Addons.rows(o, "videos").mapNotNull { v ->
             val vid = Addons.str(v, "id"); if (vid.isBlank()) null
-            else StVideo(vid, Addons.str(v, "title").ifBlank { Addons.str(v, "name") }, int(v, "season"), int(v, "episode").let { if (it == 0) int(v, "number") else it }) }
+            else StVideo(vid, Addons.str(v, "title").ifBlank { Addons.str(v, "name") }, int(v, "season"), int(v, "episode").let { if (it == 0) int(v, "number") else it },Addons.str(v,"thumbnail").takeIf{it.startsWith("http")},Addons.str(v,"runtime").ifBlank{Addons.str(v,"duration")}.takeIf{it.isNotBlank()}) }
             .sortedWith(compareBy<StVideo>({ if (it.season == 0) Int.MAX_VALUE else it.season }, { it.episode }))
         return StMeta(id, Addons.str(o, "type"), Addons.str(o, "name"), Addons.str(o, "poster"), Addons.str(o, "background"), Addons.str(o, "description"),
             Addons.str(o, "imdbRating"), Addons.str(o, "releaseInfo").ifBlank { Addons.str(o, "year") }, strs(o, "genres").joinToString(", "), vids,
             Addons.rows(o, "trailers").firstOrNull { Addons.str(it, "type").equals("Trailer", true) }?.let { Addons.str(it, "source") }.orEmpty()
                 .ifBlank { Addons.rows(o, "trailerStreams").firstOrNull()?.let { Addons.str(it, "ytId") }.orEmpty() },
-            Addons.str(o,"imdb_id").ifBlank { id.removePrefix("imdb:") }, Addons.str(o,"tmdb_id").ifBlank { if(id.startsWith("tmdb:")) id.substringAfter(":") else "" })
+            Addons.str(o,"imdb_id").ifBlank { id.removePrefix("imdb:") }, Addons.str(o,"tmdb_id").ifBlank { if(id.startsWith("tmdb:")) id.substringAfter(":") else "" },Addons.str(o,"runtime").takeIf{it.isNotBlank()},strs(o,"director").joinToString(", ").ifBlank{Addons.str(o,"director")}.takeIf{it.isNotBlank()})
     }
     data class Browse(val titles:List<StMeta>,val offset:Int,val ended:Boolean,val time:Long=android.os.SystemClock.elapsedRealtime())
     private val browse=object:LinkedHashMap<String,Browse>(16,0.75f,true){

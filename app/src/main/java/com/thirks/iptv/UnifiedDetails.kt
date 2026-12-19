@@ -4,6 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -233,59 +236,18 @@ internal fun UnifiedDetails(
         metas.firstOrNull { it.trailer.isNotBlank() }?.trailer.orEmpty()
     }
     BackHandler { close() }
-    LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+    val tv=isTelevision(ctx)
+    val year=detailsYear(title.releaseYear.orEmpty().ifBlank{details.info["releasedate"].orEmpty()}.ifBlank{details.info["releaseDate"].orEmpty()}.ifBlank{metas.firstOrNull{it.year.isNotBlank()}?.year.orEmpty()})
+    val score=detailsScore(details.info["rating"].orEmpty().ifBlank{title.rating}.ifBlank{metas.firstOrNull{it.rating.isNotBlank()}?.rating.orEmpty()}.ifBlank{rating?.tmdb.orEmpty()})
+    val runtime=if(details.series) "" else detailsRuntime(details.info["duration"].orEmpty().ifBlank{metas.firstNotNullOfOrNull{it.runtime?.takeIf{v->v.isNotBlank()}}.orEmpty()})
+    val meta=listOf(year,score.takeIf{it.isNotBlank()}?.let{"★ $it"}.orEmpty(),runtime).filter{it.isNotBlank()}.joinToString(" · ")
+    val synopsis=details.info["plot"].orEmpty().ifBlank { metas.firstOrNull { it.description.isNotBlank() }?.description.orEmpty() }
+        .ifBlank { details.info["description"].orEmpty() }.ifBlank { title.plot }.ifBlank { rating?.overview.orEmpty() }.ifBlank { "Synopsis unavailable." }
+    LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(if(tv) 4.dp else 8.dp)) {
         item {
-            TvCommand(close) { Text("‹ Back") }
-            DetailArtworkPanel(title.name,title.logo.ifBlank { metas.firstOrNull()?.poster.orEmpty() },backdrop,96.dp) {
-                val sources=listOfNotNull("IPTV".takeIf { details.iptv.isNotEmpty() },"Add ons".takeIf { details.addons.isNotEmpty() })
-                Text("Catalogue · "+sources.joinToString(" / "))
-                Text(listOfNotNull(title.releaseYear?.takeIf { it.isNotBlank() } ?: metas.firstOrNull { it.year.isNotBlank() }?.year,
-                    details.info["rating"]?.takeIf { it.isNotBlank() } ?: title.rating.ifBlank { metas.firstOrNull { it.rating.isNotBlank() }?.rating.orEmpty() }.ifBlank { rating?.tmdb.orEmpty() }.takeIf { it.isNotBlank() }?.let { "★ $it" },details.info["duration"]?.takeIf { it.isNotBlank() },details.info["director"]?.takeIf { it.isNotBlank() }).joinToString(" · "))
-                Text(details.info["plot"].orEmpty().ifBlank { metas.firstOrNull { it.description.isNotBlank() }?.description.orEmpty() }
-                    .ifBlank { details.info["description"].orEmpty() }.ifBlank { title.plot }.ifBlank { rating?.overview.orEmpty() }.ifBlank { "Synopsis unavailable." },maxLines=4)
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                if(old!=null) {
-                    val resume=immediate.firstOrNull { it.url==old.item.url } ?: best
-                    if(resume!=null) {
-                        RemoteButton({ start(resume,old.pos) }) {
-                            Text("Resume · "+fmtTime(old.pos))
-                        }
-                    }
-                }
-                if(best!=null) RemoteButton({ start(best,0L) }) { Text("Watch now") }
-                if(showChooser || canFind || (best==null && immediate.isNotEmpty())) RemoteButton({ chooser=true }) { Text("Choose source") }
-                if(details.series && trailer.isNotBlank()) TvCommand({ video(trailer,title.name) }) { Text("Trailer") }
-                RemoteButton({ where=true }) { Text("Where to Watch") }
-            }
-            if(finding || !details.loaded && immediate.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if(details.series) TvCommand({ episodesExpanded=!episodesExpanded }) { Text(if(episodesExpanded) "Hide episodes" else "Show episodes") }
-            if(!details.loaded) Text("Loading details…")
-            if(details.failures>0) Text(if(details.series && episodeNumbers.isEmpty()) "Episode retrieval failed" else "Some source details are unavailable")
-            if(details.series && details.loaded && details.failures==0 && episodeNumbers.isEmpty()) Text("No episodes available")
-            if(details.series && episodesExpanded && episodeNumbers.isNotEmpty()) {
-                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    episodeNumbers.map { it.season }.distinct().forEach { season ->
-                        FilterChip(selected=(details.season ?: selected?.season)==season,onClick={
-                            details.season=season
-                            details.episode=episodeNumbers.first { it.season==season }
-                        },label={Text("Season $season")})
-                    }
-                }
-            }
-        }
-        if(episodesExpanded) items(episodeNumbers.filter { it.season==(details.season ?: selected?.season) },key={it.label()}) { number ->
-            val name=metas.firstNotNullOfOrNull { meta ->
-                meta.videos.firstOrNull { it.season==number.season && it.episode==number.episode }?.title?.takeIf { it.isNotBlank() }
-            } ?: episodes[number]?.firstOrNull()?.name?.replace(Regex("""(?i)^S\d+E\d+\s*"""),"").orEmpty()
-            TvCommand({ details.episode=number },Modifier.fillMaxWidth()) {
-                Text(listOfNotNull("✓".takeIf { selected==number },number.label(),name.takeIf { it.isNotBlank() },
-                    previous(number)?.let { fmtTime(it.pos) }).joinToString(" · "))
-            }
-        }
-        item {
-            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                TvCommand({
+            DetailActions {
+                DetailCommand(close) { Text("‹ Back") }
+                DetailCommand({
                     if(onList) watchItems.distinctBy { it.url }.forEach { if(Library.inWatch(Library.watch(),it)) Library.toggleWatch(it) }
                     else Library.toggleWatch(original)
                     onList=!onList
@@ -293,14 +255,66 @@ internal fun UnifiedDetails(
                 }) { Text(if(onList) "✓ On watchlist" else "Add to watchlist") }
                 if(!details.series) {
                     val watched=Library.isWatched(watchMarker) || details.iptv.any { Library.isWatched(it.channel) }
-                    TvCommand({
+                    DetailCommand({
                         Library.setWatched(watchMarker,!watched)
                         details.iptv.forEach { Library.setWatched(it.channel,!watched) }
-                    }) { Text(if(watched) "Mark unwatched" else "Mark watched") }
+                    }) { Text(if(watched) "Mark as unwatched" else "Mark as watched") }
                 }
-                if(!details.series && trailer.isNotBlank()) TvCommand({ video(trailer,title.name) }) { Text("Trailer") }
+                if(trailer.isNotBlank()) DetailCommand({ video(trailer,title.name) }) { Text("▶ Trailer") }
             }
-            DiscoveryRows(title,details.info["cast"].orEmpty().ifBlank { details.info["actors"].orEmpty() },trailer,video,openRelated)
+            DetailArtworkPanel(title.name,title.logo.ifBlank { metas.firstOrNull()?.poster.orEmpty() },backdrop,if(tv) (80*Theme.tvScale).dp else 96.dp,metadata=meta) {
+                val sources=listOfNotNull("IPTV".takeIf { details.iptv.isNotEmpty() },"Add ons".takeIf { details.addons.isNotEmpty() })
+                if(sources.isNotEmpty()) Text(sources.joinToString(" · "),style=MaterialTheme.typography.labelSmall,color=Theme.accent)
+                DetailSynopsis(synopsis)
+                DetailActions {
+                    if(old!=null) {
+                        val resume=immediate.firstOrNull { it.url==old.item.url } ?: best
+                        if(resume!=null) DetailCommand({ start(resume,old.pos) }) { Text("Resume · "+fmtTime(old.pos)) }
+                    }
+                    if(best!=null) DetailCommand({ start(best,0L) }) { Text("Watch now") }
+                    if(showChooser || canFind || (best==null && immediate.isNotEmpty())) DetailCommand({ chooser=true }) { Text("Choose source") }
+                    if(canFind) DetailCommand({ find() },enabled=!finding) { Text("Find streams") }
+                    DetailCommand({ where=true }) { Text("Where to Watch") }
+                }
+            }
+            if(finding || !details.loaded && immediate.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+            if(!details.loaded) Text("Loading details…",style=MaterialTheme.typography.labelSmall)
+            if(details.failures>0) Text(if(details.series && episodeNumbers.isEmpty()) "Episode retrieval failed" else "Some source details are unavailable",style=MaterialTheme.typography.labelSmall)
+            if(details.series && details.loaded && details.failures==0 && episodeNumbers.isEmpty()) Text("No episodes available")
+        }
+        if(details.series) item {
+            DetailActions {
+                Text("Episodes",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                DetailCommand({ episodesExpanded=!episodesExpanded }) { Text(if(episodesExpanded) "Hide episodes" else "Show episodes") }
+                if(episodesExpanded) episodeNumbers.map { it.season }.distinct().forEach { season ->
+                    DetailCommand({
+                        details.season=season
+                        details.episode=episodeNumbers.first { it.season==season }
+                    },selected=(details.season ?: selected?.season)==season){Text(if(season==0) "Specials" else "Season $season")}
+                }
+            }
+            if(episodesExpanded) {
+                val numbers=episodeNumbers.filter { it.season==(details.season ?: selected?.season) }
+                val rowState=androidx.compose.foundation.lazy.rememberLazyListState()
+                LaunchedEffect(details.season,numbers) {
+                    val index=numbers.indexOf(selected)
+                    if(index>=0) rowState.scrollToItem(index)
+                }
+                LazyRow(state=rowState,horizontalArrangement=Arrangement.spacedBy(5.dp),contentPadding=PaddingValues(vertical=3.dp)) {
+                    items(numbers,key={it.label()}) { number ->
+                        val episodeMeta=metas.firstNotNullOfOrNull { meta -> meta.videos.firstOrNull { it.season==number.season && it.episode==number.episode } }
+                        val provider=episodes[number]?.firstOrNull()
+                        val name=episodeMeta?.title?.takeIf{it.isNotBlank()} ?: provider?.name?.replace(Regex("""(?i)^S\d+E\d+\s*"""),"").orEmpty()
+                        DetailEpisodeCard(number.label(),name,episodeMeta?.thumbnail.orEmpty().ifBlank{provider?.logo.orEmpty()},detailsRuntime(episodeMeta?.runtime.orEmpty().ifBlank{provider?.episodeRuntime.orEmpty()}),previous(number),selected==number) {
+                            details.episode=number
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            DiscoveryRows(title,details.info["cast"].orEmpty().ifBlank { details.info["actors"].orEmpty() },trailer,video,openRelated,
+                providerDirector=details.info["director"].orEmpty().ifBlank{metas.firstNotNullOfOrNull{it.director?.takeIf{v->v.isNotBlank()}}.orEmpty()},trailerInHeader=trailer.isNotBlank())
         }
     }
     if(where) AlertDialog(onDismissRequest={where=false},title={Text("Where to Watch")},text={

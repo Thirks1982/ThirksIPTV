@@ -95,7 +95,7 @@ class XtreamClient(private val x: Xtream) {
                 val ext=o.s("container_extension").ifBlank { "mkv" }
                 val link=try { StreamUrl.build(x,"series",id,ext) } catch(_:IllegalArgumentException) { return@mapNotNull null }
                 Channel(EpisodeNumber(season,n).label()+"  "+o.s("title"),link,
-                    logo=info.s("movie_image"),plot=info.s("plot"),rating=info.s("rating"),type="episode",streamId=id,seriesId=seriesId)
+                    logo=info.s("movie_image"),plot=info.s("plot"),rating=info.s("rating"),type="episode",streamId=id,seriesId=seriesId,episodeRuntime=info.s("duration").takeIf{it.isNotBlank()})
             }
         }.sortedBy { episodeNumber(it.name) }
     }

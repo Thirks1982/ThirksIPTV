@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -57,7 +58,7 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
 /** A Stremio title stored as a Channel so it can live in the same watchlist as your Xtream movies and series. */
 internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group = m.type, logo = m.poster, type = "stremio", streamId = m.id, plot = m.description, rating = m.rating, imdbId=m.imdbId, tmdbId=m.tmdbId, releaseYear=m.year.take(4))
 
-@Composable fun StremioScreen(onWatchChanged: () -> Unit = {}, initial: Channel? = null, onInitialConsumed: () -> Unit = {}, onPlaybackOrigin: (Channel) -> Unit = {}, onArtworkChanged: (String,Boolean) -> Unit = {_,_->}, play: (Channel) -> Unit) {
+@Composable fun StremioScreen(onWatchChanged: () -> Unit = {}, initial: Channel? = null, onInitialConsumed: () -> Unit = {}, onPlaybackOrigin: (Channel) -> Unit = {}, onArtworkChanged: (String,Boolean) -> Unit = {_,_->}, openRelated:(Channel)->Unit={}, play: (Channel) -> Unit) {
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
     remember(ctx) { Stremio.initHiding(ctx) }   // synchronous, so hidden and reordered catalogues apply from the first frame
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }
@@ -284,37 +285,61 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
                 val seasons = remember(m) { m.videos.map { it.season }.distinct() }
                 val sel = season ?: seasons.firstOrNull { it > 0 } ?: seasons.firstOrNull()
                 val dScroll = rememberScrollState()
-                Column(Modifier.fillMaxSize().tvScroll(dScroll).verticalScroll(dScroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TextButton(onClick = { detail=null }) { Text("‹ Back") }
+                val tv=isTelevision(ctx)
+                var onList by remember(m.id){mutableStateOf(Library.inWatch(Library.watch(),stremioChannel(m)))}
+                var where by remember(m.id){mutableStateOf(false)}
+                var expanded by remember(m.id){mutableStateOf(true)}
+                val marker=stremioChannel(m).copy(type=m.type,name=m.name+detailsYear(m.year).takeIf{it.isNotBlank()}?.let{" ($it)"}.orEmpty())
+                val trailer=extractYoutubeId(m.trailer)
+                val meta=listOf(detailsYear(m.year),detailsScore(m.rating).takeIf{it.isNotBlank()}?.let{"★ $it"}.orEmpty(),if(m.type=="movie")detailsRuntime(m.runtime.orEmpty()) else "").filter{it.isNotBlank()}.joinToString(" · ")
+                if(where) AlertDialog(onDismissRequest={where=false},title={Text("Where to Watch")},text={
+                    Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())){WhereToWatchCard(m.name,m.type=="series",m.id,m.year,initiallyExpanded=true)}
+                },confirmButton={TextButton(onClick={where=false}){Text("Close")}})
+                Column(Modifier.fillMaxSize().tvScroll(dScroll).verticalScroll(dScroll), verticalArrangement = Arrangement.spacedBy(if(tv) 4.dp else 10.dp)) {
+                    DetailActions {
+                        DetailCommand({detail=null}){Text("‹ Back")}
+                        DetailCommand({Library.toggleWatch(stremioChannel(m));onList=Library.inWatch(Library.watch(),stremioChannel(m));onWatchChanged()}){Text(if(onList) "✓ On watchlist" else "Add to watchlist")}
+                        if(m.type=="movie") {
+                            val watched=Library.isWatched(marker)
+                            DetailCommand({Library.setWatched(marker,!watched)}){Text(if(watched) "Mark as unwatched" else "Mark as watched")}
+                        }
+                        if(trailer.isNotBlank())DetailCommand({trailerKey=trailer to m.name}){Text("▶ Trailer")}
+                    }
                     var fallbackArt by remember(m.id,m.type){mutableStateOf("")}
-                    LaunchedEffect(m.id,m.type,m.background){if(!isTelevision(ctx) && !m.background.startsWith("http"))fallbackArt=withContext(Dispatchers.IO){Ratings.backdrop(m.name,m.type=="series")}}
-                    DetailArtworkPanel(m.name,m.poster,m.background.takeIf{it.startsWith("http")} ?: if(isTelevision(ctx)) detailArt else fallbackArt,if(isTelevision(ctx)) 140.dp else 100.dp) {
-                        Text(listOf(m.year,m.genres,if(m.rating.isNotBlank()) "★ ${m.rating}" else "").filter{it.isNotBlank()}.joinToString(" · "),color=Color.LightGray,style=MaterialTheme.typography.bodySmall)
+                    LaunchedEffect(m.id,m.type,m.background){if(!tv && !m.background.startsWith("http"))fallbackArt=withContext(Dispatchers.IO){Ratings.backdrop(m.name,m.type=="series")}}
+                    DetailArtworkPanel(m.name,m.poster,m.background.takeIf{it.startsWith("http")} ?: if(tv) detailArt else fallbackArt,if(tv) (104*Theme.tvScale).dp else 100.dp,metadata=meta) {
+                        Text("Add ons",color=Theme.accent,style=MaterialTheme.typography.labelSmall)
+                        DetailSynopsis(m.description.ifBlank{"No description available."})
                         val previous=(Library.progress().map{it.item}+Library.recent()).firstOrNull { c ->
                             c.type=="addon" && c.url.isNotBlank() && (c.streamId==m.type+":"+m.id || (m.type=="series" && c.streamId.startsWith("series:"+m.id+":")))
                         }
-                        if(previous!=null) {
-                            RemoteButton(onClick={onPlaybackOrigin(stremioChannel(m));play(previous)}){Text("Previous link"+Library.resumeFrom(previous).takeIf{it>0}?.let{" · "+fmtTime(it)}.orEmpty())}
-                            if(m.type=="series") RemoteButton(onClick={openStreams("series",previous.streamId.substringAfter(':'),previous.name)}){Text("Streams for previous episode")}
+                        DetailActions {
+                            if(previous!=null) {
+                                DetailCommand({onPlaybackOrigin(stremioChannel(m));play(previous)}){Text("Previous link"+Library.resumeFrom(previous).takeIf{it>0}?.let{" · "+fmtTime(it)}.orEmpty())}
+                                if(m.type=="series")DetailCommand({openStreams("series",previous.streamId.substringAfter(':'),previous.name)}){Text("Streams for previous episode")}
+                            }
+                            if(m.type!="series")DetailCommand({openStreams(m.type,m.id,m.name)}){Text("Find streams")}
+                            DetailCommand({where=true}){Text("Where to Watch")}
                         }
-                        if(m.type!="series") RemoteButton(onClick={openStreams(m.type,m.id,m.name)}){Text("Streams")}
-                        var onList by remember(m.id){mutableStateOf(Library.inWatch(Library.watch(),stremioChannel(m)))}
-                        RemoteButton(onClick={Library.toggleWatch(stremioChannel(m));onList=Library.inWatch(Library.watch(),stremioChannel(m));onWatchChanged()}){Text(if(onList) "✓ On watchlist" else "＋ Add to watchlist")}
-                        if(m.trailer.isNotBlank()) RemoteButton(onClick={trailerKey=m.trailer to m.name}){Text("▶ Trailer")}
-                        Text(m.description.ifBlank{"No description available."},color=Color.White)
                     }
-                    WhereToWatchCard(m.name, m.type == "series", m.id, m.year)
                     if (m.type == "series") {
-                        if (m.videos.isEmpty()) Text("No episode list from your add-ons yet.", color = muted)
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            seasons.forEach { s -> FilterChip(selected = s == sel, onClick = { season = s }, label = { Text(if (s == 0) "Specials" else "Season $s") }) }
+                        if (m.videos.isEmpty()) Text("No episode list from your Add ons yet.", color = muted)
+                        DetailActions {
+                            Text("Episodes",style=MaterialTheme.typography.titleMedium)
+                            DetailCommand({expanded=!expanded}){Text(if(expanded) "Hide episodes" else "Show episodes")}
+                            if(expanded) seasons.forEach { s -> DetailCommand({season=s},selected=s==sel){Text(if(s==0) "Specials" else "Season $s")} }
                         }
-                        m.videos.filter { it.season == sel }.forEach { v ->
-                            SRow(onClick = { openStreams("series", v.id, "${m.name} S${v.season}E${v.episode}") }) {
-                                Text("${v.episode}. ${v.title.ifBlank { "Episode ${v.episode}" }}", color = Color.White)
+                        val episodeProgress=remember(m.id,Library.progressRevision.intValue){Library.progress()}
+                        if(expanded) LazyRow(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                            items(m.videos.filter{it.season==sel},key={it.id}){v->
+                                val progress=episodeProgress.firstOrNull{it.item.type=="addon" && it.item.streamId=="series:"+v.id}
+                                DetailEpisodeCard(EpisodeNumber(v.season,v.episode).label(),v.title,v.thumbnail.orEmpty(),detailsRuntime(v.runtime.orEmpty()),progress) {
+                                    openStreams("series",v.id,"${m.name} S${v.season}E${v.episode}")
+                                }
                             }
                         }
                     }
+                    DiscoveryRows(marker,"",trailer,{id,name->trailerKey=id to name},openRelated,providerDirector=m.director.orEmpty(),trailerInHeader=trailer.isNotBlank())
                 }
             }
             else -> Column(Modifier.fillMaxSize()) {

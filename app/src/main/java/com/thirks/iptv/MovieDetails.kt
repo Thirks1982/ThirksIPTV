@@ -83,38 +83,40 @@ fun MovieDetailsScreen(
     val backdrop=info["backdrop"].orEmpty().takeIf{it.startsWith("http")} ?: fallbackArt
     SideEffect { onArtworkChanged(backdrop.takeIf{it.startsWith("http")} ?: poster) }
     val scroll = rememberScrollState()
+    var where by remember(movie){mutableStateOf(false)}
+    val year=detailsYear(movie.releaseYear.orEmpty().ifBlank{info["releasedate"].orEmpty()}.ifBlank{Ratings.clean(movie.name).second.orEmpty()})
+    val score=detailsScore(info["rating"].orEmpty().ifBlank{movie.rating}.ifBlank{rating?.tmdb.orEmpty()})
+    val meta=listOf(year,score.takeIf{it.isNotBlank()}?.let{"★ $it"}.orEmpty(),detailsRuntime(info["duration"].orEmpty().ifBlank{movie.episodeRuntime.orEmpty()})).filter{it.isNotBlank()}.joinToString(" · ")
+    if(where) AlertDialog(onDismissRequest={where=false},title={Text("Where to Watch")},text={
+        Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())){WhereToWatchCard(movie.name,initiallyExpanded=true)}
+    },confirmButton={TextButton(onClick={where=false}){Text("Close")}})
     Column(
-        Modifier.fillMaxSize().tvScroll(scroll).verticalScroll(scroll).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        Modifier.fillMaxSize().tvScroll(scroll).verticalScroll(scroll).padding(if(tv) 4.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if(tv) 4.dp else 10.dp)
     ) {
-        TextButton(onClick = back) { Text("‹ Back") }
-        DetailArtworkPanel(cleanPosterTitle(movie.name),poster,backdrop,if(tv) 146.dp else 104.dp) {
-            Text(listOf(info["releasedate"].orEmpty(),info["duration"].orEmpty(),info["genre"].orEmpty(),info["rating"].orEmpty().ifBlank{movie.rating}).filter{it.isNotBlank()}.joinToString(" · "),color=Color.LightGray,style=MaterialTheme.typography.bodySmall)
-            val scores=listOfNotNull(rating?.imdb?.takeIf{it.isNotBlank()}?.let{"IMDb $it"+rating?.imdbVotes?.takeIf{v->v.isNotBlank()}?.let{v->" ($v)"}.orEmpty()},rating?.tmdb?.takeIf{it.isNotBlank() && it!="0.0"}?.let{"TMDB $it"})
-            if(scores.isNotEmpty()) Text(scores.joinToString(" · "),color=Color(0xFFFFD166),fontWeight=FontWeight.Bold)
-            else if(!Ratings.enabled) Text("Add a TMDB or OMDb key in Settings for ratings.",color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
+        DetailActions {
+            DetailCommand(back){Text("‹ Back")}
+            DetailCommand({Library.toggleWatch(movie);onList=Library.inWatch(Library.watch(),movie);onChanged()}){Text(if(onList) "✓ On watchlist" else "Add to watchlist")}
             if(movie.type=="movie") {
-                val quality=remember(movie,MovieQuality.revision){ MovieQuality.summary(movie,true) }
-                val measured=MovieQuality.measured(movie)
-                val label=if(measured) "Stream" else "Listed"
-                if(quality.isNotBlank()) Text("$label · $quality",color=Color(0xFF81E6ED),style=MaterialTheme.typography.labelLarge)
+                val watched=Library.isWatched(movie)
+                DetailCommand({Library.setWatched(movie,!watched)}){Text(if(watched) "Mark as unwatched" else "Mark as watched")}
             }
-            info["qualityBitrate"]?.toLongOrNull()?.takeIf { it > 0 }?.let {
-                Text("Provider bitrate · $it kbps",color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
+            if(trailerId.isNotBlank()) DetailCommand({onTrailer(trailerId)}){Text("▶ Trailer")}
+        }
+        DetailArtworkPanel(cleanPosterTitle(movie.name),poster,backdrop,if(tv) (104*Theme.tvScale).dp else 104.dp,metadata=meta) {
+            val scores=listOfNotNull(rating?.imdb?.takeIf{it.isNotBlank()}?.let{"IMDb ${detailsScore(it)}"+rating?.imdbVotes?.takeIf{v->v.isNotBlank()}?.let{v->" ($v)"}.orEmpty()},rating?.tmdb?.takeIf{it.isNotBlank() && it!="0.0"}?.let{"TMDB ${detailsScore(it)}"})
+            if(scores.isNotEmpty())Text(scores.joinToString(" · "),style=MaterialTheme.typography.labelSmall,color=Theme.accent)
+            if(movie.type=="movie") {
+                val quality=remember(movie,MovieQuality.revision){MovieQuality.summary(movie,true)}
+                if(quality.isNotBlank())Text((if(MovieQuality.measured(movie)) "Stream" else "Listed")+" · "+quality,style=MaterialTheme.typography.labelSmall,color=Theme.accent)
             }
-            Text(info["plot"].orEmpty().ifBlank{info["description"].orEmpty()}.ifBlank{movie.plot}.ifBlank{rating?.overview.orEmpty()},color=Color.White,maxLines=if(tv) 3 else 2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.bodyMedium)
-            Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+            info["qualityBitrate"]?.toLongOrNull()?.takeIf{it>0}?.let{Text("Provider bitrate · $it kbps",style=MaterialTheme.typography.labelSmall,color=Color.LightGray)}
+            DetailSynopsis(info["plot"].orEmpty().ifBlank{info["description"].orEmpty()}.ifBlank{movie.plot}.ifBlank{rating?.overview.orEmpty()}.ifBlank{"Synopsis unavailable."})
+            DetailActions {
                 val resume=Library.resumeFrom(movie)
-                RemoteButton(onClick=play,modifier=Modifier.focusRequester(watchFocus)){Text(if(resume>0) "Resume · "+fmtTime(resume) else "Watch now")}
-                if(resume>0) RemoteButton(onClick=onStartOver){Text("Start from beginning")}
-                RemoteButton(onClick={Library.toggleWatch(movie);onList=Library.inWatch(Library.watch(),movie);onChanged()}){Text(if(onList) "✓ On watchlist" else "＋ Add to watchlist")}
-                if(movie.type=="movie") {
-                    val watched=Library.isWatched(movie)
-                    RemoteButton(onClick={Library.setWatched(movie,!watched)}) {
-                        Text(if(watched) "✓ Watched · Mark unwatched" else "Mark as watched")
-                    }
-                }
-                if(trailerId.isNotBlank()) RemoteButton(onClick={onTrailer(trailerId)}){Text("▶ Trailer")}
+                DetailCommand(play,modifier=Modifier.focusRequester(watchFocus)){Text(if(resume>0) "Resume · "+fmtTime(resume) else "Watch now")}
+                if(resume>0)DetailCommand(onStartOver){Text("Start from beginning")}
+                if(movie.type!="episode")DetailCommand({where=true}){Text("Where to Watch")}
             }
         }
         if(MovieProbe.enabled && MovieProbe.supports(movie)) {
@@ -155,20 +157,7 @@ fun MovieDetailsScreen(
             if(parent!=null) WhereToWatchCard(parent.name,series=true)
         } else {
             DiscoveryRows(movie, info["cast"].orEmpty().ifBlank { info["actors"].orEmpty() },
-                extractYoutubeId(info["youtube_trailer"].orEmpty()).ifBlank { trailerId }, playVideo, openTitle)
-            WhereToWatchCard(movie.name)
-        }
-        Text("Synopsis", style = MaterialTheme.typography.titleLarge)
-        Text(
-            info["plot"].orEmpty()
-                .ifBlank { info["description"].orEmpty() }
-                .ifBlank { movie.plot }
-                .ifBlank { rating?.overview.orEmpty() }
-                .ifBlank { "Synopsis unavailable." }
-        )
-        info["director"]?.takeIf { it.isNotBlank() }?.let {
-            Text("Director", style = MaterialTheme.typography.titleLarge)
-            Text(it)
+                trailerId, playVideo, openTitle,providerDirector=info["director"].orEmpty(),trailerInHeader=trailerId.isNotBlank())
         }
         if (status.isNotBlank()) Text(status)
     }

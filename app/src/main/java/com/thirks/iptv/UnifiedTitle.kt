@@ -185,7 +185,8 @@ internal fun mergeEpisodes(summary:StMeta,full:StMeta):StMeta {
         trailer=full.trailer.ifBlank { summary.trailer },rating=full.rating.ifBlank { summary.rating },
         year=full.year.ifBlank { summary.year },genres=full.genres.ifBlank { summary.genres },
         imdbId=full.imdbId.ifBlank { summary.imdbId },tmdbId=full.tmdbId.ifBlank { summary.tmdbId },
-        description=full.description.ifBlank { summary.description },poster=full.poster.ifBlank { summary.poster })
+        description=full.description.ifBlank { summary.description },poster=full.poster.ifBlank { summary.poster },
+        runtime=full.runtime?.takeIf{it.isNotBlank()} ?: summary.runtime,director=full.director?.takeIf{it.isNotBlank()} ?: summary.director)
 }
 
 internal fun initialEpisode(numbers:List<EpisodeNumber>,last:EpisodeNumber?,finished:Boolean):EpisodeNumber? {

@@ -1915,8 +1915,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 if(tab=="Live TV" && episodes==null) OutlinedButton(onClick={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"}) { Text("⚙  Manage groups") }
                 val episodeList = androidx.compose.foundation.lazy.rememberLazyListState()
                 val seasonsFocus = remember { FocusRequester() }
+                var detailsSeriesInfo by remember(openItem) { mutableStateOf<Map<String,String>>(emptyMap()) }
+                var detailsSeriesTrailer by remember(openItem) { mutableStateOf("") }
+                var showEpisodes by remember(openItem) { mutableStateOf(true) }
                 @Composable fun SeriesHeader(s: Channel) {
-                    Tile(if(detailTrail.isNotEmpty()) "‹ Back" else if(homeDetailOrigin) "Back to Home" else "Back to TV shows") { closeDetails() }
                     var streamingDialog by remember(s) { mutableStateOf(false) }
                     var seriesRating by remember(s) { mutableStateOf<Rating?>(null) }
                     var seriesInfo by remember(s) { mutableStateOf<Map<String,String>>(emptyMap()) }
@@ -1930,33 +1932,29 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     val seriesTrailer = seriesRating?.trailer.orEmpty().ifBlank { providerTrailer }
                     val poster=s.logo.takeIf{it.startsWith("http")} ?: seriesInfo["cover"].orEmpty()
                     val backdrop=seriesInfo["backdrop"].orEmpty().takeIf{it.startsWith("http")} ?: fallbackArt
-                    SideEffect{detailArt=backdrop.takeIf{it.startsWith("http")} ?: poster}
-                    DetailArtworkPanel(cleanPosterTitle(s.name),poster,backdrop,if(tvLayout) 96.dp else 80.dp) {
-                        val scores=listOfNotNull(seriesRating?.imdb?.takeIf{it.isNotBlank()}?.let{"IMDb $it"},seriesRating?.tmdb?.takeIf{it.isNotBlank()&&it!="0.0"}?.let{"TMDB $it"})
-                        val meta=(listOf(seriesInfo["releaseDate"].orEmpty(),seriesInfo["genre"].orEmpty())+scores).filter{it.isNotBlank()}.joinToString(" · ")
-                        if(meta.isNotBlank())Text(meta,color=Theme.accent,style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        Text(seriesInfo["plot"].orEmpty().ifBlank{seriesRating?.overview.orEmpty()}.ifBlank{s.plot}.ifBlank{"Synopsis unavailable."},color=Color.White,style=MaterialTheme.typography.bodySmall,maxLines=if(tvLayout) 2 else 3,overflow=TextOverflow.Ellipsis)
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                            TvCommand(onClick={fav=if(s.name in fav)fav-s.name else fav+s.name;prefs.edit().putStringSet("names",fav).apply()}){Text(if(s.name in fav) "★ Favourited" else "☆ Favourite")}
-                            TvCommand(onClick={Library.toggleWatch(s);watch=Library.watch()}){Text(if(Library.inWatch(watch,s)) "✓ Watchlist" else "＋ Watchlist")}
-                            seriesTrailer.takeIf{ youtubeKey.matches(it) }?.let{k->TvCommand(onClick={trailerKey=k to s.name}){Text("▶ Trailer")}}
-                        }
+                    SideEffect {
+                        detailArt=backdrop.takeIf{it.startsWith("http")} ?: poster
+                        detailsSeriesInfo=seriesInfo
+                        detailsSeriesTrailer=seriesTrailer
                     }
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                        TvCommand(onClick = {
-                            scope.launch {
-                                episodeList.scrollToItem(2)
-                                runCatching { seasonsFocus.requestFocus() }
-                            }
-                        }) { Text("Episodes") }
-                        resumeEpisode?.takeIf{it.seriesId==s.seriesId}?.let { ep -> TvCommand(onClick={play(ep);full=true}){Text("Resume "+ep.name+" · "+fmtTime(Library.resumeFrom(ep)))} }
-                        TvCommand(onClick={streamingDialog=true}){Text("Where to watch")}
+                    DetailActions {
+                        DetailCommand({closeDetails()}) { Text(if(detailTrail.isNotEmpty()) "‹ Back" else if(homeDetailOrigin) "Back to Home" else "Back to TV shows") }
+                        DetailCommand({fav=if(s.name in fav)fav-s.name else fav+s.name;prefs.edit().putStringSet("names",fav).apply()}){Text(if(s.name in fav) "★ Favourited" else "☆ Favourite")}
+                        DetailCommand({Library.toggleWatch(s);watch=Library.watch()}){Text(if(Library.inWatch(watch,s)) "✓ Watchlist" else "＋ Watchlist")}
+                        seriesTrailer.takeIf{ youtubeKey.matches(it) }?.let{k->DetailCommand({trailerKey=k to s.name}){Text("▶ Trailer")}}
+                    }
+                    val meta=listOf(detailsYear(seriesInfo["releaseDate"].orEmpty()),detailsScore(seriesRating?.imdb.orEmpty()).takeIf{it.isNotBlank()}?.let{"IMDb $it"}.orEmpty(),detailsScore(seriesRating?.tmdb.orEmpty()).takeIf{it.isNotBlank()}?.let{"TMDB $it"}.orEmpty()).filter{it.isNotBlank()}.joinToString(" · ")
+                    DetailArtworkPanel(cleanPosterTitle(s.name),poster,backdrop,80.dp,metadata=meta) {
+                        DetailActions {
+                            resumeEpisode?.takeIf{it.seriesId==s.seriesId}?.let { ep -> DetailCommand({play(ep);full=true}){Text("Resume "+ep.name+" · "+fmtTime(Library.resumeFrom(ep)))} }
+                            DetailCommand({streamingDialog=true}){Text("Where to watch")}
+                        }
+                        seriesInfo["genre"]?.takeIf{it.isNotBlank()}?.let{Text(it,color=Theme.accent,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)}
+                        DetailSynopsis(seriesInfo["plot"].orEmpty().ifBlank{seriesRating?.overview.orEmpty()}.ifBlank{s.plot}.ifBlank{"Synopsis unavailable."})
                     }
                     if(streamingDialog) AlertDialog(onDismissRequest={streamingDialog=false},modifier=if(tvLayout) Modifier.fillMaxWidth(0.78f).widthIn(max=720.dp) else Modifier,properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=!tvLayout),containerColor=Color(0xFF142333),title={Text("Where to watch")},text={
                         Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())) { WhereToWatchCard(s.name,series=true,initiallyExpanded=true) }
                     },confirmButton={TextButton(onClick={streamingDialog=false}){Text("Close")}})
-                    DiscoveryRows(s, seriesInfo["cast"].orEmpty(), providerTrailer.ifBlank { seriesTrailer },
-                        { id, name -> trailerKey = id to name }, ::openRelated)
                 }
                 val categories=remember(list,tick){ val present=list.map{it.group}.toSet(); Store.allGroups("live").filter{it in present} }
                 if(episodes==null && tab=="Live TV") {
@@ -1979,21 +1977,25 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 } else LazyColumn(Modifier.weight(1f), state = episodeList) {
                     if (episodes != null) {
                         item { openItem?.let { s -> Column { SeriesHeader(s) } } }
-                        item { Text("Episodes", style = MaterialTheme.typography.titleMedium) }
-                        item { Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { FilterChip(modifier=Modifier.focusRequester(seasonsFocus),selected=seasonFilter==null,onClick={seasonFilter=null},label={Text("All seasons")}); list.mapNotNull { Regex("^S(\\d+)E").find(it.name)?.groupValues?.get(1) }.distinct().forEach { n -> FilterChip(selected=seasonFilter==n,onClick={seasonFilter=n},label={Text("Season $n")}) } } }
-                        if (pendingSeries != null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                        else if (shown.isEmpty()) item { Text("No matching episodes", color = muted) }
-                    }
-                    items(shown) { c ->
-                    if(c.type=="episode") {
-                        var focused by remember(c) { mutableStateOf(false) }
-                        Row(Modifier.fillMaxWidth().padding(vertical=3.dp).onFocusChanged { focused=it.isFocused }.glass(RoundedCornerShape(12.dp),focused).clickable { open(c) }.padding(10.dp),verticalAlignment=Alignment.CenterVertically) {
-                            coil.compose.AsyncImage(model=c.logo.ifBlank { openItem?.logo.orEmpty() },contentDescription=null,modifier=Modifier.width(130.dp).aspectRatio(16f/9f),contentScale=androidx.compose.ui.layout.ContentScale.Fit)
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) { Text(c.name,fontWeight=FontWeight.Bold,color=Color.White); if(c.plot.isNotBlank()) Text(c.plot,color=muted,maxLines=2,overflow=TextOverflow.Ellipsis) }
+                        item { DetailActions { Text("Episodes",style=MaterialTheme.typography.titleMedium); DetailCommand({showEpisodes=!showEpisodes}){Text(if(showEpisodes) "Hide" else "Show")} } }
+                        if(showEpisodes) {
+                            item { DetailActions { DetailCommand({seasonFilter=null},modifier=Modifier.focusRequester(seasonsFocus),selected=seasonFilter==null){Text("All seasons")}; list.mapNotNull { Regex("""^S(\d+)E""").find(it.name)?.groupValues?.get(1) }.distinct().forEach { n -> DetailCommand({seasonFilter=n},selected=seasonFilter==n){Text("Season $n")} } } }
+                            if (pendingSeries != null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                            else if (shown.isEmpty()) item { Text("No matching episodes", color = muted) }
+                            else item {
+                                val progress=remember(shown,Library.progressRevision.intValue){Library.progress()}
+                                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                    items(shown) { c ->
+                                        DetailEpisodeCard(episodeNumber(c.name)?.label() ?: "Episode", c.name.replace(Regex("""(?i)^S\d+E\d+\s*"""),""),c.logo,detailsRuntime(c.episodeRuntime.orEmpty()),progress.firstOrNull{it.item.name==c.name && it.item.seriesId==c.seriesId}){open(c)}
+                                    }
+                                }
+                            }
                         }
-                    } else Tile(c.name + if(tab=="Live TV") "  |  ${liveNow(c)?.title ?: "No guide data"}" else "") { open(c) }
-                } }
+                        item { openItem?.let { s -> DiscoveryRows(s,detailsSeriesInfo["cast"].orEmpty(),detailsSeriesTrailer,{id,name->trailerKey=id to name},::openRelated,providerDirector=detailsSeriesInfo["director"].orEmpty(),trailerInHeader=youtubeKey.matches(detailsSeriesTrailer)) } }
+                    } else items(shown) { c ->
+                        Tile(c.name + if(tab=="Live TV") "  |  ${liveNow(c)?.title ?: "No guide data"}" else "") { open(c) }
+                    }
+                }
                 if(episodes==null && shown.isEmpty()) Text(if(category=="new") "No provider addition dates available. Sync your provider in Settings." else "No matching content. Check group visibility or sync your provider in Settings.",color=muted)
                 if(tab=="Catch-up") playing?.let { c -> if(c.archiveDays>0) { val past=Epg.forChannel(c).filter{it.stop<System.currentTimeMillis()}.takeLast(20); LazyColumn(Modifier.heightIn(max=160.dp)) {items(past){g->Tile(SimpleDateFormat("EEE HH:mm",Locale.UK).format(g.start)+"  "+g.title){Store.client()?.let{play(c.copy(url=it.catchupUrl(c.streamId,g.start,(g.stop-g.start)/60000)))}}}} } }; Text(status) }
             }
@@ -2059,7 +2061,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) { LiveSwitch(); OutlinedButton(onClick={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"}) { Text("⚙  Manage groups") } } }
                     "Catch-up" -> CatchUpScreen(remember(tick){Store.visible("live")}) { play(it) }
                     "Home" -> HomePane()
-                    "Add-ons" -> StremioScreen({ watch = Library.watch() }, stremioOpen, { stremioOpen = null }, onPlaybackOrigin={addonOrigin=it},onArtworkChanged={art,isDetails->addonArt=art;addonDetail=isDetails}) { play(it); full = true }
+                    "Add-ons" -> StremioScreen({ watch = Library.watch() }, stremioOpen, { stremioOpen = null }, onPlaybackOrigin={addonOrigin=it},onArtworkChanged={art,isDetails->addonArt=art;addonDetail=isDetails},openRelated=::openRelated) { play(it); full = true }
                     "Recordings" -> Text("Recording support is planned for a future build.")
                     else -> browsePane()
                 }

@@ -14,7 +14,8 @@ internal data class Discovery(
     val cast: List<Performer> = emptyList(),
     val videos: List<Extra> = emptyList(),
     val titles: List<Suggestion> = emptyList(),
-    val biography: String = ""
+    val biography: String = "",
+    val directors: List<Performer> = emptyList()
 )
 
 private val punctuation = Regex("[^\\p{L}\\p{N}]")
@@ -30,7 +31,7 @@ private fun JsonObject.image(field: String) = str(field).takeIf { it.startsWith(
 
 internal val youtubeKey = Regex("[a-zA-Z0-9_-]{11}")
 
-internal fun parseDiscovery(json: JsonObject, media: String): Discovery {
+internal fun parseDiscovery(json: JsonObject, media: String, directing:Boolean=false): Discovery {
     val person = media == "person"
     val cast = json.rows("aggregate_credits", "cast").ifEmpty { json.rows("credits", "cast") }.mapNotNull {
         val id = it.str("id").toIntOrNull() ?: return@mapNotNull null
@@ -41,13 +42,21 @@ internal fun parseDiscovery(json: JsonObject, media: String): Discovery {
         }
         Performer(id, it.str("name"), role, it.image("profile_path"))
     }.distinctBy { it.id }.take(32)
+    val directors=(json.rows("credits","crew")+json.rows("aggregate_credits","crew")).filter { credit ->
+        credit.str("job")=="Director" || credit.get("jobs")?.takeIf{it.isJsonArray}?.asJsonArray?.any {
+            it.isJsonObject && it.asJsonObject.str("job")=="Director"
+        }==true
+    }.mapNotNull { row ->
+        val id=row.str("id").toIntOrNull() ?: return@mapNotNull null
+        row.str("name").takeIf{it.isNotBlank()}?.let{Performer(id,it,"Director",row.image("profile_path"))}
+    }.distinctBy{it.id}.take(12)
     val videos = json.rows("videos", "results").filter {
         it.str("site") == "YouTube" && youtubeKey.matches(it.str("key"))
     }.sortedByDescending { it.str("official") == "true" }.distinctBy { it.str("key") }.map {
         val type = it.str("type").ifBlank { "Video" }
         Extra(it.str("key"), it.str("name").ifBlank { type }, type)
     }
-    val rows = if (person) json.rows("combined_credits", "cast").sortedByDescending {
+    val rows = if (person) (if(directing) json.rows("combined_credits","crew").filter{it.str("job")=="Director"} else json.rows("combined_credits", "cast")).sortedByDescending {
         it.str("popularity").toDoubleOrNull() ?: 0.0
     } else json.rows("recommendations", "results")
     val titles = rows.mapNotNull {
@@ -59,9 +68,9 @@ internal fun parseDiscovery(json: JsonObject, media: String): Discovery {
         val title = it.str(if (series) "name" else "title")
         if (title.isBlank()) return@mapNotNull null
         val year = it.str(if (series) "first_air_date" else "release_date").take(4)
-        Suggestion(id, series, title, year, it.image("poster_path"), it.str("overview"), it.str("character"))
+        Suggestion(id, series, title, year, it.image("poster_path"), it.str("overview"), it.str("character").ifBlank{it.str("job")})
     }.distinctBy { it.series to it.id }
-    return Discovery(cast, videos, titles, json.str("biography"))
+    return Discovery(cast, videos, titles, json.str("biography"),directors)
 }
 
 // Match only visible titles of the same media type. Never substitute a different year's remake.
@@ -91,7 +100,8 @@ internal object Discover {
     fun load(channel: Channel, key: String, actor: Performer? = null): Discovery {
         val series = channel.type == "series"
         val media = if (actor != null) "person" else if (series) "tv" else "movie"
-        val ref = media + ":" + (actor?.id ?: channel.name)
+        val directing=actor?.role=="Director"
+        val ref = media + ":" + (actor?.id ?: channel.name)+":$directing"
         val data = synchronized(cache) { cache[ref] } ?: run {
             val (title, year) = Ratings.clean(channel.name)
             val id = actor?.id ?: Ratings.exactId(title, year, series, key) ?: return Discovery()
@@ -100,7 +110,7 @@ internal object Discover {
                 series -> "aggregate_credits,videos,recommendations"
                 else -> "credits,videos,recommendations"
             }
-            parseDiscovery(Ratings.tmdbDetails("$media/$id", append, key), media).also {
+            parseDiscovery(Ratings.tmdbDetails("$media/$id", append, key), media,directing).also {
                 synchronized(cache) { cache[ref] = it }
             }
         }

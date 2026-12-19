@@ -46,24 +46,33 @@ fun installedVersion(ctx: Context):String = runCatching {
 }
 
 /** Keep foreground posters readable and preserve the same background treatment across details. */
-@Composable fun DetailArtworkPanel(title:String,poster:String,backdrop:String,posterWidth:Dp,content:@Composable ColumnScope.()->Unit) {
+@Composable fun DetailArtworkPanel(title:String,poster:String,backdrop:String,posterWidth:Dp,metadata:String="",content:@Composable ColumnScope.()->Unit) {
     val ctx=LocalContext.current
     val art=backdrop.takeIf{it.startsWith("http")} ?: poster.takeIf{it.startsWith("http")}.orEmpty()
     val tv=isTelevision(ctx)
-    Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp),tint=if(tv) Theme.base.copy(alpha=0.32f) else Theme.panel)) {
+    Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(if(tv) 10.dp else 18.dp),tint=if(tv) Theme.base.copy(alpha=0.18f) else Theme.panel)) {
         if(!tv && art.isNotBlank()) {
             AsyncImage(model=ImageRequest.Builder(ctx).data(art).crossfade(220).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
             Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Theme.base.copy(alpha=0.66f),Theme.base.copy(alpha=0.78f),Theme.base.copy(alpha=0.57f)))))
         }
-        Row(Modifier.fillMaxWidth().padding(10.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(if(tv) 6.dp else 10.dp),horizontalArrangement=Arrangement.spacedBy(if(tv) 8.dp else 12.dp),verticalAlignment=if(tv) Alignment.Top else Alignment.CenterVertically) {
             Box(Modifier.width(posterWidth).aspectRatio(2f/3f).clip(RoundedCornerShape(10.dp)).background(Theme.panel),contentAlignment=Alignment.Center) {
                 var loaded by remember(poster,backdrop){mutableStateOf(false)}
                 if(!loaded) Text(title.take(2).uppercase(),color=Theme.accent,style=MaterialTheme.typography.titleLarge)
                 val image=poster.takeIf{it.startsWith("http")} ?: backdrop.takeIf{it.startsWith("http")}.orEmpty()
                 if(image.isNotBlank()) AsyncImage(model=ImageRequest.Builder(ctx).data(image).crossfade(180).build(),contentDescription=title+" artwork",modifier=Modifier.fillMaxSize(),contentScale=if(poster.startsWith("http")) ContentScale.Fit else ContentScale.Crop,onSuccess={loaded=true},onError={loaded=false})
             }
-            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                Text(title,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.SemiBold,color=Color.White,maxLines=2,overflow=TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(if(tv) 3.dp else 5.dp)) {
+                val titleStyle=if(tv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall
+                val metadataStyle=MaterialTheme.typography.labelLarge
+                Text(androidx.compose.ui.text.buildAnnotatedString {
+                    append(title)
+                    if(metadata.isNotBlank()) {
+                        pushStyle(androidx.compose.ui.text.SpanStyle(color=Theme.accent,fontSize=metadataStyle.fontSize,fontWeight=FontWeight.Medium))
+                        append("  ·  "+metadata)
+                        pop()
+                    }
+                },style=titleStyle,fontWeight=FontWeight.SemiBold,color=Color.White,maxLines=if(tv) 3 else 4,overflow=TextOverflow.Ellipsis)
                 content()
             }
         }
