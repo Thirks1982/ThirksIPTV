@@ -774,3 +774,7 @@ User approved selectable polling. Proposed options 15, 30 (default), 60, 120 and
 
 ### Manage groups — hierarchical prefix categories (2026-12-19)
 User requested categorising Live TV groups by provider prefix (e.g. AR|) with tick/untick selection. Expandable category headers, bulk enable/disable, individual group checkboxes, tri-state selection and enabled/total counts. Preserve original names, IDs, ordering, existing visibility preferences and search. Recognise explicit prefixes conservatively; unrecognised groups remain accessible under Other. Remote and touch support. Proposed extension to Movies/TV shows and inclusion in 4K design review; not yet approved for those extensions. Planning only.
+
+
+### Manage groups — filtered bulk visibility alternative
+User suggested filtering then hiding the filtered list as a simpler alternative to hierarchical categories. Screenshot already shows 'Hide all in these' and 'Show all in these 36'; audit existing behaviour before implementing anything new. Verify literal case-insensitive prefix search (e.g. AR|), bulk visibility changes only matching groups, immediate counts/toggles and persistence. Proposed clearer labels Hide filtered (N)/Show filtered (N), consistent across Live TV, Movies and TV shows. Prioritise existing functionality; defer hierarchical categories unless still needed. No confirmed bug yet.
