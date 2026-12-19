@@ -778,3 +778,7 @@ User requested categorising Live TV groups by provider prefix (e.g. AR|) with ti
 
 ### Manage groups — filtered bulk visibility alternative
 User suggested filtering then hiding the filtered list as a simpler alternative to hierarchical categories. Screenshot already shows 'Hide all in these' and 'Show all in these 36'; audit existing behaviour before implementing anything new. Verify literal case-insensitive prefix search (e.g. AR|), bulk visibility changes only matching groups, immediate counts/toggles and persistence. Proposed clearer labels Hide filtered (N)/Show filtered (N), consistent across Live TV, Movies and TV shows. Prioritise existing functionality; defer hierarchical categories unless still needed. No confirmed bug yet.
+
+
+### Manage groups — user clarification
+User had overlooked existing filtered bulk visibility button. No defect reported; no changes to existing filtered controls requested. Retain hierarchical prefix categories with bulk tick/untick in backlog as deferred usability enhancement, not urgent implementation.
