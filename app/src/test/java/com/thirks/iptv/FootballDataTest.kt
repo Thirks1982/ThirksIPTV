@@ -26,6 +26,30 @@ class FootballDataTest {
         assertTrue(details.lineups.last().contains("Starting XI"))
     }
 
+    @Test fun scoreboardKeepsVerifiedTeamsAndKeyIncidents() {
+        val fixture = JsonParser.parseString("""{
+            "fixture":{"id":42,"timestamp":1700000000,"status":{"short":"2H","elapsed":61}},
+            "teams":{"home":{"id":1,"name":"Hosts"},"away":{"id":2,"name":"Visitors"}},
+            "goals":{"home":1,"away":0},
+            "events":[
+                {"time":{"elapsed":30},"team":{"id":1},"type":"Goal","detail":"Normal Goal","player":{"name":"Lee"}},
+                {"time":{"elapsed":45,"extra":2},"team":{"id":2},"type":"Card","detail":"Red Card","player":{"name":"Smith"}},
+                {"time":{"elapsed":50},"team":{"id":2},"type":"Goal","detail":"Missed Penalty","player":{"name":"Patel"}},
+                {"time":{"elapsed":55},"team":{"id":1},"type":"Card","detail":"Yellow Card"},
+                {"time":{"elapsed":60},"type":"Goal","detail":"Normal Goal","player":{"name":"Unknown"}}
+            ]
+        }""").asJsonObject
+        val match = FootballData.parse(fixture,"eng.1")!!
+        val scoreboard = FootballData.details(fixture,match).scoreboard!!
+        assertEquals(4,scoreboard.size)
+        assertEquals("home",scoreboard[0].side)
+        assertEquals("away",scoreboard[1].side)
+        assertTrue(scoreboard[1].text.contains("45+2"))
+        assertTrue(scoreboard[0].goal)
+        assertFalse(scoreboard[2].goal)
+        assertNull(scoreboard[3].side)
+    }
+
     @Test fun sendsOnlyChanges() {
         val before = AlertState(event.copy(phase="pre",score=""))
         val ready = before.copy(lineups=true)

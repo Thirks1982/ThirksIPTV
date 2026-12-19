@@ -262,7 +262,8 @@ internal fun mergeDetails(policy: SportPolicy, event: SportEvent, standard: Spor
             else -> null
         }
     }.orEmpty()
-    val incidents = select(SportField.Incidents) { it.incidents.takeIf(List<String>::isNotEmpty) }.orEmpty()
+    val incidentSource = select(SportField.Incidents) { it.takeIf { source -> source.incidents.isNotEmpty() } }
+    val incidents = incidentSource?.incidents.orEmpty()
     val lines = select(SportField.Lineups) { it.lineups.takeIf(List<String>::isNotEmpty) }.orEmpty()
     val squads = select(SportField.Lineups) { detail ->
         detail.centre?.squads?.takeIf { sides -> sides.size == 2 && sides.all { side ->
@@ -285,5 +286,5 @@ internal fun mergeDetails(policy: SportPolicy, event: SportEvent, standard: Spor
     }
     val centre = MatchCentreData(withBench,comparisons.values.toList(),reports,enhanced?.centre?.referee.orEmpty())
     return Sports.MatchDetails(score,incidents,lines,standard?.phase ?: enhanced?.phase,
-        standard?.status ?: enhanced?.status,select(SportField.Incidents) { it.goals?.takeIf(List<String>::isNotEmpty) },centre)
+        standard?.status ?: enhanced?.status,select(SportField.Incidents) { it.goals?.takeIf(List<String>::isNotEmpty) },centre, scoreboard = incidentSource?.scoreboard)
 }
