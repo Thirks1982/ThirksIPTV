@@ -80,3 +80,11 @@ import kotlinx.coroutines.launch
         }
     }
 }
+
+// Keep the API 28 verifier away from boxed state constants in the large App method.
+internal fun supportsVoicePlayback(state: Int): Boolean = when (state) {
+    androidx.media3.common.Player.STATE_READY,
+    androidx.media3.common.Player.STATE_BUFFERING,
+    androidx.media3.common.Player.STATE_ENDED -> true
+    else -> false
+}
