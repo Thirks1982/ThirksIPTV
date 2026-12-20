@@ -42,6 +42,17 @@ internal enum class HomeRow(val label: String) {
     FavouriteLive("Favourite Channels")
 }
 
+internal enum class HomeCarousel(val label: String) {
+    Automatic("Automatic"),
+    Trending("Trending movies"),
+    Featured("Featured movies"),
+    Recent("Recently added");
+
+    companion object {
+        fun fromPreference(value: String?) = entries.firstOrNull { it.name == value } ?: Automatic
+    }
+}
+
 internal data class HomeLayout(
     val position: String = "Below featured",
     val competitions: Set<String> = emptySet(),
@@ -52,7 +63,9 @@ internal data class HomeLayout(
     val sizes: Map<String, HomeSize> = emptyMap(),
     val pins: List<HomePin> = emptyList(),
     val slotOrder: List<String> = emptyList(),
-    val hiddenPins: Set<String> = emptySet()
+    val hiddenPins: Set<String> = emptySet(),
+    val carousel: HomeCarousel = HomeCarousel.Automatic,
+    val carouselCatalogue: String = ""
 ) {
     val slots: List<String> get() {
         val all = order.map { it.name } + pins.map { it.id }
@@ -81,6 +94,8 @@ internal data class HomeLayout(
             .putString("pinned_rows",com.google.gson.Gson().toJson(pins))
             .putString("slot_order",slots.joinToString(","))
             .putStringSet("hidden_pins",hiddenPins)
+            .putString("carousel_source", carousel.name)
+            .putString("carousel_catalogue", carouselCatalogue)
             .apply()
     }
 
@@ -99,7 +114,9 @@ internal data class HomeLayout(
                 }.toMap(),
                 pins = runCatching { com.google.gson.Gson().fromJson(prefs.getString("pinned_rows","[]"),Array<HomePin>::class.java).orEmpty().toList() }.getOrDefault(emptyList()),
                 slotOrder = prefs.getString("slot_order","").orEmpty().split(',').filter { it.isNotBlank() },
-                hiddenPins = prefs.getStringSet("hidden_pins",emptySet()).orEmpty()
+                hiddenPins = prefs.getStringSet("hidden_pins",emptySet()).orEmpty(),
+                carousel = HomeCarousel.fromPreference(prefs.getString("carousel_source", null)),
+                carouselCatalogue = prefs.getString("carousel_catalogue", "").orEmpty()
             )
         }
 
@@ -132,7 +149,10 @@ internal data class HomeLayout(
 }
 
 @Composable
-internal fun CustomiseHome(layout: HomeLayout, choicesForPins: List<HomePin>, close: () -> Unit, save: (HomeLayout) -> Unit) {
+internal fun CustomiseHome(
+    layout: HomeLayout, choicesForPins: List<HomePin>, carouselChoices: List<HomePin>,
+    close: () -> Unit, save: (HomeLayout) -> Unit
+) {
     val ctx = LocalContext.current
     var order by remember { mutableStateOf(layout.slots) }
     var pins by remember { mutableStateOf(layout.pins) }
@@ -140,6 +160,9 @@ internal fun CustomiseHome(layout: HomeLayout, choicesForPins: List<HomePin>, cl
     var defaultSize by remember { mutableStateOf(layout.defaultSize) }
     var sizes by remember { mutableStateOf(layout.sizes) }
     var adding by remember { mutableStateOf(false) }
+    var choosingCarousel by remember { mutableStateOf(false) }
+    var carousel by remember { mutableStateOf(layout.carousel) }
+    var carouselCatalogue by remember { mutableStateOf(layout.carouselCatalogue) }
     var previewId by remember { mutableStateOf(HomeRow.Featured.name) }
     var renaming by remember { mutableStateOf<HomePin?>(null) }
     var renameText by remember { mutableStateOf("") }
@@ -170,6 +193,29 @@ internal fun CustomiseHome(layout: HomeLayout, choicesForPins: List<HomePin>, cl
     }
 
     if (manageCompetitions) ManageSportsCompetitions(choices, selected, { manageCompetitions = false }, { selected = it }, persist = false)
+    if (choosingCarousel) {
+        AlertDialog(
+            onDismissRequest = { choosingCarousel = false },
+            title = { Text("Featured movies source") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 340.dp)) {
+                    item("automatic") {
+                        BrowseChip(carouselCatalogue.isBlank(), {
+                            carouselCatalogue = ""
+                            choosingCarousel = false
+                        }) { Text("Use a featured catalogue automatically") }
+                    }
+                    items(carouselChoices, key = { it.id }) { source ->
+                        BrowseChip(carouselCatalogue == source.id, {
+                            carouselCatalogue = source.id
+                            choosingCarousel = false
+                        }) { Text(source.label) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { choosingCarousel = false }) { Text("Close") } }
+        )
+    }
     if (adding) {
         var query by remember { mutableStateOf("") }
         AlertDialog(onDismissRequest={adding=false},title={Text("Add catalogue or group")},
@@ -199,6 +245,24 @@ internal fun CustomiseHome(layout: HomeLayout, choicesForPins: List<HomePin>, cl
                 val singleLine = maxWidth >= 560.dp
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 430.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item("carousel-source") {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Featured carousel source", style = MaterialTheme.typography.titleSmall)
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                HomeCarousel.entries.forEach { option ->
+                                    BrowseChip(carousel == option, { carousel = option }) { Text(option.label) }
+                                }
+                            }
+                            if (carousel == HomeCarousel.Featured) {
+                                val label = carouselChoices.firstOrNull { it.id == carouselCatalogue }?.label
+                                    ?: if (carouselCatalogue.isBlank()) "Automatic featured catalogue" else "Saved source unavailable"
+                                SettingsButton(onClick = { choosingCarousel = true }) { Text(label) }
+                            }
+                            if (carousel == HomeCarousel.Trending) {
+                                Text("Matches this week’s TMDB trends to movies in your library.", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
                     item("default-size") {
                         Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
                             Text("Default card size")
@@ -273,7 +337,8 @@ internal fun CustomiseHome(layout: HomeLayout, choicesForPins: List<HomePin>, cl
         },
         confirmButton = {
             SettingsButton(onClick = {
-                val updated = layout.copy(order = order.mapNotNull { id -> HomeRow.entries.firstOrNull { it.name==id } }, hidden = hidden, competitions = selected, selectionCustom = true,defaultSize=defaultSize,sizes=sizes,pins=pins,slotOrder=order,hiddenPins=hiddenPins)
+                val updated = layout.copy(order = order.mapNotNull { id -> HomeRow.entries.firstOrNull { it.name==id } }, hidden = hidden, competitions = selected, selectionCustom = true,defaultSize=defaultSize,sizes=sizes,pins=pins,slotOrder=order,hiddenPins=hiddenPins,
+                    carousel=carousel,carouselCatalogue=carouselCatalogue)
                 updated.save(ctx)
                 save(updated)
             }) { Text("Save") }

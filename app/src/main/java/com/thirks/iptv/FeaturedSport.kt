@@ -209,10 +209,10 @@ internal fun CompactHomeSportCard(event:SportEvent, now:Long, active:Boolean, hi
                 composedFight=featuredFight)
             Text(if (featuredFight) event.league.takeIf { event.kind=="boxing" } ?: "UFC" else event.title,
                 color=Color.White,fontWeight=FontWeight.SemiBold,
-                style=MaterialTheme.typography.labelLarge,maxLines=2,overflow=TextOverflow.Ellipsis)
+                style=MaterialTheme.typography.labelLarge,minLines=2,maxLines=2,overflow=TextOverflow.Ellipsis)
         }
         Text(status,color=if(event.phase=="in" && event.savedAt==null) Color(0xFF77FFBE) else homeMuted,
-            style=MaterialTheme.typography.labelSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
+            style=MaterialTheme.typography.labelSmall,minLines=2,maxLines=2,overflow=TextOverflow.Ellipsis)
     }
 }
 

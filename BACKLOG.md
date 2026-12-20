@@ -824,3 +824,10 @@ User requests Add to Home for catalogues or groups, e.g. Cinemata Featured Movie
 - [x] Combine enabled Boxing sources and enrich uniquely matched cards. Keep unmatched cards available.
 - [x] Use varied banners with the verified headliner and up to two other listed bouts. Use available names and label unconfirmed billing when a headliner is missing.
 - [ ] Verify cross-provider coverage, portrait sources and Home/Sports Centre artwork on device.
+
+### 0.23.47 · Home carousel sources and watched movies
+
+- [x] Save a carousel source in Customise Home. Automatic retains the previous mix. Trending movies, Featured movies and Recently added use their own sources. Featured accepts a visible movie Add on catalogue or IPTV group. Empty choices explain when no unwatched titles are available.
+- [x] Filter Home movie suggestions, including pinned rows and the Home watchlist, against the already-watched list. Keep recently watched history visible.
+- [x] Stabilise TV hero and fixture caption heights. Wait for vertical Home scrolling to settle before publishing refreshed fixture rows, and delay focus-driven backdrop updates during navigation.
+- [ ] Verify the carousel choices and watched filtering on the owner's actual library. Check cold launch, focus restoration, and repeated Up/Down on the Cube with and without visible fixture rows.

@@ -149,7 +149,7 @@ internal fun HomeRecentChannels(
 
 @Composable
 internal fun HomeFeatured(
-    count: Int, loading: Boolean, titles: List<Triple<Channel, String, String>>,
+    emptyMessage: String, titles: List<Triple<Channel, String, String>>,
     index: Int, listState: LazyListState, cinematic: Ratings.CinematicArt,
     heroArt: String, tileArt: String, wide: Boolean, active: Boolean,
     select: (Int) -> Unit, onFocus: (Boolean) -> Unit, play: (Channel) -> Unit,
@@ -179,31 +179,42 @@ internal fun HomeFeatured(
                     Text(title, style = titleStyle, fontWeight = FontWeight.Bold, color = Color.White,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                if (wide && cinematic.logo.isNotBlank()) {
+                val useLogo = wide && cinematic.logo.isNotBlank()
+                if (compact || useLogo) {
                     var logoLoaded by remember(cinematic.logo) { mutableStateOf(false) }
-                    Box(Modifier.fillMaxWidth(0.84f).height(if(compact) (36 * Theme.tvScale).dp else 54.dp), contentAlignment = Alignment.CenterStart) {
-                        if (!logoLoaded) titleText()
-                        val image = remember(context, cinematic.logo) {
-                            homeImageRequest(context, cinematic.logo, 180).build()
+                    val titleHeight = if (compact) with(LocalDensity.current) {
+                        (titleStyle.lineHeight * 2).toDp()
+                    } else 54.dp
+                    Box(Modifier.fillMaxWidth(if (useLogo) 0.84f else 1f).height(titleHeight),
+                        contentAlignment = Alignment.CenterStart) {
+                        if (!useLogo || !logoLoaded) titleText()
+                        if (useLogo) {
+                            val image = remember(context, cinematic.logo) {
+                                homeImageRequest(context, cinematic.logo, 180).build()
+                            }
+                            AsyncImage(image, title, Modifier.matchParentSize(), contentScale = ContentScale.Fit,
+                                alignment = Alignment.CenterStart, onSuccess = { logoLoaded = true },
+                                onError = { logoLoaded = false })
                         }
-                        AsyncImage(image, title, Modifier.matchParentSize(), contentScale = ContentScale.Fit,
-                            alignment = Alignment.CenterStart, onSuccess = { logoLoaded = true },
-                            onError = { logoLoaded = false })
                     }
                 } else titleText()
 
                 if (channel == null) {
-                    Text(if (loading && count > 0) "Loading library…" else "$count items in your library",
-                        color = homeMuted, maxLines = 1)
-                    HomeCommand(live, homeFocus("live")) { Text("Watch live") }
+                    Text(emptyMessage, color = homeMuted, maxLines = 2)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        HomeCommand(live, homeFocus("live")) { Text("Watch live") }
+                        HomeCommand(customise, homeFocus("edit")) { Text("Customise Home") }
+                    }
                 } else {
                     val rating = channel.rating.takeIf { (it.toDoubleOrNull() ?: 0.0) > 0 }
-                    if (rating != null) Text("★ $rating", color = homeMuted, style = MaterialTheme.typography.labelLarge)
+                    if (rating != null || compact) Text(rating?.let { "★ $it" }.orEmpty(), color = homeMuted,
+                        style = MaterialTheme.typography.labelLarge, minLines = 1, maxLines = 1)
                     val synopsis = cinematic.overview.ifBlank { channel.plot }
-                    if (wide && synopsis.isNotBlank()) Text(synopsis, color = homeMuted,
-                        style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (wide && (compact || synopsis.isNotBlank())) Text(synopsis, color = homeMuted,
+                        style = MaterialTheme.typography.bodyMedium, minLines = if (compact) 2 else 1,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 8.dp)) {
-                        HomeCommand({ play(channel) }, homeFocus("play")) { Text("▶ Watch now") }
+                        if (channel.url.isNotBlank()) HomeCommand({ play(channel) }, homeFocus("play")) { Text("▶ Watch now") }
                         HomeCommand({ open(channel) }, homeFocus("details")) { Text("Details") }
                         HomeCommand(customise, homeFocus("edit")) { Text("Customise Home") }
                     }

@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -106,6 +107,9 @@ private fun MatchHero(e: SportEvent, now: Long, find: () -> Unit, details: () ->
 internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Unit, layout:HomeLayout, wide:Boolean, active:Boolean, ufcOnly: Boolean, navigation: HomeNavigation, featured:Boolean, onDialog: (Boolean) -> Unit) {
     val ctx = LocalContext.current
     val compact=compactHomeTv()
+    suspend fun awaitStableScroll() {
+        if (compact) snapshotFlow { navigation.vertical.isScrollInProgress }.first { !it }
+    }
     var catalogue by remember { mutableStateOf(Sports.catalogue) }
     LaunchedEffect(active) {
         if (!active || ufcOnly || featured) return@LaunchedEffect
@@ -139,8 +143,12 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
     var boxingRows by remember { mutableStateOf(emptyList<SportEvent>()) }
     val sportsDay = featuredSportsDay(now)
     LaunchedEffect(active,featured,sportsDay) {
-        if (active && featured) boxingRows = withContext(Dispatchers.IO) {
-            if (SportPolicy.read(ctx).allows(SportField.Boxing,BOXER)) Boxerbook.schedule(ctx) else emptyList()
+        if (active && featured) {
+            val refreshed = withContext(Dispatchers.IO) {
+                if (SportPolicy.read(ctx).allows(SportField.Boxing,BOXER)) Boxerbook.schedule(ctx) else emptyList()
+            }
+            awaitStableScroll()
+            boxingRows = refreshed
         }
     }
     var loading by remember { mutableStateOf(true) }
@@ -153,11 +161,17 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
         if (!ufcOnly) teams = withContext(Dispatchers.IO) { Sports.loadTeams(ctx); Sports.myTeams }
-        while (true) { now = System.currentTimeMillis(); delay(30000) }
+        while (true) {
+            awaitStableScroll()
+            now = System.currentTimeMillis()
+            delay(30000)
+        }
     }
     LaunchedEffect(layout.competitions, retry, active, dialog) {
         if (!active || dialog) return@LaunchedEffect
-        rows = withContext(Dispatchers.IO) { Sports.cachedCentre(ctx) }
+        val cached = withContext(Dispatchers.IO) { Sports.cachedCentre(ctx) }
+        awaitStableScroll()
+        rows = cached
         if (Sports.updated > 0) HomeDiagnostics.hit()
         incomplete = Sports.incompleteCompetitions
         loading = rows.isEmpty()
@@ -171,12 +185,15 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
         val force = retry != handledRetry
         handledRetry = retry
         if (force) loading = true
-        rows = refresh(force)
+        var refreshNow = force
         while (true) {
+            val refreshed = refresh(refreshNow)
+            awaitStableScroll()
+            rows = refreshed
             incomplete = Sports.incompleteCompetitions
             loading = false
+            refreshNow = false
             delay(FootballData.interval(ctx))
-            rows = refresh(false)
         }
     }
     val all = remember(rows, leagues, teams) {
@@ -227,6 +244,7 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
             if (active && SportPolicy.read(ctx).allows(SportField.Competition,ESPN)) {
                 for (competition in competitions - standings.keys) {
                     val positions = withContext(Dispatchers.IO) { FeaturedStandings.positions(ctx,competition,sportsDay) }
+                    awaitStableScroll()
                     standings = standings + (competition to positions)
                 }
             }
@@ -235,11 +253,15 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
         val targets = remember(today) { today.map { it.copy(score="",liveStatus="",scorers=null,keyIncidents=null) }.sortedBy { it.id } }
         var coverage by remember(live) { mutableStateOf(emptyMap<String,FeaturedCoverage>()) }
         LaunchedEffect(active,targets,live) {
-            if (active) coverage = withContext(Dispatchers.IO) {
-                val policy = SportPolicy.read(ctx)
-                targets.associate { event ->
-                    event.id to SportsChannelMatching.featuredCoverage(event,live,SportsMetadata.featuredBroadcasters(ctx,event,policy))
+            if (active) {
+                val matches = withContext(Dispatchers.IO) {
+                    val policy = SportPolicy.read(ctx)
+                    targets.associate { event ->
+                        event.id to SportsChannelMatching.featuredCoverage(event,live,SportsMetadata.featuredBroadcasters(ctx,event,policy))
+                    }
                 }
+                awaitStableScroll()
+                coverage = matches
             }
         }
         val football = remember(today,teams,standings,coverage) { featuredFootball(today,teams,standings,coverage) }

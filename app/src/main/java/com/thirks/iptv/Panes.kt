@@ -447,7 +447,7 @@ private object HomeCache {
     DisposableEffect(context) {
         val prefs = context.getSharedPreferences("home_football", 0)
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key in setOf("competitions", "competition_selection_custom", "rows", "hidden_rows", "position","default_size","row_sizes","pinned_rows","slot_order","hidden_pins")) {
+            if (key == null || key in setOf("competitions", "competition_selection_custom", "rows", "hidden_rows", "position","default_size","row_sizes","pinned_rows","slot_order","hidden_pins","carousel_source","carousel_catalogue")) {
                 layout = HomeLayout.load(context)
             }
         }
@@ -455,10 +455,12 @@ private object HomeCache {
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     val showFeatured = layout.visible(HomeRow.Featured)
-    val needMovieTrending = showFeatured || layout.visible(HomeRow.TrendingMovies)
+    val needMovieTrending = layout.visible(HomeRow.TrendingMovies) ||
+        showFeatured && layout.carousel in listOf(HomeCarousel.Automatic, HomeCarousel.Trending)
     val needShowTrending = layout.visible(HomeRow.TrendingShows)
     val watched = Library.watchedMovies
-    val unfinished = remember(cont,watched) { cont.filterNot { Library.isWatched(it.item) } }
+    val unfinished = remember(cont, watched) { cont.filterNot { hideWatchedHomeMovie(it.item, watched) } }
+    val homeWatchlist = remember(watch, watched) { watch.filterNot { hideWatchedHomeMovie(it, watched) } }
     val start = remember { android.os.SystemClock.elapsedRealtime() }
     val tmdbKey = Ratings.tmdbKey
     val metadataKey = remember(tmdbKey, needMovieTrending, needShowTrending) { streamKey(tmdbKey) + ":$needMovieTrending:$needShowTrending" }
@@ -472,7 +474,7 @@ private object HomeCache {
                 val added = value?.added
                 return withContext(Dispatchers.Default) {
                     val movies = eligible ?: if (watched.isEmpty()) libraryMovies
-                        else libraryMovies.filterNot { Library.movieKey(it) in watched }
+                        else libraryMovies.filterNot { hideWatchedHomeMovie(it, watched) }
                     eligible = movies
                     HomeCache.build(movies, Ratings.matchTrending(movies, movieHits),
                         Ratings.matchTrending(series, seriesHits), added)
@@ -514,14 +516,51 @@ private object HomeCache {
     val trendingMovies=content.movies
     val trendingSeries=content.series
     val added=content.added
-    val cachedFeaturedState=remember(homeSources.movies,watched,metadataKey,Store.state.active,Store.state.xtream,Store.state.playlistUrl){mutableStateOf(emptyList<Triple<Channel,String,String>>())}
-    LaunchedEffect(cachedFeaturedState) {
-        cachedFeaturedState.value=withContext(Dispatchers.IO){FeaturedLineup.restore(context,homeSources.movies,watched)}
+    val mode = layout.carousel
+    val sourceId = layout.carouselCatalogue.takeIf { mode == HomeCarousel.Featured }.orEmpty()
+    val catalogueTitles = remember(showFeatured, mode, sourceId, watched) {
+        mutableStateOf<List<Channel>?>(null)
     }
-    val cachedFeatured=cachedFeaturedState.value
-    val featuredList=if(catalogueLoading && cachedFeatured.isNotEmpty()) cachedFeatured else content.featured.ifEmpty { cachedFeatured }
-    LaunchedEffect(content.featured,catalogueLoading) {
-        if(!catalogueLoading && content.featured.isNotEmpty()) withContext(Dispatchers.IO){FeaturedLineup.save(context,content.featured)}
+    LaunchedEffect(catalogueTitles, homeSources) {
+        if (showFeatured && mode == HomeCarousel.Featured) {
+            catalogueTitles.value = withContext(Dispatchers.Default) { homeSources.featuredMovies(sourceId, watched) }
+        }
+    }
+    val currentFeatured = remember(mode, content, catalogueTitles.value) {
+        when (mode) {
+            HomeCarousel.Automatic -> content.featured
+            HomeCarousel.Trending -> trendingMovies.take(8).map { (movie, hit) ->
+                Triple(movie, "TRENDING THIS WEEK", hit.backdrop)
+            }
+            HomeCarousel.Featured -> catalogueTitles.value.orEmpty().distinctBy(Library::movieKey).take(8).map {
+                Triple(it, "FEATURED MOVIE", "")
+            }
+            HomeCarousel.Recent -> added.take(8).map { Triple(it, "RECENTLY ADDED", "") }
+        }
+    }
+    val cachedFeaturedState=remember(showFeatured,mode,sourceId,homeSources.movies,watched,metadataKey,Store.state.active,Store.state.xtream,Store.state.playlistUrl) {
+        mutableStateOf(emptyList<Triple<Channel,String,String>>())
+    }
+    LaunchedEffect(cachedFeaturedState) {
+        if (showFeatured && mode != HomeCarousel.Featured) cachedFeaturedState.value = withContext(Dispatchers.IO) {
+            FeaturedLineup.restore(context, mode, sourceId, homeSources.movies, watched)
+        }
+    }
+    val cachedFeatured = cachedFeaturedState.value
+    val carouselLoading = catalogueLoading || if (mode == HomeCarousel.Featured) catalogueTitles.value == null else snapshot == null
+    val featuredList = if (carouselLoading && cachedFeatured.isNotEmpty()) cachedFeatured else currentFeatured
+    LaunchedEffect(showFeatured,mode,sourceId,currentFeatured,catalogueLoading) {
+        if (showFeatured && mode != HomeCarousel.Featured && !catalogueLoading && currentFeatured.isNotEmpty()) {
+            withContext(Dispatchers.IO) { FeaturedLineup.save(context, mode, sourceId, currentFeatured) }
+        }
+    }
+    val emptyCarouselMessage = when {
+        carouselLoading -> "Loading ${mode.label.lowercase()}…"
+        mode == HomeCarousel.Trending && tmdbKey.isBlank() -> "Add a TMDB key in Settings → API settings"
+        mode == HomeCarousel.Trending -> "No unwatched trending movies match your library"
+        mode == HomeCarousel.Featured -> "No unwatched movies in this featured source"
+        mode == HomeCarousel.Recent -> "No unwatched recently added movies"
+        else -> "$count items in your library"
     }
     val savedFeatured = navigation.featuredItem
     val savedIndex = remember(featuredList, savedFeatured) {
@@ -544,7 +583,7 @@ private object HomeCache {
     var heroFocused by remember { mutableStateOf(false) }
     var sportsFocused by remember { mutableStateOf(false) }
     var recentLiveFocused by remember { mutableStateOf(false) }
-    val featuredScroll = navigation.list(HomeRow.Featured.name, "cards")
+    val featuredScroll = navigation.list(HomeRow.Featured.name, "cards:${mode.name}:$sourceId")
     val scroll = navigation.vertical
     var customise by remember { mutableStateOf(false) }
     val featuredVisible by remember(scroll) {
@@ -584,7 +623,7 @@ private object HomeCache {
     val selected=featuredList.getOrNull(heroIndex)
     val featured=selected?.first
     val knownId=remember(featured,trendingMovies) { trendingMovies.firstOrNull{it.first==featured}?.second?.id }
-    val heroActive = active && showFeatured && featuredVisible && !fixtureDialog && !customise
+    val heroActive = active && showFeatured && featuredVisible && !fixtureDialog && !customise && !scrolling
     val source = Store.state.xtream
     val featuredKey = remember(featured, metadataKey, source) { featured?.let(::homeArtKey) }
     val cinematic = rememberHomeArt(featuredKey?.let { "cinematic:$it:$knownId" }, heroActive && wide) {
@@ -592,7 +631,9 @@ private object HomeCache {
     }
     val providerArt = rememberHomeArt(featuredKey?.let { "backdrop:$it" },
         heroActive && selected?.third.isNullOrBlank()) {
-        Ratings.CinematicArt(backdrop = featured?.let { homeMovieBackdrop(it, source).ifBlank { Ratings.backdrop(it.name) } }.orEmpty())
+        Ratings.CinematicArt(backdrop = featured?.let {
+            (if (it.type == "movie") homeMovieBackdrop(it, source) else "").ifBlank { Ratings.backdrop(it.name) }
+        }.orEmpty())
     }
     val backdrop = selected?.third.orEmpty().ifBlank { providerArt.backdrop }
     val tileArt=backdrop.ifBlank { cinematic.backdrop.ifBlank { featured?.logo.orEmpty() } }
@@ -620,7 +661,14 @@ private object HomeCache {
     }
     DisposableEffect(Unit) { onDispose { Theme.updateArtworkAccent(null) } }
     Box(Modifier.fillMaxSize()) {
-    val row = rowSelection
+    var settledRow by remember { mutableStateOf<Channel?>(null) }
+    LaunchedEffect(rowSelection, scrolling) {
+        if (!scrolling) {
+            if (compact) kotlinx.coroutines.delay(220)
+            settledRow = rowSelection
+        }
+    }
+    val row = if (compact) settledRow else rowSelection
     val hit=remember(row,trendingMovies,trendingSeries) {
         if(row==null) null else (trendingMovies+trendingSeries).firstOrNull { it.first==row }?.second
     }
@@ -648,16 +696,23 @@ private object HomeCache {
     val pinChoices by produceState(emptyList<HomePin>(),customise,homeSources) {
         if(customise) value=withContext(Dispatchers.Default){homeSources.choices()}
     }
-    val pinCardsState=remember(layout.pins,layout.hiddenPins,homeSources){mutableStateOf(emptyMap<String,List<Channel>>())}
+    val carouselChoices by produceState(emptyList<HomePin>(), customise, homeSources) {
+        if (customise) value = withContext(Dispatchers.Default) { homeSources.carouselChoices() }
+    }
+    val pinCardsState=remember(layout.pins,layout.hiddenPins,homeSources,watched){mutableStateOf(emptyMap<String,List<Channel>>())}
     LaunchedEffect(pinCardsState) {
-        pinCardsState.value=withContext(Dispatchers.Default){layout.pins.filterNot{it.id in layout.hiddenPins}.associate { it.id to homeSources.cards(it) }}
+        pinCardsState.value=withContext(Dispatchers.Default){layout.pins.filterNot{it.id in layout.hiddenPins}.associate { it.id to homeSources.cards(it, watched) }}
     }
     val pinCards=pinCardsState.value
-    if (customise) CustomiseHome(layout,pinChoices, { customise = false }) {
+    if (customise) CustomiseHome(layout,pinChoices,carouselChoices, { customise = false }) {
+        if (layout.carousel != it.carousel || layout.carouselCatalogue != it.carouselCatalogue) {
+            navigation.featuredItem = null
+            navigation.featuredIndex = 0
+        }
         layout = it
         customise = false
     }
-    val recentMovies = remember(recent) { recent.filter { it.type=="movie" || it.type=="addon" && it.streamId.startsWith("movie:") } }
+    val recentMovies = remember(recent) { recent.filter(::isHomeMovie) }
     val recentSeries = remember(recent, recentMovies) { recent.filter { it.type!="live" && it !in recentMovies } }
     val recentLive = remember(recent) { recent.filter { it.type=="live" } }
     val movieCards = content.movieCards
@@ -676,7 +731,7 @@ private object HomeCache {
             }
         }
     }
-    val visibleRows = remember(layout, unfinished.isNotEmpty(), recentLive.isNotEmpty(), favouriteLive.isNotEmpty(), watch.isNotEmpty(),
+    val visibleRows = remember(layout, unfinished.isNotEmpty(), recentLive.isNotEmpty(), favouriteLive.isNotEmpty(), homeWatchlist.isNotEmpty(),
         trendingMovieCards.isNotEmpty(), trendingSeriesCards.isNotEmpty(), addedCards.isNotEmpty(),
         addedShows.value.isNotEmpty(), recentMovies.isNotEmpty(), recentSeries.isNotEmpty(),
         movieCards.isNotEmpty(), seriesCards.isNotEmpty()) {
@@ -686,7 +741,7 @@ private object HomeCache {
                 HomeRow.Continue -> unfinished.isNotEmpty()
                 HomeRow.RecentLive -> recentLive.isNotEmpty()
                 HomeRow.FavouriteLive -> favouriteLive.isNotEmpty()
-                HomeRow.Watchlist -> watch.isNotEmpty()
+                HomeRow.Watchlist -> homeWatchlist.isNotEmpty()
                 HomeRow.TrendingMovies -> trendingMovieCards.isNotEmpty()
                 HomeRow.TrendingShows -> trendingSeriesCards.isNotEmpty()
                 HomeRow.AddedMovies -> addedCards.isNotEmpty()
@@ -742,7 +797,7 @@ private object HomeCache {
                         CardRow(favouriteLive,false,170,onPlay,focusRow)
                     }
                     HomeRow.Featured -> HomeFeatured(
-                        count, snapshot == null || catalogueLoading, featuredList, heroIndex, featuredScroll,
+                        emptyCarouselMessage, featuredList, heroIndex, featuredScroll,
                         cinematic, heroArt, tileArt, wide, heroActive, ::selectHero,
                         { hasFocus ->
                             heroFocused = hasFocus
@@ -770,19 +825,29 @@ private object HomeCache {
                         val visible by remember(section, scroll) {
                             derivedStateOf { scroll.layoutInfo.visibleItemsInfo.any { it.key == section.name } }
                         }
+                        var sportsActive by remember(section) { mutableStateOf(false) }
+                        LaunchedEffect(active, visible, customise) {
+                            if (!active || !visible || customise) sportsActive = false
+                            else if (!sportsActive) {
+                                // Crossing a row on a D-pad press need not start a sports refresh.
+                                kotlinx.coroutines.delay(260)
+                                snapshotFlow { scroll.isScrollInProgress }.first { !it }
+                                sportsActive = true
+                            }
+                        }
                         DisposableEffect(section) { onDispose { sportsFocused = false } }
                         Box(Modifier.onFocusChanged {
                             sportsFocused = it.hasFocus
                             if (it.hasFocus) rowSelection = null
                         }.focusGroup()) {
-                            HomeFootball(live, onFixturePlay, layout, wide, active && !customise && visible, ufc, navigation, section == HomeRow.Sport) {
+                            HomeFootball(live, onFixturePlay, layout, wide, sportsActive && visible && active && !customise, ufc, navigation, section == HomeRow.Sport) {
                                 if (section == HomeRow.Sport) sportDialog = it else if (ufc) ufcDialog = it else footballDialog = it
                             }
                         }
                     }
                     else -> {
                         val items = when (section) {
-                            HomeRow.Watchlist -> watch
+                            HomeRow.Watchlist -> homeWatchlist
                             HomeRow.TrendingMovies -> trendingMovieCards
                             HomeRow.TrendingShows -> trendingSeriesCards
                             HomeRow.AddedMovies -> addedCards
