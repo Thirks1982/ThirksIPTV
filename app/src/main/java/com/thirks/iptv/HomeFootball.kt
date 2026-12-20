@@ -137,10 +137,10 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
     val mine = slug == "mine"
     var rows by remember { mutableStateOf(Sports.events) }
     var boxingRows by remember { mutableStateOf(emptyList<SportEvent>()) }
-    LaunchedEffect(active,featured) {
-        if (active && featured) {
-            boxingRows = withContext(Dispatchers.IO) { CombatData.cached(ctx).filter { it.kind=="boxing" } }
-            boxingRows = withContext(Dispatchers.IO) { CombatData.load(ctx,boxing=true,pastUfc=false).filter { it.kind=="boxing" } }
+    val sportsDay = featuredSportsDay(now)
+    LaunchedEffect(active,featured,sportsDay) {
+        if (active && featured) boxingRows = withContext(Dispatchers.IO) {
+            if (SportPolicy.read(ctx).allows(SportField.Boxing,BOXER)) Boxerbook.schedule(ctx) else emptyList()
         }
     }
     var loading by remember { mutableStateOf(true) }
@@ -219,11 +219,34 @@ internal fun HomeFootball(live: List<Channel>, play: (SportEvent,Channel) -> Uni
         }
     }
     if (featured) {
-        val highlights = remember(rows,boxingRows,layout.competitions,teams,now) {
-            featuredSport(rows+boxingRows,layout.competitions,teams,now,layout.selectionCustom)
+        val enabled = if (layout.selectionCustom) layout.competitions else layout.competitions.ifEmpty { Sports.homeLeagues.keys }
+        val today = remember(rows,enabled,teams,now) { featuredFootballFixtures(rows,enabled,teams,now) }
+        val competitions = today.map { it.leagueSlug }.filter { it in enabled }.toSet()
+        var standings by remember(sportsDay,enabled) { mutableStateOf(emptyMap<String,Map<String,Int>>()) }
+        LaunchedEffect(active,sportsDay,competitions) {
+            if (active && SportPolicy.read(ctx).allows(SportField.Competition,ESPN)) {
+                for (competition in competitions - standings.keys) {
+                    val positions = withContext(Dispatchers.IO) { FeaturedStandings.positions(ctx,competition,sportsDay) }
+                    standings = standings + (competition to positions)
+                }
+            }
         }
-        Column(Modifier.fillMaxWidth()) {
-            SportBanner(highlights,now,active && !dialog,hideScores) { centre=it }
+        // Score and clock changes don't require another channel lookup.
+        val targets = remember(today) { today.map { it.copy(score="",liveStatus="",scorers=null,keyIncidents=null) }.sortedBy { it.id } }
+        var coverage by remember(live) { mutableStateOf(emptyMap<String,FeaturedCoverage>()) }
+        LaunchedEffect(active,targets,live) {
+            if (active) coverage = withContext(Dispatchers.IO) {
+                val policy = SportPolicy.read(ctx)
+                targets.associate { event ->
+                    event.id to SportsChannelMatching.featuredCoverage(event,live,SportsMetadata.featuredBroadcasters(ctx,event,policy))
+                }
+            }
+        }
+        val football = remember(today,teams,standings,coverage) { featuredFootball(today,teams,standings,coverage) }
+        val fights = remember(rows,boxingRows,now) { featuredFights(rows+boxingRows,now) }
+        Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+            SportBanner(football,now,active && !dialog,hideScores) { centre=it }
+            SportBanner(fights,now,active && !dialog,hideScores,fights=true) { centre=it }
         }
     } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         if (!wide && !ufcOnly) filters()

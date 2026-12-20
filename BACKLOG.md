@@ -794,3 +794,12 @@ User requests Add to Home for catalogues or groups, e.g. Cinemata Featured Movie
 - [ ] Preview with real rows before implementation. Verify remote reorder, hide, resize, pin/unpin, Back focus, empty favourites and unavailable sources on 1080p and 4K layouts. No implementation in the Midnight Blue release.
 
 - [ ] Carousel cold start: owner reports the featured carousel appears uncached at launch. Measure title matching vs image loading after force-stop. Check existing trending, artwork metadata and image disk caches. Restore eligible cached titles and first artwork promptly, refresh in background without blanking or stealing focus. Respect source/profile changes, watched filters and hidden rows. Test cold restart with and without network, avoid unbounded cache growth.
+
+### 0.23.41 · Featured Sports on Home
+
+- [x] Featured Football ranks up to five of today's UK-date fixtures by My Teams order, live status, club and competition popularity, standings, rivalries, UK listings and matching IPTV feeds. Keep ESPN scheduling and selected competitions, including the existing live My Teams exception.
+- [x] Cache one ESPN standings lookup per UK day per enabled competition with today's fixtures. Use local ranking when a table is unavailable. Sofascore API access and caching permission could not be verified, so no Sofascore endpoint is configured.
+- [x] Featured Fights combines tonight's confirmed Boxerbook main events with one UFC event, tonight or the next upcoming card. Reuse the existing detail and Where to watch destinations, including UK feed and fighter-name matching. IPTV labels remain suggestions.
+- [x] Use locally composed fight banners with varied backgrounds and existing cached fighter portraits when available. Keep the Featured Sport Home customisation slot and spoiler controls.
+- [x] Debug APK assembled and 20 targeted JVM tests passed.
+- [ ] Owner acceptance on Fire TV and Android. Verify focus and layout after ranking updates, UK overnight cards, Boxerbook schedule coverage with a configured key, broadcaster matches and portrait fallbacks on the owner's IPTV line-up.

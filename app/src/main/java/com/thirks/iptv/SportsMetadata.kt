@@ -121,6 +121,15 @@ internal object SportsMetadata {
             .mapNotNull { Sports.parseTsdb(it,"ufc")?.copy(leagueSlug="ufc") }
     }
 
+    fun featuredBroadcasters(ctx: Context, target: SportEvent, policy: SportPolicy): List<EventBroadcast> {
+        val scheduleListings = target.broadcasts.orEmpty().filter { policy.allows(SportField.TV,it.source) }
+        if (!policy.allows(SportField.TV,DB)) return scheduleListings
+        val id = (if (target.id.startsWith("tsdb:")) target.id else SportIdentity.event(ctx,target,"tsdb"))
+            ?.substringAfter(':')?.toLongOrNull() ?: return scheduleListings
+        val cached = lookup(ctx,"lookuptv.php?id=$id",3600000L,cacheOnly=true)
+        return scheduleListings + cached?.let { tvRows(it,id) }.orEmpty()
+    }
+
     fun broadcasters(ctx: Context, target: SportEvent): List<EventBroadcast> {
         val policy = SportPolicy.read(ctx)
         return policy.order(SportField.TV).flatMap { source ->

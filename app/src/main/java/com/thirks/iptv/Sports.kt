@@ -69,7 +69,8 @@ data class SportEvent(
     val broadcasts: List<EventBroadcast>? = null,
     val resultReport: String? = null,
     val startTimeKnown: Boolean? = null,
-    val sourceUrl: String? = null
+    val sourceUrl: String? = null,
+    val mainCardStart: Long? = null
 )
 
 // Nullable collection on MatchDetails keeps older disk caches readable.
@@ -1341,6 +1342,11 @@ object Sports {
     fun expectedTeams(name: String) = if (name == "Premier League") 20 else 24
     private fun espnTable(name: String): List<Standing> {
         val slug = when(name) { "Premier League" -> "eng.1"; "Championship" -> "eng.2"; else -> "eng.3" }
+        return espnStandings(slug)
+    }
+
+    internal fun espnStandings(slug: String): List<Standing> {
+        require(slug.matches(Regex("[a-z0-9]+(?:[._-][a-z0-9]+)*")))
         val root = fetchJson("https://site.api.espn.com/apis/v2/sports/soccer/$slug/standings")
         return root.list("children").flatMap { child ->
             val standings = child.get("standings")?.takeIf { it.isJsonObject }?.asJsonObject ?: return@flatMap emptyList<Standing>()

@@ -40,6 +40,25 @@ class SportsChannelMatchingTest {
         assertTrue(evidence(listing.copy(linear=false)).all { it==ChannelEvidence.Suggestion })
     }
 
+    @Test fun combatMatchesBothFightersAndUkStreamingLabelsAsSuggestions() {
+        val bout = UfcBout("First Fighter","Other Boxer",null,null,"Main event",null,"scheduled")
+        val event = fixture.copy(id="boxerbook:1",kind="boxing",home=bout.first,away=bout.second,fights=listOf(bout))
+        val labelled = uk.copy(name="UK: Fighter vs Boxer")
+        val oneName = uk.copy(name="UK: Fighter")
+        val service = uk.copy(name="UK: DAZN PPV FHD")
+        val listing = EventBroadcast("worldwide","DAZN PPV",BOXER,false,streaming=true)
+        val rows = SportsChannelMatching.candidates(event,listOf(labelled,oneName,service),listOf(listing),emptyList()) { emptyList() }
+        assertEquals(listOf(labelled,service),rows.map { it.channel })
+        assertTrue(rows.all { it.evidence==ChannelEvidence.EventLabel })
+        val boxOffice = uk.copy(name="UK: TNT Sports Box Office HD")
+        val linear = EventBroadcast("UK & Ireland","TNT Sports Box Office",BOXER,
+            SportsChannelMatching.isLinearService("TNT Sports Box Office"))
+        val verified = SportsChannelMatching.candidates(event,listOf(boxOffice),listOf(linear),emptyList()) { emptyList() }
+        assertEquals(ChannelEvidence.Broadcaster,verified.single().evidence)
+        val confirmed = SportsChannelMatching.featuredCoverage(fixture,listOf(uk),listOf(EventBroadcast("GB","TNT Sports 1",ESPN,true)))
+        assertEquals(FeaturedCoverage(true,12),confirmed)
+    }
+
     @Test fun rightsExcludeExpiredAmbiguousAndStreamingPackages() {
         val raw = """
             UK - TNT Sports 1 [2022-2025]

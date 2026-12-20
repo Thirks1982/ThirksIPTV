@@ -3,7 +3,7 @@ package com.thirks.iptv
 import android.content.Context
 import com.google.gson.JsonObject
 import java.net.URI
-import java.time.Instant
+import java.time.OffsetDateTime
 import java.time.LocalDate
 import java.time.ZoneOffset
 
@@ -14,7 +14,7 @@ internal object Boxerbook {
     fun saveKey(ctx: Context,value: String) = api.saveKey(ctx,value)
     fun allowanceText(ctx: Context) = api.allowanceText(ctx)
 
-    private fun timestamp(raw: String): Long? = runCatching { Instant.parse(raw).toEpochMilli() }.getOrNull()
+    private fun timestamp(raw: String): Long? = runCatching { OffsetDateTime.parse(raw).toInstant().toEpochMilli() }.getOrNull()
     private fun dateStamp(raw: String): Long? = runCatching {
         LocalDate.parse(raw).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli()
     }.getOrNull()
@@ -47,6 +47,7 @@ internal object Boxerbook {
             round=row.field("round").takeIf { terminal && it.isNotBlank() },
             time=row.field("time").takeIf { terminal && it.isNotBlank() },
             scheduledRounds=row.field("scheduled_rounds").takeIf { (it.toIntOrNull() ?: 0)>0 },
+            billing=1.takeIf { row.field("main_event")=="true" },
             providerId=id.toString(),
             outcome=outcome.takeIf { terminal && it in setOf("draw","nc") },
             title=row.field("title_text").takeIf(String::isNotBlank),
@@ -91,7 +92,8 @@ internal object Boxerbook {
         return SportEvent("boxerbook:$id",lead?.first.orEmpty(),lead?.second.orEmpty(),title,
             "Boxing","boxing",start,phase=phase,leagueSlug="boxing",venue=venue,fights=fights,
             broadcasts=broadcasts(row),startTimeKnown=instant!=null,sourceUrl=source,
-            liveStatus=status.takeIf { phase=="cancelled" }.orEmpty())
+            liveStatus=status.takeIf { phase=="cancelled" }.orEmpty(),
+            mainCardStart=timestamp(row.field("main_card_utc")))
     }
 
     internal fun results(root: JsonObject): List<SportEvent> =

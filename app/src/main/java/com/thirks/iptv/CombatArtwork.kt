@@ -65,15 +65,24 @@ private fun Portraits(bout: UfcBout, modifier: Modifier) {
 }
 
 @Composable
-internal fun CombatArtwork(event: SportEvent, heroTime: Long?, active: Boolean, backdrop: Drawable?) {
+internal fun CombatArtwork(event: SportEvent, heroTime: Long?, active: Boolean, backdrop: Drawable?,
+                           featured: Boolean = false) {
     val bouts = remember(event) { billedBouts(event) }
-    val main = bouts.firstOrNull()
-    val supporting = if (heroTime!=null) bouts.drop(1) else emptyList()
+    val main = if (featured && event.kind=="boxing") featuredBoxingMain(event) else bouts.firstOrNull()
+    val supporting = if (heroTime!=null && !featured) bouts.drop(1) else emptyList()
     val ink = Color(0xff101116)
     val red = Color(0xffa73038)
+    val background = remember(event.id,featured) {
+        val colours = if (featured) when (Math.floorMod(event.id.hashCode(),4)) {
+            0 -> Color(0xff5f282f) to Color(0xff37465a)
+            1 -> Color(0xff254861) to Color(0xff493460)
+            2 -> Color(0xff55422a) to Color(0xff214c4b)
+            else -> Color(0xff453454) to Color(0xff572e30)
+        } else Color(0xff532329) to Color(0xff353a43)
+        Brush.horizontalGradient(listOf(colours.first,ink,colours.second))
+    }
     Column(Modifier.fillMaxSize().background(ink)) {
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(3f).background(Brush.horizontalGradient(
-            listOf(Color(0xff532329),ink,Color(0xff353a43)))), contentAlignment=Alignment.Center) {
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(3f).background(background), contentAlignment=Alignment.Center) {
             val hero = heroTime!=null
             val compact = hero && maxHeight<135.dp
             val large = maxWidth>=460.dp && !compact
@@ -83,7 +92,8 @@ internal fun CombatArtwork(event: SportEvent, heroTime: Long?, active: Boolean, 
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                 0f to Color.Transparent,.57f to Color.Transparent,.87f to ink.copy(alpha=.94f),1f to ink)))
             if (hero && !compact) {
-                Text(event.title.substringBefore(":").uppercase(),Modifier.align(Alignment.TopCenter)
+                val label = if (featured && event.kind=="boxing") "Boxing" else event.title.substringBefore(":")
+                Text(label.uppercase(),Modifier.align(Alignment.TopCenter)
                     .background(red,RoundedCornerShape(bottomStart=8.dp,bottomEnd=8.dp)).padding(12.dp,3.dp),
                     color=Color.White,fontWeight=FontWeight.Black,style=MaterialTheme.typography.labelLarge,
                     maxLines=1,overflow=TextOverflow.Ellipsis)

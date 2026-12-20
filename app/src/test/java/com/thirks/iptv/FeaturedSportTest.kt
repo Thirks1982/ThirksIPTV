@@ -2,32 +2,48 @@ package com.thirks.iptv
 
 import org.junit.Assert.*
 import org.junit.Test
+import java.time.Instant
 
 class FeaturedSportTest {
-    private val now = 1800000000000L
+    private val now = Instant.parse("2026-12-19T15:00:00Z").toEpochMilli()
     private val game=SportEvent("espn:1","A","B","A v B","League","football",now+60000,phase="pre",leagueSlug="eng.1")
     private val fight=game.copy(id="ufc-espn:1",kind="ufc",title="UFC Fight Night",leagueSlug="ufc")
 
-    @Test fun majorAndSelectedFixturesOnly() {
-        val major=fight.copy(id="ufc-espn:2",title="UFC 350",start=now+1000000)
-        val rows=listOf(game,fight,major,game.copy(id="2",leagueSlug="eng.2"),game.copy(id="3",phase="post"))
-        assertEquals(listOf(game,fight,major),featuredSport(rows,setOf("eng.1"),emptyList(),now))
-        assertEquals(listOf(fight),featuredSport(listOf(fight),emptySet(),emptyList(),now))
+    @Test fun footballOnlyRanksTodaysEligibleFixturesAndDefaultsToFive() {
+        val today = (1..6).map { game.copy(id="espn:$it",home="Team $it",start=now+it*60000) }
+        val rows = today + listOf(game.copy(id="other",leagueSlug="eng.2"),game.copy(id="finished",phase="post"),
+            game.copy(id="tomorrow",start=now+SPORTS_DAY),game.copy(id="cup",leagueSlug="cup",phase="in",home="Arsenal"))
+        val eligible = featuredFootballFixtures(rows,setOf("eng.1"),listOf("Arsenal"),now)
+        val featured = featuredFootball(eligible,listOf("Arsenal"),emptyMap(),emptyMap())
+        assertEquals(listOf("cup","espn:1","espn:2","espn:3","espn:4"),featured.map { it.id })
+        assertTrue(featuredFootballFixtures(rows,emptySet(),emptyList(),now).isEmpty())
     }
 
-    @Test fun liveAndFavouritePriorityWithLimitedSpace() {
-        val fav = game.copy(id="fav",home="Arsenal",start=now+600000)
-        val live = game.copy(id="live",home="Chelsea",start=now-60000,phase="in")
-        val later = game.copy(id="later",home="Leeds",start=now+500000)
-        assertEquals(listOf(live,game,later),featuredSport(listOf(later,fav,game,live),setOf("eng.1"),listOf("Arsenal"),now))
+    @Test fun myTeamsOrderPrecedesCombinedRankingAndLocalFallback() {
+        val fav1 = game.copy(id="fav1",home="Oxford United")
+        val fav2 = game.copy(id="fav2",home="Leeds United",phase="in")
+        val derby = game.copy(id="derby",home="Liverpool",away="Everton",start=now+76000)
+        val coverage = mapOf(game.id to FeaturedCoverage(true,10))
+        val teams = listOf("Oxford United","Leeds United")
+        val rows = listOf(game,derby,fav2,fav1)
+        assertEquals(listOf(fav1,fav2,derby,game),featuredFootball(rows,teams,emptyMap(),coverage))
+        val table = mapOf("eng.1" to mapOf("a" to 1,"b" to 2))
+        assertEquals(listOf(fav1,fav2,game,derby),featuredFootball(rows,teams,table,coverage))
     }
 
-    @Test fun liveFavouriteThenNextUpAcrossSports() {
-        val fav=game.copy(id="fav",home="Arsenal",phase="in",start=now-1000,leagueSlug="cup")
-        val other=game.copy(id="other",home="Chelsea",phase="in",start=now-60000)
-        val next=fight.copy(start=now+30000)
-        assertEquals(listOf(fav,other,next,game),
-            featuredSport(listOf(other,game,next,fav),setOf("eng.1"),listOf("Arsenal"),now))
+    @Test fun fightsKeepOnlyTonightBoxingHeadlinersAndClosestUfc() {
+        val late = Instant.parse("2026-12-20T01:00:00Z").toEpochMilli()
+        val bout = UfcBout("First Fighter","Other Boxer",null,null,"Main event",null,"scheduled")
+        val boxing = fight.copy(id="boxerbook:1",kind="boxing",start=late,fights=listOf(bout))
+        val ufcTonight = fight.copy(id="ufc-espn:2",start=late+60000)
+        val tomorrow = fight.copy(id="ufc-espn:3",start=late+SPORTS_DAY,title="UFC 350")
+        val rows = listOf(boxing,boxing.copy(id="boxerbook:2",start=late+SPORTS_DAY),
+            boxing.copy(id="boxerbook:3",fights=listOf(bout.copy(group="Fight card"))),
+            boxing.copy(id="boxerbook:4",fights=listOf(bout.copy(status="completed"))),
+            boxing.copy(id="boxerbook:5",startTimeKnown=false),ufcTonight,tomorrow)
+        assertEquals(listOf(boxing,ufcTonight),featuredFights(rows,now))
+        assertEquals(listOf(boxing,ufcTonight),featuredFights(rows,late+120000))
+        assertEquals(listOf(fight),featuredFights(listOf(fight,tomorrow),now))
     }
 
     @Test fun confirmedSlotsOnly() {

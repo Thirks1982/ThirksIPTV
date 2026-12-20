@@ -4,7 +4,7 @@
 
 - Inspect the files relevant to the request. Consult DECISIONS.md and other project docs when the change touches their scope. Implement only the requested changes and preserve documented decisions and compatibility.
 - Run `bash scripts/environment.sh` when local tools need provisioning. Use `bash scripts/check.sh` for essential app compilation when CI will not already compile the same revision. Skip extended testing unless explicitly requested or essential for the change. The owner performs functional device testing.
-- For an approved app release, update the version and use the existing **Build ThirksIPTV APK** workflow on main. The push already starts the signed release build. Use manual dispatch only when a new run is needed. Keep documentation-only changes out of builds.
+- Deliver approved app changes as signed in-place updates unless the owner requests local verification only. For an approved app release, update the version and use the existing **Build ThirksIPTV APK** workflow on main. The push already starts the signed release build. Use manual dispatch only when a new run is needed. Keep documentation-only changes out of builds.
 - Use the Actions summary or `bash scripts/report.sh STATUS` to report the version, build number, changed files, build status, and APK URL when available. State any testing gaps and stop after successful publication.
 
 ## Project constraints
