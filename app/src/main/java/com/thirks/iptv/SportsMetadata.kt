@@ -130,12 +130,12 @@ internal object SportsMetadata {
         return scheduleListings + cached?.let { tvRows(it,id) }.orEmpty()
     }
 
-    fun broadcasters(ctx: Context, target: SportEvent): List<EventBroadcast> {
+    fun broadcasters(ctx: Context, target: SportEvent, refresh: Boolean = false): List<EventBroadcast> {
         val policy = SportPolicy.read(ctx)
         return policy.order(SportField.TV).flatMap { source ->
             if (source==SOCCER) SoccersData.broadcasters(ctx,target)
             else if (source==UFCAL) UfCalendar.detail(ctx,target).broadcasts.orEmpty().filter { it.source==UFCAL }
-            else if (source==BOXER && target.id.startsWith("boxerbook:")) Boxerbook.detail(ctx,target).broadcasts.orEmpty().filter { it.source==BOXER }
+            else if (source==BOXER && target.id.startsWith("boxerbook:")) Boxerbook.detail(ctx,target,refresh).broadcasts.orEmpty().filter { it.source==BOXER }
             else if (source == ESPN) target.broadcasts.orEmpty().filter { it.source==ESPN }
             else {
                 if (!SportIdentity.validTime(target.start)) return@flatMap emptyList()

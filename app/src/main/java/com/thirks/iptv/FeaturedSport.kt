@@ -102,7 +102,7 @@ internal object EventImages {
 
 @Composable
 internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolean, active: Boolean, modifier: Modifier,
-                        heroTime: Long? = null, wideHero: Boolean = false, composedFight: Boolean = false, caption: (@Composable BoxScope.() -> Unit)? = null) {
+                        heroTime: Long? = null, wideHero: Boolean = false, composedFight: Boolean = false, composedFootball: Boolean = false, caption: (@Composable BoxScope.() -> Unit)? = null) {
     if (composedFight) {
         Box(modifier.clip(RoundedCornerShape(10.dp))) {
             CombatArtwork(event,heroTime,active,null,featured=true)
@@ -112,19 +112,19 @@ internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolea
     val ctx=LocalContext.current.applicationContext
     val policy=remember(event) { SportPolicy.read(ctx) }
     val safe = !hideScores || (event.phase=="pre" && event.start>System.currentTimeMillis())
-    val existing=remember(event,shape,policy) { artChoices(event,shape,policy) }
+    val existing=remember(event,shape,policy,composedFootball) { if (composedFootball) emptyList() else artChoices(event,shape,policy) }
     // Read Coil synchronously only for memory hits. Disk and provider work stay off the UI thread.
     val sources=listOf(SportField.Thumb,SportField.Banner,SportField.Poster).map { policy.allows(it,DB) }
     var loaded by remember(event.id,event.start,event.title,event.leagueSlug,event.home,event.away,event.venue,shape,safe,sources,existing) {
-        val cached=if (safe) EventImages.known(event)?.let { artChoices(it,shape,policy) }.orEmpty() else emptyList()
+        val cached=if (safe && !composedFootball) EventImages.known(event)?.let { artChoices(it,shape,policy) }.orEmpty() else emptyList()
         mutableStateOf(if (safe) EventImages.memory(ctx,cached+existing) else null)
     }
     var club by remember(event.id,event.homeId,event.home,policy,shape) { mutableStateOf<Drawable?>(null) }
     LaunchedEffect(event,active,shape,safe,policy) {
         if (!active || !safe || listOf(SportField.Thumb,SportField.Banner,SportField.Poster).none { policy.allows(it,DB) }) return@LaunchedEffect
         if (loaded!=null) return@LaunchedEffect
-        val extra=if (existing.isEmpty() && !event.id.startsWith("tsdb:") && SportIdentity.validTime(event.start)) EventImages.resolve(ctx,event) else null
-        val choices=artChoices(extra ?: event,shape,policy) + existing
+        val extra=if (!composedFootball && existing.isEmpty() && !event.id.startsWith("tsdb:") && SportIdentity.validTime(event.start)) EventImages.resolve(ctx,event) else null
+        val choices=if (composedFootball) emptyList() else artChoices(extra ?: event,shape,policy) + existing
         for (url in choices.distinct()) {
             val image=EventImages.image(ctx,url) ?: continue
             loaded=image
@@ -245,7 +245,7 @@ internal fun SportBanner(events: List<SportEvent>, now: Long, active: Boolean, h
                     .onFocusChanged { focused=it.isFocused }.focusLift(focused,1.012f).clip(shape)
                     .background(Color(0xff151a22)).border(if(focused) 3.dp else 1.dp,
                         if(focused) Color.White else Color(0x40ffffff),shape).clickable { open(event) }) {
-                    SportImage(event,SportShape.Landscape,hideScores,active,Modifier.fillMaxSize(),now,wide,composedFight=fights) {
+                    SportImage(event,SportShape.Landscape,hideScores,active,Modifier.fillMaxSize(),now,wide,composedFight=fights,composedFootball=!fights) {
                         val shade=if(wide) Brush.horizontalGradient(0f to Color(0xff10141d),.38f to Color(0xf010141d),.8f to Color.Transparent)
                             else Brush.verticalGradient(0f to Color.Transparent,.6f to Color(0xbb10141d),1f to Color(0xff10141d))
                         Box(Modifier.matchParentSize().background(shade))

@@ -36,7 +36,7 @@ internal object CombatData {
         return visible(ctx,saved)
     }
 
-    @Synchronized fun load(ctx: Context, boxing: Boolean, pastUfc: Boolean): List<SportEvent> {
+    @Synchronized fun load(ctx: Context, boxing: Boolean, pastUfc: Boolean, refresh: Boolean = false): List<SportEvent> {
         cached(ctx)
         val old = memory.orEmpty()
         val order = SportPolicy.read(ctx).order(SportField.Boxing)
@@ -46,9 +46,9 @@ internal object CombatData {
         val policyChanged = boxingOrder?.let { it!=order } == true ||
             stamps.getString("boxing_order","")!=order.joinToString("|")
         val fetchBoxing = boxing && order.isNotEmpty() &&
-            (policyChanged || now-attemptedBoxing>=TTL && (!savedFile.exists() || !freshSports(now,stamps.getLong("boxing",0),TTL)))
-        val fetchUfc = pastUfc && now - attemptedUfc >= TTL &&
-            (!savedFile.exists() || !freshSports(now,stamps.getLong("ufc",0),TTL))
+            (refresh || policyChanged || now-attemptedBoxing>=TTL && (!savedFile.exists() || !freshSports(now,stamps.getLong("boxing",0),TTL)))
+        val fetchUfc = pastUfc && (refresh || now - attemptedUfc >= TTL &&
+            (!savedFile.exists() || !freshSports(now,stamps.getLong("ufc",0),TTL)))
         if (!fetchBoxing && !fetchUfc) return visible(ctx,old)
         if (fetchBoxing) {
             attemptedBoxing = now
@@ -61,7 +61,7 @@ internal object CombatData {
                 addAll(order.firstNotNullOfOrNull { provider ->
                     runCatching {
                         when (provider) {
-                            BOXER -> Boxerbook.schedule(ctx) + Boxerbook.recent(ctx)
+                            BOXER -> Boxerbook.schedule(ctx,refresh) + Boxerbook.recent(ctx,refresh)
                             DB -> SportsMetadata.boxing(ctx,false) + SportsMetadata.boxing(ctx,true)
                             else -> emptyList()
                         }

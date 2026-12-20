@@ -45,20 +45,34 @@ internal fun billedBouts(event: SportEvent): List<UfcBout> {
     }.takeIf { it.firstOrNull()==main }.orEmpty()
 }
 
+private val fighterPortraits = boundedSportsMap<Pair<String,String>,Pair<Long,String?>>(96)
+
 @Composable
-private fun Portraits(bout: UfcBout, modifier: Modifier) {
+private fun Portraits(bout: UfcBout, sport: String, active: Boolean, modifier: Modifier) {
     val context = LocalContext.current.applicationContext
     Row(modifier) {
-        for (url in listOf(bout.firstImage,bout.secondImage)) {
-            Box(Modifier.weight(1f).fillMaxHeight()) {
-                if (url?.startsWith("https://")==true) key(url) {
-                    val photo by produceState<Drawable?>(null) {
-                        value = EventImages.image(context,url,portrait=true)
+        for ((name,url) in listOf(bout.first to bout.firstImage,bout.second to bout.secondImage)) {
+            Box(Modifier.weight(1f).fillMaxHeight(),contentAlignment=Alignment.Center) {
+                var photo by remember(name,url,sport) { mutableStateOf<Drawable?>(null) }
+                LaunchedEffect(name,url,sport,active) {
+                    if (!active || photo!=null || !SportPolicy.read(context).allows(SportField.Faces,DB) && url.isNullOrBlank()) return@LaunchedEffect
+                    photo = url?.takeIf { it.startsWith("https://") }?.let { EventImages.image(context,it,portrait=true) }
+                    if (photo!=null || !SportPolicy.read(context).allows(SportField.Faces,DB)) return@LaunchedEffect
+                    val source = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val identity = sport to SportIdentity.canonical(name)
+                        val cached = fighterPortraits[identity]
+                        val now = System.currentTimeMillis()
+                        if (cached!=null && freshSports(now,cached.first,6*3600000L)) cached.second
+                        else SportsMetadata.fighter(context,name,sport)?.let { row ->
+                            row.field("strCutout").ifBlank { row.field("strThumb") }.takeIf { it.startsWith("https://") }
+                        }.also { fighterPortraits[identity] = now to it }
                     }
-                    photo?.let {
-                        AsyncImage(it,null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit,alignment=Alignment.TopCenter)
-                    }
+                    photo = source?.let { EventImages.image(context,it,portrait=true) }
                 }
+                photo?.let {
+                    AsyncImage(it,null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit,alignment=Alignment.TopCenter)
+                } ?: Text(name.split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) },
+                    color=Color.White.copy(alpha=.36f),style=MaterialTheme.typography.headlineMedium)
             }
         }
     }
@@ -68,7 +82,7 @@ private fun Portraits(bout: UfcBout, modifier: Modifier) {
 internal fun CombatArtwork(event: SportEvent, heroTime: Long?, active: Boolean, backdrop: Drawable?,
                            featured: Boolean = false) {
     val bouts = remember(event) { billedBouts(event) }
-    val main = if (featured && event.kind=="boxing") featuredBoxingMain(event) else bouts.firstOrNull()
+    val main = bouts.firstOrNull() ?: if (event.kind=="boxing") event.fights.orEmpty().singleOrNull { it.group=="Main event" } else null
     val supporting = if (heroTime!=null && !featured) bouts.drop(1) else emptyList()
     val ink = Color(0xff101116)
     val red = Color(0xffa73038)
@@ -87,7 +101,7 @@ internal fun CombatArtwork(event: SportEvent, heroTime: Long?, active: Boolean, 
             val compact = hero && maxHeight<135.dp
             val large = maxWidth>=460.dp && !compact
             if (backdrop!=null) AsyncImage(backdrop,null,Modifier.matchParentSize(),alpha=.24f,contentScale=ContentScale.Crop)
-            if (active && main!=null) Portraits(main,Modifier.matchParentSize()
+            if (main!=null) Portraits(main,event.kind,active,Modifier.matchParentSize()
                 .padding(top=if (compact) 4.dp else if (hero) 22.dp else 0.dp,bottom=if (compact) 23.dp else if (hero) 32.dp else 8.dp))
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                 0f to Color.Transparent,.57f to Color.Transparent,.87f to ink.copy(alpha=.94f),1f to ink)))
@@ -116,7 +130,7 @@ internal fun CombatArtwork(event: SportEvent, heroTime: Long?, active: Boolean, 
             horizontalArrangement=Arrangement.spacedBy(4.dp)) {
             for (bout in supporting) Box(Modifier.weight(1f).fillMaxHeight()
                 .background(Color(0xff292c33),RoundedCornerShape(8.dp)),contentAlignment=Alignment.Center) {
-                if (active) Portraits(bout,Modifier.matchParentSize().padding(bottom=15.dp))
+                Portraits(bout,event.kind,active,Modifier.matchParentSize().padding(bottom=15.dp))
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(.52f to Color.Transparent,.82f to ink)))
                 Text("${bout.first.substringAfterLast(' ')} v ${bout.second.substringAfterLast(' ')}",Modifier.align(Alignment.BottomCenter).padding(3.dp),
                     color=Color.White,textAlign=TextAlign.Center,style=MaterialTheme.typography.labelSmall,

@@ -803,3 +803,11 @@ User requests Add to Home for catalogues or groups, e.g. Cinemata Featured Movie
 - [x] Use locally composed fight banners with varied backgrounds and existing cached fighter portraits when available. Keep the Featured Sport Home customisation slot and spoiler controls.
 - [x] Debug APK assembled and 20 targeted JVM tests passed.
 - [ ] Owner acceptance on Fire TV and Android. Verify focus and layout after ranking updates, UK overnight cards, Boxerbook schedule coverage with a configured key, broadcaster matches and portrait fallbacks on the owner's IPTV line-up.
+
+### 0.23.42 · Featured Sports device feedback
+
+- [x] Resolve fighter portraits through the existing matched portrait provider and image cache. Show initials when photos are missing.
+- [x] Match UK DAZN 1 channel labels against DAZN fight listings as unconfirmed candidates. Ignore idle PPV placeholders.
+- [x] Retain Sports Centre combat snapshots and reuse channel search listings. Refresh through the icon. Require a verified headliner for Boxing listings.
+- [x] Compose Featured Football art with both crests and club colours to avoid oversized or letterboxed fixture images. Preserve the approved rankings.
+- [ ] Owner device check for portrait coverage, the DAZN 1 lineup, retained results, and artwork layout.

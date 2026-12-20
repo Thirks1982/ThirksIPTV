@@ -59,6 +59,16 @@ class SportsChannelMatchingTest {
         assertEquals(FeaturedCoverage(true,12),confirmed)
     }
 
+    @Test fun ukDaznOneMatchesBoxingListingWithoutSelectingIdlePpvFeeds() {
+        val event = fixture.copy(kind="boxing")
+        val dazn = uk.copy(name="DAZN 1 HD • (UK)",country="")
+        val idle = dazn.copy(name="NO EVENT STREAMING NOW - GB: DAZN PPV")
+        val listing = EventBroadcast("worldwide","DAZN PPV",BOXER,false,streaming=true)
+        val matches = SportsChannelMatching.candidates(event,listOf(idle,dazn),listOf(listing),emptyList()) { emptyList() }
+        assertEquals(dazn,matches.single().channel)
+        assertEquals(ChannelEvidence.EventLabel,matches.single().evidence)
+    }
+
     @Test fun rightsExcludeExpiredAmbiguousAndStreamingPackages() {
         val raw = """
             UK - TNT Sports 1 [2022-2025]

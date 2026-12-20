@@ -107,12 +107,12 @@ internal object Boxerbook {
                     phase="post",leagueSlug="boxing",fights=fights,startTimeKnown=false,sourceUrl=source)
             }
 
-    fun schedule(ctx: Context): List<SportEvent> =
-        api.fetch(ctx,"schedule?when=30d",6*3600000L)?.rows("events").orEmpty().mapNotNull(::event)
+    fun schedule(ctx: Context, refresh: Boolean = false): List<SportEvent> =
+        api.fetch(ctx,"schedule?when=30d",if (refresh) 0L else 6*3600000L)?.rows("events").orEmpty().mapNotNull(::event)
             .groupBy { it.id }.values.mapNotNull { it.distinct().singleOrNull() }
 
-    fun recent(ctx: Context): List<SportEvent> =
-        api.fetch(ctx,"results?days=14",6*3600000L)?.let(::results).orEmpty()
+    fun recent(ctx: Context, refresh: Boolean = false): List<SportEvent> =
+        api.fetch(ctx,"results?days=14",if (refresh) 0L else 6*3600000L)?.let(::results).orEmpty()
 
     fun fighter(ctx: Context,id: String,history: Boolean): JsonObject? {
         val numeric = id.toLongOrNull()?.takeIf { it>0 } ?: return null
@@ -125,9 +125,9 @@ internal object Boxerbook {
         return api.fetch(ctx,"rankings/hea?publisher=$publisher",7*SPORTS_DAY)
     }
 
-    fun detail(ctx: Context, entry: SportEvent): SportEvent {
+    fun detail(ctx: Context, entry: SportEvent, refresh: Boolean = false): SportEvent {
         val id = entry.id.removePrefix("boxerbook:").toLongOrNull() ?: return entry
-        val detailed = api.fetch(ctx,"events/$id",if (entry.phase=="post") FINAL_TTL else 6*3600000L)
+        val detailed = api.fetch(ctx,"events/$id",if (refresh) 0L else if (entry.phase=="post") FINAL_TTL else 6*3600000L)
             ?.let(::event)?.takeIf { it.id==entry.id } ?: return entry
         val merged = (detailed.fights.orEmpty()+entry.fights.orEmpty()).groupBy { it.providerId }.values.map { versions ->
             val first = versions.first()

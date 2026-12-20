@@ -3,6 +3,9 @@ package com.thirks.iptv
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,6 +28,9 @@ private data class WatchOptions(
     val listings: List<EventBroadcast>
 )
 
+private data class WatchListings(val broadcasts: List<EventBroadcast>, val rights: List<CompetitionBroadcastRight>)
+private val watchListings = boundedSportsMap<SportEvent,WatchListings>(96)
+
 @Composable
 internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel) -> Unit, close: () -> Unit) {
     val ctx = LocalContext.current.applicationContext
@@ -40,23 +46,31 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
     var details by rememberSaveable(e.id) { mutableStateOf(false) }
     var options by remember(event,live) { mutableStateOf<WatchOptions?>(null) }
     var loading by remember(event,live) { mutableStateOf(true) }
-    LaunchedEffect(event,live) {
-        if (!Sports.finished(event,System.currentTimeMillis())) {
-            withContext(Dispatchers.Default) {
-                SportsChannelMatching.candidates(event,live,emptyList(),emptyList(),Epg::forChannel)
-            }.let { options = WatchOptions(it.filter { match -> match.evidence==ChannelEvidence.Guide },emptyList()) }
-
-            options = withContext(Dispatchers.IO) {
-                val listings = if (event.kind=="guide") emptyList() else SportsMetadata.broadcasters(ctx,event)
-                val rights = SportsMetadata.rights(ctx,event)
-                WatchOptions(SportsChannelMatching.candidates(event,live,listings,rights,Epg::forChannel),listings)
-            }
-        } else {
-            options = withContext(Dispatchers.IO) {
-                WatchOptions(emptyList(),if (event.kind=="guide") emptyList() else SportsMetadata.broadcasters(ctx,event))
-            }
-            directory = options?.listings?.isNotEmpty() == true
+    var refresh by remember(event.id) { mutableIntStateOf(0) }
+    var handledRefresh by remember(event.id) { mutableIntStateOf(0) }
+    val cacheKey = remember(event) { event.copy(score="",liveStatus="",scorers=null,keyIncidents=null) }
+    LaunchedEffect(event,live,refresh) {
+        loading = true
+        val active = !Sports.finished(event,System.currentTimeMillis())
+        val initial = watchListings[cacheKey]
+        fun matches(listings: WatchListings) = WatchOptions(
+            if (active) SportsChannelMatching.candidates(event,live,listings.broadcasts,listings.rights,Epg::forChannel)
+            else emptyList(), listings.broadcasts)
+        options = withContext(Dispatchers.IO) {
+            matches(initial ?: WatchListings(event.broadcasts.orEmpty(),emptyList()))
         }
+        val force = refresh != handledRefresh
+        if (event.kind!="guide" && (initial==null || force)) {
+            options = withContext(Dispatchers.IO) {
+                val found = SportsMetadata.broadcasters(ctx,event,force)
+                val listings = WatchListings(found.ifEmpty { initial?.broadcasts ?: event.broadcasts.orEmpty() },
+                    SportsMetadata.rights(ctx,event).ifEmpty { initial?.rights.orEmpty() })
+                watchListings[cacheKey] = listings
+                matches(listings)
+            }
+        }
+        handledRefresh = refresh
+        if (!active) directory = options?.listings?.isNotEmpty() == true
         loading = false
     }
     if (details) {
@@ -145,6 +159,7 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
                 }
             }
         },
+        dismissButton={ DetailCommand(onClick={ refresh++ },enabled=!loading) { Icon(Icons.Filled.Refresh,"Refresh channel matches") } },
         confirmButton={ DetailCommand(onClick=close) { Text("Close") } }
     )
 }
