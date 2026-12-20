@@ -9,13 +9,13 @@ class FeaturedSportTest {
     private val game=SportEvent("espn:1","A","B","A v B","League","football",now+60000,phase="pre",leagueSlug="eng.1")
     private val fight=game.copy(id="ufc-espn:1",kind="ufc",title="UFC Fight Night",leagueSlug="ufc")
 
-    @Test fun footballOnlyRanksTodaysEligibleFixturesAndDefaultsToFive() {
+    @Test fun footballKeepsThreeIncludingALiveMatchAndConfirmedResult() {
         val today = (1..6).map { game.copy(id="espn:$it",home="Team $it",start=now+it*60000) }
-        val rows = today + listOf(game.copy(id="other",leagueSlug="eng.2"),game.copy(id="finished",phase="post"),
-            game.copy(id="tomorrow",start=now+SPORTS_DAY),game.copy(id="cup",leagueSlug="cup",phase="in",home="Arsenal"))
+        val rows = today + listOf(game.copy(id="other",leagueSlug="eng.2"),game.copy(id="finished",home="Completed A",start=now-3*3600000L,phase="post"),
+            game.copy(id="tomorrow",start=now+SPORTS_DAY),game.copy(id="cup",leagueSlug="cup",phase="in",home="Arsenal",start=now-60000))
         val eligible = featuredFootballFixtures(rows,setOf("eng.1"),listOf("Arsenal"),now)
         val featured = featuredFootball(eligible,listOf("Arsenal"),emptyMap(),emptyMap())
-        assertEquals(listOf("cup","espn:1","espn:2","espn:3","espn:4"),featured.map { it.id })
+        assertEquals(listOf("cup","espn:1","finished"),featured.map { it.id })
         assertTrue(featuredFootballFixtures(rows,emptySet(),emptyList(),now).isEmpty())
     }
 
@@ -26,12 +26,12 @@ class FeaturedSportTest {
         val coverage = mapOf(game.id to FeaturedCoverage(true,10))
         val teams = listOf("Oxford United","Leeds United")
         val rows = listOf(game,derby,fav2,fav1)
-        assertEquals(listOf(fav1,fav2,derby,game),featuredFootball(rows,teams,emptyMap(),coverage))
+        assertEquals(listOf(fav2,fav1,derby),featuredFootball(rows,teams,emptyMap(),coverage))
         val table = mapOf("eng.1" to mapOf("a" to 1,"b" to 2))
-        assertEquals(listOf(fav1,fav2,game,derby),featuredFootball(rows,teams,table,coverage))
+        assertEquals(listOf(fav2,fav1,game),featuredFootball(rows,teams,table,coverage))
     }
 
-    @Test fun fightsKeepOnlyTonightBoxingHeadlinersAndClosestUfc() {
+    @Test fun fightsKeepOneVerifiedBoxingHeadlinerAndNextUfc() {
         val late = Instant.parse("2026-12-20T01:00:00Z").toEpochMilli()
         val bout = UfcBout("First Fighter","Other Boxer",null,null,"Main event",null,"scheduled")
         val boxing = fight.copy(id="boxerbook:1",kind="boxing",start=late,fights=listOf(bout))
@@ -44,6 +44,25 @@ class FeaturedSportTest {
         assertEquals(listOf(boxing,ufcTonight),featuredFights(rows,now))
         assertEquals(listOf(boxing,ufcTonight),featuredFights(rows,late+120000))
         assertEquals(listOf(fight),featuredFights(listOf(fight,tomorrow),now))
+        val laterBoxing = boxing.copy(id = "boxerbook:9", start = late + SPORTS_DAY)
+        assertEquals(listOf(laterBoxing, tomorrow), featuredFights(listOf(tomorrow, laterBoxing), now))
+    }
+
+    @Test fun liveMyTeamsExcludesScheduledAndSavedMatches() {
+        val live = game.copy(home = "Arsenal", start = now - 60000, phase = "in")
+        val scheduled = live.copy(id = "scheduled", phase = "pre")
+        val saved = live.copy(id = "saved", savedAt = now)
+        val other = live.copy(id = "other", home = "Chelsea")
+        assertEquals(listOf(live), homeTeamLiveMatches(listOf(live, scheduled, saved, other), listOf("Arsenal"), now))
+        assertTrue(homeTeamLiveMatches(listOf(live), emptyList(), now).isEmpty())
+    }
+
+    @Test fun nextFootballDayIsUsedWhenTodayHasOnlyCompletedGames() {
+        val result = game.copy(id = "result", start = now - 1000, phase = "post")
+        val tomorrow = game.copy(id = "tomorrow", home = "C", start = now + SPORTS_DAY)
+        val later = game.copy(id = "later", home = "D", start = now + 2 * SPORTS_DAY)
+        val available = featuredFootballFixtures(listOf(later, result, tomorrow), setOf("eng.1"), emptyList(), now)
+        assertEquals(listOf(tomorrow, result), featuredFootball(available, emptyList(), emptyMap(), emptyMap()))
     }
 
     @Test fun confirmedSlotsOnly() {
@@ -75,6 +94,7 @@ class FeaturedSportTest {
         val all=SportPolicy(true)
         assertEquals(e.thumbnail,artChoices(e,SportShape.Landscape,all).first())
         assertEquals(e.banner,artChoices(e,SportShape.Strip,all).first())
+        assertFalse(e.poster in artChoices(e,SportShape.Strip,all,landscapeOnly=true))
         assertEquals(e.poster,artChoices(e,SportShape.Portrait,all).first())
         val off=SportPolicy(false,mapOf(SportField.Thumb to "Off"))
         assertEquals(e.poster,artChoices(e.copy(banner=null),SportShape.Landscape,off).single())

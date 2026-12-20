@@ -64,7 +64,12 @@ private fun Portraits(bout: UfcBout, sport: String, active: Boolean, modifier: M
     Row(modifier) {
         for ((name,url) in listOf(bout.first to bout.firstImage,bout.second to bout.secondImage)) {
             Box(Modifier.weight(1f).fillMaxHeight(),contentAlignment=Alignment.Center) {
-                var photo by remember(name,url,sport) { mutableStateOf<Drawable?>(null) }
+                var photo by remember(name,url,sport) {
+                    val matched = fighterPortraits[sport to SportIdentity.canonical(name)]
+                        ?.takeIf { freshSports(System.currentTimeMillis(), it.first, 6 * 3600000L) }?.second
+                    val sources = listOfNotNull(url, matched.takeIf { SportPolicy.read(context).allows(SportField.Faces, DB) })
+                    mutableStateOf(EventImages.memory(context, sources, portrait = true))
+                }
                 LaunchedEffect(name,url,sport,active) {
                     if (!active || photo!=null || !SportPolicy.read(context).allows(SportField.Faces,DB) && url.isNullOrBlank()) return@LaunchedEffect
                     photo = url?.takeIf { it.startsWith("https://") }?.let { EventImages.image(context,it,portrait=true) }

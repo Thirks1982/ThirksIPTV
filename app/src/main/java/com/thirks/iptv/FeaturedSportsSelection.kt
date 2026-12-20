@@ -5,12 +5,9 @@ import com.google.gson.Gson
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalTime
 import java.time.ZoneId
 
 private val uk = ZoneId.of("Europe/London")
-private val evening = LocalTime.of(18, 0)
-private val morning = LocalTime.of(6, 0)
 
 internal fun featuredSportsDay(time: Long): LocalDate = Instant.ofEpochMilli(time).atZone(uk).toLocalDate()
 
@@ -31,15 +28,35 @@ private val rivalries = listOf(
 ).map { (a,b) -> setOf(SportIdentity.team(a), SportIdentity.team(b)) }.toSet()
 
 private val highProfileLeagues = setOf("eng.1", "uefa.champions", "esp.1", "ger.1", "ita.1", "fra.1")
-private const val featuredFootballCount = 5
+private const val featuredFootballCount = 3
+private val inactiveFixture = Regex("(?i)postpon|cancel|abandon")
+
+internal fun confirmedFootballResult(event: SportEvent) = event.phase == "post" || event.liveStatus == "FT"
+
+private fun confirmedHomeLive(event: SportEvent, now: Long): Boolean =
+    event.phase == "in" && event.savedAt == null && !Sports.finished(event, now) &&
+        now - event.start in 0..(6 * 3600000L)
+
+internal fun homeTeamLiveMatches(rows: List<SportEvent>, teams: List<String>, now: Long): List<SportEvent> =
+    Sports.dedupeFixtures(rows.filter {
+        it.kind == "football" && confirmedHomeLive(it, now) && teams.any { team -> Sports.forTeam(it, team) }
+    }).sortedBy { it.start }
 
 internal fun featuredFootballFixtures(rows: List<SportEvent>, leagues: Set<String>, teams: List<String>, now: Long): List<SportEvent> {
     val today = featuredSportsDay(now)
-    val favourites = teams.map(SportIdentity::team).toSet()
-    return upcomingFootball(rows.filter { event ->
-        featuredSportsDay(event.start) == today && (event.leagueSlug in leagues ||
-            (event.phase=="in" && (SportIdentity.team(event.home) in favourites || SportIdentity.team(event.away) in favourites)))
-    },now)
+    val candidates = Sports.dedupeFixtures(rows.filter { event ->
+        event.kind == "football" && event.home.isNotBlank() && event.away.isNotBlank() &&
+            event.phase != "cancelled" && !event.liveStatus.contains(inactiveFixture) &&
+            (event.leagueSlug in leagues || confirmedHomeLive(event, now) && teams.any { Sports.forTeam(event, it) })
+    })
+    val todayResults = candidates.filter { confirmedFootballResult(it) && featuredSportsDay(it.start) == today }
+    val live = candidates.filter { confirmedHomeLive(it, now) }
+    val nextDay = today.takeIf { day ->
+        candidates.any { it.phase == "pre" && it.start >= now && featuredSportsDay(it.start) == day }
+    } ?: candidates.asSequence().filter { it.phase == "pre" && it.start >= now }
+        .minByOrNull { it.start }?.let { featuredSportsDay(it.start) }
+    val upcoming = candidates.filter { it.phase == "pre" && it.start >= now && featuredSportsDay(it.start) == nextDay }
+    return (live + upcoming + todayResults).distinctBy { it.id }
 }
 
 internal data class FeaturedCoverage(val ukBroadcast: Boolean, val iptv: Int)
@@ -61,38 +78,40 @@ internal fun featuredFootball(
             (if (tv?.ukBroadcast==true) 7 else 0) + (tv?.iptv ?: 0)
         Triple(fixture,priority,points)
     }
-    return ranked.sortedWith(compareBy<Triple<SportEvent,Int,Int>> { it.second }
-        .thenByDescending { it.first.phase=="in" }
-        .thenByDescending { it.third }.thenBy { it.first.start }.thenBy { it.first.id })
-        .take(featuredFootballCount).map { it.first }
+    val ordered = ranked.sortedWith(compareBy<Triple<SportEvent,Int,Int>> {
+        when {
+            it.first.phase == "in" -> 0
+            confirmedFootballResult(it.first) -> 2
+            else -> 1
+        }
+    }.thenBy { it.second }.thenByDescending { it.third }.thenBy {
+        if (confirmedFootballResult(it.first)) -it.first.start else it.first.start
+    }.thenBy { it.first.id }).map { it.first }
+    val result = ordered.firstOrNull(::confirmedFootballResult)
+    if (result == null || ordered.take(featuredFootballCount).any(::confirmedFootballResult)) {
+        return ordered.take(featuredFootballCount)
+    }
+    return ordered.take(featuredFootballCount - 1) + result
 }
 
 internal fun featuredFights(rows: List<SportEvent>, now: Long): List<SportEvent> {
-    val local = Instant.ofEpochMilli(now).atZone(uk)
-    val night = if (local.toLocalTime()<morning) local.toLocalDate().minusDays(1) else local.toLocalDate()
-    val from = night.atTime(evening).atZone(uk).toInstant().toEpochMilli()
-    val to = night.plusDays(1).atTime(morning).atZone(uk).toInstant().toEpochMilli()
-    fun tonight(event: SportEvent): Boolean {
-        val start = event.mainCardStart ?: event.start
-        if (event.mainCardStart==null && event.startTimeKnown==false) return false
-        return start in from until to
-    }
-
-    val eligible = rows.filter {
-        val window = it.mainCardStart?.let { start -> it.copy(start=start,startTimeKnown=true) } ?: it
-        !Sports.finished(window,now) && !it.liveStatus.contains(Regex("(?i)postpon|cancel|abandon"))
-    }
-    val ufc = eligible.filter { it.kind=="ufc" && !(it.id.startsWith("tsdb:") && it.startTimeKnown!=true && !SportIdentity.validTime(it.start)) }
-        .sortedWith(compareByDescending<SportEvent> { it.phase=="in" }.thenBy { it.start })
-        .let { cards -> cards.firstOrNull { it.phase=="in" || tonight(it) } ?: cards.firstOrNull { it.start>=now } }
-    val boxing = eligible.filter { it.kind=="boxing" && it.id.startsWith("boxerbook:") && tonight(it) &&
-        featuredBoxingMain(it)!=null }
-    return (boxing + listOfNotNull(ufc)).sortedWith(compareByDescending<SportEvent> { it.phase=="in" }
-        .thenBy { it.mainCardStart ?: it.start }.thenBy { it.id })
+    val today = featuredSportsDay(now)
+    val eligible = rows.filter { event ->
+        val mainCard = event.mainCardStart?.let { event.copy(start = it, startTimeKnown = true) } ?: event
+        event.phase !in setOf("post", "cancelled") && !event.liveStatus.contains(inactiveFixture) &&
+            if (mainCard.startTimeKnown == false) featuredSportsDay(mainCard.start) >= today
+            else !Sports.finished(mainCard, now) && (event.phase != "in" || now - mainCard.start <= 12 * 3600000L)
+    }.sortedWith(compareByDescending<SportEvent> { it.phase == "in" }
+        .thenBy { featuredSportsDay(it.mainCardStart ?: it.start) }
+        .thenBy { if (it.startTimeKnown == false && it.mainCardStart == null) Long.MAX_VALUE else it.mainCardStart ?: it.start }
+        .thenBy { it.id })
+    val boxing = eligible.firstOrNull { it.kind == "boxing" && featuredBoxingMain(it) != null }
+    val ufc = eligible.firstOrNull { it.kind == "ufc" }
+    return listOfNotNull(boxing, ufc)
 }
 
-internal fun featuredBoxingMain(event: SportEvent): UfcBout? = event.fights.orEmpty()
-    .singleOrNull { it.group=="Main event" }
+internal fun featuredBoxingMain(event: SportEvent): UfcBout? = boxingBannerBouts(event)
+    .singleOrNull { it.group == "Main event" || it.billing == 1 }
     ?.takeUnless { it.winner!=null || it.outcome!=null ||
         it.status.orEmpty().contains(Regex("(?i)completed|finished|final|postpon|cancel|abandon")) }
 

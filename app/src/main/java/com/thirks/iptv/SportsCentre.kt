@@ -72,11 +72,13 @@ private val centreLive = Color(0xFFFFA6A1)
 
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-internal fun SportsCentre(live: List<Channel>, onFootballFocus: () -> Unit, play: (Channel) -> Unit) {
+internal fun SportsCentre(live: List<Channel>, startInMyTeams: Boolean, onFootballFocus: () -> Unit, play: (Channel) -> Unit) {
     val ctx = LocalContext.current
     val tv = isTelevision(ctx)
     val preferences = remember(ctx) { ctx.getSharedPreferences("sports_ui", 0) }
-    var section by rememberSaveable { mutableStateOf(SportsSection.Dashboard) }
+    var section by rememberSaveable(startInMyTeams) {
+        mutableStateOf(if (startInMyTeams) SportsSection.MyTeams else SportsSection.Dashboard)
+    }
     val selectionPrefs = remember(ctx) { ctx.getSharedPreferences("home_football", 0) }
     var selected by remember { mutableStateOf(SportsCompetitionPrefs.selected(ctx)) }
     var catalogue by remember { mutableStateOf(Sports.catalogue) }

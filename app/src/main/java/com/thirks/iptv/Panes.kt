@@ -439,7 +439,7 @@ private object HomeCache {
                            onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit, wide:Boolean=false, onHomeArt: (List<String>) -> Unit, onFixturePlay: (SportEvent,Channel) -> Unit, active: Boolean, navigationFocused: Boolean, catalogueLoading: Boolean,
     navigation: HomeNavigation, liveQuality: LiveQuality, playing: Channel?, guideRevision: Int,
     guideSources: (Channel) -> List<Channel>, onGuideVisible: (Boolean) -> Unit,
-    homeSources:HomeSources, favouriteLive:List<Channel>, onPinOpen:(HomePin)->Unit
+    homeSources:HomeSources, favouriteLive:List<Channel>, onPinOpen:(HomePin)->Unit, openMyTeams: () -> Unit
 ) {
     val context = LocalContext.current
     val compact=compactHomeTv()
@@ -455,6 +455,15 @@ private object HomeCache {
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     val showFeatured = layout.visible(HomeRow.Featured)
+    val showFeaturedSport = layout.visible(HomeRow.Sport)
+    val showSports = showFeaturedSport || layout.visible(HomeRow.Teams) || layout.visible(HomeRow.Ufc)
+    val sportsCache by produceState(HomeSportsSnapshot(Sports.events, Sports.myTeams), showSports, showFeaturedSport) {
+        if (showSports) {
+            val cached = withContext(Dispatchers.IO) { readHomeSportsCache(context) }
+            value = cached
+            if (showFeaturedSport) value = cached.copy(boxing = withContext(Dispatchers.IO) { readHomeBoxingCache(context) })
+        }
+    }
     val needMovieTrending = layout.visible(HomeRow.TrendingMovies) ||
         showFeatured && layout.carousel in listOf(HomeCarousel.Automatic, HomeCarousel.Trending)
     val needShowTrending = layout.visible(HomeRow.TrendingShows)
@@ -840,7 +849,8 @@ private object HomeCache {
                             sportsFocused = it.hasFocus
                             if (it.hasFocus) rowSelection = null
                         }.focusGroup()) {
-                            HomeFootball(live, onFixturePlay, layout, wide, sportsActive && visible && active && !customise, ufc, navigation, section == HomeRow.Sport) {
+                            HomeFootball(live, onFixturePlay, layout, sportsActive && visible && active && !customise,
+                                ufc, navigation, section == HomeRow.Sport, sportsCache, openMyTeams) {
                                 if (section == HomeRow.Sport) sportDialog = it else if (ufc) ufcDialog = it else footballDialog = it
                             }
                         }

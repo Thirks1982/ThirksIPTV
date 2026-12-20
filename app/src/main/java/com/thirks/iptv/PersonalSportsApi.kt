@@ -48,12 +48,13 @@ internal class PersonalSportsApi(
         }
     }
 
-    @Synchronized fun fetch(ctx: Context, path: String, ttl: Long): JsonObject? {
+    @Synchronized fun fetch(ctx: Context, path: String, ttl: Long, cacheOnly: Boolean = false): JsonObject? {
         val token = key(ctx) ?: return null
         val account = java.security.MessageDigest.getInstance("SHA-256").digest(token.toByteArray())
         val identity = java.util.UUID.nameUUIDFromBytes(account + path.toByteArray())
         val file = File(ctx.cacheDir,"${namespace}_$identity.json")
         val saved = runCatching { file.reader().use { JsonParser.parseReader(it).asJsonObject } }.getOrNull()
+        if (cacheOnly) return saved
         val now = System.currentTimeMillis()
         if (saved!=null && freshSports(now,file.lastModified(),ttl)) return saved
         val day = period(now)

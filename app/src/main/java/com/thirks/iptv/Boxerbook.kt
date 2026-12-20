@@ -107,8 +107,8 @@ internal object Boxerbook {
                     phase="post",leagueSlug="boxing",fights=fights,startTimeKnown=false,sourceUrl=source)
             }
 
-    fun schedule(ctx: Context, refresh: Boolean = false): List<SportEvent> =
-        api.fetch(ctx,"schedule?when=30d",if (refresh) 0L else 6*3600000L)?.rows("events").orEmpty().mapNotNull(::event)
+    fun schedule(ctx: Context, refresh: Boolean = false, cacheOnly: Boolean = false): List<SportEvent> =
+        api.fetch(ctx,"schedule?when=30d",if (refresh) 0L else 6*3600000L, cacheOnly = cacheOnly)?.rows("events").orEmpty().mapNotNull(::event)
             .groupBy { it.id }.values.mapNotNull { it.distinct().singleOrNull() }
 
     fun recent(ctx: Context, refresh: Boolean = false): List<SportEvent> =

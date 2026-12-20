@@ -326,6 +326,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     val focusLinks=remember(ctx){FocusChannelLinks(ctx)}
     var focusPlayback by remember { mutableStateOf<FocusPlaybackConfig?>(null) }
     val homeNavigation = remember { HomeNavigation() }
+    var openSportsMyTeams by remember { mutableStateOf(false) }
     var homeGuideVisible by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(if(openSettings) "Settings" else "Home") }; var tick by remember { mutableStateOf(0) }
     var status by remember { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }
@@ -1627,7 +1628,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         val tvLayout=isTelevision(ctx)
         val wide=tvLayout || maxWidth>=720.dp
         @Composable fun LiveSwitch(recentFocus: Modifier = Modifier) { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { BrowseChip(modifier=recentFocus,selected=liveRecent,onClick={liveRecent=true},label={Text("Continue Watching")}); BrowseChip(selected=!guideMode && !liveRecent,onClick={liveRecent=false;guideMode=false},label={Text("Channels")}); BrowseChip(selected=guideMode && !liveRecent,onClick={liveRecent=false;guideMode=true},label={Text("Guide")}) } }
-        fun select(t:String) { catalogue.detail=null; catalogues[t]?.detail=null; returnHomeFromCatalogue=false; homeMatch=null; detailTrail.clear(); pendingSeries=null; if(t=="Live TV") liveRecent=true; homeDetailOrigin=false; resumeEpisode=null; movieDetails=null; tab=t; episodes=null; query=""; category=null; more=false }
+        fun select(t:String) { openSportsMyTeams=false; catalogue.detail=null; catalogues[t]?.detail=null; returnHomeFromCatalogue=false; homeMatch=null; detailTrail.clear(); pendingSeries=null; if(t=="Live TV") liveRecent=true; homeDetailOrigin=false; resumeEpisode=null; movieDetails=null; tab=t; episodes=null; query=""; category=null; more=false }
         val artworkBrowse=embedded==null && tvLayout && tab in listOf("Movies","Series") && movieDetails==null && episodes==null
         var browseSelection by remember(tab,category,query,episodes) { mutableStateOf<Channel?>(null) }
         var browseArt by remember(tab) { mutableStateOf("") }
@@ -2070,7 +2071,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             if(pin.kind=="live") { select("Live TV");liveRecent=false;guideMode=false;liveGrp=group }
                             else { val dest=if(pin.kind=="movie") "Movies" else "Series";select(dest);catalogues.getValue(dest).source=CatalogueSource.IPTV;catalogues.getValue(dest).selected=null;category=group }
                         }
-                    })
+                    }, openMyTeams = { select("Sports Centre"); openSportsMyTeams = true })
             }
 
             val browsePane: @Composable ColumnScope.() -> Unit = {
@@ -2201,7 +2202,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         key(movie) { MovieDetailsScreen(movie, ::closeDetails, { play(movie); full=true }, { watch = Library.watch() }, { k -> trailerKey = k to movie.name }, onArtworkChanged={detailArt=it},openTitle=::openRelated, playVideo={id,name -> trailerKey=id to name}, canInspect=canInspect, agent=streamAgent, onStartOver={play(movie,true);full=true}) }
                     }
                     "Settings" -> appSettings()
-                    "Sports Centre" -> SportsCentre(remember(tick) { Store.visible("live") }, onFootballFocus = { focusSetup = true }) { play(it) }
+                    "Sports Centre" -> SportsCentre(remember(tick) { Store.visible("live") }, startInMyTeams = openSportsMyTeams, onFootballFocus = { focusSetup = true }) { play(it) }
                     "LiveRecent" -> {
                         val tabFocus = remember { FocusRequester() }
                         LiveSwitch(Modifier.focusRequester(tabFocus))

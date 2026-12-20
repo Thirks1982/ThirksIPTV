@@ -32,10 +32,10 @@ import kotlinx.coroutines.sync.withLock
 
 internal enum class SportShape { Landscape, Strip, Portrait }
 
-internal fun artChoices(e: SportEvent, shape: SportShape, policy: SportPolicy): List<String> {
+internal fun artChoices(e: SportEvent, shape: SportShape, policy: SportPolicy, landscapeOnly: Boolean = false): List<String> {
     val thumb=e.thumbnail?.takeIf { policy.allows(SportField.Thumb,DB) }
     val banner=e.banner?.takeIf { policy.allows(SportField.Banner,DB) }
-    val poster=e.poster?.takeIf { policy.allows(SportField.Poster,DB) }
+    val poster=e.poster?.takeIf { !landscapeOnly && policy.allows(SportField.Poster,DB) }
     return when (shape) {
         SportShape.Landscape -> listOf(thumb,banner,poster)
         SportShape.Strip -> listOf(banner,thumb,poster)
@@ -57,10 +57,11 @@ internal object EventImages {
     fun known(e: SportEvent): SportEvent? = matches[identity(e)]
         ?.takeIf { freshSports(System.currentTimeMillis(),it.first,3600000L) }?.second
 
-    fun memory(ctx: Context, urls: List<String>): Drawable? {
+    fun memory(ctx: Context, urls: List<String>, portrait: Boolean = false): Drawable? {
         for (url in urls) {
-            val bitmap = ctx.imageLoader.memoryCache?.get(MemoryCache.Key("sport:$url"))?.bitmap ?: continue
-            if (bitmap.width>=240 && bitmap.height>=100) return BitmapDrawable(ctx.resources,bitmap)
+            val key = if (portrait) "fighter:$url" else "sport:$url"
+            val bitmap = ctx.imageLoader.memoryCache?.get(MemoryCache.Key(key))?.bitmap ?: continue
+            if (bitmap.width >= (if (portrait) 48 else 240) && bitmap.height >= (if (portrait) 48 else 100)) return BitmapDrawable(ctx.resources,bitmap)
         }
         return null
     }
@@ -102,7 +103,7 @@ internal object EventImages {
 
 @Composable
 internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolean, active: Boolean, modifier: Modifier,
-                        heroTime: Long? = null, wideHero: Boolean = false, composedFight: Boolean = false, composedFootball: Boolean = false, caption: (@Composable BoxScope.() -> Unit)? = null) {
+                        heroTime: Long? = null, wideHero: Boolean = false, composedFight: Boolean = false, composedFootball: Boolean = false, landscapeOnly: Boolean = false, caption: (@Composable BoxScope.() -> Unit)? = null) {
     if (composedFight) {
         Box(modifier.clip(RoundedCornerShape(10.dp))) {
             CombatArtwork(event,heroTime,active,null,featured=true)
@@ -112,19 +113,19 @@ internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolea
     val ctx=LocalContext.current.applicationContext
     val policy=remember(event) { SportPolicy.read(ctx) }
     val safe = !hideScores || (event.phase=="pre" && event.start>System.currentTimeMillis())
-    val existing=remember(event,shape,policy,composedFootball) { if (composedFootball) emptyList() else artChoices(event,shape,policy) }
+    val existing=remember(event,shape,policy,composedFootball,landscapeOnly) { if (composedFootball) emptyList() else artChoices(event,shape,policy,landscapeOnly) }
     // Read Coil synchronously only for memory hits. Disk and provider work stay off the UI thread.
     val sources=listOf(SportField.Thumb,SportField.Banner,SportField.Poster).map { policy.allows(it,DB) }
-    var loaded by remember(event.id,event.start,event.title,event.leagueSlug,event.home,event.away,event.venue,shape,safe,sources,existing) {
-        val cached=if (safe && !composedFootball) EventImages.known(event)?.let { artChoices(it,shape,policy) }.orEmpty() else emptyList()
+    var loaded by remember(event.id,event.start,event.title,event.leagueSlug,event.home,event.away,event.venue,shape,safe,sources,existing,landscapeOnly) {
+        val cached=if (safe && !composedFootball) EventImages.known(event)?.let { artChoices(it,shape,policy,landscapeOnly) }.orEmpty() else emptyList()
         mutableStateOf(if (safe) EventImages.memory(ctx,cached+existing) else null)
     }
     var club by remember(event.id,event.homeId,event.home,policy,shape) { mutableStateOf<Drawable?>(null) }
-    LaunchedEffect(event,active,shape,safe,policy) {
+    LaunchedEffect(event,active,shape,safe,policy,landscapeOnly) {
         if (!active || !safe || listOf(SportField.Thumb,SportField.Banner,SportField.Poster).none { policy.allows(it,DB) }) return@LaunchedEffect
         if (loaded!=null) return@LaunchedEffect
         val extra=if (!composedFootball && existing.isEmpty() && !event.id.startsWith("tsdb:") && SportIdentity.validTime(event.start)) EventImages.resolve(ctx,event) else null
-        val choices=if (composedFootball) emptyList() else artChoices(extra ?: event,shape,policy) + existing
+        val choices=if (composedFootball) emptyList() else artChoices(extra ?: event,shape,policy,landscapeOnly) + existing
         for (url in choices.distinct()) {
             val image=EventImages.image(ctx,url) ?: continue
             loaded=image
@@ -151,7 +152,7 @@ internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolea
                 val ratio=art.intrinsicWidth.toFloat()/art.intrinsicHeight.coerceAtLeast(1)
                 if (ratio<1f) AsyncImage(art,null,Modifier.matchParentSize(),alpha=.22f,contentScale=ContentScale.Crop)
                 AsyncImage(art,null,Modifier.fillMaxSize(),contentScale=
-                    if (shape==SportShape.Landscape && ratio in 1.5f..2.1f && caption==null) ContentScale.Crop else ContentScale.Fit)
+                    if ((shape==SportShape.Landscape || landscapeOnly) && ratio in 1.5f..2.6f && caption==null) ContentScale.Crop else ContentScale.Fit)
             } else {
                 Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(
                     clubColour(event.homeColour,Color(0xff215478)),clubColour(event.awayColour,Color(0xff583a65))
@@ -178,6 +179,13 @@ internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolea
     }
 }
 
+private fun featuredCardStatus(event: SportEvent, now: Long, hideScores: Boolean): String {
+    if (event.kind == "football" && confirmedFootballResult(event)) {
+        return if (hideScores || event.score.isBlank()) "FT" else "FT  ${event.score}"
+    }
+    return kickoff(if (hideScores) event.copy(score = "", liveStatus = "") else event, now)
+}
+
 /** Compact Home-only card: data-first football, aspect-safe combat artwork.
  * Keep the existing event destination, identity, and spoiler policy.
  */
@@ -185,7 +193,7 @@ internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolea
 internal fun CompactHomeSportCard(event:SportEvent, now:Long, active:Boolean, hideScores:Boolean,
                                  modifier:Modifier=Modifier,featuredFight:Boolean=false,open:()->Unit) {
     var focused by remember(event.id) { mutableStateOf(false) }
-    val status=kickoff(if(hideScores) event.copy(score="",liveStatus="") else event,now)
+    val status = featuredCardStatus(event, now, hideScores)
     Column(modifier.width(homeTvLandscapeWidth)
         .onFocusChanged { focused=it.isFocused }.compactTvFocus(focused,control=true)
         .clickable(onClick=open).padding(6.dp),
@@ -217,49 +225,45 @@ internal fun CompactHomeSportCard(event:SportEvent, now:Long, active:Boolean, hi
 }
 
 @Composable
-internal fun SportBanner(events: List<SportEvent>, now: Long, active: Boolean, hideScores: Boolean,
-                         fights: Boolean = false, open: (SportEvent)->Unit) {
-    if (events.isEmpty()) return
-    val compact=compactHomeTv()
-    val rowKey = if (fights) "featured-fights" else "featured-sport"
-    Text(if (fights) "Featured Fights" else "Featured Football",Modifier.padding(start=4.dp,bottom=if(compact) 3.dp else 5.dp),style=MaterialTheme.typography.titleMedium,
-        fontWeight=FontWeight.SemiBold,color=Color.White)
-    if(compact) {
-        LazyRow(state=homeRowState(rowKey),horizontalArrangement=Arrangement.spacedBy(CompactTvLayout.gap),
-            contentPadding=PaddingValues(2.dp)) {
-            items(events,key={it.id}) { event ->
-                CompactHomeSportCard(event,now,active,hideScores,homeFocus("sport:${event.id}"),featuredFight=fights) { open(event) }
-            }
-        }
-        return
-    }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val wide=maxWidth>=600.dp
-        val width=maxWidth * (if (events.size==1) .99f else if (wide) .72f else .91f)
-        LazyRow(state=homeRowState(rowKey),horizontalArrangement=Arrangement.spacedBy(12.dp),
-            contentPadding=PaddingValues(5.dp)) {
-            items(events,key={it.id}) { event ->
+internal fun FeaturedSportRow(
+    events: List<SportEvent>, now: Long, active: Boolean, hideScores: Boolean,
+    open: (SportEvent) -> Unit
+) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Featured Sport", style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold, color = Color.White)
+        LazyRow(state = homeRowState("featured-sport"), horizontalArrangement = Arrangement.spacedBy(CompactTvLayout.gap),
+            contentPadding = PaddingValues(2.dp)) {
+            items(events, key = { it.kind + ":" + it.id }) { event ->
                 var focused by remember { mutableStateOf(false) }
-                val shape=RoundedCornerShape(21.dp)
-                Box(Modifier.width(width*LocalHomeSize.current.scale).height((if(wide) 156.dp else 282.dp)*LocalHomeSize.current.scale).then(homeFocus("sport:${event.id}"))
-                    .onFocusChanged { focused=it.isFocused }.focusLift(focused,1.012f).clip(shape)
-                    .background(Color(0xff151a22)).border(if(focused) 3.dp else 1.dp,
-                        if(focused) Color.White else Color(0x40ffffff),shape).clickable { open(event) }) {
-                    SportImage(event,SportShape.Landscape,hideScores,active,Modifier.fillMaxSize(),now,wide,composedFight=fights,composedFootball=!fights) {
-                        val shade=if(wide) Brush.horizontalGradient(0f to Color(0xff10141d),.38f to Color(0xf010141d),.8f to Color.Transparent)
-                            else Brush.verticalGradient(0f to Color.Transparent,.6f to Color(0xbb10141d),1f to Color(0xff10141d))
-                        Box(Modifier.matchParentSize().background(shade))
-                        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(if(wide) .49f else 1f)
-                            .padding(if(wide) 22.dp else 15.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                            Text(if (event.kind=="ufc") "UFC" else if(event.kind=="boxing") "Boxing" else event.league, color=Color.White,
-                                modifier=Modifier.background(Color(0x553d495e),RoundedCornerShape(8.dp)).padding(6.dp,3.dp),
-                                style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
-                            Text(if(event.kind=="football") "${event.home} v ${event.away}" else event.title,color=Color.White,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis,
-                                style=if(wide) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium)
-                            Text(kickoff(if(hideScores) event.copy(score="",liveStatus="") else event,now),color=Color(0xffdee6f0),
-                                style=MaterialTheme.typography.labelLarge,maxLines=1)
-                        }
+                val football = event.kind == "football"
+                val label = when (event.kind) {
+                    "football" -> event.league
+                    "boxing" -> "Boxing"
+                    else -> "UFC"
+                }
+                val headliner = remember(event) {
+                    when (event.kind) {
+                        "boxing" -> featuredBoxingMain(event)
+                        "ufc" -> billedBouts(event).firstOrNull()
+                        else -> null
                     }
+                }
+                val matchup = if (football) "${event.home} v ${event.away}"
+                    else headliner?.let { "${it.first} v ${it.second}" } ?: event.title
+                val status = featuredCardStatus(event, now, hideScores)
+                Column(Modifier.width(homeTvLandscapeWidth).then(homeFocus("sport:${event.id}"))
+                    .onFocusChanged { focused = it.isFocused }.compactTvFocus(focused, control = true)
+                    .clickable { open(event) }.padding(5.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    SportImage(event, SportShape.Strip, hideScores, active,
+                        Modifier.fillMaxWidth().height((65 * Theme.tvScale * LocalHomeSize.current.scale).dp),
+                        composedFight = !football, landscapeOnly = football)
+                    Text(label, color = homeMuted, style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(matchup, color = Color.White, fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.labelLarge, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(status, color = if (event.phase == "in" && event.savedAt == null) Color(0xFF77FFBE) else homeMuted,
+                        style = MaterialTheme.typography.labelSmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

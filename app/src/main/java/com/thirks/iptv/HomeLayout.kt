@@ -357,7 +357,6 @@ internal class HomeNavigation {
     var lastFocus: Target? = null
     var featuredIndex by mutableIntStateOf(0)
     var featuredItem by mutableStateOf<String?>(null)
-    var footballFilter = "mine"
 
     fun list(row: String, slot: String): LazyListState =
         horizontal.getOrPut(Target(row, slot)) { LazyListState() }
