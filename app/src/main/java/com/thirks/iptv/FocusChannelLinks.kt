@@ -13,11 +13,11 @@ internal class FocusChannelLinks(context:Context) {
         return (listOf(key(event,team))+prefs.all.keys.filter{it.startsWith("team:") &&
             Sports.exactTeamName(it.removePrefix("team:"),team)}).distinct()
     }
-    fun save(event:SportEvent,team:String?,channel:Channel,quality:LiveQuality) {
+    fun save(event:SportEvent,team:String?,channel:Channel,quality:LiveQuality,exact:Boolean=false) {
         val field=key(event,team)
         val editor=prefs.edit()
         keys(event,team).forEach{editor.remove(it)}
-        editor.putString(field,quality.key(channel)+"\n"+LiveIdentity.source(channel))
+        editor.putString(field,quality.key(channel)+"\n"+LiveIdentity.source(channel)+if(exact) "\nexact" else "")
         // Bound old per-fixture links without evicting permanent team preferences.
         val old=prefs.all.keys.filter{it.startsWith("match:") && it!=field}
         if(team==null && old.size>=100) old.take(old.size-99).forEach{editor.remove(it)}
@@ -31,9 +31,10 @@ internal class FocusChannelLinks(context:Context) {
     fun has(event:SportEvent,team:String?)=keys(event,team).any{prefs.contains(it)}
     fun linked(event:SportEvent,team:String?,live:List<Channel>,quality:LiveQuality):Channel? {
         val saved=keys(event,team).firstNotNullOfOrNull{prefs.getString(it,null)} ?: return null
-        val fields=saved.split('\n',limit=2)
+        val fields=saved.split('\n',limit=3)
         val candidates=live.filter{it.type=="live" && it.url.isNotBlank() && quality.key(it)==fields[0]}
         val original=live.firstOrNull{it.type=="live" && it.url.isNotBlank() && LiveIdentity.source(it)==fields.getOrNull(1)}
+        if (fields.getOrNull(2)=="exact" && original!=null) return original
         val variants=if(candidates.isNotEmpty())candidates else original?.let{quality.variants(it,live)}.orEmpty()
         return variants.firstOrNull()?.let{quality.preferred(it,variants)}
     }

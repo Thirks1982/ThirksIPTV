@@ -839,3 +839,7 @@ User requests Add to Home for catalogues or groups, e.g. Cinemata Featured Movie
 - [x] Use the Home My Teams shelf for confirmed live matches from followed clubs. Expand opens My Teams in Sports Centre and keeps the surrounding tabs available.
 - [x] Restore cached fixtures and combat schedules independently before refresh. Use the same provider policies, quotas and cache paths. Hold Home fixture updates while the vertical list is scrolling.
 - [ ] Verify row order, results and upcoming/out-of-hours coverage, focus return and warm/cold loading on Fire TV and Android with the owner's feeds.
+### 0.23.50 · Pin the current channel in Football Focus
+
+- [x] Save the playing live channel directly from a live fixture. Flip to game prefers that exact source while available, with the usual linked-channel fallback. Preserve the separate main-game pin.
+- [ ] Verify pin, flip away and flip back on Fire TV and Android.

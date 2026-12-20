@@ -1124,6 +1124,11 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     footballFocus.main = footballFocus.main?.copy(channel = current, config = focusConfig())
                     focusMainAttempt = null
                 }
+            }, pinCurrentChannel = { event ->
+                renderedLive?.takeIf { event.phase=="in" }?.let { current ->
+                    focusLinks.save(event,null,current,liveQuality,exact=true)
+                    LiveIdentity.displayName(current)
+                }
             }, findMain = { footballFocus.main?.let { focusWatch = it.event to true } },
             stop = { footballFocus.stop(); focusMainAttempt = null; focusSetup = false },
             close = { focusSetup = false })

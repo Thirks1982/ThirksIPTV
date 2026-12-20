@@ -32,10 +32,11 @@ internal fun FootballFocusSetup(
     setSeconds: (Int) -> Unit, setIncidents: (Set<FocusIncident>) -> Unit,
     setShowScorer: (Boolean) -> Unit, setRemember: (Boolean) -> Unit,
     save: (FocusSelection) -> Unit, pin: (SportEvent?) -> Unit, bind: () -> Unit,
-    findMain: () -> Unit, stop: () -> Unit, close: () -> Unit
+    pinCurrentChannel: (SportEvent) -> String?, findMain: () -> Unit, stop: () -> Unit, close: () -> Unit
 ) {
     var draft by remember { mutableStateOf(selection) }
     var page by remember { mutableStateOf(if(active) "Live scores" else "Matches") }
+    var savedChannel by remember { mutableStateOf<Pair<String,String>?>(null) }
     var query by remember(page) { mutableStateOf("") }
     val kickoff = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     val firstAction = remember { FocusRequester() }
@@ -98,10 +99,17 @@ internal fun FootballFocusSetup(
                                         }
                                         val other=match?.plays.orEmpty().filter{it.kind==FocusIncident.Red || it.kind==FocusIncident.Penalty}
                                         if(other.isNotEmpty()) Text(other.takeLast(4).joinToString(" · "){listOf(it.minute,it.kind.label,it.actor).filter(String::isNotBlank).joinToString(" ")},style=MaterialTheme.typography.labelSmall)
-                                        if(e.phase!="post") Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                                        if(e.phase!="post") FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                                             DetailCommand({link(e)}){Text(if(linked(e))"Edit channel link" else "Link channel")}
                                             DetailCommand({watch(e)}){Text("Where to watch")}
                                             if(e.phase=="in")DetailCommand({flip(e)}){Text("Flip to game")}
+                                            if(e.phase=="in" && canBind) DetailCommand({
+                                                pinCurrentChannel(e)?.let { savedChannel=footballFocusMatchId(e) to it }
+                                            }) { Text("Pin current channel") }
+                                        }
+                                        savedChannel?.takeIf { it.first==footballFocusMatchId(e) }?.let { (_,name) ->
+                                            Text("Pinned channel · $name",style=MaterialTheme.typography.labelSmall,
+                                                color=Theme.accent,maxLines=1,overflow=TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
