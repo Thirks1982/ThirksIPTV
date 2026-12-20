@@ -97,6 +97,7 @@ internal fun SportsCentre(live: List<Channel>, onFootballFocus: () -> Unit, play
     var teamRows by remember { mutableStateOf(emptyList<SportEvent>()) }
     var combatRows by remember { mutableStateOf(emptyList<SportEvent>()) }
     var combatTab by rememberSaveable { mutableStateOf("Overview") }
+    var mainEventsOnly by remember { mutableStateOf(preferences.getBoolean("boxing_main_events_only",false)) }
     var fighter by remember { mutableStateOf<AthleteReference?>(null) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var refreshing by remember { mutableStateOf(true) }
@@ -184,7 +185,7 @@ internal fun SportsCentre(live: List<Channel>, onFootballFocus: () -> Unit, play
     val events by produceState(emptyList<SportEvent>(), rows, teamRows, combatRows) {
         value = withContext(Dispatchers.Default) {
             val time = System.currentTimeMillis()
-            Sports.dedupeFixtures(rows + teamRows + combatRows).filter { it.kind!="boxing" || it.fights.orEmpty().count { bout -> bout.group=="Main event" }==1 }.filter { it.start >= time - (if (it.kind in setOf("ufc","boxing")) 90L else 30L) * 86400000L }
+            Sports.dedupeFixtures(rows + teamRows + combatRows).filter { it.start >= time - (if (it.kind in setOf("ufc","boxing")) 90L else 30L) * 86400000L }
         }
     }
     val competitions = remember(events, catalogue) {
@@ -197,11 +198,13 @@ internal fun SportsCentre(live: List<Channel>, onFootballFocus: () -> Unit, play
         }).sortedBy { it.name }
     }
     val selectedTeam = team
-    val shown = remember(events, selected, section, selectedTeam, favourites) {
+    val shown = remember(events, selected, section, selectedTeam, favourites, mainEventsOnly, combatTab) {
         events.filter { match ->
             (if (section == SportsSection.Ufc || section == SportsSection.Boxing) match.kind == if (section == SportsSection.Ufc) "ufc" else "boxing"
              else (match.kind == "football" || (section == SportsSection.Dashboard || section == SportsSection.Live) && match.kind in setOf("ufc","boxing")) && (match.kind in setOf("ufc","boxing") || section == SportsSection.MyTeams || match.competitionKey() in selected)) &&
                 when {
+                    section == SportsSection.Boxing && mainEventsOnly && combatTab in setOf("Overview","Upcoming events","Past events") ->
+                        match.fights.orEmpty().count { it.group=="Main event" }==1
                     section == SportsSection.MyTeams && selectedTeam == null -> favourites.any { Sports.forTeam(match, it) }
                     selectedTeam != null && (section == SportsSection.MyTeams) -> Sports.forTeam(match, selectedTeam)
                     else -> true
@@ -483,6 +486,14 @@ internal fun SportsCentre(live: List<Channel>, onFootballFocus: () -> Unit, play
                                 if (section==SportsSection.Boxing && Boxerbook.configured(ctx) ||
                                     section==SportsSection.Ufc && UfCalendar.configured(ctx)) listOf("Rankings") else emptyList()).forEach { label -> CentreControl(label,selected=combatTab==label) { combatTab=label } }
                         } }
+                        if (section==SportsSection.Boxing && combatTab in setOf("Overview","Upcoming events","Past events")) {
+                            item("boxing-main-events",span={ GridItemSpan(maxLineSpan) }) {
+                                CentreControl("Main events only",selected=mainEventsOnly) {
+                                    mainEventsOnly = !mainEventsOnly
+                                    preferences.edit().putBoolean("boxing_main_events_only",mainEventsOnly).apply()
+                                }
+                            }
+                        }
                         when (combatTab) {
                             "Rankings" -> item("combat-rankings",span={ GridItemSpan(maxLineSpan) }) {
                                 CombatRankings(section==SportsSection.Boxing)

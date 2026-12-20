@@ -17,7 +17,22 @@ class SportsChannelMatchingTest {
         val feeds=listOf(Channel("EPL Manchester United","https://example.org/manu"),Channel("L1: Oxford United","https://example.org/oxford"),Channel("L1: Oxford United Highlights","https://example.org/replay"))
         val matches=SportsChannelMatching.candidates(e,feeds,emptyList(),emptyList()){emptyList()}
         assertEquals(feeds.take(2),matches.map{it.channel})
-        assertTrue(matches.all{it.evidence==ChannelEvidence.Suggestion})
+        assertTrue(matches.all{it.evidence==ChannelEvidence.ClubChannel})
+        assertTrue(SportsChannelMatching.teamChannel(e,feeds.first().copy(name="UK | EPL: Man Utd TV HD (UK)")))
+        assertTrue(SportsChannelMatching.teamChannel(e,feeds.first().copy(name="MUTV HD")))
+        assertFalse(SportsChannelMatching.teamChannel(e,feeds.first().copy(name="Manchester City TV")))
+    }
+
+    @Test fun whereToWatchPromotesUkEventBroadcasterAboveUnknownGuideAndFallbacks() {
+        fun match(evidence:ChannelEvidence, region:String) = SportsChannelMatch(uk,evidence,"",region)
+        val preferred = match(ChannelEvidence.Broadcaster,"UK")
+        val guide = match(ChannelEvidence.Guide,"")
+        val link = match(ChannelEvidence.Linked,"UK")
+        val club = match(ChannelEvidence.ClubChannel,"UK")
+        assertEquals(listOf(preferred,guide,link,club),
+            listOf(club,link,guide,preferred).sortedBy(SportsChannelMatching::watchPriority))
+        assertTrue(SportsChannelMatching.listingMatch(uk.copy(name="SKY SPORTS MAIN EVENTS (UK)"),
+            EventBroadcast("UK","Sky Sports Main Event",DB,true),"UK"))
     }
 
     @Test fun overlappingGuideBeatsBroadcasterAndRejectsReplays() {

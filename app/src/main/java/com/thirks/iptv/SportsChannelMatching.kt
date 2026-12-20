@@ -28,6 +28,7 @@ internal enum class ChannelEvidence(val label: String) {
     Broadcaster("Confirmed · event broadcaster"),
     Rights("Competition rights · fixture unconfirmed"),
     EventLabel("Suggestion · coverage unconfirmed"),
+    ClubChannel("Club channel · coverage unconfirmed"),
     Suggestion("Suggestion · coverage unconfirmed")
 }
 
@@ -69,6 +70,7 @@ internal object SportsChannelMatching {
 
     fun serviceName(name: String): String = when (val clean = SportIdentity.canonical(name)) {
         "usa net", "usa network" -> "usa network"
+        "sky sports main events" -> "sky sports main event"
         "espn2" -> "espn 2"
         "nz sky sport" -> "sky sport"
         "itv", "itv 1", "itv1" -> "itv1"
@@ -185,10 +187,17 @@ internal object SportsChannelMatching {
     /** Team-only feeds are suggestions, never proof that a fixture is broadcast. */
     internal fun teamChannel(event:SportEvent,c:Channel):Boolean {
         if(event.kind!="football" || excluded.containsMatchIn(c.name+" "+c.group) || timeShift.containsMatchIn(c.name))return false
-        var name=SportIdentity.canonical(LiveIdentity.displayName(c))
-        name=name.replace(Regex("""^(?:epl|efl|l1|l2|league one|league two|premier league|championship|ucl|uel|uk|gb)\s+"""),"").trim()
-        name=name.replace(Regex("""\s+(?:uk|gb|hd|fhd|uhd|4k|1080p|720p)$"""),"").trim()
-        return listOf(event.home,event.away).any{it.isNotBlank() && Sports.exactTeamName(name,it)}
+        val name=SportIdentity.canonical(LiveIdentity.displayName(c))
+            .replace(Regex("""^(?:(?:epl|efl|l1|l2|league one|league two|premier league|championship|ucl|uel|uk|gb)\s+)+"""),"")
+            .replace(Regex("""(?:\s+(?:uk|gb|hd|fhd|uhd|4k|1080p|720p|tv|channel|club tv))+$"""),"")
+            .trim()
+        val club = when (name) {
+            "mutv", "mu tv" -> "Manchester United"
+            "lfctv", "lfc tv" -> "Liverpool"
+            "chelsea tv" -> "Chelsea"
+            else -> name
+        }
+        return listOf(event.home,event.away).any { it.isNotBlank() && Sports.exactTeamName(club,it) }
     }
 
     /** Pure evidence selection. Playback preferences and measurements are applied afterwards. */
@@ -228,9 +237,18 @@ internal object SportsChannelMatching {
             val pattern = if (combat) combatSuggestions else suggestions
             val team = teamChannel(event,c)
             if (!team && !pattern.containsMatchIn(SportIdentity.canonical(c.name))) return@mapNotNull null
-            SportsChannelMatch(c,ChannelEvidence.Suggestion,
+            SportsChannelMatch(c,if (team) ChannelEvidence.ClubChannel else ChannelEvidence.Suggestion,
                 if (team) "Team name in channel label" else "Sports channel name",region)
         }
+    }
+
+    internal fun watchPriority(match: SportsChannelMatch): Int = when (match.evidence) {
+        ChannelEvidence.Guide, ChannelEvidence.Broadcaster -> if (match.territory=="UK") 0 else 1
+        ChannelEvidence.Linked -> 2
+        ChannelEvidence.Rights -> 3
+        ChannelEvidence.EventLabel -> 4
+        ChannelEvidence.ClubChannel -> 5
+        ChannelEvidence.Suggestion -> 6
     }
 
     fun rank(candidates: List<SportsChannelMatch>, quality: LiveQuality): List<SportsChannelMatch> {

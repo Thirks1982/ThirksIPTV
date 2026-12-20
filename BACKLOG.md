@@ -811,3 +811,10 @@ User requests Add to Home for catalogues or groups, e.g. Cinemata Featured Movie
 - [x] Retain Sports Centre combat snapshots and reuse channel search listings. Refresh through the icon. Require a verified headliner for Boxing listings.
 - [x] Compose Featured Football art with both crests and club colours to avoid oversized or letterboxed fixture images. Preserve the approved rankings.
 - [ ] Owner device check for portrait coverage, the DAZN 1 lineup, retained results, and artwork layout.
+
+### 0.23.43 · Where to watch channel priority
+
+- [x] Put confirmed UK event coverage ahead of unknown-region and fallback feeds. Show other confirmed channels before alternatives.
+- [x] Match club-labelled channels independently from event labels. Reuse permanent club links in Sports Centre and Home Where to watch.
+- [ ] Verify channel ordering and club links on the owner's IPTV lineup.
+- [x] Restore scheduled Boxing cards in the dedicated Boxing hub when a provider has not identified the headliner. Add a saved Main events only filter in the Boxing hub. Home always displays verified main events only.

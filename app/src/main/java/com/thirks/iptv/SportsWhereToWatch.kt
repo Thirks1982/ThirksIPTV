@@ -73,12 +73,18 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
         if (!active) directory = options?.listings?.isNotEmpty() == true
         loading = false
     }
+    var linking by rememberSaveable(event.id) { mutableStateOf(false) }
+    if (linking) {
+        FocusLinkDialog(event,live,quality,links) { linking=false }
+        return
+    }
     if (details) {
         MatchDetailsDialog(e) { details = false }
         return
     }
     val matches = remember(options,quality,linkRevision,event,live) {
         SportsChannelMatching.rank(links.candidates(event,live,quality)+options?.matches.orEmpty(),quality)
+            .sortedBy(SportsChannelMatching::watchPriority)
             .distinctBy { LiveIdentity.source(it.channel) }.take(40)
     }
     val recommended = matches.firstOrNull()
@@ -86,8 +92,10 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
         matches.distinctBy { quality.key(it.channel) to it.territory }
     }
     val alternatives = shown.drop(1)
-    val local = alternatives.filter { it.territory in setOf("UK","") }
-    val overseas = alternatives.filter { it.territory !in setOf("UK","") }
+    val confirmed = alternatives.filter { SportsChannelMatching.watchPriority(it)<=1 }
+    val fallbacks = alternatives - confirmed.toSet()
+    val local = fallbacks.filter { it.territory in setOf("UK","") || it.evidence in setOf(ChannelEvidence.Linked,ChannelEvidence.ClubChannel) }
+    val overseas = fallbacks - local.toSet()
     val listings = options?.listings.orEmpty().sortedBy{SportsChannelMatching.territory(it.territory)!="UK"}
     fun watch(c: Channel) { play(c); close() }
     AlertDialog(
@@ -112,6 +120,15 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
                     Text(if (event.phase=="post") "Past event · historical listings" else "No matching IPTV channel found.")
                 }
                 if (loading) item { Text("Checking broadcaster listings…") }
+                if (confirmed.isNotEmpty()) {
+                    item { Text("Confirmed channels",fontWeight=FontWeight.Bold,color=Theme.accent) }
+                    items(confirmed,key={ LiveIdentity.source(it.channel) }) {
+                        WatchChannel(it,quality,comparison,hideScores,play=::watch)
+                    }
+                }
+                if (event.kind=="football" && event.phase!="post") item {
+                    DetailCommand(onClick={ linking=true }) { Text("Link channel to match or club") }
+                }
                 if (matches.isNotEmpty()) item {
                     DetailCommand(onClick={ comparison=!comparison }) {
                         Text(if (comparison) "Hide quality comparison" else "Compare channel quality")
