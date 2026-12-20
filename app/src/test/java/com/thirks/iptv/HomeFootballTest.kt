@@ -43,6 +43,27 @@ class HomeFootballTest {
         assertTrue(layout.visible(HomeRow.Teams))
     }
 
+    @Test fun legacySportsVisibilityKeepsExplicitlyHiddenCatalogueRows() {
+        val layout = HomeLayout.fromPreferences("Hidden", emptySet(), null, setOf("Movies", "Shows"))
+        assertFalse(layout.visible(HomeRow.Movies))
+        assertFalse(layout.visible(HomeRow.Shows))
+        assertFalse(layout.visible(HomeRow.Sport))
+        assertTrue(layout.visible(HomeRow.RecentMovies))
+    }
+
+    @Test fun hiddenCatalogueRowsStayHiddenEvenIfARestoredPinSharesTheirId() {
+        val layout = HomeLayout.fromPreferences(null, emptySet(), "Movies,Shows,RecentMovies,RecentShows",
+            setOf("Movies", "Shows")).copy(
+            pins = listOf(HomePin("Movies", "movie", "Legacy pin"), HomePin("pin:shows", "series", "Pinned shows"))
+        )
+        val slots = layout.displaySlots(HomeRow.entries.toSet())
+        assertFalse("Movies" in slots)
+        assertFalse("Shows" in slots)
+        assertTrue("RecentMovies" in slots)
+        assertTrue("RecentShows" in slots)
+        assertTrue("pin:shows" in slots)
+    }
+
     @Test fun preservesSidesAndArtwork() {
         val raw = JsonParser.parseString("""{"date":"2026-12-13T14:00Z","id":"42","competitions":[{
             "venue":{"fullName":"City Ground"},"competitors":[

@@ -42,6 +42,13 @@ internal enum class HomeRow(val label: String) {
     FavouriteLive("Favourite Channels")
 }
 
+private val homeRowsById = HomeRow.entries.associateBy { it.name }
+
+private fun homeSlotVisible(id: String, hidden: Set<HomeRow>, hiddenPins: Set<String>): Boolean {
+    val row = homeRowsById[id]
+    return if (row != null) row !in hidden else id !in hiddenPins
+}
+
 internal enum class HomeCarousel(val label: String) {
     Automatic("Automatic"),
     Trending("Trending movies"),
@@ -81,7 +88,12 @@ internal data class HomeLayout(
     }
 
     fun includes(slug: String) = (!selectionCustom && competitions.isEmpty()) || slug in competitions
-    fun visible(row: HomeRow) = row !in hidden
+    fun visible(row: HomeRow) = homeSlotVisible(row.name, hidden, hiddenPins)
+
+    fun displaySlots(rowsWithContent: Set<HomeRow>): List<String> = slots.filter { id ->
+        val row = homeRowsById[id]
+        homeSlotVisible(id, hidden, hiddenPins) && (row == null || row in rowsWithContent)
+    }
 
     fun save(ctx: Context) {
         ctx.getSharedPreferences("home_football", 0).edit()
@@ -140,9 +152,12 @@ internal data class HomeLayout(
                     }
                     (migrated + defaults).distinct()
                 } ?: legacyOrder
-            val hiddenRows = if (rows == null && position == "Hidden") sports.toSet()
-                else defaults.filter { it.name in hidden || (it == HomeRow.Sport &&
-                    rows?.split(',')?.contains(it.name) != true && "Teams" in hidden && "Ufc" in hidden) }.toSet()
+            val hiddenRows = defaults.filter { row ->
+                row.name in hidden ||
+                    (rows == null && position == "Hidden" && row in sports) ||
+                    (row == HomeRow.Sport && rows?.split(',')?.contains(row.name) != true &&
+                        "Teams" in hidden && "Ufc" in hidden)
+            }.toSet()
             return HomeLayout(position ?: "Below featured", competitions, order, hiddenRows + if (rows?.split(',')?.contains(HomeRow.FavouriteLive.name) == true) emptySet() else setOf(HomeRow.FavouriteLive))
         }
     }
@@ -294,7 +309,7 @@ internal fun CustomiseHome(
                     items(order, key = { it }) { id ->
                         val row=HomeRow.entries.firstOrNull { it.name==id }
                         val pin=pins.firstOrNull { it.id==id }
-                        val isHidden=if(row!=null) row in hidden else id in hiddenPins
+                        val isHidden = !homeSlotVisible(id, hidden, hiddenPins)
                         val options=listOf<HomeSize?>(null)+HomeSize.entries
                         val current=options.indexOf(sizes[id]).coerceAtLeast(0)
                         fun resize(delta:Int) {
@@ -308,10 +323,12 @@ internal fun CustomiseHome(
                                 CompactTvControl(onClick={resize(-1)}) { Text("‹") }
                                 Text(sizes[id]?.label ?: "Default",Modifier.width(52.dp),style=MaterialTheme.typography.labelMedium)
                                 CompactTvControl(onClick={resize(1)}) { Text("›") }
-                                CompactTvControl(onClick={
-                                    if(row!=null) hidden=if(isHidden) hidden-row else hidden+row
-                                    else hiddenPins=if(isHidden) hiddenPins-id else hiddenPins+id
-                                }) { Text(if(isHidden) "Show" else "Hide") }
+                                BrowseChip(selected = !isHidden, onClick = {
+                                    if (row != null) hidden = if (isHidden) hidden - row else hidden + row
+                                    else hiddenPins = if (isHidden) hiddenPins - id else hiddenPins + id
+                                }, modifier = Modifier.widthIn(min = 62.dp)) {
+                                    Text(if (isHidden) "Hidden" else "On Home")
+                                }
                                 CompactTvControl(onClick={move(id,-1)},enabled=id!=order.first()){Text("↑")}
                                 CompactTvControl(onClick={move(id,1)},enabled=id!=order.last()){Text("↓")}
                                 if(pin!=null) {
@@ -340,7 +357,7 @@ internal fun CustomiseHome(
                 val updated = layout.copy(order = order.mapNotNull { id -> HomeRow.entries.firstOrNull { it.name==id } }, hidden = hidden, competitions = selected, selectionCustom = true,defaultSize=defaultSize,sizes=sizes,pins=pins,slotOrder=order,hiddenPins=hiddenPins,
                     carousel=carousel,carouselCatalogue=carouselCatalogue)
                 updated.save(ctx)
-                save(updated)
+                save(HomeLayout.load(ctx))
             }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = close) { Text("Cancel") } }

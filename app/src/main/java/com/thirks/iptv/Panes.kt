@@ -740,12 +740,12 @@ private object HomeCache {
             }
         }
     }
-    val visibleRows = remember(layout, unfinished.isNotEmpty(), recentLive.isNotEmpty(), favouriteLive.isNotEmpty(), homeWatchlist.isNotEmpty(),
+    val rowsWithContent = remember(unfinished.isNotEmpty(), recentLive.isNotEmpty(), favouriteLive.isNotEmpty(), homeWatchlist.isNotEmpty(),
         trendingMovieCards.isNotEmpty(), trendingSeriesCards.isNotEmpty(), addedCards.isNotEmpty(),
         addedShows.value.isNotEmpty(), recentMovies.isNotEmpty(), recentSeries.isNotEmpty(),
         movieCards.isNotEmpty(), seriesCards.isNotEmpty()) {
-        layout.order.filter { section ->
-            layout.visible(section) && when (section) {
+        HomeRow.entries.filter { section ->
+            when (section) {
                 HomeRow.Featured, HomeRow.Sport, HomeRow.Teams, HomeRow.Ufc -> true
                 HomeRow.Continue -> unfinished.isNotEmpty()
                 HomeRow.RecentLive -> recentLive.isNotEmpty()
@@ -760,9 +760,9 @@ private object HomeCache {
                 HomeRow.Movies -> movieCards.isNotEmpty()
                 HomeRow.Shows -> seriesCards.isNotEmpty()
             }
-        }
+        }.toSet()
     }
-    val displaySlots=layout.slots.filter { id -> visibleRows.any{it.name==id} || layout.pins.any{it.id==id && id !in layout.hiddenPins} }
+    val displaySlots = remember(layout, rowsWithContent) { layout.displaySlots(rowsWithContent) }
     val rowKeys by rememberUpdatedState(
         displaySlots + (if (count == 0) listOf("connect") else emptyList()) + "customise"
     )
