@@ -37,8 +37,12 @@ private val blue: Color get() = Theme.accent
 @Composable private fun SCard(m: StMeta, onFocused: (StMeta)->Unit = {}, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val tv=isTelevision(LocalContext.current)
-    Column(Modifier.fillMaxWidth().padding(if(tv) 5.dp else 3.dp).onFocusChanged { focused = it.isFocused; if(focused) onFocused(m) }.focusLift(tv && focused)
-        .then(if(focused) Modifier.glass(RoundedCornerShape(14.dp),true) else Modifier.clip(RoundedCornerShape(14.dp))).clickable(onClick = onClick).padding(4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(if(tv) 2.dp else 3.dp).onFocusChanged { focused = it.isFocused; if(focused) onFocused(m) }
+        .then(when {
+            tv -> Modifier.compactTvFocus(focused, quiet = true)
+            focused -> Modifier.glass(RoundedCornerShape(14.dp),true)
+            else -> Modifier.clip(RoundedCornerShape(14.dp))
+        }).clickable(onClick = onClick).padding(4.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f/3f).clip(RoundedCornerShape(10.dp)).background(navy), contentAlignment = Alignment.Center) {
             Text(m.name.take(2).uppercase(), color = muted, style = MaterialTheme.typography.headlineMedium)
             if (m.poster.startsWith("http")) AsyncImage(model = m.poster, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
@@ -49,9 +53,11 @@ private val blue: Color get() = Theme.accent
 }
 @Composable private fun SRow(enabled: Boolean = true, onClick: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).onFocusChanged { focused = it.isFocused }
-        .glass(RoundedCornerShape(16.dp), focused, if (focused) Theme.accent.copy(alpha=0.12f) else Color.Transparent)
-        .clickable(enabled = enabled, onClick = onClick).padding(12.dp), content = content)
+    val tv = isTelevision(LocalContext.current)
+    Column(Modifier.fillMaxWidth().padding(vertical = if (tv) 1.dp else 3.dp).onFocusChanged { focused = it.isFocused }
+        .then(if (tv) Modifier.compactTvFocus(focused, enabled = enabled, quiet = true)
+            else Modifier.glass(RoundedCornerShape(16.dp), focused, if (focused) Theme.accent.copy(alpha=0.12f) else Color.Transparent))
+        .clickable(enabled = enabled, onClick = onClick).padding(if (tv) 7.dp else 12.dp), content = content)
 }
 private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "TV shows"; else -> t.replaceFirstChar { it.uppercase() } }
 
@@ -176,8 +182,8 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Add-ons", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = blue, modifier = Modifier.padding(end = 8.dp))
-            FilterChip(selected = tab == "Discover", onClick = { tab = "Discover" }, label = { Text("Discover") })
-            FilterChip(selected = tab == "Add-ons", onClick = { tab = "Add-ons" }, label = { Text("Add-ons") })
+            BrowseChip(selected = tab == "Discover", onClick = { tab = "Discover" }, label = { Text("Discover") })
+            BrowseChip(selected = tab == "Add-ons", onClick = { tab = "Add-ons" }, label = { Text("Add-ons") })
         }
         when {
             tab == "Add-ons" -> {
@@ -249,10 +255,10 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
                 }
                 if (f != null && f.first.isNotEmpty()) {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        streamFilters.forEach { option -> FilterChip(selected = filter == option, onClick = { filter = option }, label = { Text(option) }) }
+                        streamFilters.forEach { option -> BrowseChip(selected = filter == option, onClick = { filter = option }, label = { Text(option) }) }
                     }
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Default", "Smallest", "Largest", "Quality").forEach { option -> FilterChip(selected = sort == option, onClick = { sort = option }, label = { Text(option) }) }
+                        listOf("Default", "Smallest", "Largest", "Quality").forEach { option -> BrowseChip(selected = sort == option, onClick = { sort = option }, label = { Text(option) }) }
                     }
                     Text("${shown.size} streams · format labels from add-on text", color = muted, style = MaterialTheme.typography.labelSmall)
                 }
@@ -347,8 +353,8 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if(!searchOpen && active.isBlank()) TextButton(onClick={searchOpen=true}) { Text("Search") }
                     if(!showWatch) TextButton(enabled=!loading,onClick={Stremio.clearCatalogues();refresh++}) { Text("Refresh") }
-                    FilterChip(selected = showWatch, onClick = { showWatch = true; active = ""; query = "" }, label = { Text("＋ Watchlist") })
-                    cats.forEach { c -> FilterChip(selected = !showWatch && c == cat && active.isBlank(), onClick = { showWatch = false; cat = c; Stremio.selectCatalogue(c); active = ""; query = "" }, label = { Text("${c.name} · ${typeLabel(c.type)}") }) }
+                    BrowseChip(selected = showWatch, onClick = { showWatch = true; active = ""; query = "" }, label = { Text("＋ Watchlist") })
+                    cats.forEach { c -> BrowseChip(selected = !showWatch && c == cat && active.isBlank(), onClick = { showWatch = false; cat = c; Stremio.selectCatalogue(c); active = ""; query = "" }, label = { Text("${c.name} · ${typeLabel(c.type)}") }) }
                 }
                 if(searchOpen || active.isNotBlank()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(Modifier.weight(1f)) { ProviderField(query, { query = it }, "Search movies and series") }

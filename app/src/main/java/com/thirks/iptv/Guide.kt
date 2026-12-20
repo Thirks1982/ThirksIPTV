@@ -124,7 +124,8 @@ import kotlinx.coroutines.delay
                     items(visible, key=channelKey){c->
                         Row(verticalAlignment=Alignment.CenterVertically){
                             var channelFocus by remember(c){mutableStateOf(false)}
-                            Row(Modifier.width(nameWidth).height(rowHeight).then(if (guideTarget == channelKey(c)) Modifier.focusRequester(targetFocus) else Modifier).onFocusChanged{channelFocus=it.isFocused;if(tv && it.isFocused) highlighted=c to nowFor(c,now)}.glass(RoundedCornerShape(6.dp),channelFocus).selectWithHold({ if(tv) onPreview(c) else play(c) }, "Channel options", { onChannelActions(c) }).padding(if(tv) 3.dp else 5.dp),verticalAlignment=Alignment.CenterVertically){
+                            Row(Modifier.width(nameWidth).height(rowHeight).then(if (guideTarget == channelKey(c)) Modifier.focusRequester(targetFocus) else Modifier).onFocusChanged{channelFocus=it.isFocused;if(tv && it.isFocused) highlighted=c to nowFor(c,now)}.then(if(tv) Modifier.compactTvFocus(channelFocus, quiet = true, cornerRadius = 6.dp)
+                                else Modifier.glass(RoundedCornerShape(6.dp),channelFocus)).selectWithHold({ if(tv) onPreview(c) else play(c) }, "Channel options", { onChannelActions(c) }).padding(if(tv) 3.dp else 5.dp),verticalAlignment=Alignment.CenterVertically){
                                 ChannelLogo(c,Modifier.size(if(tv) (rowHeight-8.dp).coerceIn(20.dp,Theme.tvLogoSize.dp) else 40.dp))
                                 Spacer(Modifier.width(5.dp))
                                 Text((if(tv && isFavourite(c)) "★ " else "")+LiveIdentity.displayName(c),maxLines=if(tv) 2 else 3,overflow=TextOverflow.Ellipsis,style=if(tv) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelSmall,modifier=Modifier.weight(1f))
@@ -137,7 +138,9 @@ import kotlinx.coroutines.delay
                                         val x=unit*((maxOf(p.start,start)-start)/1800000f)
                                         val w=unit*((minOf(p.stop,end)-maxOf(p.start,start))/1800000f)
                                         var focused by remember(c,p){mutableStateOf(false)}
-                                        Column(Modifier.offset(x=x).width(w).fillMaxHeight().clipToBounds().padding(1.dp).onFocusChanged{focused=it.isFocused;if(tv && it.isFocused) highlighted=c to p}.glass(RoundedCornerShape(5.dp),focused,if(now in p.start until p.stop) Theme.accent.copy(alpha=0.16f) else Color.Transparent).selectWithHold({ if(tv && now in p.start until p.stop) onPreview(c) else selected=c to p }, "Channel options", { onChannelActions(c) }).padding(if(tv) 3.dp else 5.dp)){
+                                        val onNow = now in p.start until p.stop
+                                        Column(Modifier.offset(x=x).width(w).fillMaxHeight().clipToBounds().padding(1.dp).onFocusChanged{focused=it.isFocused;if(tv && it.isFocused) highlighted=c to p}.then(if(tv) Modifier.compactTvFocus(focused, selected = onNow, quiet = true, cornerRadius = 5.dp)
+                                            else Modifier.glass(RoundedCornerShape(5.dp),focused,if(onNow) Theme.accent.copy(alpha=0.16f) else Color.Transparent)).selectWithHold({ if(tv && now in p.start until p.stop) onPreview(c) else selected=c to p }, "Channel options", { onChannelActions(c) }).padding(if(tv) 3.dp else 5.dp)){
                                             if(w>=36.dp) Text(p.title,maxLines=if(tv) 1 else 2,overflow=TextOverflow.Ellipsis,style=if(tv) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelSmall,fontWeight=if(focused) FontWeight.Medium else FontWeight.Normal)
                                             if(w>=100.dp && (!tv || Theme.tvDensity=="Large")) Text("${fmt.format(p.start)} – ${fmt.format(p.stop)}",maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,color=Theme.accent)
                                         }

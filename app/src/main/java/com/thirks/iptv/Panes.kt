@@ -57,7 +57,11 @@ private val blue: Color get() = Theme.accent
     var focused by remember { mutableStateOf(false) }
     val tv=isTelevision(LocalContext.current)
     Row(modifier.fillMaxWidth().padding(vertical = if(tv) 1.dp else 2.dp).onFocusChanged { focused = it.isFocused }
-        .then(if(focused || selected) Modifier.glass(RoundedCornerShape(14.dp),focused,if(selected) Theme.accent.copy(alpha=0.14f) else Color.Transparent) else Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0x08FFFFFF)))
+        .then(when {
+            tv -> Modifier.compactTvFocus(focused, selected, quiet = true)
+            focused || selected -> Modifier.glass(RoundedCornerShape(14.dp),focused,if(selected) Theme.accent.copy(alpha=0.14f) else Color.Transparent)
+            else -> Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0x08FFFFFF))
+        })
         .then(if (onHold == null) Modifier.clickable(onClick = onClick) else Modifier.selectWithHold(onClick, "Channel options", onHold)).padding(horizontal = if(tv) 8.dp else 12.dp, vertical = if(tv) Theme.tvRowPadding.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically, content = content)
 }

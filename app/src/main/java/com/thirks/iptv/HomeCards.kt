@@ -122,7 +122,7 @@ internal fun HomeRecentChannels(
             val shape = RoundedCornerShape(12.dp)
             Column(Modifier.width(if(compact) homeTvLandscapeWidth else (if (wide) 236.dp else 205.dp)*LocalHomeSize.current.scale)
                 .then(homeFocus(quality.key(channel))).onFocusChanged { focused = it.isFocused }
-                .then(if(compact) Modifier.compactTvFocus(focused,control=true)
+                .then(if(compact) Modifier.compactTvFocus(focused, quiet = true)
                     else Modifier.focusLift(wide && focused).clip(shape).background(homeGlass)
                         .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color(0x24FFFFFF), shape))
                 .clickable { open(channel) }.padding(if(compact) 6.dp else 12.dp),
@@ -232,6 +232,7 @@ internal fun HomeFeatured(
                         .border(if (focused) (if(compact) 2.dp else 3.dp) else 1.dp, when {
                             focused -> Theme.focusOutline
                             index == i -> if(compact) Color(0xFF6385A3) else Color(0xBFFFFFFF)
+                            compact -> Color.Transparent
                             else -> Color(0x26FFFFFF)
                         }, tileShape).homeActions(item) { select(i); open(item) }) {
                         val url = tile.third.ifBlank { if (index == i) tileArt else item.logo }

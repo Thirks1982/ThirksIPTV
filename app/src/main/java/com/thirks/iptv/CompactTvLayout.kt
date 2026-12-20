@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -31,7 +32,7 @@ import kotlin.math.roundToInt
 /** TV-only sizing; keep existing density, text size and poster preferences authoritative. */
 internal object CompactTvLayout {
     val gap get() = (5 * Theme.tvScale).dp
-    val controlHeight get() = (32 * Theme.tvScale).dp
+    val controlHeight get() = (28 * Theme.tvScale).dp
     val cataloguePosterWidth get() = compactCataloguePosterWidth(Theme.posterWidth,Theme.tvScale).dp
 }
 
@@ -39,16 +40,21 @@ internal fun compactCataloguePosterWidth(existingWidth:Int,density:Float):Int =
     (existingWidth * 0.8f * density).roundToInt().coerceAtLeast(64)
 
 /** A stable outline, without a scale animation or a border-driven layout shift. */
-internal fun Modifier.compactTvFocus(focused:Boolean,selected:Boolean=false,enabled:Boolean=true,control:Boolean=false):Modifier {
-    val shape=RoundedCornerShape(if(control) 9.dp else 10.dp)
+internal fun Modifier.compactTvFocus(
+    focused: Boolean, selected: Boolean = false, enabled: Boolean = true,
+    control: Boolean = false, quiet: Boolean = false,
+    cornerRadius: Dp = if (control) 9.dp else 10.dp
+): Modifier {
+    val shape=RoundedCornerShape(cornerRadius)
     val fill=when {
-        !enabled -> Theme.panel.copy(alpha=0.20f)
-        selected -> if(Theme.midnight) Theme.midnightSelection else Color(0xFF304C66)
-        control -> if(Theme.midnight) Theme.panel else Theme.panel.copy(alpha=0.65f)
+        !enabled && !quiet -> Theme.panel.copy(alpha=0.20f)
+        selected && enabled -> if(Theme.midnight) Theme.midnightSelection else Color(0xFF304C66)
+        control && !quiet -> if(Theme.midnight) Theme.panel else Theme.panel.copy(alpha=0.65f)
         else -> Color.Transparent
     }
     val outline=when {
-        focused -> Theme.focusOutline
+        focused && enabled -> Theme.focusOutline
+        quiet -> Color.Transparent
         !enabled -> Color(0x208CA8BF)
         selected || control -> Color(0x556D8BA6)
         else -> Color.Transparent
@@ -65,8 +71,8 @@ internal fun Modifier.compactTvFocus(focused:Boolean,selected:Boolean=false,enab
     val input=if(selected!=null) Modifier.selectable(selected=selected,enabled=enabled,role=Role.Tab,onClick=onClick)
         else Modifier.clickable(enabled=enabled,role=Role.Button,onClick=onClick)
     Row(modifier.sizeIn(minWidth=CompactTvLayout.controlHeight,minHeight=CompactTvLayout.controlHeight)
-        .onFocusChanged { focused=it.isFocused }.compactTvFocus(focused,selected==true,enabled,control=true)
-        .then(input).padding(horizontal=(8 * Theme.tvScale).dp,vertical=4.dp),
+        .onFocusChanged { focused=it.isFocused }.compactTvFocus(focused,selected==true,enabled,control=true,quiet=true)
+        .then(input).padding(horizontal=(7 * Theme.tvScale).dp,vertical=3.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center) {
         CompositionLocalProvider(LocalContentColor provides if(enabled) Color.White else Color(0xFF8294A5)) {
             ProvideTextStyle(MaterialTheme.typography.labelLarge) { content(this@Row) }
@@ -121,5 +127,15 @@ internal fun Modifier.compactTvFocus(focused:Boolean,selected:Boolean=false,enab
         }
         androidx.compose.foundation.Image(painterResource(R.drawable.logo_mark),contentDescription="ThirksIPTV",modifier=Modifier.size(24.dp))
         clock()
+    }
+}
+
+/** Shared filter styling on TV with the existing Material touch target on phones. */
+@Composable
+internal fun BrowseChip(selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, label: @Composable () -> Unit) {
+    if (isTelevision(LocalContext.current)) {
+        CompactTvControl(onClick = onClick, modifier = modifier, selected = selected) { label() }
+    } else {
+        FilterChip(selected = selected, onClick = onClick, modifier = modifier, label = label)
     }
 }

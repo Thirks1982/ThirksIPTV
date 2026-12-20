@@ -220,12 +220,22 @@ class MainActivity : ComponentActivity() {
 }
 /** Low-height command surface for ten-foot navigation. */
 @Composable fun TvCommand(onClick:()->Unit,modifier:Modifier=Modifier,enabled:Boolean=true,content:@Composable RowScope.()->Unit) {
+    if (isTelevision(LocalContext.current)) {
+        CompactTvControl(onClick, modifier, enabled = enabled, content = content)
+        return
+    }
     var focused by remember{mutableStateOf(false)}
-    Row(modifier.heightIn(min=32.dp).onFocusChanged{focused=it.isFocused}.glass(RoundedCornerShape(10.dp),focused,tint=if(focused) Theme.accent.copy(alpha=0.12f) else Theme.panel.copy(alpha=0.45f)).clickable(enabled=enabled,onClick=onClick).padding(horizontal=10.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically) {
+    Row(modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).onFocusChanged{focused=it.isFocused}.glass(RoundedCornerShape(10.dp),focused,tint=if(focused) Theme.accent.copy(alpha=0.12f) else Theme.panel.copy(alpha=0.45f)).clickable(enabled=enabled,onClick=onClick).padding(horizontal=10.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically) {
         ProvideTextStyle(MaterialTheme.typography.labelLarge) { content(this@Row) }
     }
 }
 @Composable fun Tile(label: String, action: () -> Unit) {
+    if (isTelevision(LocalContext.current)) {
+        PaneItem(selected = false, onClick = action, modifier = Modifier.heightIn(min = CompactTvLayout.controlHeight)) {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+        }
+        return
+    }
     var focus by remember { mutableStateOf(false) }
     Surface(color=if(focus) Color.White else panel, shape=RoundedCornerShape(16.dp), border=BorderStroke(if(focus) 4.dp else 1.dp, if(focus) blue else Color(0x33FFFFFF)), modifier=Modifier.fillMaxWidth().padding(vertical=3.dp).onFocusChanged { focus=it.isFocused }.clickable(onClick=action)) { Text(label, Modifier.padding(14.dp), color=if(focus) Color.Black else Color.White) }
 }
@@ -239,9 +249,9 @@ fun cleanPosterTitle(name: String): String {
     var focused by remember { mutableStateOf(false) }
     val tv=isTelevision(LocalContext.current)
     val compact=tv && compactCatalogue && poster
-    Column(modifier.fillMaxWidth().padding(if(compact) 2.dp else if(tv) 5.dp else 3.dp).onFocusChanged { focused=it.isFocused;if(focused) onFocused?.invoke(c) }.focusLift(tv && focused && !compact)
+    Column(modifier.fillMaxWidth().padding(if(compact) 2.dp else if(tv) 5.dp else 3.dp).onFocusChanged { focused=it.isFocused;if(focused) onFocused?.invoke(c) }
         .then(when {
-            compact -> Modifier.compactTvFocus(focused,control=home)
+            tv -> Modifier.compactTvFocus(focused, quiet = true)
             home -> {
                 val shape = RoundedCornerShape(12.dp)
                 Modifier.clip(shape).background(homeGlass)
@@ -296,7 +306,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         Spacer(Modifier.height(4.dp))
         tabs.forEach { t ->
             var focused by remember(t) { mutableStateOf(false) }
-            Row(Modifier.fillMaxWidth().padding(vertical=2.dp).onFocusChanged { focused=it.isFocused }.focusLift(focused,1.015f).then(if(focused || tab==t) Modifier.glass(RoundedCornerShape(14.dp),focused,if(tab==t) Theme.accent.copy(alpha=0.18f) else Color.Transparent) else Modifier.clip(RoundedCornerShape(14.dp))).clickable { select(t); close() }.padding(horizontal=8.dp,vertical=7.dp), verticalAlignment=Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(vertical=2.dp).onFocusChanged { focused=it.isFocused }.compactTvFocus(focused, selected = tab == t, quiet = true).clickable { select(t); close() }.padding(horizontal=8.dp,vertical=5.dp), verticalAlignment=Alignment.CenterVertically) {
                 NavGlyph(t,if(tab==t || focused) blue else muted)
                 Spacer(Modifier.width(8.dp)); Text(navLabel(t), color=if(tab==t || focused) Color.White else muted, maxLines=1,overflow=TextOverflow.Ellipsis)
             }
@@ -1616,7 +1626,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     BoxWithConstraints(Modifier.fillMaxSize().glassBackdrop().onPreviewKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && playing != null) { full = !full; true } else if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && isTelevision(ctx)) { more=!more;true } else false }) {
         val tvLayout=isTelevision(ctx)
         val wide=tvLayout || maxWidth>=720.dp
-        @Composable fun LiveSwitch(recentFocus: Modifier = Modifier) { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { FilterChip(modifier=recentFocus,selected=liveRecent,onClick={liveRecent=true},label={Text("Continue Watching")}); FilterChip(selected=!guideMode && !liveRecent,onClick={liveRecent=false;guideMode=false},label={Text("Channels")}); FilterChip(selected=guideMode && !liveRecent,onClick={liveRecent=false;guideMode=true},label={Text("Guide")}) } }
+        @Composable fun LiveSwitch(recentFocus: Modifier = Modifier) { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { BrowseChip(modifier=recentFocus,selected=liveRecent,onClick={liveRecent=true},label={Text("Continue Watching")}); BrowseChip(selected=!guideMode && !liveRecent,onClick={liveRecent=false;guideMode=false},label={Text("Channels")}); BrowseChip(selected=guideMode && !liveRecent,onClick={liveRecent=false;guideMode=true},label={Text("Guide")}) } }
         fun select(t:String) { catalogue.detail=null; catalogues[t]?.detail=null; returnHomeFromCatalogue=false; homeMatch=null; detailTrail.clear(); pendingSeries=null; if(t=="Live TV") liveRecent=true; homeDetailOrigin=false; resumeEpisode=null; movieDetails=null; tab=t; episodes=null; query=""; category=null; more=false }
         val artworkBrowse=embedded==null && tvLayout && tab in listOf("Movies","Series") && movieDetails==null && episodes==null
         var browseSelection by remember(tab,category,query,episodes) { mutableStateOf<Channel?>(null) }
@@ -1743,14 +1753,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         Spacer(Modifier.width(6.dp)); TvCommand(onClick={section="Updates"}){Text("Updates")}
                     }
                     Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                    if(wide) Column(Modifier.width(170.dp).fillMaxHeight().glass(RoundedCornerShape(20.dp)).verticalScroll(rememberScrollState()).padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                    if(wide) Column(Modifier.width(170.dp).fillMaxHeight().then(if(tv) Modifier else Modifier.glass(RoundedCornerShape(20.dp))).verticalScroll(rememberScrollState()).padding(8.dp),verticalArrangement=Arrangement.spacedBy(if(tv) 2.dp else 4.dp)) {
                         sections.forEach { name -> PaneItem(section==name,{section=name}) { Text(name,color=Color.White,fontWeight=if(section==name) FontWeight.SemiBold else FontWeight.Normal) } }
                     }
                     Column(Modifier.weight(1f).fillMaxHeight(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     if(!wide) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                         sections.forEach { name -> SettingsChip(selected=section==name,onClick={section=name},label={Text(name)}) }
                     }
-                    Column(Modifier.fillMaxWidth().weight(1f).glass(RoundedCornerShape(18.dp)).tvScroll(sectionScroll).verticalScroll(sectionScroll).padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.fillMaxWidth().weight(1f).then(if(tv) Modifier else Modifier.glass(RoundedCornerShape(18.dp))).tvScroll(sectionScroll).verticalScroll(sectionScroll).padding(if(tv) 10.dp else 14.dp),verticalArrangement=Arrangement.spacedBy(if(tv) 6.dp else 10.dp)) {
                     if(wide) Text(section,style=MaterialTheme.typography.titleLarge,color=Color.White,fontWeight=FontWeight.SemiBold)
                     if(section=="Updates") { AppUpdatesScreen() }
                     if(section=="VPN") { VpnSettings() }
@@ -2270,10 +2280,15 @@ private fun BoxScope.ScreenArtwork(
     var lastImage by remember(showHomeArt) { mutableStateOf<coil.memory.MemoryCache.Key?>(null) }
     val screenArt = if (showHomeArt) homeArt.getOrNull(artIndex).orEmpty() else detailArt
     if((tvLayout || showHomeArt) && screenArt.startsWith("http")) {
-        val image=remember(screenArt,showHomeArt) {
-            if (showHomeArt) homeImageRequest(ctx, screenArt, 260).size(1280, 720)
-                .placeholderMemoryCacheKey(lastImage).build()
-            else coil.request.ImageRequest.Builder(ctx).data(screenArt).crossfade(300).build()
+        val soft = tvLayout && !isDetail
+        val image=remember(ctx,screenArt,showHomeArt,soft) {
+            when {
+                soft -> softBackdropRequest(ctx, screenArt)
+                    .placeholderMemoryCacheKey(lastImage.takeIf { showHomeArt }).build()
+                showHomeArt -> homeImageRequest(ctx, screenArt, 260).size(1280, 720)
+                    .placeholderMemoryCacheKey(lastImage).build()
+                else -> coil.request.ImageRequest.Builder(ctx).data(screenArt).crossfade(300).build()
+            }
         }
         AsyncImage(model=image,contentDescription=null,modifier=Modifier.matchParentSize(),
             alpha=if(Theme.midnight && !isDetail) 0.55f else 1f,
@@ -2292,7 +2307,7 @@ private fun BoxScope.ScreenArtwork(
                     0f to Color(0x7507101D), 0.25f to Color.Transparent,
                     0.53f to Color(0x3607101D), 0.83f to Color(0xDA07101D), 1f to Color(0xFA07101D))))
         } else {
-            val shades = if (isDetail) listOf(0.44f, 0.64f, 0.86f) else if(Theme.midnight) listOf(0.40f,0.56f,0.83f) else if(compactCatalogue) listOf(0.84f,0.89f,0.97f) else listOf(0.72f, 0.83f, 0.95f)
+            val shades = if (isDetail) listOf(0.44f, 0.64f, 0.86f) else if(compactCatalogue) listOf(0.70f,0.83f,0.94f) else if(Theme.midnight) listOf(0.40f,0.56f,0.83f) else listOf(0.72f, 0.83f, 0.95f)
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(shades.map { Theme.base.copy(alpha = it) })))
         }
     }
