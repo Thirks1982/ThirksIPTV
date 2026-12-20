@@ -623,7 +623,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
         playing?.let { channel ->
             PlaybackClock(channel,transport,full,if(nativeActive) 1f else PlayerOptions.speed,
-                Modifier.align(Alignment.TopEnd).padding(if(full) 18.dp else 6.dp))
+                Modifier.align(Alignment.TopEnd).padding(if(full && isTelevision(ctx)) 12.dp else if(full) 18.dp else 6.dp))
         }
         }
     }
@@ -774,11 +774,12 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             }
         }
     }
-    fun play(requested: Channel, startOver:Boolean=false, position:Long?=null, exact:Boolean=false, focusConfig: FocusPlaybackConfig?=null, focusTransfer: Boolean=false) {
+    var episodeContext by remember { mutableStateOf<EpisodePlaybackContext?>(null) }
+    fun play(requested: Channel, startOver:Boolean=false, position:Long?=null, exact:Boolean=false, focusConfig: FocusPlaybackConfig?=null, focusTransfer: Boolean=false, nextContext: EpisodePlaybackContext?=null) {
         val visible = if(requested.type=="live") Store.visible("live") else emptyList()
         val c = if(!exact && visible.any { it.url == requested.url }) liveQuality.preferred(requested, eligible(requested)) else requested
         if (c.type == "live" && c.url.isNotBlank() && Library.showRecentLive(liveQuality.key(c))) tick++
-        if(c.url.isNotBlank()) { homeMatch=null; if(c.type=="live" && playing?.let { liveQuality.sameSource(it, c) } == true && playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; onSuccessfulSource=null; savePosNow(); player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).build(); PlayerOptions.setSpeed(player, 1f); focusDrain=focusDrain || focusTransfer; focusPlayback=focusConfig; engine=focusConfig?.engine ?: preferredEngine; fallbackReason=null; allowRecovery=true; vpnWait=null; directAllowed=false; playing=c; playbackState=Player.STATE_IDLE; retryPlayback(position ?: if(startOver) 0L else null); Library.addRecent(c); if(c.type!="live") full=true } }
+        if(c.url.isNotBlank()) { episodeContext=nextContext; homeMatch=null; if(c.type=="live" && playing?.let { liveQuality.sameSource(it, c) } == true && playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; onSuccessfulSource=null; savePosNow(); player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).build(); PlayerOptions.setSpeed(player, 1f); focusDrain=focusDrain || focusTransfer; focusPlayback=focusConfig; engine=focusConfig?.engine ?: preferredEngine; fallbackReason=null; allowRecovery=true; vpnWait=null; directAllowed=false; playing=c; playbackState=Player.STATE_IDLE; retryPlayback(position ?: if(startOver) 0L else null); Library.addRecent(c); if(c.type!="live") full=true } }
     fun suspendStream(c:Channel,location:String?=null) {
         val pos=if(c.type=="live") 0L else transport.currentPosition.takeIf { it>0 } ?: resumedFrom
         savePosNow()
@@ -1388,6 +1389,16 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     }
     PlaybackVoiceControls()
 
+    val endedEpisode = playing?.takeIf {
+        playbackState==Player.STATE_ENDED && playbackError.isBlank() && !timedOut &&
+            (it.type=="episode" || it.type=="addon" && it.streamId.startsWith("series:"))
+    }
+    if (endedEpisode!=null) {
+        NextEpisodePrompt(endedEpisode,episodeContext,episodes.orEmpty()) { next,context ->
+            play(next,nextContext=context)
+        }
+    }
+
     @Composable fun PlaybackOverlays() {
         if(playerDiagnostics && playing!=null) {
             LiveChannelDialog("AV information",{playerDiagnostics=false}) { first ->
@@ -1876,7 +1887,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Compact","Standard","Large").forEach { size -> SettingsChip(selected=Theme.tvDensity==size,onClick={Theme.changeTvDensity(size)},label={Text(size)}) } }
                     Text("Adjusts TV text and channel/guide spacing. Phone layout is unchanged.",color=muted,style=MaterialTheme.typography.bodySmall)
                     Text("Poster size",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Small","Medium","Large").forEach { size -> SettingsChip(selected=Theme.posterSize==size,onClick={Theme.changePosterSize(size)},label={Text(size)}) } }
-                    Text("TV clock size",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Small","Medium","Large").forEach { size -> SettingsChip(selected=Theme.clockSize==size,onClick={Theme.changeClockSize(size)},label={Text(size)}) } }
+                    Text("TV clock size",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { Theme.clockSizes.forEach { size -> SettingsChip(selected=Theme.clockSize==size,onClick={Theme.changeClockSize(size)},label={Text(size)}) } }
                     SettingsCheckRow("Auto-hide TV menu", Theme.autoHideMenu, Theme::changeAutoHideMenu)
                     SettingsCheckRow("Fade inactive TV header", Theme.fadeHeader, Theme::changeFadeHeader)
                     SettingsCheckRow("Show Continue watching on Home", showContinue) { enabled ->
@@ -2198,7 +2209,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                             openRelated(it)
                         },video={id,name->trailerKey=id to name}) { item,pos,success ->
                             addonOrigin=null
-                            play(item,position=pos)
+                            play(item,position=pos,nextContext=EpisodePlaybackContext(details=details))
                             onSuccessfulSource=success
                         }
                     }
@@ -2245,7 +2256,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) { LiveSwitch(); OutlinedButton(onClick={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"}) { Text("⚙  Manage groups") } } }
                     "Catch-up" -> CatchUpScreen(remember(tick){Store.visible("live")}) { play(it) }
                     "Home" -> HomePane()
-                    "Add-ons" -> StremioScreen({ watch = Library.watch() }, stremioOpen, { stremioOpen = null }, onPlaybackOrigin={addonOrigin=it},onArtworkChanged={art,isDetails->addonArt=art;addonDetail=isDetails},openRelated=::openRelated) { play(it); full = true }
+                    "Add-ons" -> StremioScreen({ watch = Library.watch() }, stremioOpen, { stremioOpen = null }, onPlaybackOrigin={addonOrigin=it},onArtworkChanged={art,isDetails->addonArt=art;addonDetail=isDetails},openRelated=::openRelated) { item,meta -> play(item,nextContext=EpisodePlaybackContext(meta=meta)); full = true }
                     "Recordings" -> Text("Recording support is planned for a future build.")
                     else -> browsePane()
                 }
@@ -2271,7 +2282,7 @@ private fun HeaderClock(tvLayout: Boolean) {
             delay(15000)
         }
     }
-    Text(clock, color = VpnGuard.indicator.tint, fontWeight = FontWeight.Medium,
+    Text(clock, modifier=if(tvLayout) Modifier.offset(x=3.dp,y=(-3).dp) else Modifier, color = VpnGuard.indicator.tint, fontWeight = FontWeight.Medium,
         fontSize = if (tvLayout) Theme.clockSp else MaterialTheme.typography.titleMedium.fontSize)
 }
 

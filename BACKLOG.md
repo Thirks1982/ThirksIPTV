@@ -531,6 +531,7 @@ Next Up and recommendations remain in Phase 6C.
 
 ### 6C — Personalisation
 - [ ] Next Up and unified Continue Watching.
+- [x] 0.23.51 · After a TV episode, suggest the next available episode. Prefer the catalogue/source that played the previous episode. For Add ons, open the next episode and suggest its streams, prioritising the previous add-on when available.
 - [ ] Because you watched and personalised recommendations.
 - [ ] Prioritise available content, exclude watched movies from recommendations and deduplicate titles.
 
@@ -843,3 +844,8 @@ User requests Add to Home for catalogues or groups, e.g. Cinemata Featured Movie
 
 - [x] Save the playing live channel directly from a live fixture. Flip to game prefers that exact source while available, with the usual linked-channel fallback. Preserve the separate main-game pin.
 - [ ] Verify pin, flip away and flip back on Fire TV and Android.
+
+### TV clock appearance
+
+- [x] 0.23.51 · Add an Extra Small option below the existing Small TV clock size. Move the TV clock slightly closer to the top-right corner while keeping it within the visible area.
+- [ ] Verify TV clock alignment, IPTV catalogue preference and Add ons next-episode stream suggestions on device.

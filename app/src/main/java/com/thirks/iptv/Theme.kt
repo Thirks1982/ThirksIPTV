@@ -44,7 +44,8 @@ object Theme {
     var autoHideMenu by mutableStateOf(true); private set
     var fadeHeader by mutableStateOf(true); private set
     var clockSize by mutableStateOf("Medium"); private set
-    val clockSp get()=when(clockSize) {"Small"->12.sp;"Large"->22.sp;else->16.sp}
+    val clockSizes = listOf("Extra Small","Small","Medium","Large")
+    val clockSp get()=when(clockSize) {"Extra Small"->10.sp;"Small"->12.sp;"Large"->22.sp;else->16.sp}
     val visibleMenu get()=menuOrder.filter{!hideRecordings || it!="Recordings"}
     fun moveMenu(id:String,delta:Int) {
         val list=menuOrder.toMutableList()
@@ -56,10 +57,10 @@ object Theme {
     fun changeHideRecordings(value:Boolean){hideRecordings=value;p?.edit()?.putBoolean("hideRecordings",value)?.apply()}
     fun changeAutoHideMenu(value:Boolean){autoHideMenu=value;p?.edit()?.putBoolean("autoHideMenu",value)?.apply()}
     fun changeFadeHeader(value:Boolean){fadeHeader=value;p?.edit()?.putBoolean("fadeHeader",value)?.apply()}
-    fun changeClockSize(value:String){if(value in listOf("Small","Medium","Large")){clockSize=value;p?.edit()?.putString("clockSize",value)?.apply()}}
+    fun changeClockSize(value:String){if(value in clockSizes){clockSize=value;p?.edit()?.putString("clockSize",value)?.apply()}}
     val posterWidth: Int get() = when(posterSize) { "Small" -> 100; "Large" -> 160; else -> 128 }
     fun changePosterSize(size: String) { posterSize = size; p?.edit()?.putString("posterSize", size)?.apply() }
-    fun init(ctx: Context) { p = ctx.getSharedPreferences("theme", 0); typeface = AppTypeface.fromId(p?.getString("typeface", null)); mode = when(val saved=p?.getString("mode", "aurora")) { "cinema", "adaptive", "grey", "dark", MIDNIGHT -> saved; else -> "aurora" }; posterSize = p?.getString("posterSize", "Medium") ?: "Medium"; tvDensity=p?.getString("tvDensity","Standard")?.takeIf{it in listOf("Compact","Standard","Large")} ?: "Standard"; val savedMenu=p?.getString("menuOrder","").orEmpty().split("|").filter{it in defaultMenu}.distinct();menuOrder=(savedMenu+defaultMenu).distinct();hideRecordings=p?.getBoolean("hideRecordings",true) ?: true;autoHideMenu=p?.getBoolean("autoHideMenu",true) ?: true;fadeHeader=p?.getBoolean("fadeHeader",true) ?: true;clockSize=p?.getString("clockSize","Medium")?.takeIf{it in listOf("Small","Medium","Large")} ?: "Medium" }
+    fun init(ctx: Context) { p = ctx.getSharedPreferences("theme", 0); typeface = AppTypeface.fromId(p?.getString("typeface", null)); mode = when(val saved=p?.getString("mode", "aurora")) { "cinema", "adaptive", "grey", "dark", MIDNIGHT -> saved; else -> "aurora" }; posterSize = p?.getString("posterSize", "Medium") ?: "Medium"; tvDensity=p?.getString("tvDensity","Standard")?.takeIf{it in listOf("Compact","Standard","Large")} ?: "Standard"; val savedMenu=p?.getString("menuOrder","").orEmpty().split("|").filter{it in defaultMenu}.distinct();menuOrder=(savedMenu+defaultMenu).distinct();hideRecordings=p?.getBoolean("hideRecordings",true) ?: true;autoHideMenu=p?.getBoolean("autoHideMenu",true) ?: true;fadeHeader=p?.getBoolean("fadeHeader",true) ?: true;clockSize=p?.getString("clockSize","Medium")?.takeIf{it in clockSizes} ?: "Medium" }
     private var artworkAccent by mutableStateOf<Color?>(null)
     fun updateArtworkAccent(c: Color?) { artworkAccent = c }
     val accent: Color get() = when(mode) { MIDNIGHT -> Color(0xFF91DCFF); "dark" -> Color(0xFFB1C8E0); "cinema" -> Color(0xFFF2A66C); "grey" -> Color(0xFFCCD5DF); "adaptive" -> artworkAccent ?: Color(0xFF58DFFF); else -> Color(0xFF58DFFF) }

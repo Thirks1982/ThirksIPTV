@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class UnifiedTitleTest {
+    @Test fun nextEpisodeAdvancesAcrossSeasonsWithoutReturningToSpecials() {
+        val available = listOf(EpisodeNumber(2,3),EpisodeNumber(1,4),EpisodeNumber(0,12),
+            EpisodeNumber(2,0),EpisodeNumber(2,1),EpisodeNumber(1,2))
+        assertEquals(EpisodeNumber(1,4),nextEpisodeNumber(EpisodeNumber(1,2),available))
+        assertEquals(EpisodeNumber(2,1),nextEpisodeNumber(EpisodeNumber(1,4),available))
+        assertNull(nextEpisodeNumber(EpisodeNumber(2,3),available))
+    }
+
     @Test fun selectedEpisodeUsesOriginalSourceIdsAndSeason() {
         val videos=listOf(StVideo("custom:pilot","Pilot",1,1),StVideo("custom:7","Episode 3",2,3))
         val meta=StMeta("custom:show","series","Show",year="2007",videos=videos)

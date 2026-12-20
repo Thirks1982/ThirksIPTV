@@ -155,7 +155,7 @@ internal object TitleStreams {
                             runInterruptible(Dispatchers.IO) { Stremio.streamsFrom(addon,type,id) }.filter { it.playable }.map { stream ->
                                 val size=stream.advertisedSize?.let { "%.2f GiB".format(java.util.Locale.ROOT,it/1073741824.0) }
                                 StreamChoice(Channel(title.name,stream.url,"Stremio",title.logo,type="addon",streamId="$type:$id",
-                                    fileSize=stream.advertisedSize, sourceVariant=streamKey(listOf(addon.name,type,id,stream.name,stream.detail,stream.advertisedSize).joinToString("|"))),
+                                    fileSize=stream.advertisedSize, addonProvider=stream.providerKey, sourceVariant=streamKey(listOf(addon.name,type,id,stream.name,stream.detail,stream.advertisedSize).joinToString("|"))),
                                     "${stream.addon} · ${stream.name}",listOfNotNull(stream.detail.takeIf { it.isNotBlank() },size).joinToString(" · "))
                             }
                         } catch(e:CancellationException) { throw e }
