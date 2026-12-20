@@ -834,7 +834,7 @@ User requests Add to Home for catalogues or groups, e.g. Cinemata Featured Movie
 
 ### 0.23.48 · Featured Sport and live My Teams
 
-- [x] Use a single Featured Sport shelf for up to three football matches, the next verified Boxing headliner and the next UFC card. Give a confirmed result a place when available, with the other slots led by live matches and ranked upcoming fixtures.
+- [x] Use a single Featured Sport shelf for up to three live or upcoming football matches, the next UFC card and the next verified Boxing headliner. Place featured completed matches from today after the fight cards, past the initial viewport when there are current events.
 - [x] Use approved event banners and thumbnails for football, with cached club artwork, then crests and team colours when needed. Keep spoiler controls and original event details.
 - [x] Use the Home My Teams shelf for confirmed live matches from followed clubs. Expand opens My Teams in Sports Centre and keeps the surrounding tabs available.
 - [x] Restore cached fixtures and combat schedules independently before refresh. Use the same provider policies, quotas and cache paths. Hold Home fixture updates while the vertical list is scrolling.

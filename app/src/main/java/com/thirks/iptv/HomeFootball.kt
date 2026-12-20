@@ -167,7 +167,7 @@ internal fun HomeFootball(
         }
         val targets = remember(eligible, cached.teams, standings) {
             // Start with the local ranking, keeping the enrichment work bounded.
-            featuredFootball(eligible, cached.teams, standings, emptyMap()).filterNot(::confirmedFootballResult)
+            featuredFootball(eligible, cached.teams, standings, emptyMap())
                 .map { it.copy(score = "", liveStatus = "", scorers = null, keyIncidents = null) }.sortedBy { it.id }
         }
         var coverage by remember(live, sportsDay) { mutableStateOf(emptyMap<String, FeaturedCoverage>()) }
@@ -187,9 +187,13 @@ internal fun HomeFootball(
             featuredFootball(eligible, cached.teams, standings, coverage)
         }
         val fights = remember(rows, boxing, now) { featuredFights(rows + boxing, now) }
-        featuredMatches = football + fights
+        val results = remember(eligible, cached.teams, standings) {
+            featuredFootballResults(eligible, cached.teams, standings)
+        }
+        val current = football + fights
+        featuredMatches = current + results
         if (featuredMatches.isNotEmpty()) {
-            FeaturedSportRow(featuredMatches, now, active && !dialog, hideScores) { centre = it }
+            FeaturedSportRow(current, results, now, active && !dialog, hideScores) { centre = it }
         } else if (!loaded) {
             Text("Loading featured sport…", color = homeMuted, style = MaterialTheme.typography.bodySmall)
         }

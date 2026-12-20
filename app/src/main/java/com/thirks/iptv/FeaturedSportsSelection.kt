@@ -62,6 +62,17 @@ internal fun featuredFootballFixtures(rows: List<SportEvent>, leagues: Set<Strin
 internal data class FeaturedCoverage(val ukBroadcast: Boolean, val iptv: Int)
 
 internal fun featuredFootball(
+    fixtures: List<SportEvent>, teams: List<String>, standings: Map<String, Map<String, Int>>,
+    coverage: Map<String, FeaturedCoverage>
+): List<SportEvent> = rankFeaturedFootball(fixtures.filterNot(::confirmedFootballResult), teams, standings, coverage)
+    .take(featuredFootballCount)
+
+internal fun featuredFootballResults(
+    fixtures: List<SportEvent>, teams: List<String>, standings: Map<String, Map<String, Int>>
+): List<SportEvent> = rankFeaturedFootball(fixtures.filter(::confirmedFootballResult), teams, standings, emptyMap())
+    .take(featuredFootballCount)
+
+private fun rankFeaturedFootball(
     fixtures: List<SportEvent>, teams: List<String>, standings: Map<String,Map<String,Int>>,
     coverage: Map<String,FeaturedCoverage>
 ): List<SportEvent> {
@@ -78,7 +89,7 @@ internal fun featuredFootball(
             (if (tv?.ukBroadcast==true) 7 else 0) + (tv?.iptv ?: 0)
         Triple(fixture,priority,points)
     }
-    val ordered = ranked.sortedWith(compareBy<Triple<SportEvent,Int,Int>> {
+    return ranked.sortedWith(compareBy<Triple<SportEvent,Int,Int>> {
         when {
             it.first.phase == "in" -> 0
             confirmedFootballResult(it.first) -> 2
@@ -87,11 +98,6 @@ internal fun featuredFootball(
     }.thenBy { it.second }.thenByDescending { it.third }.thenBy {
         if (confirmedFootballResult(it.first)) -it.first.start else it.first.start
     }.thenBy { it.first.id }).map { it.first }
-    val result = ordered.firstOrNull(::confirmedFootballResult)
-    if (result == null || ordered.take(featuredFootballCount).any(::confirmedFootballResult)) {
-        return ordered.take(featuredFootballCount)
-    }
-    return ordered.take(featuredFootballCount - 1) + result
 }
 
 internal fun featuredFights(rows: List<SportEvent>, now: Long): List<SportEvent> {
@@ -107,7 +113,7 @@ internal fun featuredFights(rows: List<SportEvent>, now: Long): List<SportEvent>
         .thenBy { it.id })
     val boxing = eligible.firstOrNull { it.kind == "boxing" && featuredBoxingMain(it) != null }
     val ufc = eligible.firstOrNull { it.kind == "ufc" }
-    return listOfNotNull(boxing, ufc)
+    return listOfNotNull(ufc, boxing)
 }
 
 internal fun featuredBoxingMain(event: SportEvent): UfcBout? = boxingBannerBouts(event)
