@@ -5,6 +5,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CombatExpansionTest {
+    @Test fun boxingCombinesMatchedSourcesAndKeepsOtherCards() {
+        val whenUtc = java.time.Instant.parse("2027-01-10T20:00:00Z").toEpochMilli()
+        val head = UfcBout("First Boxer","Second Boxer",null,null,"Fight card",null,"scheduled")
+        val supporting = head.copy(first="Third Boxer",second="Fourth Boxer")
+        val boxer = SportEvent("boxerbook:1","","","Promoter","Boxing","boxing",whenUtc,
+            leagueSlug="boxing",fights=listOf(supporting,head))
+        val alternate = boxer.copy(id="tsdb:1",home=head.first,away=head.second,banner="https://example.org/banner",
+            fights=listOf(head.copy(group="Main event",billing=1)))
+        val distinct = alternate.copy(id="tsdb:2",start=whenUtc+SPORTS_DAY)
+        val result = combineBoxingCards(listOf(alternate,boxer,distinct))
+        assertEquals(listOf("boxerbook:1","tsdb:2"), result.map { it.id })
+        assertEquals(alternate.banner,result.first().banner)
+        assertEquals(listOf(head.first,supporting.first),boxingBannerBouts(result.first()).map { it.first })
+        assertEquals(supporting.first,boxingBannerBouts(boxer).first().first)
+    }
+
     @Test fun completedBoxingListingsOnlyExposeVerifiedHeadliner() {
         val root = JsonParser.parseString("""{"events":[
           {"idEvent":"1","idLeague":"4445","strEvent":"Ada Boxer vs Bea Fighter","strHomeTeam":"Ada Boxer","strAwayTeam":"Bea Fighter","strTimestamp":"2026-12-18T19:00:00"},

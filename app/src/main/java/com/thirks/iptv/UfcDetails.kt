@@ -67,7 +67,7 @@ internal fun UfcCardContent(event: SportEvent, hideScores:Boolean=false, header:
     val hasArtwork = listOf(event.eventArtwork, event.banner, event.thumbnail, event.poster, event.homeBadge, event.awayBadge).any { !it.isNullOrBlank() } ||
         event.fights.orEmpty().any { !it.firstImage.isNullOrBlank() || !it.secondImage.isNullOrBlank() }
     Column(verticalArrangement = Arrangement.spacedBy(sportsDp(tv,6,3))) {
-        SportImage(event,if (header || tv) SportShape.Strip else SportShape.Portrait,hideScores,true,Modifier.fillMaxWidth().height(if(header) sportsDp(tv,110,80) else sportsDp(tv,155,if (hasArtwork) 86 else 44)))
+        SportImage(event,if (header || tv) SportShape.Strip else SportShape.Portrait,hideScores,true,Modifier.fillMaxWidth().height(if(header) sportsDp(tv,110,80) else sportsDp(tv,155,if (event.kind=="boxing" && boxingBannerBouts(event).isNotEmpty()) 112 else if (hasArtwork) 86 else 44)))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(event.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,

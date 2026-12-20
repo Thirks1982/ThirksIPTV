@@ -818,3 +818,9 @@ User requests Add to Home for catalogues or groups, e.g. Cinemata Featured Movie
 - [x] Match club-labelled channels independently from event labels. Reuse permanent club links in Sports Centre and Home Where to watch.
 - [ ] Verify channel ordering and club links on the owner's IPTV lineup.
 - [x] Restore scheduled Boxing cards in the dedicated Boxing hub when a provider has not identified the headliner. Add a saved Main events only filter in the Boxing hub. Home always displays verified main events only.
+
+### 0.23.44 · Boxing sources and event banners
+
+- [x] Combine enabled Boxing sources and enrich uniquely matched cards. Keep unmatched cards available.
+- [x] Use varied banners with the verified headliner and up to two other listed bouts. Use available names and label unconfirmed billing when a headliner is missing.
+- [ ] Verify cross-provider coverage, portrait sources and Home/Sports Centre artwork on device.

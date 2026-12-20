@@ -138,7 +138,7 @@ internal fun SportsCentre(live: List<Channel>, onFootballFocus: () -> Unit, play
         if (boxing || pastUfc) {
             val refresh = revision > (combatRefreshes[section] ?: 0)
             val kind = if (boxing) "boxing" else "ufc"
-            if (refresh || combatRows.none { it.kind==kind && (boxing || it.phase=="post") }) {
+            if (refresh || (boxing && CombatData.boxingSourcesChanged(ctx)) || combatRows.none { it.kind==kind && (boxing || it.phase=="post") }) {
                 combatRows = withContext(Dispatchers.IO) { CombatData.load(ctx,boxing,pastUfc,refresh) }
             }
         }

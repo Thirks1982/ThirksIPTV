@@ -140,7 +140,7 @@ internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolea
     }
     Box(modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xff171c26)),contentAlignment=Alignment.Center) {
         val art=loaded
-        if (event.kind in setOf("ufc","boxing") && art==null) {
+        if (event.kind=="boxing" && boxingBannerBouts(event).isNotEmpty() || event.kind in setOf("ufc","boxing") && art==null) {
             CombatArtwork(event,heroTime,active,art)
             return@Box
         }

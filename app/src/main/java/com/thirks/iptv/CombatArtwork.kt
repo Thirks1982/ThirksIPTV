@@ -45,6 +45,17 @@ internal fun billedBouts(event: SportEvent): List<UfcBout> {
     }.takeIf { it.firstOrNull()==main }.orEmpty()
 }
 
+internal fun boxingBannerBouts(event: SportEvent): List<UfcBout> {
+    val listed = event.fights.orEmpty().filter { bout ->
+        !bout.status.orEmpty().contains(Regex("(?i)cancel|postpon")) &&
+            listOf(bout.first,bout.second).map(SportIdentity::canonical)
+                .let { names -> names[0]!=names[1] && names.none { it in setOf("","tba","tbc","tbd","unknown") } }
+    }.distinctBy { setOf(SportIdentity.canonical(it.first),SportIdentity.canonical(it.second)) }
+    val main = listed.singleOrNull { it.group=="Main event" || it.billing==1 }
+    return (listOfNotNull(main) + listed.filter { it!=main }
+        .sortedBy { it.billing ?: Int.MAX_VALUE }).take(3)
+}
+
 private val fighterPortraits = boundedSportsMap<Pair<String,String>,Pair<Long,String?>>(96)
 
 @Composable
@@ -81,13 +92,15 @@ private fun Portraits(bout: UfcBout, sport: String, active: Boolean, modifier: M
 @Composable
 internal fun CombatArtwork(event: SportEvent, heroTime: Long?, active: Boolean, backdrop: Drawable?,
                            featured: Boolean = false) {
-    val bouts = remember(event) { billedBouts(event) }
-    val main = bouts.firstOrNull() ?: if (event.kind=="boxing") event.fights.orEmpty().singleOrNull { it.group=="Main event" } else null
-    val supporting = if (heroTime!=null && !featured) bouts.drop(1) else emptyList()
+    val boxing = event.kind=="boxing"
+    val bouts = remember(event) { if (boxing) boxingBannerBouts(event) else billedBouts(event) }
+    val main = bouts.firstOrNull()
+    val supporting = if (boxing || heroTime!=null && !featured) bouts.drop(1) else emptyList()
+    val unbilled = boxing && main!=null && main.group!="Main event" && main.billing!=1
     val ink = Color(0xff101116)
     val red = Color(0xffa73038)
-    val background = remember(event.id,featured) {
-        val colours = if (featured) when (Math.floorMod(event.id.hashCode(),4)) {
+    val background = remember(event.id,featured,boxing) {
+        val colours = if (featured || boxing) when (Math.floorMod(event.id.hashCode(),4)) {
             0 -> Color(0xff5f282f) to Color(0xff37465a)
             1 -> Color(0xff254861) to Color(0xff493460)
             2 -> Color(0xff55422a) to Color(0xff214c4b)
@@ -95,46 +108,49 @@ internal fun CombatArtwork(event: SportEvent, heroTime: Long?, active: Boolean, 
         } else Color(0xff532329) to Color(0xff353a43)
         Brush.horizontalGradient(listOf(colours.first,ink,colours.second))
     }
-    Column(Modifier.fillMaxSize().background(ink)) {
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(3f).background(background), contentAlignment=Alignment.Center) {
-            val hero = heroTime!=null
-            val compact = hero && maxHeight<135.dp
-            val large = maxWidth>=460.dp && !compact
-            if (backdrop!=null) AsyncImage(backdrop,null,Modifier.matchParentSize(),alpha=.24f,contentScale=ContentScale.Crop)
-            if (main!=null) Portraits(main,event.kind,active,Modifier.matchParentSize()
-                .padding(top=if (compact) 4.dp else if (hero) 22.dp else 0.dp,bottom=if (compact) 23.dp else if (hero) 32.dp else 8.dp))
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                0f to Color.Transparent,.57f to Color.Transparent,.87f to ink.copy(alpha=.94f),1f to ink)))
-            if (hero && !compact) {
-                val label = if (featured && event.kind=="boxing") "Boxing" else event.title.substringBefore(":")
-                Text(label.uppercase(),Modifier.align(Alignment.TopCenter)
-                    .background(red,RoundedCornerShape(bottomStart=8.dp,bottomEnd=8.dp)).padding(12.dp,3.dp),
-                    color=Color.White,fontWeight=FontWeight.Black,style=MaterialTheme.typography.labelLarge,
-                    maxLines=1,overflow=TextOverflow.Ellipsis)
+    BoxWithConstraints(Modifier.fillMaxSize().background(ink)) {
+        val showSupporting = supporting.isNotEmpty() && (!boxing || maxHeight>=100.dp)
+        Column(Modifier.fillMaxSize()) {
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(3f).background(background), contentAlignment=Alignment.Center) {
+                val hero = heroTime!=null
+                val compact = hero && maxHeight<135.dp
+                val large = maxWidth>=460.dp && !compact
+                if (backdrop!=null) AsyncImage(backdrop,null,Modifier.matchParentSize(),alpha=.24f,contentScale=ContentScale.Crop)
+                if (main!=null) Portraits(main,event.kind,active,Modifier.matchParentSize()
+                    .padding(top=if (compact) 4.dp else if (hero) 22.dp else 0.dp,bottom=if (compact) 23.dp else if (hero) 32.dp else 8.dp))
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                    0f to Color.Transparent,.57f to Color.Transparent,.87f to ink.copy(alpha=.94f),1f to ink)))
+                if (hero && !compact || unbilled) {
+                    val label = if (unbilled) "Billing unconfirmed" else if (boxing) "Boxing" else event.title.substringBefore(":")
+                    Text(label.uppercase(),Modifier.align(Alignment.TopCenter)
+                        .background(red,RoundedCornerShape(bottomStart=8.dp,bottomEnd=8.dp)).padding(12.dp,3.dp),
+                        color=Color.White,fontWeight=FontWeight.Black,style=MaterialTheme.typography.labelLarge,
+                        maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
+                Column(Modifier.align(Alignment.BottomCenter).padding(horizontal=8.dp,vertical=if(hero && !compact) 10.dp else 2.dp),
+                    horizontalAlignment=Alignment.CenterHorizontally) {
+                    Text(if (main==null) event.title else "${main.first}  v  ${main.second}",
+                        color=Color.White,fontWeight=FontWeight.Black,textAlign=TextAlign.Center,
+                        style=when { !hero -> MaterialTheme.typography.labelMedium
+                            large -> MaterialTheme.typography.headlineSmall
+                            else -> MaterialTheme.typography.titleMedium },
+                        maxLines=if (compact) 1 else 2,overflow=TextOverflow.Ellipsis)
+                    if (heroTime!=null) Text(listOfNotNull(kickoff(event.copy(score="",liveStatus=""),heroTime),
+                        event.venue?.takeIf(String::isNotBlank)).joinToString("  ·  "),
+                        style=MaterialTheme.typography.labelMedium,color=Color(0xffe0e0e4),
+                        maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
             }
-            Column(Modifier.align(Alignment.BottomCenter).padding(horizontal=8.dp,vertical=if(hero && !compact) 10.dp else 2.dp),
-                horizontalAlignment=Alignment.CenterHorizontally) {
-                Text(if (main==null) event.title else "${main.first}  v  ${main.second}",
-                    color=Color.White,fontWeight=FontWeight.Black,textAlign=TextAlign.Center,
-                    style=when { !hero -> MaterialTheme.typography.labelMedium
-                        large -> MaterialTheme.typography.headlineSmall
-                        else -> MaterialTheme.typography.titleMedium },
-                    maxLines=if (compact) 1 else 2,overflow=TextOverflow.Ellipsis)
-                if (heroTime!=null) Text(listOfNotNull(kickoff(event.copy(score="",liveStatus=""),heroTime),
-                    event.venue?.takeIf(String::isNotBlank)).joinToString("  ·  "),
-                    style=MaterialTheme.typography.labelMedium,color=Color(0xffe0e0e4),
-                    maxLines=1,overflow=TextOverflow.Ellipsis)
-            }
-        }
-        if (supporting.isNotEmpty()) Row(Modifier.fillMaxWidth().weight(1f).padding(4.dp),
-            horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-            for (bout in supporting) Box(Modifier.weight(1f).fillMaxHeight()
-                .background(Color(0xff292c33),RoundedCornerShape(8.dp)),contentAlignment=Alignment.Center) {
-                Portraits(bout,event.kind,active,Modifier.matchParentSize().padding(bottom=15.dp))
-                Box(Modifier.matchParentSize().background(Brush.verticalGradient(.52f to Color.Transparent,.82f to ink)))
-                Text("${bout.first.substringAfterLast(' ')} v ${bout.second.substringAfterLast(' ')}",Modifier.align(Alignment.BottomCenter).padding(3.dp),
-                    color=Color.White,textAlign=TextAlign.Center,style=MaterialTheme.typography.labelSmall,
-                    fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
+            if (showSupporting) Row(Modifier.fillMaxWidth().weight(1f).padding(4.dp),
+                horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                for (bout in supporting) Box(Modifier.weight(1f).fillMaxHeight()
+                    .background(Color(0xff292c33),RoundedCornerShape(8.dp)),contentAlignment=Alignment.Center) {
+                    Portraits(bout,event.kind,active,Modifier.matchParentSize().padding(bottom=15.dp))
+                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(.52f to Color.Transparent,.82f to ink)))
+                    Text("${bout.first.substringAfterLast(' ')} v ${bout.second.substringAfterLast(' ')}",Modifier.align(Alignment.BottomCenter).padding(3.dp),
+                        color=Color.White,textAlign=TextAlign.Center,style=MaterialTheme.typography.labelSmall,
+                        fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                }
             }
         }
     }
