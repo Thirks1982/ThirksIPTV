@@ -44,19 +44,17 @@ internal fun homeTeamLiveMatches(rows: List<SportEvent>, teams: List<String>, no
 
 internal fun featuredFootballFixtures(rows: List<SportEvent>, leagues: Set<String>, teams: List<String>, now: Long): List<SportEvent> {
     val today = featuredSportsDay(now)
-    val candidates = Sports.dedupeFixtures(rows.filter { event ->
+    val candidates = rows.filter { event ->
         event.kind == "football" && event.home.isNotBlank() && event.away.isNotBlank() &&
             event.phase != "cancelled" && !event.liveStatus.contains(inactiveFixture) &&
             (event.leagueSlug in leagues || confirmedHomeLive(event, now) && teams.any { Sports.forTeam(event, it) })
-    })
+    }
     val todayResults = candidates.filter { confirmedFootballResult(it) && featuredSportsDay(it.start) == today }
     val live = candidates.filter { confirmedHomeLive(it, now) }
-    val nextDay = today.takeIf { day ->
-        candidates.any { it.phase == "pre" && it.start >= now && featuredSportsDay(it.start) == day }
-    } ?: candidates.asSequence().filter { it.phase == "pre" && it.start >= now }
-        .minByOrNull { it.start }?.let { featuredSportsDay(it.start) }
-    val upcoming = candidates.filter { it.phase == "pre" && it.start >= now && featuredSportsDay(it.start) == nextDay }
-    return (live + upcoming + todayResults).distinctBy { it.id }
+    val upcoming = candidates.filter { it.phase == "pre" && it.start >= now }
+    val nextDay = upcoming.minByOrNull { it.start }?.let { featuredSportsDay(it.start) }
+    // The shared centre cache includes weeks of history. Only deduplicate possible Home cards.
+    return Sports.dedupeFixtures(live + upcoming.filter { featuredSportsDay(it.start) == nextDay } + todayResults)
 }
 
 internal data class FeaturedCoverage(val ukBroadcast: Boolean, val iptv: Int)
