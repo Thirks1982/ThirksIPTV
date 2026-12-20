@@ -104,7 +104,6 @@ internal fun SportsCentre(live: List<Channel>, onFootballFocus: () -> Unit, play
     var revision by remember { mutableIntStateOf(0) }
     var manageTeams by remember { mutableStateOf(false) }
     var showFilters by remember { mutableStateOf(false) }
-    var providers by remember { mutableStateOf(false) }
     var showTables by remember { mutableStateOf(false) }
     var competition by rememberSaveable { mutableStateOf<String?>(null) }
     var centreTab by rememberSaveable { mutableStateOf("Overview") }
@@ -120,8 +119,8 @@ internal fun SportsCentre(live: List<Channel>, onFootballFocus: () -> Unit, play
     var sportsSettings by remember { mutableStateOf(false) }
     val settingsFocus = remember { FocusRequester() }
     var restoreSettingsFocus by remember { mutableStateOf(false) }
-    LaunchedEffect(sportsSettings, showFilters, providers, editRows, manageTeams, restoreSettingsFocus) {
-        if (tv && restoreSettingsFocus && !sportsSettings && !showFilters && !providers && !editRows && !manageTeams) {
+    LaunchedEffect(sportsSettings, showFilters, editRows, manageTeams, restoreSettingsFocus) {
+        if (tv && restoreSettingsFocus && !sportsSettings && !showFilters && !editRows && !manageTeams) {
             withFrameNanos { }
             runCatching { settingsFocus.requestFocus() }
             restoreSettingsFocus = false
@@ -305,7 +304,6 @@ internal fun SportsCentre(live: List<Channel>, onFootballFocus: () -> Unit, play
             CentreControl(if (hideScores) "Spoilers hidden" else "Hide scores") {
                 hideScores = !hideScores; preferences.edit().putBoolean("hideScores",hideScores).apply()
             }
-            CentreControl("Sports data providers") { providers = true }
             if (footballControls) CentreControl("Football Focus") { onFootballFocus() }
             DetailCommand(onClick={ revision++ },enabled=!refreshing) { Icon(Icons.Filled.Refresh,"Refresh sports") }
         }
@@ -537,15 +535,10 @@ internal fun SportsCentre(live: List<Channel>, onFootballFocus: () -> Unit, play
                 CentreControl(if (hideScores) "Hide scores · On" else "Hide scores · Off", Modifier.fillMaxWidth(), selected = hideScores) {
                     hideScores = !hideScores; preferences.edit().putBoolean("hideScores", hideScores).apply()
                 }
-                CentreControl("Sports data providers", Modifier.fillMaxWidth()) { sportsSettings = false; providers = true }
             }
         },
         confirmButton = { CentreControl("Close") { sportsSettings = false } }
     )
-    if (providers) ProviderSettings { changed ->
-        providers=false
-        if (changed) revision++
-    }
     if (showFilters) ManageSportsCompetitions(catalogue, selected, { showFilters = false }, { selected = it })
     if (editRows) AlertDialog(onDismissRequest = { editRows = false }, title = { Text("Overview rows") }, text = {
         LazyColumn(Modifier.heightIn(max = 450.dp)) {
@@ -774,91 +767,4 @@ private fun SportsTeamPicker(favourites: List<String>, close: () -> Unit, change
         },
         confirmButton = { CentreControl("Done", action = close) }
     )
-}
-
-@Composable
-private fun ProviderSettings(close: (Boolean) -> Unit) {
-    val ctx = LocalContext.current
-    val current = remember { SportPolicy.read(ctx) }
-    val choices = remember { mutableStateMapOf<SportField,String>() }
-    var fallback by remember { mutableStateOf(current.fallback) }
-    val scope = rememberCoroutineScope()
-    var soccerKey by remember { mutableStateOf("") }
-    var forgetSoccer by remember { mutableStateOf(false) }
-    val soccerConfigured = remember { SoccersData.configured(ctx) }
-    var ufcKey by remember { mutableStateOf("") }
-    var forgetUfc by remember { mutableStateOf(false) }
-    val ufcConfigured = remember { UfCalendar.configured(ctx) }
-    var boxerKey by remember { mutableStateOf("") }
-    var forgetBoxer by remember { mutableStateOf(false) }
-    var keyError by remember { mutableStateOf(false) }
-    val boxerConfigured = remember { Boxerbook.configured(ctx) }
-    var saving by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest={ if (!saving) close(false) },
-        title={ Text("Sports data providers") },
-        text={
-            LazyColumn(Modifier.heightIn(max=380.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                item { CentreControl("Automatic fallback · " + if (fallback) "On" else "Off") { fallback=!fallback } }
-                item { Text("Select a field to cycle sources. More info uses configured football enrichment providers. Enter personal API keys below.") }
-                items(SportField.values().toList()) { field ->
-                    val value = choices[field] ?: current.first(field)
-                    val options = if (field.sources.size==1) field.sources.toList()+"Off" else field.sources.toList()
-                    CentreControl("${field.label} · $value",Modifier.fillMaxWidth()) {
-                        choices[field] = options[(options.indexOf(value)+1)%options.size]
-                    }
-                }
-                item {
-                    OutlinedTextField(boxerKey,{ boxerKey=it;keyError=false },singleLine=true,
-                        label={ Text(if (boxerConfigured) "Replace Boxerbook key" else "Boxerbook personal API key") },
-                        visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
-                    if (boxerConfigured) FilterChip(forgetBoxer,{forgetBoxer=!forgetBoxer},label={ Text("Remove saved Boxerbook key") })
-                    if (keyError) Text("Could not save the Boxerbook key.")
-                    Text(Boxerbook.allowanceText(ctx),style=MaterialTheme.typography.labelSmall)
-                }
-                item {
-                    OutlinedTextField(ufcKey,{ ufcKey=it;keyError=false },singleLine=true,
-                        label={ Text(if (ufcConfigured) "Replace UFCalendar key" else "UFCalendar API key") },
-                        visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
-                    if (ufcConfigured) FilterChip(forgetUfc,{forgetUfc=!forgetUfc},label={ Text("Remove saved UFCalendar key") })
-                    if (keyError) Text("Could not save the provider key.")
-                    Text(UfCalendar.allowanceText(ctx),style=MaterialTheme.typography.labelSmall)
-                }
-                item {
-                    OutlinedTextField(soccerKey,{ soccerKey=it;keyError=false },singleLine=true,
-                        label={ Text(if (soccerConfigured) "Replace SoccersAPI key" else "SoccersAPI personal API key") },
-                        visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
-                    if (soccerConfigured) FilterChip(forgetSoccer,{forgetSoccer=!forgetSoccer},label={ Text("Remove saved SoccersAPI key") })
-                    Text(SoccersData.allowanceText(ctx),style=MaterialTheme.typography.labelSmall)
-                }
-                item { Text(SportsRequests.report(),style=MaterialTheme.typography.bodySmall) }
-                item { Text(FootballData.quotaNotice(ctx)) }
-            }
-        },
-        dismissButton={ TextButton(onClick={ close(false) }, enabled=!saving) { Text("Cancel") } },
-        confirmButton={ TextButton(enabled=!saving,onClick={
-            saving=true
-            scope.launch {
-                val saved = withContext(Dispatchers.IO) {
-                    runCatching {
-                        if (forgetBoxer || boxerKey.isNotBlank())
-                            Boxerbook.saveKey(ctx,if (forgetBoxer) "" else boxerKey.trim())
-                        if (forgetUfc || ufcKey.isNotBlank())
-                            UfCalendar.saveKey(ctx,if (forgetUfc) "" else ufcKey.trim())
-                        if (forgetSoccer || soccerKey.isNotBlank())
-                            SoccersData.saveKey(ctx,if (forgetSoccer) "" else soccerKey.trim())
-                    }.isSuccess
-                }
-                if (!saved) { keyError=true; saving=false; return@launch }
-                val editor=FootballData.prefs(ctx).edit().putBoolean("fallback",fallback)
-                choices.forEach { (field,value) -> editor.putString(field.key,value) }
-                editor.apply()
-                CloudSync.changed(Part.SPORTS)
-                withContext(Dispatchers.IO) {
-                    UfcData.clear()
-                    Sports.resetSchedules()
-                    CombatData.resetBoxing(ctx)
-                }
-                close(true)
-            }
-        }) { Text("Save") } })
 }

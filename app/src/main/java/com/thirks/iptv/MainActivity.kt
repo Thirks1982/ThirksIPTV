@@ -193,7 +193,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         } else {
-            MaterialTheme(typography=if(isTelevision(this)) Theme.tvTypography() else Typography(),colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Theme.accent, onSecondary=navy, secondaryContainer=if(Theme.midnight) Theme.midnightSelection else Theme.accent.copy(alpha=0.35f), onSecondaryContainer=Color.White, background=Theme.base, onBackground=Color.White, surface=Theme.panel, onSurface=Color.White, surfaceVariant=Theme.panel.copy(alpha=1f), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=Theme.base, contentColor=Color.White) {
+            MaterialTheme(typography=(if(isTelevision(this)) Theme.tvTypography() else Typography()).withTypeface(Theme.typeface),colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Theme.accent, onSecondary=navy, secondaryContainer=if(Theme.midnight) Theme.midnightSelection else Theme.accent.copy(alpha=0.35f), onSecondaryContainer=Color.White, background=Theme.base, onBackground=Color.White, surface=Theme.panel, onSurface=Color.White, surfaceVariant=Theme.panel.copy(alpha=1f), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=Theme.base, contentColor=Color.White) {
                 App(startupMs,openSettings)
                 LaunchedEffect(Unit) {
                     withFrameNanos { }
@@ -1730,12 +1730,11 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 var host by remember { mutableStateOf(Store.state.xtream?.host.orEmpty()) }
                 var user by remember { mutableStateOf(Store.state.xtream?.user.orEmpty()) }
                 var pass by remember { mutableStateOf(Store.state.xtream?.pass.orEmpty()) }
-                var tmdb by remember { mutableStateOf(Ratings.tmdbKey) }; var omdb by remember { mutableStateOf(Ratings.omdbKey) }; var wm by remember { mutableStateOf(Ratings.watchmodeKey) }
                 var netText by remember { mutableStateOf("") }; var netBusy by remember { mutableStateOf(false) }
                 val tv = isTelevision(ctx)
                 var section by remember { mutableStateOf("Appearance") }
                 fun fieldMod(i:Int):Modifier=Modifier
-                val sections=listOf("Appearance","Updates","Provider","VPN","Dropbox Sync & Backup","Playback","Storage","Services","Football data sources","Diagnostics","Library","History")
+                val sections=listOf("Appearance","Updates","Provider","VPN","Dropbox Sync & Backup","Playback","Storage","API settings","Sports","Diagnostics","Library","History")
                 val sectionScroll=key(section) { rememberScrollState() }
                 Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -1788,13 +1787,19 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         }
                     }
                     Text("Changing format reconnects the current Xtream channel. HLS and the Default user-agent are recommended for normal playback.",color=muted)
-                    Row(verticalAlignment=Alignment.CenterVertically) { Text("Alternate video surface (TextureView)"); Switch(checked=useTexture,onCheckedChange={changeSurface(it)}) }
-                    Row(verticalAlignment=Alignment.CenterVertically) { Text("Video-only diagnostic (no audio)"); Switch(checked=silentTest,onCheckedChange={silentTest=it; cachePrefs.edit().putBoolean("silent_test",it).apply()}) }
+                    SettingsCheckRow("Alternate video surface (TextureView)", useTexture) { changeSurface(it) }
+                    SettingsCheckRow("Video-only diagnostic (no audio)", silentTest) {
+                        silentTest = it
+                        cachePrefs.edit().putBoolean("silent_test", it).apply()
+                    }
                     Text("ExoPlayer with SurfaceView is recommended. Try TextureView for display problems. HDR source detection does not confirm HDR display output. Surface changes apply immediately to ExoPlayer. Video-only applies to next stream.",color=muted)
                     Text("Memory & storage", style=MaterialTheme.typography.titleLarge, color=blue)
                     Text(PlayerMemory.describe())
                     Text(DeviceMemory.describe())
-                    Row(verticalAlignment=Alignment.CenterVertically) { Text("Experimental video disk cache"); Switch(checked=cacheEnabled,onCheckedChange={cacheEnabled=it; cachePrefs.edit().putBoolean("enabled",it).apply()}) }
+                    SettingsCheckRow("Experimental video disk cache", cacheEnabled) {
+                        cacheEnabled = it
+                        cachePrefs.edit().putBoolean("enabled", it).apply()
+                    }
                     Text("Applies to next movie or episode playback. Live TV bypasses cache.")
                     Text("Heap used: ${(Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory())/1048576} MB · Free storage: ${ctx.filesDir.usableSpace/1048576} MB")
                     Text("EPG: ${Epg.storageBytes()/1024} KB · Catalogue: ${Store.storageBytes(ctx)/1024} KB"); Text("Startup library ready: $startupMs ms")
@@ -1850,39 +1855,31 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     }
                     if(section=="Appearance") {
                     Text("Appearance",color=blue); Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) { listOf("aurora" to "Aurora Glass", "cinema" to "Cinema Glass", "adaptive" to "Adaptive Glass", "grey" to "Grey Glass", "dark" to "Dark Glass", Theme.MIDNIGHT to "Midnight Blue").forEach { (id,label) -> SettingsChip(selected=Theme.mode==id,onClick={Theme.set(id)},label={Text(label)}) } }
+                    TypefaceSetting()
                     Text("TV interface density",color=blue)
                     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Compact","Standard","Large").forEach { size -> SettingsChip(selected=Theme.tvDensity==size,onClick={Theme.changeTvDensity(size)},label={Text(size)}) } }
                     Text("Adjusts TV text and channel/guide spacing. Phone layout is unchanged.",color=muted,style=MaterialTheme.typography.bodySmall)
                     Text("Poster size",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Small","Medium","Large").forEach { size -> SettingsChip(selected=Theme.posterSize==size,onClick={Theme.changePosterSize(size)},label={Text(size)}) } }
                     Text("TV clock size",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Small","Medium","Large").forEach { size -> SettingsChip(selected=Theme.clockSize==size,onClick={Theme.changeClockSize(size)},label={Text(size)}) } }
-                    Row(verticalAlignment=Alignment.CenterVertically){Text("Auto-hide TV menu",Modifier.weight(1f));Switch(checked=Theme.autoHideMenu,onCheckedChange=Theme::changeAutoHideMenu)}
-                    Row(verticalAlignment=Alignment.CenterVertically){Text("Fade inactive TV header",Modifier.weight(1f));Switch(checked=Theme.fadeHeader,onCheckedChange=Theme::changeFadeHeader)}
-                    Row(verticalAlignment=Alignment.CenterVertically) {
-                        Text("Show Continue watching on Home", Modifier.weight(1f))
-                        Switch(checked = showContinue, onCheckedChange = { enabled ->
-                            showContinue = enabled
-                            prefs.edit().putBoolean("showContinue", enabled).apply()
-                        })
+                    SettingsCheckRow("Auto-hide TV menu", Theme.autoHideMenu, Theme::changeAutoHideMenu)
+                    SettingsCheckRow("Fade inactive TV header", Theme.fadeHeader, Theme::changeFadeHeader)
+                    SettingsCheckRow("Show Continue watching on Home", showContinue) { enabled ->
+                        showContinue = enabled
+                        prefs.edit().putBoolean("showContinue", enabled).apply()
                     }
-                    Row(verticalAlignment=Alignment.CenterVertically){Text("Hide Recordings",Modifier.weight(1f));Switch(checked=Theme.hideRecordings,onCheckedChange=Theme::changeHideRecordings)}
+                    SettingsCheckRow("Hide Recordings", Theme.hideRecordings, Theme::changeHideRecordings)
                     Text("Menu order",style=MaterialTheme.typography.titleLarge,color=blue)
                     Text("Move items up or down. The order is saved on this device.",style=MaterialTheme.typography.bodySmall,color=muted)
                     Theme.menuOrder.forEachIndexed { index,id -> key(id) { Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(10.dp)).padding(horizontal=8.dp,vertical=3.dp),verticalAlignment=Alignment.CenterVertically){Text(navLabel(id)+(if(id=="Recordings" && Theme.hideRecordings) " (hidden)" else ""),Modifier.weight(1f));TvCommand(onClick={Theme.moveMenu(id,-1)},enabled=index>0){Text("↑ Up")};Spacer(Modifier.width(5.dp));TvCommand(onClick={Theme.moveMenu(id,1)},enabled=index<Theme.menuOrder.lastIndex){Text("↓ Down")} } } }
                     TextButton(onClick={Theme.resetMenu()}){Text("Reset menu order")}
                     }
-                    if(section=="Services") {
-                    Text("Ratings and discovery (optional)",color=blue); Text("Free keys from themoviedb.org (TMDB scores, cast, videos and recommendations) and omdbapi.com (IMDb scores). Stored on this device only.",color=muted)
-                    ProviderField(tmdb,{tmdb=it},"TMDB API key (v3)",password=true); ProviderField(omdb,{omdb=it},"OMDb API key (IMDb scores)",password=true); ProviderField(wm,{wm=it},"Watchmode API key (direct links for Where to watch)",password=true)
-                    SettingsButton(onClick={Ratings.tmdbKey=tmdb.trim(); Ratings.omdbKey=omdb.trim(); Ratings.watchmodeKey=wm.trim(); status="Rating keys saved"}) { Text("Save rating keys") }
-                    WhereToWatchSection(tmdb, wm)
-                    }
-                    if(section=="Football data sources") FootballSettings()
+                    if(section=="API settings") ApiSettings()
+                    if(section=="Sports") AlertList()
                     if(section=="Diagnostics") {
                         Text(HomeDiagnostics.describe())
                     Text("Diagnostics & testing",style=MaterialTheme.typography.titleLarge,color=blue)
                     var diagnostic by remember { mutableStateOf("Crash log") }
-                    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Crash log","Fixture API","Streaming services","Network").forEach { name -> SettingsChip(selected=diagnostic==name,onClick={diagnostic=name},label={Text(name)}) } }
-                    if(diagnostic=="Fixture API") FixtureDiagnostics()
+                    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Crash log","Streaming services","Network").forEach { name -> SettingsChip(selected=diagnostic==name,onClick={diagnostic=name},label={Text(name)}) } }
                     if(diagnostic=="Streaming services") StreamingServiceTester()
                     if(diagnostic=="Crash log") {
                     Text("Local crash diagnostics",color=blue)

@@ -358,7 +358,6 @@ internal fun FootballSettings() {
     var key by remember { mutableStateOf(p.getString("key","").orEmpty()) }
     var mmaKey by remember { mutableStateOf(p.getString("mmaKey","").orEmpty()) }
     var mode by remember { mutableStateOf(FootballData.mode(ctx)) }
-    var fallback by remember { mutableStateOf(FootballData.fallback(ctx)) }
     var minutes by remember { mutableIntStateOf(p.getInt("minutes",5)) }
     var status by remember { mutableStateOf(p.getString("last","").orEmpty()) }
     var busy by remember { mutableStateOf(false) }
@@ -368,14 +367,11 @@ internal fun FootballSettings() {
             SettingsChip(selected = mode == label, onClick = { mode = label }) { Text(label) }
         }
     }
-    Text("ESPN supplies fixtures and scores. Use More info for API-Football details. Field preferences are in Sports Centre.")
+    Text("ESPN supplies fixtures and scores. Use More info for API-Football details. Field settings are under Provider preferences.")
     ProviderField(key, { key = it }, "API-Football key (API-Sports)", password = true)
     ProviderField(mmaKey,{ mmaKey=it },"API-MMA key (optional)",password=true)
     Text("Leave blank to use your API-Sports key for MMA. ESPN is the default UFC source. MMA access depends on your subscription.")
     Text("Keys are stored on this device. More info and active HT/FT snapshots use your allowance.")
-    SettingsButton(onClick = { fallback = !fallback }) {
-        Text("Automatic fallback · " + if (fallback) "On" else "Off")
-    }
     Text("Live refresh · slows automatically at 15 and 5 requests remaining")
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(1,2,5,10).forEach { n -> SettingsChip(selected = minutes == n, onClick = { minutes = n }) { Text("$n min") } }
@@ -384,7 +380,7 @@ internal fun FootballSettings() {
         if (mode == "API-Football" && key.isBlank()) status = "Enter an API-Football key first"
         else {
             busy = true
-            p.edit().putString("key",key.trim()).putString("mmaKey",mmaKey.trim()).putString("provider",mode).putBoolean("fallback",fallback)
+            p.edit().putString("key",key.trim()).putString("mmaKey",mmaKey.trim()).putString("provider",mode)
                 .putInt("minutes",minutes).apply {
                     if (key.trim() != p.getString("key","")) remove("quota").remove("remaining").remove("dailyLimit")
                 }.apply()
@@ -405,5 +401,4 @@ internal fun FootballSettings() {
     Text(status)
     Text(p.getString("quota","").orEmpty())
     Text(FootballData.quotaNotice(ctx))
-    AlertList()
 }

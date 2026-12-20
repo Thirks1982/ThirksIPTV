@@ -250,7 +250,15 @@ internal fun VpnSettings() {
     Text(session.status,color=Theme.accent,style=MaterialTheme.typography.titleMedium)
     if (active != null) {
         Text(active.label)
-        RemoteButton(onClick={ VpnGuard.manual(true); session.change(app,null) }) { Text("Disconnect") }
+        SettingsButton(onClick = { VpnGuard.manual(true); session.change(app, null) }, enabled = !session.busy) {
+            Text("Disconnect")
+        }
+    } else {
+        SettingsButton(
+            onClick = { note = ""; confirm = "connect" },
+            enabled = !session.busy && !editing && chosen != null
+        ) { Text(if (session.busy) "Connecting…" else "Connect") }
+        chosen?.let { Text(it.label) }
     }
     Text("Device-wide VPN. Playback rules are not a system kill switch. Traffic can use your normal connection if the VPN drops.")
     SplitSettings()
@@ -259,9 +267,6 @@ internal fun VpnSettings() {
     AutomationSettings(items)
     LaunchedEffect(VpnGuard.profile) { if(VpnGuard.profile.isNotBlank()) selected=VpnGuard.profile }
     if (!session.busy && !editing && active == null) {
-        if (chosen != null) {
-            RemoteButton(onClick={ note=""; confirm="connect" }) { Text("Connect · "+chosen.label) }
-        }
         items.forEach { item ->
             key(item.id) {
                 SettingsChip(selected=item.id==selected,onClick={ selected=item.id; note="" }) {
@@ -551,9 +556,9 @@ private fun AutomationSettings(items:List<Location>) {
         SettingsChip(selected=item.id==guard.profile,onClick={guard.select(item.id)}) { Text(item.label + if(item.id==VpnSession.active?.id) " · Connected" else " · Inactive") }
     }
     Text("Connect manually once to grant Android permission. Automation uses this device-wide VPN and will not replace another active VPN.")
-    SettingsChip(selected=guard.launch,onClick={guard.options(start=!guard.launch)}) { Text("Connect on opening ThirksIPTV") }
-    SettingsChip(selected=guard.reconnect,onClick={guard.options(retry=!guard.reconnect)}) { Text("Reconnect after a drop") }
-    SettingsChip(selected=guard.exit,onClick={guard.options(leave=!guard.exit)}) { Text("Disconnect after 4 seconds away") }
+    SettingsCheckRow("Connect on opening ThirksIPTV", guard.launch) { guard.options(start = it) }
+    SettingsCheckRow("Reconnect after a drop", guard.reconnect) { guard.options(retry = it) }
+    SettingsCheckRow("Disconnect after 4 seconds away", guard.exit) { guard.options(leave = it) }
     Text("Playback rules",style=MaterialTheme.typography.titleMedium)
     Text("Optional plays normally. Ask prompts before playing without this VPN. Auto tries to connect first, then asks. Require blocks playback until connected.")
     guard.groups.forEach { (type,title) ->

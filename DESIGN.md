@@ -177,3 +177,9 @@ Use whole available width with compact buttons and possibly two fully visible ro
 ### Reference assets
 
 [redesign-references.zip](redesign-references.zip) contains reviewed, reduced-size EPG and latest Movies concept images and selected actual before captures for the catalogue/person-profile layout. Concept images are **not implementation evidence**; the text above takes precedence over inaccurate mock-up labels, data, focus styling and missing Load more. The remaining owner-supplied ADB screenshots (TV shows, movie and TV details, sports/football/UFC/boxing, Settings, player) should be consulted privately from the review conversation or owner Mac as necessary. No provider/username/URL, raw IP, credential, VPN profile or diagnostic capture belongs in this public repository. Do not add raw screenshots from private testing without checking/redacting all sensitive data first.
+
+## Approved Settings foundation
+
+- Keep the compact two-pane Settings layout on TV and the responsive Settings layout on touch devices. Use compact checkboxes for independent on/off preferences in the revised sections, with a focusable row and an independent high-contrast remote focus outline. Keep actions as buttons and use single-choice controls where only one value is valid.
+- Appearance includes a saved typeface preference with Android default, Inter, and Manrope headings with Inter for other text. Preview before applying. Retain existing theme, density, font scaling, poster size and clock preferences.
+- Centralize API keys, provider preferences, fallback, quotas and API connection tests in Settings under API settings. Keep keys masked and use the existing storage and removal paths. Sports Centre continues to provide competition, team, spoiler and Football Focus controls, along with per-match details. API configuration is available through Settings.
