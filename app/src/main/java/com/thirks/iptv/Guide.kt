@@ -29,7 +29,7 @@ import kotlinx.coroutines.delay
     groupCommand:@Composable ()->Unit={},isFavourite:(Channel)->Boolean = { false },onFavourite:(Channel)->Unit={},onManageGroups:()->Unit={},
     programmes:(Channel)->List<Prog> = { Epg.forChannel(it) }, previewAlert:@Composable ()->Unit = {}, previewCommands:@Composable RowScope.()->Unit = {},
     onChannelActions: (Channel) -> Unit = {}, channelKey: (Channel) -> String = LiveIdentity::source,
-    guideTarget: String? = null, onGuideTargetReached: () -> Unit = {}
+    guideTarget: String? = null, onGuideTargetReached: () -> Unit = {}, showPreview: Boolean = true
 ){
     var query by remember{mutableStateOf("")}
     var offset by remember{mutableStateOf(0)}
@@ -65,7 +65,7 @@ import kotlinx.coroutines.delay
     val active=if(tv) highlighted ?: fallback else null
     var optionsOpen by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(if(tv) 3.dp else 5.dp)){
-        if(tv) {
+        if(tv && showPreview) {
             Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(12.dp)).padding(8.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                     val c=active?.first; val p=active?.second
@@ -81,7 +81,7 @@ import kotlinx.coroutines.delay
                     Text(playing?.let(LiveIdentity::displayName) ?: "OK to preview",color=Color.LightGray,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
             }
-        } else Row(verticalAlignment=Alignment.CenterVertically){
+        } else if (!tv && showPreview) Row(verticalAlignment=Alignment.CenterVertically){
             Text("TV Guide",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
             Spacer(Modifier.weight(1f))
             Text(date.format(start),color=Theme.accent)

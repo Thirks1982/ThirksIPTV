@@ -19,8 +19,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.shape.RoundedCornerShape
 
 @Composable internal fun PlayerIconCommand(
@@ -39,55 +37,65 @@ import androidx.compose.foundation.shape.RoundedCornerShape
     }
 }
 
-/** In-player channel browsing, one logical row per group and no extra stream/probe requests. */
+/** Channel browsing alongside the current mini-player surface. */
 @Composable internal fun PlayerChannelPicker(
-    channels:List<Channel>, playing:Channel, quality:LiveQuality,
-    favourite:(Channel)->Boolean, currentProgramme:(Channel)->String?,
-    select:(Channel)->Unit, close:()->Unit
+    channels: List<Channel>, playing: Channel, quality: LiveQuality, favourite: (Channel) -> Boolean,
+    currentProgramme: (Channel) -> String?, select: (Channel) -> Unit, close: () -> Unit,
+    modifier: Modifier = Modifier, guide: @Composable () -> Unit
 ) {
-    var mode by remember { mutableStateOf("All") }
+    var mode by remember { mutableStateOf("Groups") }
     var group by remember { mutableStateOf<String?>(null) }
-    var groupsOpen by remember { mutableStateOf(false) }
-    val groups=remember(channels){channels.map{it.group}.distinct()}
-    val rows=remember(channels,mode,group) {
-        channels.filter { when(mode) {"Favourites"->favourite(it); "Group"->it.group==group; else->true} }
-            .distinctBy(quality::key)
+    val groups = remember(channels) { channels.map { it.group }.distinct() }
+    val rows = remember(channels,mode,group,favourite) {
+        when (mode) {
+            "Favourites" -> channels.filter(favourite).distinctBy(quality::key)
+            "Groups" -> channels.filter { it.group==group }.distinctBy(quality::key)
+            else -> emptyList()
+        }
     }
-    val state=rememberLazyListState()
-    val focus=remember{FocusRequester()}
-    val tv=isTelevision(LocalContext.current)
-    Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=!tv)) {
-        Column(Modifier.fillMaxWidth(if(tv) .70f else 1f).widthIn(max=740.dp).heightIn(max=440.dp)
-            .glass(RoundedCornerShape(14.dp),tint=Theme.panel.copy(alpha=1f)).padding(10.dp),
-            verticalArrangement=Arrangement.spacedBy(5.dp)) {
-            Text("Switch channel",style=MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                DetailCommand({mode="All";groupsOpen=false},modifier=Modifier.focusRequester(focus),selected=mode=="All"){Text("All")}
-                DetailCommand({mode="Favourites";groupsOpen=false},selected=mode=="Favourites"){Text("Favourites")}
-                DetailCommand({groupsOpen=!groupsOpen},selected=groupsOpen||mode=="Group"){Text("Groups")}
+    val state = rememberLazyListState()
+    val focus = remember { FocusRequester() }
+    Column(modifier.glass(RoundedCornerShape(14.dp),tint=Theme.panel.copy(alpha=1f)).padding(10.dp),
+        verticalArrangement=Arrangement.spacedBy(5.dp)) {
+        Text("Channel Lists",style=MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+            DetailCommand({mode="EPG"},selected=mode=="EPG") { Text("EPG") }
+            DetailCommand({mode="Favourites"},selected=mode=="Favourites") { Text("Favourites") }
+            DetailCommand({mode="Groups"; group=null},modifier=Modifier.focusRequester(focus),selected=mode=="Groups") { Text("Groups") }
+        }
+        when {
+            mode=="EPG" -> Box(Modifier.weight(1f)) { guide() }
+            mode=="Groups" && group==null -> LazyColumn(Modifier.weight(1f)) {
+                items(groups) { name ->
+                    PaneItem(false,{group=name}) { Text(name.ifBlank{"Uncategorised"}) }
+                }
+                if (groups.isEmpty()) item { Text("No channel groups") }
             }
-            if(groupsOpen) LazyColumn(Modifier.weight(1f,false)) {
-                items(groups){g->PaneItem(group==g,{group=g;mode="Group";groupsOpen=false}){Text(g.ifBlank{"Uncategorised"})}}
-            } else {
-                group?.takeIf{mode=="Group"}?.let{Text(it.ifBlank{"Uncategorised"},style=MaterialTheme.typography.labelSmall)}
-                LazyColumn(Modifier.weight(1f,false),state=state,verticalArrangement=Arrangement.spacedBy(2.dp)) {
-                    items(rows,key=quality::key){c->
-                        val current=quality.key(c)==quality.key(playing)
+            else -> {
+                group?.takeIf { mode=="Groups" }?.let { name ->
+                    Text(name.ifBlank{"Uncategorised"},style=MaterialTheme.typography.labelSmall)
+                }
+                LazyColumn(Modifier.weight(1f),state=state,verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                    items(rows,key=quality::key) { c ->
+                        val current = quality.key(c)==quality.key(playing)
                         PaneItem(current,{select(c)}) {
                             ChannelLogo(c,Modifier.size(31.dp))
                             Column(Modifier.weight(1f).padding(start=6.dp)) {
                                 Text(LiveIdentity.displayName(c),fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
                                 Text(currentProgramme(c).orEmpty().ifBlank{"No guide data"},style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
                             }
-                            if(current)Text("Playing",color=Theme.accent,style=MaterialTheme.typography.labelSmall)
+                            if (current) Text("Playing",color=Theme.accent,style=MaterialTheme.typography.labelSmall)
                         }
                     }
-                    if(rows.isEmpty())item{Text("No channels")}
+                    if (rows.isEmpty()) item { Text("No channels") }
                 }
             }
-            DetailCommand(close){Text("Close")}
         }
-        LaunchedEffect(Unit){withFrameNanos{};runCatching{focus.requestFocus()}}
-        LaunchedEffect(mode,group,groupsOpen){if(!groupsOpen){val i=rows.indexOfFirst{quality.key(it)==quality.key(playing)};if(i>=0)state.scrollToItem(i) else if(rows.isNotEmpty())state.scrollToItem(0)}}
+        DetailCommand(close) { Text("Close") }
+    }
+    LaunchedEffect(Unit) { withFrameNanos {}; runCatching { focus.requestFocus() } }
+    LaunchedEffect(mode,group) {
+        val index = rows.indexOfFirst { quality.key(it)==quality.key(playing) }
+        if (rows.isNotEmpty()) state.scrollToItem(index.coerceAtLeast(0))
     }
 }

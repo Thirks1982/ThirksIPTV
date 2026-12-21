@@ -28,6 +28,8 @@ Consolidated 21 December 2026. Read only relevant sections. [DECISIONS.md](DECIS
 - [ ] Default subtitles to Off for Live TV, movies, TV shows and Add ons, including streams with default/forced subtitle flags where player control permits. Provide an explicit subtitle Off option during playback; respect deliberate user selection for the current playback session. Audit existing subtitle preferences before changing persistence.
 - [ ] YouTube trailers: default captions to Off and provide an in-app captions toggle where the embedded player API supports it. Investigate automatic captions and account/player defaults; document limitations if the embed cannot reliably disable captions. Test Fire TV remote and Android touch, including reopening trailers and switching content.
 
+- [x] 0.23.58 · Keep mini-player Menu to Full screen and Close content, centre the fullscreen banner and group the bottom controls. Open Channel Lists beside the mini player with EPG, Favourites and Groups.
+- [ ] Verify channel browsing, switching and fullscreen return with one live stream on Fire TV.
 - [ ] Fire TV SurfaceView decoder startup/audio-only regression: retain TextureView handoff until repeated starts and HDR/Dolby Vision verified.
 - [ ] Verify Atmos/HDR badges, diagnostics, bounded recovery, single-session handoff, quality learning, preferred variants, merging/unmerging, shared favourites/history/EPG, fallback, HLS and VOD on TV/mobile. Audit shipped features before changes.
 - [ ] Verify remote focus/search keyboard, mobile rotation/PiP, foldable layouts, mini-player Menu hold/Back/close, hold Back confirmation and cancel, TV clock alignment, IPTV catalogue preference and Add ons next-episode suggestions.
