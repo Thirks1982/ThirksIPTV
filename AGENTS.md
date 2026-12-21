@@ -18,3 +18,9 @@
 ## Approved visual design supplement
 
 Read [DESIGN.md](DESIGN.md) before UI or related feature work. It records the subsequent owner-approved design and interaction requirements. Existing decision defaults and phase order remain authoritative; conceptual artwork is not implementation evidence.
+
+## Context budget and historical records
+
+- Start with the task, current source and relevant sections of BACKLOG.md. Read DECISIONS.md and DESIGN.md only for applicable requirements; SPORTS_DATA.md only for relevant sports provider work.
+- Do not routinely read docs/archive/, old release notes, historical HANDOVER.md or historical ROADMAP.md sections. Open specific historical sections only for a concrete regression, migration, compatibility or decision question. Prefer targeted search/ranges over whole-file reads.
+- Keep BACKLOG.md concise and current; archive superseded release notes without discarding unresolved acceptance or approved decisions. Do not assume archived unchecked items are missing or passed. No APK build for documentation-only maintenance.
