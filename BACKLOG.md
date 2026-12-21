@@ -860,3 +860,8 @@ User requests Add to Home for catalogues or groups, e.g. Cinemata Featured Movie
 
 - [x] Holding Menu in the mini player opens Full screen and Close content. Close content stops playback through the existing player controls.
 - [ ] Verify Menu hold, Back, and playback close on Fire TV.
+
+### 0.23.54 · Hold Back playback actions
+
+- [x] Holding Back during playback opens an explicit Close content action on TV. The mini player also offers Full screen. Back no longer forces the app to exit.
+- [ ] Verify tap, hold, and cancel on the Fire TV remote.
