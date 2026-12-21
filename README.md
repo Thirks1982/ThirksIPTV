@@ -1,12 +1,28 @@
-# ThirksIPTV 0.1.0 — development preview
-Android phone/tablet and Fire TV (API 23+). Untested source preview, not a compiled APK.
+# ThirksIPTV
 
-## Build from a phone
-Create a private GitHub repository, upload the extracted project including .github/workflows/android.yml, then open Actions > Build ThirksIPTV APK > Run workflow. Download the ThirksIPTV-debug artifact, unzip and install app-debug.apk on your device. Alternatively use Gradle 8.7, JDK 17 and Android SDK 34 locally: gradle :app:assembleDebug.
-Debug signing is for testing only; cloud runners may generate different signing keys, requiring uninstall before updating. Uninstall removes local settings.
+Android and Fire TV media application built with Kotlin, Jetpack Compose and AndroidX Media3. Use authorised media sources only.
 
-## Features
-Settings supports M3U import, Xtream sync and profile selection. Sports Centre filters sports channel names/groups; no live score or fixture API yet. Stremio Add-ons accepts HTTPS manifest URLs and supports basic catalog, metadata episode and direct HTTP(S) stream resources. Torrent, external URL, custom headers, subtitles and advanced add-on resources are not supported. Recordings is a placeholder. Favourites are stored by channel name. TV guide and catch-up depend on provider data and timezone. Remote editor removed from this build because it exposes credentials without authentication. Credentials remain in app-private storage without additional encryption; HTTP sources are permitted for legacy IPTV compatibility. Use authorised sources only.
+## Installation and development
 
-## Validation
-No Android SDK or Gradle available in the authoring environment; compilation and device testing are pending. Fire TV remote focus and playback lifecycle require device validation.
+- [Signed APK releases](https://github.com/Thirks1982/ThirksIPTV/releases) — use the existing signed update path to preserve app data.
+- [Build workflow](https://github.com/Thirks1982/ThirksIPTV/actions) — see AGENTS.md for release and compilation instructions.
+- Android API 23+, compile SDK 34, JDK 17. See app/build.gradle.kts for the current source version and dependencies.
+
+## Project documentation
+
+| Document | Purpose |
+| --- | --- |
+| [AGENTS.md](AGENTS.md) | Development workflow, safety and build constraints |
+| [DECISIONS.md](DECISIONS.md) | Owner-approved requirements and defaults |
+| [DESIGN.md](DESIGN.md) | Visual and interaction requirements |
+| [ROADMAP.md](ROADMAP.md) | Historical approved phase order and priority exceptions |
+| [BACKLOG.md](BACKLOG.md) | Detailed implementation history, outstanding features and device acceptance |
+| [SPORTS_DATA.md](SPORTS_DATA.md) | Sports provider research, integration evidence and limitations |
+| [TEST_PLAN.md](TEST_PLAN.md) | Release acceptance and regression checks |
+| [HANDOVER.md](HANDOVER.md) | Historical development handovers |
+
+## Working on the project
+
+Start with AGENTS.md and the documents relevant to the requested change. Check current source and recent backlog entries before relying on older handovers or phase descriptions. A checked backlog item is not proof of device acceptance. Preserve owner-approved defaults and obtain approval before implementing deferred features.
+
+Keep credentials, private provider URLs, signing secrets and unredacted diagnostics out of this public repository. Documentation-only changes should not trigger APK builds.
