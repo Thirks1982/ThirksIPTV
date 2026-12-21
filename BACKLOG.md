@@ -855,3 +855,8 @@ User requests Add to Home for catalogues or groups, e.g. Cinemata Featured Movie
 - [x] Show IPTV candidates, provider-specific progress and result counts. Bound slow lookups and retain available results and manual channel linking.
 - [x] Add an API provider test table with parsed sample titles, fixtures, broadcasters, rankings or account/usage data. Keep request logs available separately.
 - [ ] Verify the Chelsea v Aston Villa lookup and remote navigation through the API test table on Fire TV.
+
+### 0.23.53 · Mini-player Menu shortcut
+
+- [x] Holding Menu in the mini player opens Full screen and Close content. Close content stops playback through the existing player controls.
+- [ ] Verify Menu hold, Back, and playback close on Fire TV.

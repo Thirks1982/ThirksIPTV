@@ -1415,7 +1415,27 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 else DetailCommand({playerDiagnostics=false},modifier=first){Text("Done")}
             }
         }
-        if(playbackMenu && playing!=null) {
+        if (playbackMenu && playing!=null && !full) {
+            val initial = remember { FocusRequester() }
+            AlertDialog(
+                onDismissRequest={playbackMenu=false},
+                title={Text("Mini player")},
+                confirmButton={
+                    DetailCommand({
+                        playbackMenu=false
+                        full=true
+                        resetLiveNav()
+                    },modifier=Modifier.focusRequester(initial)) { Text("Full screen") }
+                },
+                dismissButton={
+                    DetailCommand({
+                        playbackMenu=false
+                        stopPlayback()
+                    }) { Text("Close content") }
+                }
+            )
+            LaunchedEffect(Unit) { withFrameNanos { }; runCatching { initial.requestFocus() } }
+        } else if (playbackMenu && playing!=null) {
             val c=playing!!
             val initial=remember{FocusRequester()}
             AlertDialog(onDismissRequest={playbackMenu=false},
