@@ -47,6 +47,27 @@ internal object FootballFocusScores {
             if (board.failures == 0) board.rows to true else emptyList<FocusMatch>() to false
         }
 
+    suspend fun preview(
+        ctx: Context, fixtures: List<SportEvent>, update: (List<FocusMatch>) -> Unit
+    ) {
+        val now = System.currentTimeMillis()
+        val formatter = SimpleDateFormat("yyyyMMdd", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }
+        val today = formatter.format(Date(now))
+        val selected = SportsCompetitionPrefs.selected(ctx)
+        val due = fixtures.filter { focusLiveWindow(it,now) }
+            .map { Sports.focusLeague(it) to formatter.format(Date(it.start)) }
+            .filter { it.first.isNotBlank() && it.first in selected }
+        val boardsToRead = (due + selected.map { it to today }).distinct().take(8)
+        val rows = mutableListOf<FocusMatch>()
+        for ((slug,date) in boardsToRead) {
+            val (matches,ok) = read(slug,date,30)
+            if (ok) {
+                rows += matches.filter { it.event.phase=="in" }
+                update(rows.distinctBy { footballFocusMatchId(it.event) })
+            }
+        }
+    }
+
     suspend fun monitor(
         ctx: Context, selection: FocusSelection, interval: () -> Int,
         update: (matches: List<FocusMatch>, waiting: Boolean) -> Unit

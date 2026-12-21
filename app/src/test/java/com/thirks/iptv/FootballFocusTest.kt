@@ -12,6 +12,15 @@ class FootballFocusTest {
     private val goal = FocusPlay("g1", FocusIncident.Goal, "17'", "1", "Scorer")
     private val red = FocusPlay("r1", FocusIncident.Red, "19'", "2", "Defender")
 
+    @Test fun fixtureAlertsAreIndividuallySelectedAndPreserveBroaderFollows() {
+        val selection = FocusSelection(teams=setOf("Chelsea"),leagues=setOf("eng.2"))
+        val updated = selection.withMatchAlerts(event,true)
+        assertTrue(updated.follows(event))
+        assertEquals(updated,updated.withMatchAlerts(event.copy(score="1 - 0"),true))
+        assertEquals(selection,updated.withMatchAlerts(event,false))
+        assertEquals(selection,selection.withMatchAlerts(event.copy(phase="post"),true))
+    }
+
     @Test fun baselinesAndDeduplicatesOverlappingFeedsAndLateGoalscorers() {
         val ledger = FocusIncidentLedger()
         assertTrue(ledger.update(FocusMatch(event, emptyList(), false), options).isEmpty())

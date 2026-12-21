@@ -31,13 +31,31 @@ internal fun FootballFocusSetup(
     linked:(SportEvent)->Boolean, link:(SportEvent)->Unit, watch:(SportEvent)->Unit, flip:(SportEvent)->Unit, returnMain:()->Unit,
     setSeconds: (Int) -> Unit, setIncidents: (Set<FocusIncident>) -> Unit,
     setShowScorer: (Boolean) -> Unit, setRemember: (Boolean) -> Unit,
-    save: (FocusSelection) -> Unit, pin: (SportEvent?) -> Unit, bind: () -> Unit,
+    save: (FocusSelection) -> Unit, applyAlerts: (FocusSelection) -> Unit, pin: (SportEvent?) -> Unit, bind: () -> Unit,
     pinCurrentChannel: (SportEvent) -> String?, findMain: () -> Unit, stop: () -> Unit, close: () -> Unit
 ) {
     var draft by remember { mutableStateOf(selection) }
-    var page by remember { mutableStateOf(if(active) "Live scores" else "Matches") }
+    var page by remember { mutableStateOf("Live scores") }
     var savedChannel by remember { mutableStateOf<Pair<String,String>?>(null) }
     var query by remember(page) { mutableStateOf("") }
+    val ctx = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    var preview by remember { mutableStateOf(emptyList<FocusMatch>()) }
+    var refreshingScores by remember { mutableStateOf(false) }
+    var scoreRefresh by remember { mutableIntStateOf(0) }
+    val latestFixtures by rememberUpdatedState(fixtures)
+    LaunchedEffect(page,scoreRefresh) {
+        if (page!="Live scores") return@LaunchedEffect
+        refreshingScores=true
+        try {
+            kotlinx.coroutines.delay(200)
+            FootballFocusScores.preview(ctx,latestFixtures) { preview=it }
+        }
+        finally { refreshingScores=false }
+    }
+    fun setFixtureAlerts(event: SportEvent, enabled: Boolean) {
+        draft = draft.withMatchAlerts(event,enabled)
+        applyAlerts(selection.withMatchAlerts(event,enabled))
+    }
     val kickoff = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     val firstAction = remember { FocusRequester() }
     val pages = listOf("Live scores","Matches", "Teams", "Competitions", "Alerts")
@@ -50,7 +68,7 @@ internal fun FootballFocusSetup(
             color = Theme.panel, contentColor = Color.White, shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Football Focus", style = MaterialTheme.typography.titleLarge)
-                Text(if (!active) "Start to allow score and incident spoilers for your selection."
+                Text(if (!active) "Alerts off · Live scores are available"
                 else if (providerWaiting) "ESPN updates paused · Retrying when available"
                 else if (liveCount == 0) "Waiting for followed matches to go live"
                 else "$liveCount followed matches live",
@@ -75,13 +93,18 @@ internal fun FootballFocusSetup(
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     when (page) {
                         "Live scores" -> {
-                            if(!active) item {Text("Start Football Focus to see scores and incidents for followed matches.")}
-                            else {
-                                val followed=(scores.map{it.event}+selection.matches+fixtures.filter(selection::follows))
+                            run {
+                                item {
+                                    DetailCommand({scoreRefresh++},enabled=!refreshingScores) {
+                                        Text(if (refreshingScores) "Checking live scores…" else "Refresh live scores")
+                                    }
+                                }
+                                val liveRows = preview.map { it.event } + fixtures.filter { it.phase=="in" }
+                                val followed=(scores.map{it.event}+liveRows+selection.matches+fixtures.filter(selection::follows))
                                     .distinctBy(::footballFocusMatchId).sortedWith(compareBy<SportEvent>{it.phase!="in"}.thenBy{it.phase=="post"}.thenBy{it.start})
-                                if(followed.isEmpty()) item{Text("No followed fixtures available yet.")}
+                                if(followed.isEmpty() && !refreshingScores) item{Text("No live scores available right now.")}
                                 items(followed,key=::footballFocusMatchId){event->
-                                    val match=scores.firstOrNull{sameFocusMatch(it.event,event)}
+                                    val match=scores.firstOrNull{sameFocusMatch(it.event,event)} ?: preview.firstOrNull{sameFocusMatch(it.event,event)}
                                     val e=match?.event ?: event
                                     Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(8.dp),tint=Theme.base.copy(alpha=.8f)).padding(7.dp),
                                         verticalArrangement=Arrangement.spacedBy(3.dp)) {
@@ -92,7 +115,7 @@ internal fun FootballFocusSetup(
                                             Text(e.liveStatus.ifBlank{if(e.phase=="post")"FT" else kickoff.format(Date(e.start))},style=MaterialTheme.typography.labelSmall,color=Theme.accent)
                                         }
                                         Text(e.league,style=MaterialTheme.typography.labelSmall,color=Color.LightGray)
-                                        if(showScorer) {
+                                        run {
                                             val goals=match?.plays.orEmpty().filter{it.kind==FocusIncident.Goal && it.actor.isNotBlank()}
                                             if(goals.isNotEmpty()) Text(goals.joinToString(" · "){listOf(it.minute,it.actor).filter(String::isNotBlank).joinToString(" ")},style=MaterialTheme.typography.labelSmall,maxLines=3,overflow=TextOverflow.Ellipsis)
                                             else if(e.scorers.orEmpty().isNotEmpty())Text(e.scorers.orEmpty().joinToString(" · "),style=MaterialTheme.typography.labelSmall,maxLines=3,overflow=TextOverflow.Ellipsis)
@@ -102,6 +125,9 @@ internal fun FootballFocusSetup(
                                         if(e.phase!="post") FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                                             DetailCommand({link(e)}){Text(if(linked(e))"Edit channel link" else "Link channel")}
                                             DetailCommand({watch(e)}){Text("Where to watch")}
+                                            if (e.phase!="cancelled" && (!active || !selection.follows(e))) DetailCommand({
+                                                setFixtureAlerts(e,true)
+                                            }) { Text("Get alerts") }
                                             if(e.phase=="in")DetailCommand({flip(e)}){Text("Flip to game")}
                                             if(e.phase=="in" && canBind) DetailCommand({
                                                 pinCurrentChannel(e)?.let { savedChannel=footballFocusMatchId(e) to it }
@@ -122,20 +148,23 @@ internal fun FootballFocusSetup(
                                 }.sortedWith(compareBy<SportEvent> { it.phase != "in" }.thenBy(SportEvent::start))
                             if (matches.isEmpty()) item { Text("No cached fixtures match your search.") }
                             items(matches, key = ::footballFocusMatchId) { event ->
-                                val followed = draft.matches.any { sameFocusMatch(it, event) }
+                                val explicit = selection.matches.any { sameFocusMatch(it, event) }
+                                val alertsOn = active && selection.follows(event)
                                 val pinned = main?.event?.let { sameFocusMatch(it, event) } == true
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    PaneItem(followed, {
-                                        draft = draft.copy(matches = if (followed) draft.matches.filterNot { sameFocusMatch(it, event) }
-                                            else draft.matches + event)
-                                    }, Modifier.weight(1f)) {
-                                        Column {
-                                            Text((if (followed) "✓ " else "") + event.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(event.league + " · " + kickoff.format(Date(event.start)), style = MaterialTheme.typography.labelSmall)
-                                        }
+                                Column(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                                    Column {
+                                        Text(event.title,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                        Text(event.league+" · "+kickoff.format(Date(event.start)),style=MaterialTheme.typography.labelSmall)
                                     }
-                                    if(draft.follows(event)) DetailCommand({link(event)}){Text(if(linked(event))"Linked" else "Link")}
-                                    TvCommand(onClick = { pin(event) }, enabled = !pinned) { Text(if (pinned) "Pinned" else "Pin main") }
+                                    FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                        if (event.phase !in setOf("post","cancelled")) DetailCommand({
+                                            setFixtureAlerts(event,!explicit || !active)
+                                        },selected=alertsOn,enabled=!alertsOn || explicit) {
+                                            Text(if (alertsOn && explicit) "Stop alerts" else if (alertsOn) "Alerts on" else "Get alerts")
+                                        }
+                                        if(draft.follows(event)) DetailCommand({link(event)}){Text(if(linked(event))"Linked" else "Link")}
+                                        TvCommand(onClick = { pin(event) }, enabled = !pinned) { Text(if (pinned) "Pinned" else "Pin main") }
+                                    }
                                 }
                             }
                         }
@@ -147,9 +176,13 @@ internal fun FootballFocusSetup(
                                 } }
                             }
                             items(shown, key = { it }) { team ->
-                                val followed = team in draft.teams
-                                PaneItem(followed, { draft = draft.copy(teams = if (followed) draft.teams - team else draft.teams + team) }) {
-                                    Text((if (followed) "✓ " else "") + team)
+                                val alerted = active && team in selection.teams
+                                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                    Text(team,Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis)
+                                    DetailCommand({
+                                        draft = draft.copy(teams=if (alerted) draft.teams-team else draft.teams+team)
+                                        applyAlerts(selection.copy(teams=if (alerted) selection.teams-team else selection.teams+team))
+                                    },selected=alerted) { Text(if (alerted) "Stop alerts" else "Get alerts") }
                                 }
                             }
                         }

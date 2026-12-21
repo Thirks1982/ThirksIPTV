@@ -39,6 +39,13 @@ internal data class FocusSelection(
 ) {
     val empty get() = matches.isEmpty() && teams.isEmpty() && leagues.isEmpty()
 
+    fun withMatchAlerts(event: SportEvent, enabled: Boolean): FocusSelection {
+        if (event.kind!="football" || (enabled && event.phase in setOf("post","cancelled"))) return this
+        if (enabled && matches.any { sameFocusMatch(it,event) }) return this
+        val remaining = matches.filterNot { sameFocusMatch(it,event) }
+        return copy(matches=if (enabled) remaining + event else remaining)
+    }
+
     fun follows(event: SportEvent): Boolean = event.kind == "football" &&
         (event.leagueSlug in leagues || matches.any { sameFocusMatch(it, event) } ||
             teams.any { Sports.forTeam(event, it) })

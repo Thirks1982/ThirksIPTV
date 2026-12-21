@@ -16,6 +16,7 @@ Consolidated 21 December 2026. Read only relevant sections. [DECISIONS.md](DECIS
 
 ## Sports — remaining coverage and acceptance
 - [ ] Consolidated TV/mobile acceptance of 7C–7H, current Home sport rows, competition filtering, artwork/portraits, lineups, profiles, standings, ratings, spoilers, cached data and quotas.
+- [x] 0.23.56 · Get alerts for fixtures and teams independently of the main-game pin. Show read-only live scores and available scorers without starting an alerts session.
 - [ ] Verify live Football Focus: goals/scorers and red cards on; penalty/kickoff/HT/FT off; 10s banner, automatic return off, remember competitions on; selectable 15/30/60/120/300s (30 default), adaptive quota-aware polling. Shared ESPN-first polling; no continuous limited-tier enrichment. Test exact pinned channel, flip/return, failed switch, focus and single connection.
 - [ ] Verify Where to watch progress, Chelsea v Aston Villa lookup, API test table navigation, club channel links, broadcaster ordering, DAZN lineup and actual IPTV candidates.
 - [ ] Extend supported historical events, boxing divisions, credited portraits, permitted reports, provider-qualified player stats, manager/honours validation. Verify authenticated coverage/entitlements and live incidents. See SPORTS_DATA.md only for relevant provider details.

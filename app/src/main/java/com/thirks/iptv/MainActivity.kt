@@ -1130,6 +1130,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             footballFocus.matches,footballFocus.autoFlip,footballFocus::saveAutoFlip,::focusLinked,{focusLink=it},{focusWatch=it to false},::flipToFocus, {focusSetup=false;returnToFocusMain()},
             footballFocus::setInterval, footballFocus::setOptions, footballFocus::setScorer, footballFocus::setRemember,
             save = { footballFocus.start(it); focusSetup = false },
+            applyAlerts = footballFocus::start,
             pin = { event ->
                 if (event == null) footballFocus.main = null
                 else if (footballFocus.main?.event?.let { sameFocusMatch(it, event) } != true) {
