@@ -73,22 +73,39 @@ class MainActivity : ComponentActivity() {
     var playbackRemote: ((Int) -> Boolean)? = null
     private var playbackKeyDown=false
     private var playbackKeyLong=false
+    private var backCloseLong=false
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        val longAction = if (event.keyCode==android.view.KeyEvent.KEYCODE_BACK) 3 else 2
+        val back = event.keyCode==android.view.KeyEvent.KEYCODE_BACK
+        if (back && isTelevision(this)) {
+            val up = event.action==android.view.KeyEvent.ACTION_UP
+            if (!up && event.repeatCount==0) backCloseLong=false
+            val held = event.isLongPress || backCloseLong ||
+                event.eventTime-event.downTime>=android.view.ViewConfiguration.getLongPressTimeout()
+            if (held && !up && !event.isCanceled) {
+                backCloseLong=true
+                return true
+            }
+            if (up && held) {
+                backCloseLong=false
+                playbackKeyDown=false
+                playbackKeyLong=false
+                if (!event.isCanceled && playbackRemote?.invoke(3)==true) return true
+            }
+        }
         if(event.keyCode in listOf(android.view.KeyEvent.KEYCODE_BACK,android.view.KeyEvent.KEYCODE_MENU) && playbackRemote!=null) {
             if(event.action==android.view.KeyEvent.ACTION_DOWN) {
                 if(event.repeatCount==0) {
                     playbackKeyDown=playbackRemote?.invoke(0)==true
                     playbackKeyLong=false
-                } else if(playbackKeyDown && !playbackKeyLong) {
+                } else if(!back && playbackKeyDown && !playbackKeyLong) {
                     playbackKeyLong=true
-                    playbackRemote?.invoke(longAction)
+                    playbackRemote?.invoke(2)
                 }
                 if(playbackKeyDown) return true
             } else if(event.action==android.view.KeyEvent.ACTION_UP && playbackKeyDown) {
                 playbackKeyDown=false
                 if(!playbackKeyLong && !event.isCanceled) {
-                    if(event.eventTime-event.downTime>=android.view.ViewConfiguration.getLongPressTimeout()) playbackRemote?.invoke(longAction)
+                    if(event.eventTime-event.downTime>=android.view.ViewConfiguration.getLongPressTimeout()) playbackRemote?.invoke(2)
                     else playbackRemote?.invoke(1)
                 }
                 playbackKeyLong=false
@@ -892,7 +909,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var addonOrigin by remember { mutableStateOf<Channel?>(null) }
     var stremioOpen by remember { mutableStateOf<Channel?>(null) }   // a Stremio title opened from the Home watchlist
     var playbackMenu by remember(playing) { mutableStateOf(false) }
-    var playbackCloseMenu by remember(playing) { mutableStateOf(false) }
+    var closeAppPrompt by remember { mutableStateOf(false) }
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }  // youtube id, title
     val canInspect = MovieProbe.foreground.value && playing==null && trailerKey==null && !full && VpnGuard.canProbe()
     LaunchedEffect(playbackState) {
@@ -901,14 +918,15 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     LaunchedEffect(player,playing,engine) { val c = playing; if (c != null && c.type != "live") { while (true) { delay(5000); if (transport.isPlaying) savePosNow() } } }
     SideEffect {
         owner?.playbackRemote = { phase ->
-            if(!isTelevision(ctx) || playing==null || trailerKey!=null || playbackMenu) false
-            else {
-                if (phase==1) { full=!full; resetLiveNav() }
-                else if (phase==2 || phase==3) {
-                    playbackCloseMenu=phase==3
-                    playbackMenu=true
+            when {
+                !isTelevision(ctx) || closeAppPrompt -> false
+                phase==3 -> { playbackMenu=false; closeAppPrompt=true; true }
+                playing==null || trailerKey!=null || playbackMenu -> false
+                else -> {
+                    if (phase==1) { full=!full; resetLiveNav() }
+                    else if (phase==2) playbackMenu=true
+                    true
                 }
-                true
             }
         }
     }
@@ -1413,32 +1431,39 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 else DetailCommand({playerDiagnostics=false},modifier=first){Text("Done")}
             }
         }
-        if (playbackMenu && playing!=null && (!full || playbackCloseMenu)) {
+        if (closeAppPrompt) {
+            val cancelFocus = remember { FocusRequester() }
+            AlertDialog(
+                onDismissRequest={closeAppPrompt=false},
+                title={Text("Close ThirksIPTV?")},
+                confirmButton={
+                    DetailCommand({
+                        closeAppPrompt=false
+                        stopPlayback()
+                        owner?.finishAndRemoveTask()
+                    }) { Text("Close app") }
+                },
+                dismissButton={
+                    DetailCommand({closeAppPrompt=false},modifier=Modifier.focusRequester(cancelFocus)) { Text("Cancel") }
+                }
+            )
+            LaunchedEffect(Unit) { withFrameNanos { }; runCatching { cancelFocus.requestFocus() } }
+        }
+        if (playbackMenu && playing!=null && !full) {
             val initial = remember { FocusRequester() }
             AlertDialog(
-                onDismissRequest={playbackMenu=false; playbackCloseMenu=false},
-                title={Text(if(full) "Playback" else "Mini player")},
+                onDismissRequest={playbackMenu=false},
+                title={Text("Mini player")},
                 confirmButton={
-                    if (full) DetailCommand({
+                    DetailCommand({
                         playbackMenu=false
-                        playbackCloseMenu=false
-                        stopPlayback()
-                    },modifier=Modifier.focusRequester(initial)) { Text("Close content") }
-                    else DetailCommand({
-                        playbackMenu=false
-                        playbackCloseMenu=false
                         full=true
                         resetLiveNav()
                     },modifier=Modifier.focusRequester(initial)) { Text("Full screen") }
                 },
                 dismissButton={
-                    if (full) DetailCommand({
+                    DetailCommand({
                         playbackMenu=false
-                        playbackCloseMenu=false
-                    }) { Text("Cancel") }
-                    else DetailCommand({
-                        playbackMenu=false
-                        playbackCloseMenu=false
                         stopPlayback()
                     }) { Text("Close content") }
                 }
