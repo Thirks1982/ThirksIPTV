@@ -12,6 +12,21 @@ class SportsChannelMatchingTest {
     private val us = Channel("USA Network","https://example.org/us",country="US")
     private val programme = Prog(start-1800000,start+7200000,"Leeds United v Fulham","")
 
+    @Test fun listedSkyFeedsAreFoundIndependentlyOfProgrammeGuide() {
+        val sky = Channel("FHD: SKY SPORTS MAIN EVENTS HD (UK)","https://example.org/sky")
+        val premier = Channel("UK: SKY SPORTS PREMIER LEAGUE UHD","https://example.org/premier")
+        val foreign = sky.copy(name="US: SKY SPORTS MAIN EVENT")
+        val replay = sky.copy(name="UK: SKY SPORTS MAIN EVENT REPLAY")
+        val listings = listOf(
+            EventBroadcast("Great Britain","Sky Sports Main Event",SOCCER,true),
+            EventBroadcast("Great Britain","Sky Sports Premier League",SOCCER,true)
+        )
+        val unrelated = List(3000) { Channel("UK: Entertainment $it","https://example.org/channel/$it") }
+        val matches = SportsChannelMatching.listedBroadcasterCandidates(fixture,unrelated+listOf(foreign,replay,sky,premier),listings)
+        assertEquals(listOf(sky,premier),matches.map { it.channel })
+        assertTrue(matches.all { it.evidence==ChannelEvidence.Broadcaster && it.territory=="UK" })
+    }
+
     @Test fun teamFeedIsSuggestedNotConfirmed() {
         val e=fixture.copy(home="Manchester United",away="Oxford United")
         val feeds=listOf(Channel("EPL Manchester United","https://example.org/manu"),Channel("L1: Oxford United","https://example.org/oxford"),Channel("L1: Oxford United Highlights","https://example.org/replay"))

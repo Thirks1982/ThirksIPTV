@@ -47,6 +47,11 @@ internal object SportsChannelMatching {
     private val linear = Regex("""(?:bbc (?:one|two|three|four|scotland|alba)|itv ?[1-4]?|stv|channel [45]|tnt sports (?:[1-4]|ultimate|box office)|sky sports (?:box office|main event|premier league|football|arena|mix|news|f1|golf|cricket)|sky sport(?: [1-9])?|hub premier(?: [1-9])?|espn(?: 2| deportes| u| news)?|usa network|nbc|universo|fox(?: sports [12])?|bein sports(?: [a-z0-9]+){0,3}|supersport [a-z ]+|sport tv [1-9])""")
     private val suggestions = Regex("""\b(?:sky sport[s]?|tnt sports|espn|bein sports|supersport|football|soccer)\b""")
     private val combatSuggestions = Regex("""\b(?:ufc|boxing|fight|combat|ppv|tnt sports|espn)\b""")
+    private val sportsGuide = Regex("""(?i)\b(?:sports?|soccer|football|ufc|boxing|espn|dazn|ppv|bein|supersport)\b""")
+
+    fun likelySportsGuide(channel: Channel) = sportsGuide.containsMatchIn(channel.name) ||
+        sportsGuide.containsMatchIn(channel.group)
+
     private val rightsLine = Regex("""^(.+?)\s+-\s+(.+?)\s+\[(\d{4})-(\d{4})\]$""")
     private val eventNumber = Regex("""(?i)\bUFC\s+(\d+)\b""")
     private val regionalSuffix = Regex("""\s+(?:uk|gb|us|usa|ca|au|nz|ie|de|fr|es|it|br|in|en|english|spanish|french)$""")
@@ -102,11 +107,17 @@ internal object SportsChannelMatching {
         }
     }
 
-    internal fun channelTerritory(channel: Channel): String {
-        val tag = Regex("""^\s*(?:\[)?([A-Za-z]{2,3})(?=[:| _\-\]])""")
-        val raw=channel.country.ifBlank {tag.find(channel.name)?.groupValues?.get(1) ?: tag.find(channel.group)?.groupValues?.get(1).orEmpty()}
-        return territory(raw.ifBlank { Regex("""(?i)\((UK|GB|IE|US)\)\s*$""").find(channel.name)?.groupValues?.get(1).orEmpty() }).takeUnless{it in setOf("EPL","EFL","SPL","UCL","UEL","FHD","UHD","HD","SD")}.orEmpty()
-    }
+    private val territoryPrefix = Regex("""^\s*(?:\[)?([A-Za-z]{2,3})(?=[:| _\-\]])""")
+    private val territorySuffix = Regex("""(?i)\((UK|GB|IE|US)\)\s*$""")
+    private val nonTerritories = setOf("EPL","EFL","SPL","UCL","UEL","FHD","UHD","HD","SD")
+    private val feedPrefix = Regex("""^(?:(?:uk|gb|vip|sd|hd|fhd|uhd|4k|8k)\s+)+""")
+    private val feedQualitySuffix = Regex("""(?: (?:sd|hd|full hd|fhd|uhd|4k|8k|1080p|2160p|720p|hdr10|hdr|hevc))+$""")
+
+    internal fun channelTerritory(channel: Channel): String =
+        sequenceOf(channel.country,territoryPrefix.find(channel.name)?.groupValues?.get(1).orEmpty(),
+            territorySuffix.find(channel.name)?.groupValues?.get(1).orEmpty(),
+            territoryPrefix.find(channel.group)?.groupValues?.get(1).orEmpty())
+            .filter { it.isNotBlank() }.map(::territory).firstOrNull { it !in nonTerritories }.orEmpty()
 
     private fun coversRegion(broadcast: EventBroadcast, region: String): Boolean {
         if (region.isBlank()) return false
@@ -119,7 +130,7 @@ internal object SportsChannelMatching {
 
     private fun channelService(c: Channel) =
         serviceName(regionalSuffix.replace(SportIdentity.canonical(LiveIdentity.displayName(c)),"")
-            .replace(Regex(""" (?:sd|hd|fhd|uhd|4k)$"""),"")).replace(" ","")
+            .replace(feedPrefix,"").replace(feedQualitySuffix,"")).replace(" ","")
 
     internal fun listingMatch(c: Channel, b: EventBroadcast, region: String): Boolean {
         if (!b.linear || blockedService.containsMatchIn(b.service) || blockedService.containsMatchIn(c.name) ||
@@ -200,6 +211,31 @@ internal object SportsChannelMatching {
         return listOf(event.home,event.away).any { it.isNotBlank() && Sports.exactTeamName(club,it) }
     }
 
+    private fun indexedBroadcasts(broadcasters: List<EventBroadcast>, combat: Boolean) =
+        broadcasters.filter { listing ->
+            listing.linear && !blockedService.containsMatchIn(listing.service) &&
+                (!combat || !listing.segment.equals("Prelims",true) && !listing.segment.equals("Early prelims",true))
+        }.groupBy { serviceName(it.service).replace(" ","") }
+
+    private fun broadcasterMatch(channel: Channel, listing: EventBroadcast, region: String) =
+        SportsChannelMatch(channel,ChannelEvidence.Broadcaster,
+            listOf(listing.service,listing.source,listing.segment).filter(String::isNotBlank).joinToString(" · "),
+            region,listing.logo)
+
+    /** Match TV listings directly against channel names without reading the programme guide. */
+    fun listedBroadcasterCandidates(event: SportEvent, live: List<Channel>, broadcasters: List<EventBroadcast>): List<SportsChannelMatch> {
+        if (event.phase in setOf("post","cancelled") || excluded.containsMatchIn(event.liveStatus)) return emptyList()
+        val indexed = indexedBroadcasts(broadcasters,event.kind in setOf("ufc","boxing"))
+        if (indexed.isEmpty()) return emptyList()
+        return live.mapNotNull { channel ->
+            if (!eligible(channel) || blockedService.containsMatchIn(channel.name)) return@mapNotNull null
+            val listings = indexed[channelService(channel)] ?: return@mapNotNull null
+            val region = channelTerritory(channel)
+            val listing = listings.firstOrNull { coversRegion(it,region) } ?: return@mapNotNull null
+            broadcasterMatch(channel,listing,region)
+        }
+    }
+
     /** Pure evidence selection. Playback preferences and measurements are applied afterwards. */
     fun candidates(
         event: SportEvent,
@@ -212,25 +248,28 @@ internal object SportsChannelMatching {
         val combat = event.kind in setOf("ufc","boxing")
         val listings = if (combat) broadcasters.filterNot { it.segment.equals("Prelims",true) || it.segment.equals("Early prelims",true) }
             else broadcasters
+        val indexed = indexedBroadcasts(listings,combat)
+        val indexedRights = rights.groupBy { serviceName(it.listing.service).replace(" ","") }
         return live.mapNotNull { c ->
             if (!eligible(c)) return@mapNotNull null
             val region = channelTerritory(c)
+            val service = if ((indexed.isNotEmpty() || indexedRights.isNotEmpty()) &&
+                !blockedService.containsMatchIn(c.name)) channelService(c) else ""
             val guide = programmes(c)
-            val broadcaster = listings.firstOrNull { listingMatch(c,it,region) }
+            val broadcaster = indexed[service]?.firstOrNull { coversRegion(it,region) }
             val exact = guide.firstOrNull { guideMatch(event,it) }
             if (exact!=null) return@mapNotNull SportsChannelMatch(c,ChannelEvidence.Guide,exact.title,region,broadcaster?.logo)
             if (guide.any { it.start<=event.start && it.stop>event.start && matchup.containsMatchIn(it.title) })
                 return@mapNotNull null
-            if (broadcaster!=null) return@mapNotNull SportsChannelMatch(c,ChannelEvidence.Broadcaster,
-                listOf(broadcaster.service,broadcaster.source,broadcaster.segment).filter(String::isNotBlank).joinToString(" · "),region,broadcaster.logo)
-            val right = rights.firstOrNull { listingMatch(c,it.listing,region) }
+            if (broadcaster!=null) return@mapNotNull broadcasterMatch(c,broadcaster,region)
+            val right = indexedRights[service]?.firstOrNull { it.listing.linear && coversRegion(it.listing,region) }
             if (right!=null) return@mapNotNull SportsChannelMatch(c,ChannelEvidence.Rights,
                 "${event.league} · ${right.firstYear}–${right.lastYear} · ${right.listing.source}",region)
             val byName = if (combat) combatLabel(event,c.name) else Sports.listedFixture(event,c.name)
             if (byName) return@mapNotNull SportsChannelMatch(c,ChannelEvidence.EventLabel,"Event name in channel label",region)
-            val service = listings.firstOrNull { combat && streamingLabel(c,it,region) }
-            if (service!=null) return@mapNotNull SportsChannelMatch(c,ChannelEvidence.EventLabel,
-                "${service.service} in channel label",region)
+            val streaming = if (combat && region=="UK") listings.firstOrNull { streamingLabel(c,it,region) } else null
+            if (streaming!=null) return@mapNotNull SportsChannelMatch(c,ChannelEvidence.EventLabel,
+                "${streaming.service} in channel label",region)
             if (combat && region=="UK" && channelService(c)=="dazn1" && listings.any {
                 coversRegion(it,region) && serviceName(it.service) in setOf("dazn","dazn ppv","dazn 1")
             }) return@mapNotNull SportsChannelMatch(c,ChannelEvidence.EventLabel,"UK DAZN 1 · check live coverage",region)

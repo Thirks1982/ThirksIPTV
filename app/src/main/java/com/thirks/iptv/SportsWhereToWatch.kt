@@ -58,20 +58,14 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
             val saved = watchListings[cacheKey]
             var broadcasts = (event.broadcasts.orEmpty() + saved?.broadcasts.orEmpty()).distinct()
             var rights = saved?.rights.orEmpty()
-            suspend fun showMatches(guide: Boolean): Boolean {
-                val listings = broadcasts
-                val competition = rights
-                val matches = if (active) timedProviderCheck(if (guide) 6500 else 2500) {
-                    runInterruptible { SportsChannelMatching.candidates(event,live,listings,competition) { channel ->
-                        if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                        if (guide) Epg.forChannel(channel) else emptyList()
-                    } }
+            suspend fun showListedChannels() {
+                val listed = if (active) withContext(Dispatchers.Default) {
+                    SportsChannelMatching.listedBroadcasterCandidates(event,live,broadcasts)
                 } else emptyList()
-                options = WatchOptions(matches ?: options?.matches.orEmpty(),listings)
-                return matches!=null
+                options = WatchOptions(listed,broadcasts)
             }
-            val localDone = showMatches(false)
-            progress = listOf("IPTV channels" to if (localDone) "${options?.matches.orEmpty().size} candidates" else "Timed out")
+            showListedChannels()
+            progress = listOf("IPTV channels" to "${options?.matches.orEmpty().size} listed matches")
             val force = refresh != handledRefresh
             if (event.kind!="guide" && (saved==null || force)) {
                 val policy = SportPolicy.read(ctx)
@@ -106,11 +100,36 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
                     } }
                 }
                 if (allComplete) watchListings[cacheKey] = WatchListings(broadcasts,rights)
-                showMatches(false)
+                showListedChannels()
             }
-            progress += "Programme guide" to "Checking"
-            val guideDone = showMatches(true)
-            progress = progress.dropLast(1) + ("Programme guide" to if (guideDone) "${options?.matches.orEmpty().count { it.evidence==ChannelEvidence.Guide }} matches" else "Timed out · showing available channels")
+            if (active) {
+                val local = withContext(Dispatchers.Default) {
+                    SportsChannelMatching.candidates(event,live,broadcasts,rights) {
+                        ensureActive()
+                        emptyList()
+                    }
+                }
+                options = WatchOptions(local,broadcasts)
+                progress = progress.map {
+                    if (it.first=="IPTV channels") it.first to "${local.size} candidates" else it
+                }
+                progress += "Programme guide" to "Checking"
+                val guideChannels = withContext(Dispatchers.Default) {
+                    val localChannels = local.map { it.channel }.toHashSet()
+                    live.filter { event.kind=="guide" || it in localChannels || SportsChannelMatching.likelySportsGuide(it) }
+                }
+                val guide = timedProviderCheck(6500) {
+                    runInterruptible {
+                        SportsChannelMatching.candidates(event,guideChannels,broadcasts,rights) {
+                            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                            Epg.forChannel(it)
+                        }
+                    }
+                }
+                if (guide!=null) options = WatchOptions(guide,broadcasts)
+                progress = progress.dropLast(1) + ("Programme guide" to if (guide!=null)
+                    "${guide.count { it.evidence==ChannelEvidence.Guide }} matches" else "Timed out · showing IPTV matches")
+            }
             handledRefresh = refresh
             if (!active) directory = options?.listings?.isNotEmpty() == true
         } finally {
