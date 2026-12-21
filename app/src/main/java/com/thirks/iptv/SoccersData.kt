@@ -108,6 +108,17 @@ internal object SoccersData {
         return values.mapNotNull { (label,value) -> value.takeIf(String::isNotBlank)?.let { "$label · $it" } }
     }
 
+    fun broadcastSample(ctx: Context): String {
+        if (!configured(ctx)) return "Add a SoccersAPI key to test."
+        val date = java.time.LocalDate.now(ZoneOffset.UTC)
+        val response = api.fetch(ctx,"broadcast/?t=schedule&d=$date&include=tvs",0L)
+            ?: return "No broadcaster data returned. Check key, access and quota."
+        val events = response.rows("data")
+        val names = events.flatMap { it.rows("tvs") }.map { it.field("name") }.filter { it.isNotBlank() }
+        return "$date · ${events.size} fixtures · ${names.size} TV entries" +
+            names.distinct().take(3).joinToString(", ").let { if (it.isEmpty()) "" else " · $it" }
+    }
+
     private fun listing(ctx: Context,event: SportEvent): JsonObject? {
         if (event.kind!="football" || !configured(ctx) || !SportsCompetitionPrefs.includes(ctx,event.leagueSlug)) return null
         val league = league(ctx,event)?.field("id") ?: return null

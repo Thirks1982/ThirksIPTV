@@ -26,26 +26,28 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun ApiSettings() {
     var showAvailability by remember { mutableStateOf(false) }
-    var showFootball by remember { mutableStateOf(false) }
+    var showKeys by remember { mutableStateOf(false) }
     var showPreferences by remember { mutableStateOf(false) }
     var showTests by remember { mutableStateOf(false) }
 
-    Text("Movies & TV shows", style = MaterialTheme.typography.titleMedium)
-    MetadataApiSettings()
+    ApiProviderTable()
 
+    SettingsButton(onClick = { showKeys = !showKeys }) {
+        Text(if (showKeys) "Hide API keys and options" else "API keys and options")
+    }
+    if (showKeys) {
+        Text("Movies & TV shows", style = MaterialTheme.typography.titleMedium)
+        MetadataApiSettings()
+        Text("Sports", style = MaterialTheme.typography.titleMedium)
+        FootballSettings()
+        SportsKeySetting("SoccersAPI", SoccersData::configured, SoccersData::saveKey)
+        SportsKeySetting("UFCalendar", UfCalendar::configured, UfCalendar::saveKey)
+        SportsKeySetting("Boxerbook", Boxerbook::configured, Boxerbook::saveKey)
+    }
     SettingsButton(onClick = { showAvailability = !showAvailability }) {
         Text(if (showAvailability) "Hide Where to watch settings" else "Where to watch settings")
     }
     if (showAvailability) WhereToWatchSection(Ratings.tmdbKey, Ratings.watchmodeKey)
-
-    Text("Sports", style = MaterialTheme.typography.titleMedium)
-    SettingsButton(onClick = { showFootball = !showFootball }) {
-        Text(if (showFootball) "Hide API-Football and API-MMA" else "API-Football and API-MMA")
-    }
-    if (showFootball) FootballSettings()
-    SportsKeySetting("SoccersAPI", SoccersData::configured, SoccersData::saveKey)
-    SportsKeySetting("UFCalendar", UfCalendar::configured, UfCalendar::saveKey)
-    SportsKeySetting("Boxerbook", Boxerbook::configured, Boxerbook::saveKey)
 
     SettingsButton(onClick = { showPreferences = !showPreferences }) {
         Text(if (showPreferences) "Hide provider preferences" else "Provider preferences")
@@ -53,7 +55,7 @@ internal fun ApiSettings() {
     if (showPreferences) SportsSourcePreferences()
 
     SettingsButton(onClick = { showTests = !showTests }) {
-        Text(if (showTests) "Hide quota and connection tests" else "Quota and connection tests")
+        Text(if (showTests) "Hide quotas and request logs" else "Quotas and request logs")
     }
     if (showTests) SportsApiDiagnostics()
 }

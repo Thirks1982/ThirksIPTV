@@ -139,6 +139,16 @@ internal object UfcData {
         return "MMA active"+if (used!=null && limit!=null) " · $used of $limit daily requests used" else ""
     }
 
+    fun sample(ctx: Context): String {
+        val account = test(ctx)
+        if (!account.startsWith("MMA active")) return account
+        val year = java.time.LocalDate.now(java.time.ZoneOffset.UTC).year
+        val rows = request("fights?season=$year",key(ctx))?.rows("response")
+            ?: return "$account · Fight lookup unavailable"
+        val example = rows.firstNotNullOfOrNull { row -> row.field("slug").takeIf(String::isNotBlank) }
+        return "$account · ${rows.size} fights in $year" + (example?.let { " · $it" } ?: "")
+    }
+
     internal fun espnCards(root:JsonObject, completed:Boolean=false):List<SportEvent> {
         val format=SimpleDateFormat("yyyy-MM-dd'T'HH:mm",Locale.US).apply { timeZone=TimeZone.getTimeZone("UTC") }
         return root.rows("events").mapNotNull { e ->

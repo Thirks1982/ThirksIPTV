@@ -131,21 +131,26 @@ internal object SportsMetadata {
     }
 
     fun broadcasters(ctx: Context, target: SportEvent, refresh: Boolean = false): List<EventBroadcast> {
-        val policy = SportPolicy.read(ctx)
-        return policy.order(SportField.TV).flatMap { source ->
-            if (source==SOCCER) SoccersData.broadcasters(ctx,target)
-            else if (source==UFCAL) UfCalendar.detail(ctx,target).broadcasts.orEmpty().filter { it.source==UFCAL }
-            else if (source==BOXER && target.id.startsWith("boxerbook:")) Boxerbook.detail(ctx,target,refresh).broadcasts.orEmpty().filter { it.source==BOXER }
-            else if (source == ESPN) target.broadcasts.orEmpty().filter { it.source==ESPN }
-            else {
-                if (!SportIdentity.validTime(target.start)) return@flatMap emptyList()
-                val verified = if (target.id.startsWith("tsdb:")) target else event(ctx,target,artwork=true)
-                val id = verified?.id?.removePrefix("tsdb:")?.toLongOrNull() ?: return@flatMap emptyList()
-                val data = lookup(ctx,"lookuptv.php?id=$id",3600000L,persistEmpty=true) ?: return@flatMap emptyList()
-                tvRows(data,id)
-            }
+        return SportPolicy.read(ctx).order(SportField.TV).flatMap { source ->
+            broadcaster(ctx,target,source,refresh)
         }.distinctBy { listOf(it.territory.lowercase(),it.service.lowercase(),it.linear.toString(),it.language,it.segment,it.streaming.toString()) }
     }
+
+    fun broadcaster(ctx: Context, target: SportEvent, source: String, refresh: Boolean = false): List<EventBroadcast> =
+        when (source) {
+            SOCCER -> if (target.kind=="football") SoccersData.broadcasters(ctx,target) else emptyList()
+            UFCAL -> if (target.kind=="ufc") UfCalendar.detail(ctx,target).broadcasts.orEmpty().filter { it.source==UFCAL } else emptyList()
+            BOXER -> if (target.id.startsWith("boxerbook:")) Boxerbook.detail(ctx,target,refresh).broadcasts.orEmpty().filter { it.source==BOXER } else emptyList()
+            ESPN -> target.broadcasts.orEmpty().filter { it.source==ESPN }
+            DB -> {
+                val verified = if (!SportIdentity.validTime(target.start)) null
+                    else if (target.id.startsWith("tsdb:")) target else event(ctx,target,artwork=true)
+                val id = verified?.id?.removePrefix("tsdb:")?.toLongOrNull()
+                id?.let { eventId -> lookup(ctx,"lookuptv.php?id=$eventId",if (refresh) 0L else 3600000L,persistEmpty=true)
+                    ?.let { tvRows(it,eventId) } }.orEmpty()
+            }
+            else -> emptyList()
+        }
 
     internal fun espnBroadcasts(row: JsonObject): List<EventBroadcast> =
         row.rows("competitions").flatMap { it.rows("geoBroadcasts") }.mapNotNull {

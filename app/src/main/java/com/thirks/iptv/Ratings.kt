@@ -189,6 +189,13 @@ object Ratings {
             .getOrNull()?.takeIf { it.matches(Regex("tt[0-9]{7,}")) }
     }
 
+    internal fun omdbSample(): String {
+        if (omdbKey.isBlank()) return "Add an OMDb key to test."
+        val item = get("https://www.omdbapi.com/?apikey=${enc(omdbKey)}&i=tt0133093")
+        if (item.s("Response")!="True") return "No title data returned. Check key and quota."
+        return "${item.s("Title")} (${item.s("Year")}) · IMDb ${item.s("imdbRating")}"
+    }
+
     fun lookup(name: String, series: Boolean): Rating? {
         if (!enabled || !::p.isInitialized) return null
         val (title, year) = clean(name); if (title.isBlank()) return null

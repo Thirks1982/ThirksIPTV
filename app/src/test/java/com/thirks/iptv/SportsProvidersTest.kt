@@ -9,6 +9,14 @@ class SportsProvidersTest {
     private val match = SportEvent("espn:1","Brentford","Newcastle United","Match","Premier League",
         "football",time,leagueSlug="eng.1")
 
+    @Test fun providerCheckReturnsWhenTheWorkDoesNotFinish() = kotlinx.coroutines.runBlocking {
+        val result = timedProviderCheck(25) {
+            kotlinx.coroutines.awaitCancellation()
+        }
+        org.junit.Assert.assertNull(result)
+        org.junit.Assert.assertEquals("sample",timedProviderCheck(1000) { "sample" })
+    }
+
     @Test fun datedArtworkSearchRequiresUniqueMatchingFixture() {
         val game=match.copy(home="AFC Bournemouth",away="Coventry City")
         val row="""{"idLeague":"4328","idEvent":"123","strHomeTeam":"Bournemouth","strAwayTeam":"Coventry City","strTimestamp":"2027-01-16T22:00:00","strThumb":"https://example.org/thumb"}"""

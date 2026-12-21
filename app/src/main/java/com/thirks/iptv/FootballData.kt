@@ -135,6 +135,21 @@ internal object FootballData {
 
     @Synchronized fun test(ctx: Context) = request(ctx, "status") != null
 
+    @Synchronized fun sample(ctx: Context): String {
+        val account = request(ctx,"status")?.child("response") ?: return "No account data returned. Check key and quota."
+        val plan = account.child("subscription").field("plan").ifBlank { "Plan unavailable" }
+        val usage = account.child("requests")
+        val summary = listOf(plan,usage.field("current").takeIf { it.isNotBlank() }?.let { "$it of ${usage.field("limit_day")} daily requests used" })
+            .filterNotNull().joinToString(" · ")
+        val fixtures = request(ctx,"fixtures?live=all")?.rows("response")
+            ?: return "$summary · Live fixture lookup unavailable"
+        val example = fixtures.firstOrNull()?.child("teams")?.let { teams ->
+            listOf(teams.child("home").field("name"),teams.child("away").field("name"))
+                .takeIf { it.all(String::isNotBlank) }?.joinToString(" v ")
+        }
+        return "$summary · ${fixtures.size} live fixtures" + (example?.let { " · $it" } ?: "")
+    }
+
     internal fun parse(o: JsonObject, slug: String): SportEvent? {
         val f = o.child("fixture")
         val id = f.field("id").toLongOrNull() ?: return null

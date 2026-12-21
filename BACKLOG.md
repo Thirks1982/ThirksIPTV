@@ -849,3 +849,9 @@ User requests Add to Home for catalogues or groups, e.g. Cinemata Featured Movie
 
 - [x] 0.23.51 · Add an Extra Small option below the existing Small TV clock size. Move the TV clock slightly closer to the top-right corner while keeping it within the visible area.
 - [ ] Verify TV clock alignment, IPTV catalogue preference and Add ons next-episode stream suggestions on device.
+
+### 0.23.52 · Where to watch progress and API tests
+
+- [x] Show IPTV candidates, provider-specific progress and result counts. Bound slow lookups and retain available results and manual channel linking.
+- [x] Add an API provider test table with parsed sample titles, fixtures, broadcasters, rankings or account/usage data. Keep request logs available separately.
+- [ ] Verify the Chelsea v Aston Villa lookup and remote navigation through the API test table on Fire TV.

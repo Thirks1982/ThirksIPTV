@@ -18,8 +18,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.*
+import androidx.compose.material3.LinearProgressIndicator
 import java.text.DateFormat
 import java.util.Date
 
@@ -49,29 +49,73 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
     var refresh by remember(event.id) { mutableIntStateOf(0) }
     var handledRefresh by remember(event.id) { mutableIntStateOf(0) }
     val cacheKey = remember(event) { event.copy(score="",liveStatus="",scorers=null,keyIncidents=null) }
+    var progress by remember(event.id) { mutableStateOf(listOf<Pair<String,String>>()) }
     LaunchedEffect(event,live,refresh) {
         loading = true
-        val active = !Sports.finished(event,System.currentTimeMillis())
-        val initial = watchListings[cacheKey]
-        fun matches(listings: WatchListings) = WatchOptions(
-            if (active) SportsChannelMatching.candidates(event,live,listings.broadcasts,listings.rights,Epg::forChannel)
-            else emptyList(), listings.broadcasts)
-        options = withContext(Dispatchers.IO) {
-            matches(initial ?: WatchListings(event.broadcasts.orEmpty(),emptyList()))
-        }
-        val force = refresh != handledRefresh
-        if (event.kind!="guide" && (initial==null || force)) {
-            options = withContext(Dispatchers.IO) {
-                val found = SportsMetadata.broadcasters(ctx,event,force)
-                val listings = WatchListings(found.ifEmpty { initial?.broadcasts ?: event.broadcasts.orEmpty() },
-                    SportsMetadata.rights(ctx,event).ifEmpty { initial?.rights.orEmpty() })
-                watchListings[cacheKey] = listings
-                matches(listings)
+        progress = listOf("IPTV channels" to "Checking")
+        try {
+            val active = !Sports.finished(event,System.currentTimeMillis())
+            val saved = watchListings[cacheKey]
+            var broadcasts = (event.broadcasts.orEmpty() + saved?.broadcasts.orEmpty()).distinct()
+            var rights = saved?.rights.orEmpty()
+            suspend fun showMatches(guide: Boolean): Boolean {
+                val listings = broadcasts
+                val competition = rights
+                val matches = if (active) timedProviderCheck(if (guide) 6500 else 2500) {
+                    runInterruptible { SportsChannelMatching.candidates(event,live,listings,competition) { channel ->
+                        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                        if (guide) Epg.forChannel(channel) else emptyList()
+                    } }
+                } else emptyList()
+                options = WatchOptions(matches ?: options?.matches.orEmpty(),listings)
+                return matches!=null
             }
+            val localDone = showMatches(false)
+            progress = listOf("IPTV channels" to if (localDone) "${options?.matches.orEmpty().size} candidates" else "Timed out")
+            val force = refresh != handledRefresh
+            if (event.kind!="guide" && (saved==null || force)) {
+                val policy = SportPolicy.read(ctx)
+                val providers = policy.order(SportField.TV).filter {
+                    when (it) {
+                        SOCCER -> event.kind=="football" && SoccersData.configured(ctx)
+                        UFCAL -> event.kind=="ufc" && UfCalendar.configured(ctx)
+                        BOXER -> event.id.startsWith("boxerbook:") && Boxerbook.configured(ctx)
+                        else -> true
+                    }
+                }
+                val checks = providers + if (event.kind=="football" && DB in providers) listOf("Competition rights") else emptyList()
+                progress += checks.map { it to "Checking" }
+                var allComplete = true
+                coroutineScope {
+                    checks.forEach { source -> launch {
+                        val result = if (source=="Competition rights") {
+                            timedProviderCheck(7000) { runInterruptible { WatchListings(emptyList(), SportsMetadata.rights(ctx,event)) } }
+                        } else timedProviderCheck(8500) {
+                            runInterruptible { WatchListings(SportsMetadata.broadcaster(ctx,event,source,force),emptyList()) }
+                        }
+                        if (result==null) allComplete = false
+                        if (result!=null) {
+                            broadcasts = (broadcasts + result.broadcasts).distinct()
+                            if (result.rights.isNotEmpty()) rights = result.rights
+                            options = WatchOptions(options?.matches.orEmpty(),broadcasts)
+                        }
+                        val count = result?.let { it.broadcasts.size + it.rights.size }
+                        progress = progress.map {
+                            if (it.first==source) source to (count?.let { n -> if (n==0) "No matching data" else "$n listings" } ?: "Unavailable or timed out") else it
+                        }
+                    } }
+                }
+                if (allComplete) watchListings[cacheKey] = WatchListings(broadcasts,rights)
+                showMatches(false)
+            }
+            progress += "Programme guide" to "Checking"
+            val guideDone = showMatches(true)
+            progress = progress.dropLast(1) + ("Programme guide" to if (guideDone) "${options?.matches.orEmpty().count { it.evidence==ChannelEvidence.Guide }} matches" else "Timed out · showing available channels")
+            handledRefresh = refresh
+            if (!active) directory = options?.listings?.isNotEmpty() == true
+        } finally {
+            loading = false
         }
-        handledRefresh = refresh
-        if (!active) directory = options?.listings?.isNotEmpty() == true
-        loading = false
     }
     var linking by rememberSaveable(event.id) { mutableStateOf(false) }
     if (linking) {
@@ -82,10 +126,13 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
         MatchDetailsDialog(e) { details = false }
         return
     }
-    val matches = remember(options,quality,linkRevision,event,live) {
-        SportsChannelMatching.rank(links.candidates(event,live,quality)+options?.matches.orEmpty(),quality)
-            .sortedBy(SportsChannelMatching::watchPriority)
-            .distinctBy { LiveIdentity.source(it.channel) }.take(40)
+    val matches by produceState(emptyList<SportsChannelMatch>(),options,linkRevision,event,live) {
+        value = withContext(Dispatchers.Default) {
+            val rankingQuality = LiveQuality(ctx)
+            SportsChannelMatching.rank(links.candidates(event,live,rankingQuality)+options?.matches.orEmpty(),rankingQuality)
+                .sortedBy(SportsChannelMatching::watchPriority)
+                .distinctBy { LiveIdentity.source(it.channel) }.take(40)
+        }
     }
     val recommended = matches.firstOrNull()
     val shown = if (comparison) matches else remember(matches,quality) {
@@ -119,7 +166,11 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
                 } else if (!loading) item {
                     Text(if (event.phase=="post") "Past event · historical listings" else "No matching IPTV channel found.")
                 }
-                if (loading) item { Text("Checking broadcaster listings…") }
+                if (progress.isNotEmpty()) item {
+                    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text(progress.joinToString(" · ") { (name,state) -> "$name: $state" },
+                        style=MaterialTheme.typography.labelSmall)
+                }
                 if (confirmed.isNotEmpty()) {
                     item { Text("Confirmed channels",fontWeight=FontWeight.Bold,color=Theme.accent) }
                     items(confirmed,key={ LiveIdentity.source(it.channel) }) {
