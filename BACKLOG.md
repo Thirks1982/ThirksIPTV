@@ -30,7 +30,8 @@ Consolidated 21 December 2026. Read only relevant sections. [DECISIONS.md](DECIS
 
 - [x] 0.23.58 · Keep mini-player Menu to Full screen and Close content, centre the fullscreen banner and group the bottom controls. Open Channel Lists beside the mini player with EPG, Favourites and Groups.
 - [x] 0.23.59 · Add Groups inside the player EPG to filter its grid without leaving playback. Start with the playing channel's group.
-- [ ] Review compact Playback options mockups before implementing the redesign.
+- [x] 0.23.60 · Implement the approved Playback options right rail with Playback, Channels, and VPN & layout sections and a fixed Minimise / Done footer.
+- [ ] Verify right-rail focus, readability and conditional Live TV and VOD actions on Fire TV.
 - [ ] Verify channel browsing, switching and fullscreen return with one live stream on Fire TV.
 - [ ] Fire TV SurfaceView decoder startup/audio-only regression: retain TextureView handoff until repeated starts and HDR/Dolby Vision verified.
 - [ ] Verify Atmos/HDR badges, diagnostics, bounded recovery, single-session handoff, quality learning, preferred variants, merging/unmerging, shared favourites/history/EPG, fallback, HLS and VOD on TV/mobile. Audit shipped features before changes.

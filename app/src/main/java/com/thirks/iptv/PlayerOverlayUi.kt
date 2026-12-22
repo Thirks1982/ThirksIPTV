@@ -1,6 +1,9 @@
 package com.thirks.iptv
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,6 +18,11 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,6 +42,76 @@ import androidx.compose.foundation.shape.RoundedCornerShape
     }.compactTvFocus(focused,selected,control=true).clickable(role=Role.Button,onClick=onClick),
         contentAlignment=Alignment.Center) {
         Icon(icon,contentDescription=label,tint=if(selected) Theme.accent else Color.White,modifier=Modifier.size(if(tv) 18.dp else 23.dp))
+    }
+}
+
+private enum class PlaybackOptionsSection(val title: String) {
+    Playback("Playback"), Channels("Channels"), VpnAndLayout("VPN & layout")
+}
+
+@Composable
+internal fun PlaybackOptionsRail(
+    close: () -> Unit,
+    minimise: () -> Unit,
+    playback: @Composable ColumnScope.() -> Unit,
+    channels: @Composable ColumnScope.() -> Unit,
+    vpnAndLayout: @Composable ColumnScope.() -> Unit
+) {
+    val tv = isTelevision(LocalContext.current)
+    val initial = remember { FocusRequester() }
+    val latestClose by rememberUpdatedState(close)
+    var expanded by remember { mutableStateOf<PlaybackOptionsSection?>(PlaybackOptionsSection.Playback) }
+    Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect { window?.setDimAmount(0f) }
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(9.dp)) {
+            val railWidth = (maxWidth * if (tv) .30f else .86f).coerceIn(270.dp,390.dp).coerceAtMost(maxWidth)
+            Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { latestClose() } })
+            Surface(Modifier.align(Alignment.CenterEnd).width(railWidth).fillMaxHeight(.92f),
+                shape=RoundedCornerShape(13.dp),color=Color(0xF20B1829),
+                border=androidx.compose.foundation.BorderStroke(1.dp,Color(0x647590A9)),
+                contentColor=Color.White) {
+                Column(Modifier.padding(horizontal=10.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                    Text("Playback options",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                        for (section in PlaybackOptionsSection.entries) {
+                            val open = expanded==section
+                            PlaybackRailAction(section.title,if (open) "⌃" else "⌄",
+                                modifier=if (section==PlaybackOptionsSection.Playback) Modifier.focusRequester(initial) else Modifier,
+                                selected=open,onClick={expanded=if(open) null else section})
+                            if (open) Column(Modifier.padding(start=6.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                                when (section) {
+                                    PlaybackOptionsSection.Playback -> playback()
+                                    PlaybackOptionsSection.Channels -> channels()
+                                    PlaybackOptionsSection.VpnAndLayout -> vpnAndLayout()
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(color=Color(0x406F8499))
+                    Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                        DetailCommand(minimise,Modifier.weight(1f)) { Text("Minimise") }
+                        DetailCommand(close,Modifier.weight(1f)) { Text("Done") }
+                    }
+                }
+            }
+        }
+        LaunchedEffect(Unit) { withFrameNanos {}; runCatching { initial.requestFocus() } }
+    }
+}
+
+@Composable
+internal fun PlaybackRailAction(
+    label: String, value: String? = null, modifier: Modifier = Modifier,
+    selected: Boolean? = null, enabled: Boolean = true, onClick: () -> Unit
+) {
+    DetailCommand(onClick,modifier.fillMaxWidth(),selected,enabled) {
+        Text(label,Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis,
+            color=if (selected==true) Theme.accent else LocalContentColor.current)
+        value?.let {
+            Spacer(Modifier.width(6.dp))
+            Text(it,maxLines=1,overflow=TextOverflow.Ellipsis)
+        }
     }
 }
 
