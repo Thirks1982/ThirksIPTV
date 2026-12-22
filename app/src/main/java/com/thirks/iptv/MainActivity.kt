@@ -2319,11 +2319,11 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         }
                     }
                     PlayerChannelPicker(channels,browsingChannel,liveQuality,::isLiveFavourite,
-                        { liveNow(it)?.title },::choose,{playerChannels=false},mod) {
-                        val guideChannels = remember(channels,tick) { liveRows(channels) }
+                        { liveNow(it)?.title },::choose,{playerChannels=false},mod) { groupRows, groupsButton ->
+                        val guideChannels = remember(groupRows,tick) { liveRows(groupRows) }
                         GuideScreen(guideChannels,tick,busy,{ work { Store.refreshEpg() } },::choose,
                             tv=tvLayout,onPreview=::choose,isFavourite=::isLiveFavourite,onFavourite=::toggleLiveFavourite,
-                            programmes=::liveGuide,channelKey=liveQuality::key,showPreview=false,
+                            programmes=::liveGuide,channelKey=liveQuality::key,showPreview=false,groupCommand=groupsButton,
                             onChannelActions={ liveMenu=LiveChannelMenu(it,LiveChannelPage.Actions,fullScreen=false) },
                             onManageGroups={ playerChannels=false;groupType="live";groupQuery="";groupReturn=tab;tab="Manage Groups" })
                     }

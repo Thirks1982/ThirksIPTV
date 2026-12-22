@@ -41,11 +41,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 @Composable internal fun PlayerChannelPicker(
     channels: List<Channel>, playing: Channel, quality: LiveQuality, favourite: (Channel) -> Boolean,
     currentProgramme: (Channel) -> String?, select: (Channel) -> Unit, close: () -> Unit,
-    modifier: Modifier = Modifier, guide: @Composable () -> Unit
+    modifier: Modifier = Modifier,
+    guide: @Composable (List<Channel>, @Composable () -> Unit) -> Unit
 ) {
     var mode by remember { mutableStateOf("Groups") }
     var group by remember { mutableStateOf<String?>(null) }
     val groups = remember(channels) { channels.map { it.group }.distinct() }
+    var epgGroup by remember { mutableStateOf(playing.group.takeIf { it in groups } ?: groups.firstOrNull()) }
+    var epgGroupsOpen by remember { mutableStateOf(false) }
+    val epgChannels = remember(channels,epgGroup) { channels.filter { it.group==epgGroup } }
+    val epgGroupFocus = remember { FocusRequester() }
+    val backToGuideFocus = remember { FocusRequester() }
+    var restoreGuideFocus by remember { mutableStateOf(false) }
     val rows = remember(channels,mode,group,favourite) {
         when (mode) {
             "Favourites" -> channels.filter(favourite).distinctBy(quality::key)
@@ -59,12 +66,43 @@ import androidx.compose.foundation.shape.RoundedCornerShape
         verticalArrangement=Arrangement.spacedBy(5.dp)) {
         Text("Channel Lists",style=MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-            DetailCommand({mode="EPG"},selected=mode=="EPG") { Text("EPG") }
+            DetailCommand({mode="EPG";epgGroupsOpen=false},selected=mode=="EPG") { Text("EPG") }
             DetailCommand({mode="Favourites"},selected=mode=="Favourites") { Text("Favourites") }
             DetailCommand({mode="Groups"; group=null},modifier=Modifier.focusRequester(focus),selected=mode=="Groups") { Text("Groups") }
         }
         when {
-            mode=="EPG" -> Box(Modifier.weight(1f)) { guide() }
+            mode=="EPG" && epgGroupsOpen -> {
+                DetailCommand({
+                    epgGroupsOpen=false
+                    restoreGuideFocus=true
+                },modifier=Modifier.focusRequester(backToGuideFocus)) { Text("Back to EPG") }
+                LazyColumn(Modifier.weight(1f)) {
+                    items(groups) { name ->
+                        PaneItem(epgGroup==name,{
+                            epgGroup=name
+                            epgGroupsOpen=false
+                            restoreGuideFocus=true
+                        }) { Text(name.ifBlank{"Uncategorised"}) }
+                    }
+                    if (groups.isEmpty()) item { Text("No channel groups") }
+                }
+                LaunchedEffect(Unit) { withFrameNanos {}; runCatching { backToGuideFocus.requestFocus() } }
+            }
+            mode=="EPG" -> Box(Modifier.weight(1f)) {
+                guide(epgChannels) {
+                    DetailCommand({epgGroupsOpen=true},modifier=Modifier.focusRequester(epgGroupFocus)) {
+                        Text("Groups · "+epgGroup?.ifBlank { "Uncategorised" }.orEmpty(),
+                            modifier=Modifier.widthIn(max=170.dp),maxLines=1,overflow=TextOverflow.Ellipsis)
+                    }
+                }
+                LaunchedEffect(restoreGuideFocus) {
+                    if (restoreGuideFocus) {
+                        withFrameNanos {}
+                        runCatching { epgGroupFocus.requestFocus() }
+                        restoreGuideFocus=false
+                    }
+                }
+            }
             mode=="Groups" && group==null -> LazyColumn(Modifier.weight(1f)) {
                 items(groups) { name ->
                     PaneItem(false,{group=name}) { Text(name.ifBlank{"Uncategorised"}) }

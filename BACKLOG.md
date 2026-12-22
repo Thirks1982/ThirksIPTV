@@ -29,6 +29,8 @@ Consolidated 21 December 2026. Read only relevant sections. [DECISIONS.md](DECIS
 - [ ] YouTube trailers: default captions to Off and provide an in-app captions toggle where the embedded player API supports it. Investigate automatic captions and account/player defaults; document limitations if the embed cannot reliably disable captions. Test Fire TV remote and Android touch, including reopening trailers and switching content.
 
 - [x] 0.23.58 · Keep mini-player Menu to Full screen and Close content, centre the fullscreen banner and group the bottom controls. Open Channel Lists beside the mini player with EPG, Favourites and Groups.
+- [x] 0.23.59 · Add Groups inside the player EPG to filter its grid without leaving playback. Start with the playing channel's group.
+- [ ] Review compact Playback options mockups before implementing the redesign.
 - [ ] Verify channel browsing, switching and fullscreen return with one live stream on Fire TV.
 - [ ] Fire TV SurfaceView decoder startup/audio-only regression: retain TextureView handoff until repeated starts and HDR/Dolby Vision verified.
 - [ ] Verify Atmos/HDR badges, diagnostics, bounded recovery, single-session handoff, quality learning, preferred variants, merging/unmerging, shared favourites/history/EPG, fallback, HLS and VOD on TV/mobile. Audit shipped features before changes.

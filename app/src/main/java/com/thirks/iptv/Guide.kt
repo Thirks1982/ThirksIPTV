@@ -87,8 +87,8 @@ import kotlinx.coroutines.delay
             Text(date.format(start),color=Theme.accent)
         }
         Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+            groupCommand()
             if(tv) {
-                groupCommand()
                 TvCommand(onClick={offset=(offset-3).coerceAtLeast(-72)}){Text("‹ 3h")}
                 TvCommand(onClick={offset=0}){Text("Now")}
                 TvCommand(onClick={offset=(offset+3).coerceAtMost(48)}){Text("3h ›")}
