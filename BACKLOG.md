@@ -25,6 +25,7 @@ Consolidated 21 December 2026. Read only relevant sections. [DECISIONS.md](DECIS
 - [ ] Live scores sidebar and wider combat Focus remain proposals/deferred; no implementation without approval.
 
 ## Playback, Live TV and device acceptance
+- [ ] Detect native 4:3 video and stable black side bars baked into widescreen feeds. Offer dismissible Crop to fill and Stretch to fill suggestions, with Keep original as the default. Apply the selected aspect override only to the current channel and restore the configured default on every channel switch. Check detection and playback performance on Fire TV, including SurfaceView.
 - [ ] Default subtitles to Off for Live TV, movies, TV shows and Add ons, including streams with default/forced subtitle flags where player control permits. Provide an explicit subtitle Off option during playback; respect deliberate user selection for the current playback session. Audit existing subtitle preferences before changing persistence.
 - [ ] YouTube trailers: default captions to Off and provide an in-app captions toggle where the embedded player API supports it. Investigate automatic captions and account/player defaults; document limitations if the embed cannot reliably disable captions. Test Fire TV remote and Android touch, including reopening trailers and switching content.
 
