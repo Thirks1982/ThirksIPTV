@@ -29,6 +29,7 @@ Owner wants one shared personal app experience across living-room TV, bedroom TV
 - [ ] Wider Dark Glass rollout after individual design approval; realistic source-backed previews only, no aspirational mockups. Android/Fire TV only.
 
 ## Home and discovery
+- [x] 0.23.67 · Hold OK or long-press a release card for Not interested. Restore hidden movies and shows in Settings → Release discovery. Verify remote focus after hiding the last card and synced preferences on upgraded devices.
 - [x] 0.23.66 · Phase 3A release discovery. TVmaze and TMDB, UK provider evidence, catalogue matches, five configurable Home rows and Settings → Release discovery. See [scope and checks](docs/RELEASE_DISCOVERY.md).
 - [ ] Verify live TVmaze coverage and memory on Fire TV, GB digital dates and JustWatch offers, offline Home and multi-device reuse. Compare startup with 0.23.64 and repeat the pending 0.23.63 sync checks above.
 - [ ] Audit 6C Next Up, unified Continue Watching, Because you watched, recommendations, watched exclusion, availability and deduplication.

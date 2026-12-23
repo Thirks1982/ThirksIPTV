@@ -1,5 +1,7 @@
 package com.thirks.iptv
 
+import kotlinx.coroutines.launch
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -297,14 +299,21 @@ private val blue: Color get() = Theme.accent
     }
 }
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-@Composable internal fun Modifier.homeActions(item:Channel, continuing:Boolean=false, open:()->Unit):Modifier {
-    if (!continuing && item.type!="movie") return clickable(onClick=open)
+@Composable internal fun Modifier.homeActions(item:Channel, continuing:Boolean=false, notInterested:(()->Unit)?=null, open:()->Unit):Modifier {
+    if (notInterested==null && !continuing && item.type!="movie") return clickable(onClick=open)
     var menu by remember(item) { mutableStateOf(false) }
     if (menu) AlertDialog(
         onDismissRequest={menu=false},
         title={Text(cleanPosterTitle(item.name),maxLines=2,overflow=TextOverflow.Ellipsis)},
         text={
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                if (notInterested != null) {
+                    val show = item.type=="series" || item.type=="stremio" && item.group=="series"
+                    Tile(if (show) "Not interested · Hide entire show" else "Not interested · Hide movie") {
+                        menu=false
+                        notInterested()
+                    }
+                }
                 if (continuing) Tile("Remove from Continue watching") {
                     menu=false
                     Library.hideFromContinue(item)
@@ -451,7 +460,7 @@ private object HomeCache {
 @Composable internal fun HomeScreen(count: Int, recent: List<Channel>, cont: List<WatchProgress>, watch: List<Channel>, live: List<Channel>, libraryMovies: List<Channel>, series: List<Channel>,
                            onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit, wide:Boolean=false, onHomeArt: (List<String>) -> Unit, onFixturePlay: (SportEvent,Channel) -> Unit, active: Boolean, navigationFocused: Boolean, catalogueLoading: Boolean,
     navigation: HomeNavigation, liveQuality: LiveQuality, playing: Channel?, guideRevision: Int, releaseRows: Map<HomeRow,List<ReleaseCard>>,
-    openRelease: (ReleaseCard) -> Unit,
+    openRelease: (ReleaseCard) -> Unit, hideRelease: (Release) -> Unit,
     guideSources: (Channel) -> List<Channel>, onGuideVisible: (Boolean) -> Unit,
     homeSources:HomeSources, favouriteLive:List<Channel>, onPinOpen:(HomePin)->Unit, openMyTeams: () -> Unit
 ) {
@@ -810,6 +819,7 @@ private object HomeCache {
     val rowKeys by rememberUpdatedState(
         displaySlots + (if (count == 0) listOf("connect") else emptyList()) + "customise"
     )
+    val focusScope = rememberCoroutineScope()
     val restoreTarget = remember { navigation.lastFocus }
     LaunchedEffect(restoreTarget) {
         if (restoreTarget == null || !isTelevision(context)) return@LaunchedEffect
@@ -847,7 +857,20 @@ private object HomeCache {
                         }
                     }
                     HomeRow.NewMovies, HomeRow.NewShows, HomeRow.Returning, HomeRow.ComingSoon, HomeRow.NewEpisodes ->
-                        Section(section.label) { ReleaseRow(releaseRows[section].orEmpty(), openRelease, focusRow) }
+                        Section(section.label) {
+                            val cards = releaseRows[section].orEmpty()
+                            ReleaseRow(cards, openRelease, { title ->
+                                val index = cards.indexOfFirst { it.item == title }
+                                val neighbour = cards.getOrNull(index + 1) ?: cards.getOrNull(index - 1)
+                                hideRelease(title)
+                                if (isTelevision(context)) focusScope.launch {
+                                    withFrameNanos { }
+                                    val target = neighbour?.let { HomeNavigation.Target(slot, it.item.canonical) }
+                                        ?: navigation.requesters.keys.firstOrNull { it.row != slot && it.row in rowKeys }
+                                    if (target != null) navigation.restore(target)
+                                }
+                            }, focusRow)
+                        }
                     HomeRow.FavouriteLive -> Section(section.label) {
                         CardRow(favouriteLive,false,170,onPlay,focusRow)
                     }

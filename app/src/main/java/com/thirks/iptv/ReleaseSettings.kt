@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -15,11 +17,29 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 
 internal const val RELEASE_STORE = "release_discovery"
+internal data class HiddenRelease(val canonical: String, val label: String)
+
+internal data class ReleaseVisibility(
+    val hidden: Map<String, HiddenRelease> = emptyMap(),
+    val respectHidden: Boolean = true
+) {
+    fun hide(item: Release): ReleaseVisibility {
+        val type = if (item.movie) "Movie" else "TV show"
+        val label = listOf(item.name, item.year, type).filter { it.isNotBlank() }.joinToString(" · ")
+        return copy(hidden = hidden + (item.key to HiddenRelease(item.canonical, label)), respectHidden = true)
+    }
+
+    fun restore(key: String) = copy(hidden = hidden - key)
+}
+
 internal data class ReleaseOptions(
     val movies: Boolean = true, val tv: Boolean = true, val cadence: String = "Mon & Fri",
     val recent: Int = 14, val upcoming: Int = 30, val ukOnly: Boolean = false,
-    val localOnly: Boolean = false, val following: Boolean = false, val subscriptions: Boolean = false
+    val localOnly: Boolean = false, val following: Boolean = false, val subscriptions: Boolean = false,
+    val visibility: ReleaseVisibility = ReleaseVisibility()
 ) {
+    // A local dismissal must not interrupt an in-flight refresh or invalidate catalogue matches.
+    fun withoutVisibility() = copy(visibility = ReleaseVisibility())
     fun enabled(feed: String) = if (feed == "movies") movies else tv
     fun due(batch: ReleaseBatch, now: Long): Long? {
         if (cadence == "Manual") return null
@@ -89,6 +109,8 @@ internal class ReleaseState(private val ctx: Context) {
         prefs.edit().putString("options", codecRelease.toJson(value)).apply()
     }
 
+    fun hide(item: Release) = save(options.copy(visibility = options.visibility.hide(item)))
+
     fun saveServices(value: List<String>) {
         services = value
         WhereToWatchPrefs.saveServices(ctx, value)
@@ -112,7 +134,7 @@ internal class ReleaseState(private val ctx: Context) {
 
     suspend fun refresh() {
         val request = manual
-        val settings = options
+        val settings = options.withoutVisibility()
         val now = System.currentTimeMillis()
         val due = batches.filter { (feed, old) ->
             settings.enabled(feed) && if (request.isNotEmpty()) request == feed || request == "both"
@@ -141,7 +163,7 @@ internal class ReleaseState(private val ctx: Context) {
                         Triple(fresh, source.incomplete, encoded)
                     }
                     while (HomeDiagnostics.navigating()) delay(300)
-                    if (options != settings || batches[feed] != old) return
+                    if (options.withoutVisibility() != settings || batches[feed] != old) return
                     prefs.edit().putString(feed, raw).apply()
                     batches = batches + (feed to batch)
                     retry.remove(feed)
@@ -165,7 +187,7 @@ internal fun rememberReleases(allowed: Boolean, settingsOpen: Boolean): ReleaseS
     val ctx = LocalContext.current.applicationContext
     val state = remember { ReleaseState(ctx) }
     LaunchedEffect(CloudSync.applied, settingsOpen) { state.load() }
-    LaunchedEffect(state.ready, allowed, state.options, state.manual, CloudSync.applied) {
+    LaunchedEffect(state.ready, allowed, state.options.withoutVisibility(), state.manual, CloudSync.applied) {
         if (!state.ready || !allowed) return@LaunchedEffect
         if (state.manual.isEmpty()) {
             delay(7000)
@@ -185,6 +207,7 @@ internal fun ReleaseSettings(state: ReleaseState) {
     if (!state.ready) return
     val context = LocalContext.current
     val o = state.options
+    HiddenReleases(o.visibility) { state.save(o.copy(visibility = it)) }
     SettingsCheckRow("Discover UK digital movies", o.movies) { state.save(o.copy(movies = it)) }
     SettingsCheckRow("Discover TV shows and episodes", o.tv) { state.save(o.copy(tv = it)) }
     @Composable fun choices(title: String, values: List<String>, current: String, change: (String) -> Unit) {
@@ -241,4 +264,34 @@ internal fun ReleaseSettings(state: ReleaseState) {
         val link = android.net.Uri.parse("https://www.tvmaze.com/")
         runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, link)) }
     }) { Text("TVmaze.com") }
+}
+
+@Composable
+private fun HiddenReleases(visibility: ReleaseVisibility, save: (ReleaseVisibility) -> Unit) {
+    var manage by remember { mutableStateOf(false) }
+    val hidden = visibility.hidden
+    Text("Hold OK or long-press a release card and choose Not interested to hide a movie or an entire TV show.")
+    if (hidden.isEmpty()) return
+    SettingsCheckRow("Respect Not interested", visibility.respectHidden) {
+        save(visibility.copy(respectHidden = it))
+    }
+    SettingsButton({ manage = true }) { Text("Manage hidden titles (${hidden.size})") }
+    if (manage) AlertDialog(
+        onDismissRequest = { manage = false },
+        title = { Text("Hidden from release rows") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(hidden.entries.sortedBy { it.value.label.lowercase() }, key = { it.key }) { entry ->
+                    SettingsButton({
+                        if (hidden.size == 1) manage = false
+                        save(visibility.restore(entry.key))
+                    }) { Text("Restore · ${entry.value.label}") }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { manage = false; save(ReleaseVisibility()) }) { Text("Restore all") }
+        },
+        confirmButton = { TextButton(onClick = { manage = false }) { Text("Done") } }
+    )
 }

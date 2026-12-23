@@ -277,7 +277,7 @@ fun cleanPosterTitle(name: String): String {
     repeat(5) { title=title.replace(vodPrefix,"").trim() }
     return title.replace(Regex("""\s*\((?:19|20)\d{2}\)\s*$"""),"").trim().ifBlank { name }
 }
-@Composable fun MediaCard(c: Channel, poster: Boolean, onFocused: ((Channel)->Unit)?=null, home:Boolean=false, displayName:String?=null, modifier: Modifier = Modifier, compactCatalogue:Boolean=false, action: () -> Unit) {
+@Composable fun MediaCard(c: Channel, poster: Boolean, onFocused: ((Channel)->Unit)?=null, home:Boolean=false, displayName:String?=null, modifier: Modifier = Modifier, compactCatalogue:Boolean=false, notInterested:(()->Unit)?=null, action: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val tv=isTelevision(LocalContext.current)
     val compact=tv && compactCatalogue && poster
@@ -291,7 +291,7 @@ fun cleanPosterTitle(name: String): String {
             }
             poster && !focused -> Modifier
             else -> Modifier.glass(RoundedCornerShape(12.dp), focused, Color.Transparent)
-        }).then(if(home) Modifier.homeActions(c,open=action) else Modifier.clickable(onClick=action)).padding(if(compact) 3.dp else if (home && poster) 6.dp else if (poster) 4.dp else 10.dp)) {
+        }).then(if(home) Modifier.homeActions(c,notInterested=notInterested,open=action) else Modifier.clickable(onClick=action)).padding(if(compact) 3.dp else if (home && poster) 6.dp else if (poster) 4.dp else 10.dp)) {
         if(poster) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f/3f).clip(RoundedCornerShape(10.dp)).background(navy), contentAlignment=Alignment.Center) {
                 Text(c.name.take(2).uppercase(), color=muted, style=MaterialTheme.typography.headlineMedium)
@@ -2148,7 +2148,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 { select(it) },wide=wide,onHomeArt={ homeArt.value=it },onFixturePlay=::playHomeMatch,
                     active=startup.firstFrame && homeActive && playing==null, navigationFocused=wide && headerFocused,
                     catalogueLoading=startup.loadingCatalogue || movieState.homeRows==null || seriesState.homeRows==null,
-                    navigation=homeNavigation, liveQuality=liveQuality, playing=playing, guideRevision=tick, releaseRows=releaseRows,
+                    navigation=homeNavigation, liveQuality=liveQuality, playing=playing, guideRevision=tick, releaseRows=releaseRows, hideRelease=releases::hide,
                     openRelease={ card ->
                         // Keep the precise match. A second lookup by provider ID alone
                         // could select a different group after a conflict or a refresh.

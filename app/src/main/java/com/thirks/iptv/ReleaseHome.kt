@@ -42,7 +42,7 @@ internal fun releaseRows(
         items.sortedWith(compareByDescending<Release> { it.key in matches.personal }
             .thenByDescending { it.preferred(services) }
             .thenBy { if (upcoming) LocalDate.parse(it.day).toEpochDay() else -LocalDate.parse(it.day).toEpochDay() }
-            .thenByDescending { it.rank }).distinctBy { it.canonical }.take(30).map { r ->
+            .thenByDescending { it.rank }).distinctBy { it.canonical }.map { r ->
             val group = matches.group(r)
             val channel = group?.let { it.card(it.listings.first()) } ?: r.channel()
             val sources = group?.listings?.map { if (it.meta == null) "IPTV" else "Add ons" }
@@ -67,10 +67,20 @@ internal fun releaseRows(
     }
 }
 
+// Use the original provider key even when enrichment adds or changes an external ID.
+// The canonical ID also catches the same show listed under another source key.
+internal fun visibleReleases(rows: Map<HomeRow,List<ReleaseCard>>, visibility: ReleaseVisibility): Map<HomeRow,List<ReleaseCard>> {
+    val hidden = if (visibility.respectHidden) visibility.hidden else emptyMap()
+    val canonical = hidden.values.mapTo(hashSetOf()) { it.canonical }
+    return rows.mapValues { (_, cards) ->
+        cards.asSequence().filterNot { it.item.key in hidden || it.item.canonical in canonical }.take(30).toList()
+    }.filterValues { it.isNotEmpty() }
+}
+
 @Composable
 internal fun rememberReleaseRows(state: ReleaseState, movies: CatalogueState, shows: CatalogueState,
                                  watch: List<Channel>, recent: List<Channel>): Map<HomeRow,List<ReleaseCard>> {
-    val options = state.options
+    val options = state.options.withoutVisibility()
     val now = state.clock
     val today = Instant.ofEpochMilli(now).atZone(ukZone).toLocalDate()
     val batches = state.batches
@@ -98,17 +108,18 @@ internal fun rememberReleaseRows(state: ReleaseState, movies: CatalogueState, sh
         while (HomeDiagnostics.navigating()) delay(250)
         value = prepared
     }
-    return rows
+    val visibility = state.options.visibility
+    return remember(rows, visibility) { visibleReleases(rows, visibility) }
 }
 
 @Composable
-internal fun ReleaseRow(cards: List<ReleaseCard>, open: (ReleaseCard) -> Unit, focus: (Channel) -> Unit) {
+internal fun ReleaseRow(cards: List<ReleaseCard>, open: (ReleaseCard) -> Unit, hide: (Release) -> Unit, focus: (Channel) -> Unit) {
     val compact = compactHomeTv()
     LazyRow(state = homeRowState(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(cards, key = { it.item.canonical }) { card ->
             Column(Modifier.width((if (compact) 130.dp else 150.dp) * LocalHomeSize.current.scale)) {
                 MediaCard(card.channel, true, focus, home = true, displayName = card.item.name,
-                    modifier = homeFocus(card.item.canonical), compactCatalogue = compact) { open(card) }
+                    modifier = homeFocus(card.item.canonical), compactCatalogue = compact, notInterested = { hide(card.item) }) { open(card) }
                 Text(card.date, style = MaterialTheme.typography.labelMedium)
                 Row {
                     if (card.logo.isNotEmpty()) AsyncImage(card.logo, null, Modifier.size(24.dp).padding(end = 3.dp))

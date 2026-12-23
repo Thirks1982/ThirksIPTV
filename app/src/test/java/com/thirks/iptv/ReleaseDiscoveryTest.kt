@@ -112,4 +112,38 @@ class ReleaseDiscoveryTest {
         assertEquals(remote,reconcile(item(now+1),remote,emptyMap(),emptySet()))
         assertEquals(remote,reconcile(item(now-1),remote,emptyMap(),setOf(Part.SERVICES),now=now))
     }
+
+    @Test fun hideWholeShowAcrossDatesSourcesAndRefreshes() {
+        val future = show.copy(day="2026-12-24", season=3, maze=33)
+        val episode = show.copy(kind=ReleaseKind.Episode, episode=2, imdb="", tmdb=0)
+        val remake = show.copy(maze=80, imdb="tt7654321", tmdb=90, year="2026")
+        val movie = Release(show.name, day, show.year, ReleaseKind.Movie, tmdb=show.maze)
+        val items = listOf(show, future, episode, remake, movie)
+        val rows = releaseRows(items,LocalDate.parse(day),ReleaseOptions(),emptyList(),ReleaseMatches(items),now)
+        val hidden = ReleaseVisibility().hide(show)
+        val result = visibleReleases(rows,hidden)
+        assertEquals(setOf(HomeRow.Returning,HomeRow.NewMovies),result.keys)
+        assertEquals(remake,result.getValue(HomeRow.Returning).single().item)
+        assertEquals(movie,result.getValue(HomeRow.NewMovies).single().item)
+        assertEquals(rows,visibleReleases(rows,hidden.restore(show.key)))
+        assertEquals(rows,visibleReleases(rows,hidden.copy(respectHidden=false)))
+        assertFalse(HomeRow.NewMovies in visibleReleases(rows,hidden.hide(movie)))
+    }
+
+    @Test fun hiddenTitlesSurviveSettingsRoundTripWithoutChangingSchedule() {
+        val gson = Gson()
+        val old = gson.fromJson("""{"cadence":"Manual","recent":7}""",ReleaseOptions::class.java)
+        assertTrue(old.visibility.hidden.isEmpty())
+        val saved = old.copy(visibility=old.visibility.hide(show))
+        assertEquals(saved,gson.fromJson(gson.toJson(saved),ReleaseOptions::class.java))
+        assertEquals(old,saved.withoutVisibility())
+        assertNull(saved.due(ReleaseBatch(),now))
+    }
+
+    @Test fun hidingOneCardRevealsNextCachedCard() {
+        val items = (1..31).map { Release("Movie $it",day,"2026",ReleaseKind.Movie,tmdb=it) }
+        val rows = releaseRows(items,LocalDate.parse(day),ReleaseOptions(),emptyList(),ReleaseMatches(items),now)
+        val visible = visibleReleases(rows,ReleaseVisibility().hide(items.first()))
+        assertEquals(items.drop(1),visible.getValue(HomeRow.NewMovies).map { it.item })
+    }
 }

@@ -4,6 +4,14 @@ Settings → Release discovery controls movies and TV independently. Both start 
 
 Customise Home controls order, visibility and size for New Movies, New TV Shows, Returning TV Shows, Coming Soon and New Episodes. Empty rows disappear. A title can have separate events such as a recent premiere and a future episode. Local badges describe a matching catalogue **title**. They do not guarantee an episode, playable link or entitlement. Open details for sources and watchlist actions.
 
+## Not interested · 0.23.67
+
+Hold OK on the remote or long-press a movie or show in any of the five release rows. Choose **Not interested**. For TV, this hides the whole show across release rows, including future episodes and seasons. Regular OK still opens details. Search, catalogue browsing, watchlist, history, Continue Watching and other Home rows are unaffected.
+
+Under **Settings → Release discovery**, choose **Manage hidden titles** to restore one title or all of them. Turn off **Respect Not interested** to see all titles temporarily. Choosing Not interested again re-enables filtering. Hidden titles use source and external identifiers, so an unrelated remake with the same name stays visible.
+
+Hiding works offline, survives refreshes and leaves the cached data intact. The list follows the existing release preferences when release sharing and Dropbox Streaming services sync are enabled. Upgrade devices before editing these preferences, as 0.23.66 can discard the new list when saving settings. Concurrent settings edits use the existing Dropbox conflict rules.
+
 ## Evidence and limits
 
 - [TVmaze](https://www.tvmaze.com/) supplies worldwide air dates under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/). TVmaze-derived schedule summaries are grouped, filtered and shared under the same licence. Daily web schedules cover recent releases and tomorrow. The streamed full schedule covers future listings and is reused for up to 24 hours. Initial history is limited to web listings. Regular episode one starts a series or season. Year-numbered seasons need the premiere year to classify a debut. Same-day drops share a card. TV dates can move and follow the source air date.
