@@ -49,3 +49,12 @@ Consolidated 21 December 2026. Read only relevant sections. [DECISIONS.md](DECIS
 
 ## Acceptance and historical lookup
 Use TEST_PLAN.md for targeted device checks. Older per-version checks and original feature proposals are retained in the archive, including partial acceptance review of 17 December and releases through 0.23.55. Consult specific historical sections only when a regression, decision conflict, migration or compatibility question requires it. No historical test status has been promoted to passed.
+
+## Optional Gemini AI enrichment — approved for staged investigation
+- [ ] AI.0: verify current Gemini API models, Search grounding, URL/image discovery, structured output, free-tier quotas, billing, attribution, privacy and caching terms. Test real responses in AI Studio before implementation; never commit keys. Separately evaluate Gemini CLI as a development agent using AGENTS.md.
+- [ ] AI.1: optional shared enrichment engine, disabled by default, user-configured key, economy model, bounded request/token budgets, usage display, deduplication, permitted caching and negative lookup cache, manual refresh, graceful fallback. No credentials, private stream URLs, VPN data or viewing history sent without appropriate consent.
+- [ ] AI.2: missing sports artwork first; discover official event artwork and verified portraits, validate identity, provenance, URL, dimensions and reuse rights; compose local fallback banners. No fabricated portraits or official posters.
+- [ ] AI.3: missing sports cards, UK broadcaster schedules, biographies, honours and sourced reports; validate against existing providers, distinguish confirmed from suggested data, retain ESPN/live APIs for scores. No invented results or automatic playback based on AI claims.
+- [ ] AI.4: discover new cinema/digital/UK streaming releases and returning series; cross-check TMDB and available sources, distinguish release from watch availability; optional daily cached Home collections.
+- [ ] AI.5–7 later: catalogue identity matching, recommendations/smart collections, natural-language search and diagnostics. Review separately before implementation.
+- Existing providers first; no per-scroll or per-focus AI requests. Batch where supported, respect quota and source terms; do not persist grounded results or images unless permitted. Present research and implementation plan for owner approval before production changes. Keep current 4K/Settings priority unchanged pending explicit reprioritisation.
