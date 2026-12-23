@@ -7,6 +7,11 @@ on:
       - '**.zip'
       - '**.md'
   workflow_dispatch:
+    inputs:
+      networking_test:
+        description: Sign the Phase 2 test APK on feature/core-networking-hygiene
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -45,15 +50,15 @@ jobs:
           gradle-version: '8.7'
 
       - name: Check ThirksIPTV compilation
-        if: github.ref != 'refs/heads/main'
+        if: github.ref != 'refs/heads/main' && !(github.ref == 'refs/heads/feature/core-networking-hygiene' && inputs.networking_test)
         run: bash scripts/check.sh
 
       - name: Build ThirksIPTV for signing
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || (github.ref == 'refs/heads/feature/core-networking-hygiene' && inputs.networking_test)
         run: bash scripts/release.sh
 
       - name: Sign APK
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || (github.ref == 'refs/heads/feature/core-networking-hygiene' && inputs.networking_test)
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -75,7 +80,7 @@ jobs:
           "$SIGNER" verify --verbose release/ThirksIPTV.apk
 
       - name: Upload signed APK
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || (github.ref == 'refs/heads/feature/core-networking-hygiene' && inputs.networking_test)
         uses: actions/upload-artifact@v4
         with:
           name: ThirksIPTV
