@@ -37,7 +37,7 @@
         <package android:name="com.channel4.ondemand"/>
         <package android:name="com.channel4.ondemand.tv"/>
     </queries>
-    <application android:largeHeap="true" android:banner="@drawable/banner" android:roundIcon="@drawable/logo_mark" android:icon="@drawable/logo_mark" android:allowBackup="false" android:label="ThirksIPTV" android:usesCleartextTraffic="true"
+    <application android:largeHeap="true" android:banner="@drawable/banner" android:roundIcon="@drawable/logo_mark" android:icon="@drawable/logo_mark" android:allowBackup="false" android:label="${appLabel}" android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/>

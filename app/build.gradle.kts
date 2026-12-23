@@ -4,6 +4,9 @@ android {
     compileSdk = 34
     defaultConfig {
         applicationId = "com.thirks.iptv"
+        val standaloneTest = providers.gradleProperty("standaloneTest").orNull == "true"
+        if (standaloneTest) applicationIdSuffix = ".test"
+        manifestPlaceholders["appLabel"] = if (standaloneTest) "ThirksIPTV Test" else "ThirksIPTV"
         minSdk = 23   // Fire OS 5+
         targetSdk = 34
         // Each CI run and rerun has a distinct, increasing Android version code.
