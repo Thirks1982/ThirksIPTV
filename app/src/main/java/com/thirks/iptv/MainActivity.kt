@@ -1827,7 +1827,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 val tv = isTelevision(ctx)
                 var section by remember { mutableStateOf("Appearance") }
                 fun fieldMod(i:Int):Modifier=Modifier
-                val sections=listOf("Appearance","Updates","Provider","VPN","Dropbox Sync & Backup","Playback","Storage","API settings","Sports","Diagnostics","Library","History")
+                val sections=listOf("Appearance","Updates","Provider","VPN","Dropbox Sync & Backup","Playback","Storage","API settings","Google AI","Sports","Diagnostics","Library","History")
                 val sectionScroll=key(section) { rememberScrollState() }
                 Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -1967,6 +1967,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     TextButton(onClick={Theme.resetMenu()}){Text("Reset menu order")}
                     }
                     if(section=="API settings") ApiSettings()
+                    if(section=="Google AI") GeminiSettings()
                     if(section=="Sports") AlertList()
                     if(section=="Diagnostics") {
                         Text(HomeDiagnostics.describe())

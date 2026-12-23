@@ -2,6 +2,12 @@
 
 Owner-approved direction: optional shared AI, existing providers first; prioritise UFC/boxing artwork. Technical feasibility tested, not production acceptance. Prioritise cross-device sync and startup performance before AI; wider 4K/Settings refinement parked. No keys or raw response signatures in repository.
 
+## 0.23.65 connection check
+
+Settings → Google AI. Enter a Gemini API key restricted to the Generative Language API, save, enable, then choose Test connection. The key stays in Keystore-encrypted local preferences outside the backup schema. Removing it also disables Gemini. Saving a replacement resets consent to off.
+
+Only the manual test sends a GET to the Gemini v1beta models endpoint using the API key header. It reads one page, shows a short list of model names and discards the body. No prompts, Search, generation, billing lookup, background calls or library data. Successful listing verifies model-list access only. Live device verification remains open.
+
 ## API and economics
 REST POST https://generativelanguage.googleapis.com/v1beta/interactions, x-goog-api-key header, JSON, store:false. Tested gemini-helium with google_search and thinking_level low/medium; gemini-3.5-flash-lite minimal without tools. Free grounding attempts returned quota errors; paid grounding succeeded. Free non-grounded matching succeeded. Verify current model availability, pricing, grounding allowance, attribution/search suggestions, retention and image rights before implementation. Owner reported £5 prepaid, auto reload off, actual research spend £0.17 and remaining balance £4.83. Tier ceiling is not an app budget.
 Illustrative estimates use Helium $1.50/$7.50 per million input/output (including thoughts), Lite $0.30/$2.50, GBP/USD conversion 0.79 GBP per USD, included grounding allowance, no tax. Not actual invoices.
