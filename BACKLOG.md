@@ -2,6 +2,9 @@
 
 Consolidated 21 December 2026. Read only relevant sections. [DECISIONS.md](DECISIONS.md) governs approved defaults; [DESIGN.md](DESIGN.md) governs approved UI. Historical implementation claims and individual release notes are preserved verbatim in [archive](docs/archive/BACKLOG-through-2026-12-21.md). Do not read archive routinely. Audit current code before implementing any item; unchecked means outstanding or unverified, not necessarily missing. No new feature approval is implied by consolidation.
 
+## Cross-device product direction
+Owner wants one shared personal app experience across living-room TV, bedroom TV and Android mobile. Treat Dropbox encrypted sync as a cross-cutting requirement for new persistent features: classify shared versus device-local data, preserve existing approved sync scope and consent, audit progress/history/watchlist/favourites/channel preferences/catalogue identity/Home/sports/AI results and usage. Keep hardware-specific rendering/playback settings and active sessions local. Design for incremental sync, offline changes, conflict/deletion handling and freshness; verify three-device resume and single-connection handoff. Review existing Dropbox implementation before expanding scope; no silent provider/VPN credential sharing or automatic playback transfer. Detailed conflict policy and device overrides require design review. Existing 4K/Settings priority retained; revisit Dropbox acceptance before expanding shared features.
+
 ## Current priority — 4K and Settings
 - [ ] 8A: verify actual Fire TV Cube Gen 3 UI rendering versus video output, density, GPU/memory and artwork pipeline; source-backed previews and shared design foundations. No forced 4K or production changes before approval.
 - [ ] Settings: inventory existing settings, compact two-pane TV layout, search, focus, prominent VPN controls, responsive mobile, preserve values and backup compatibility. Audit already shipped Settings changes first.
