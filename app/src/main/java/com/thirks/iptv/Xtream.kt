@@ -102,7 +102,7 @@ class XtreamClient(private val x: Xtream) {
     /** Catch-up (timeshift). Provider-local time; adjust if your provider is in another timezone. */
     fun catchupUrl(streamId: String, startMs: Long, minutes: Long): String {
         val f = SimpleDateFormat("yyyy-MM-dd:HH-mm", Locale.US).format(Date(startMs))
-        return "$base/timeshift/${x.user}/${x.pass}/$minutes/$f/$streamId.ts"
+        return "$base/timeshift/${StreamUrl.segment(x.user)}/${StreamUrl.segment(x.pass)}/$minutes/$f/$streamId.ts"
     }
     fun epgStream() = open("xmltv.php?$auth")
 }

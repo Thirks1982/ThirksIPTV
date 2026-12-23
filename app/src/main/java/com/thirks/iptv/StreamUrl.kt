@@ -5,7 +5,7 @@ import java.net.URLEncoder
 
 /** Resolve only recognised Xtream media paths; leave M3U, add-ons and catch-up untouched. */
 object StreamUrl {
-    private fun segment(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+    internal fun segment(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
     fun build(account: Xtream, kind: String, id: String, extension: String): String {
         require(kind in setOf("live", "movie", "series"))
         require(id.matches(Regex("[0-9]+")) && extension.matches(Regex("[A-Za-z0-9]+")))
@@ -17,7 +17,7 @@ object StreamUrl {
     internal fun matchesAccount(url: String, account: Xtream): Boolean {
         val base = account.host.trim().trimEnd('/')
         val credentials = "${segment(account.user)}/${segment(account.pass)}"
-        return listOf("live", "movie", "series").any { url.startsWith("$base/$it/$credentials/") } ||
+        return listOf("live", "movie", "series", "timeshift").any { url.startsWith("$base/$it/$credentials/") } ||
             url.startsWith("$base/timeshift/${account.user}/${account.pass}/")
     }
 
