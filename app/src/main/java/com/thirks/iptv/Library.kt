@@ -50,10 +50,26 @@ object Library {
     }
     fun id(c: Channel) = if (c.type == "stremio") "stremio:${c.group}:${c.streamId}" else if (c.type == "series") "series:" + c.seriesId else c.type + ":" + c.streamId.ifBlank { c.name }
     private fun read(k: String): List<Channel> = runCatching { gson.fromJson(p.getString(k, "[]"), Array<Channel>::class.java).toList() }.getOrDefault(emptyList())
-    fun recent(): List<Channel> = if (::p.isInitialized) read("recent") else emptyList()
+    fun recent(): List<Channel> = if (::p.isInitialized) read("recent").take(20) else emptyList()
+
+    // The reset markers contain only v1 record digests and event times. The
+    // preference editor persists each marker and its position change together.
+    private const val RESET="progressReset:"
+    internal fun isReset(key:String)=key.startsWith(RESET)
+    internal fun resets(prefs:SharedPreferences):Map<String,Long> =
+        prefs.all.mapNotNull { (key,value) ->
+            if(key.startsWith(RESET) && value is Long) key.removePrefix(RESET) to value else null
+        }.toMap()
+    @Synchronized internal fun acknowledge(prefs:SharedPreferences,events:Map<String,Long>) {
+        if(events.isEmpty()) return
+        val edit=prefs.edit()
+        events.forEach { (id,ts) -> if(prefs.getLong(RESET+id,0L)==ts) edit.remove(RESET+id) }
+        edit.apply()
+    }
+
     val progressRevision = androidx.compose.runtime.mutableIntStateOf(0)
     fun hideFromContinue(c: Channel, hidden: Boolean = true) {
-        val rows = progress()
+        val rows = storedProgress()
         if (rows.none { id(it.item) == id(c) && it.hidden != hidden }) return
         val updated = rows.map { if (id(it.item) == id(c)) it.copy(hidden = hidden) else it }
         p.edit().putString("progress", gson.toJson(updated)).apply()
@@ -75,7 +91,13 @@ object Library {
     fun addRecent(c: Channel) {
         if (!::p.isInitialized || c.url.isBlank()) return
         if (c.type != "live") hideFromContinue(c, false)
-        p.edit().putString("recent", gson.toJson((listOf(c) + read("recent").filter { id(it) != id(c) }).take(20))).apply()
+        val entry=gson.toJsonTree(c).asJsonObject.apply { addProperty("recentAt",System.currentTimeMillis()) }
+        val previous=runCatching {
+            com.google.gson.JsonParser.parseString(p.getString("recent","[]")).asJsonArray
+                .filter { id(gson.fromJson(it,Channel::class.java))!=id(c) }
+        }.getOrDefault(emptyList())
+        val recent=listOf(entry)+previous
+        p.edit().putString("recent", gson.toJson(if(CloudSync.retaining(Part.HISTORY)) recent else recent.take(20))).apply()
     }
     fun watch(): List<Channel> = if (::p.isInitialized) read("watch") else emptyList()
     fun inWatch(w: List<Channel>, c: Channel) = w.any { id(it) == id(c) }
@@ -85,21 +107,29 @@ object Library {
     }
 
     /** Items you stopped part-way through, newest first. */
-    fun progress(): List<WatchProgress> = if (::p.isInitialized)
+    fun progress(): List<WatchProgress> = storedProgress().take(30)
+    private fun storedProgress(): List<WatchProgress> = if (::p.isInitialized)
         runCatching { gson.fromJson(p.getString("progress", "[]"), Array<WatchProgress>::class.java).filterNotNull() }.getOrDefault(emptyList()) else emptyList()
     /** Remembers where you got to. Under 30 seconds or fully played counts as not started or finished, so it is cleared. */
-    fun savePos(c: Channel, pos: Long, dur: Long) {
+    @Synchronized fun savePos(c: Channel, pos: Long, dur: Long) {
         if (!::p.isInitialized || c.type == "live" || c.url.isBlank() || dur <= 0) return
-        val rows = progress()
+        val rows = storedProgress()
         val hidden = rows.any { id(it.item) == id(c) && it.hidden }
         val rest = rows.filter { id(it.item) != id(c) }
         val done = pos >= dur
         if (completedMovie(c,pos,dur) && rows.none { id(it.item)==id(c) && completedMovie(it.item,it.pos,it.dur) }) {
             setWatched(c,true)
         }
-        val list = if (pos < 30_000 || done) rest else listOf(WatchProgress(c, pos, dur, System.currentTimeMillis(), hidden)) + rest
+        val now=System.currentTimeMillis()
+        val cleared=pos < 30_000 || done
+        if(cleared && !done && rows.size==rest.size) return
+        val list = if (cleared) rest else listOf(WatchProgress(c, pos, dur, now, hidden)) + rest
         if (rows.filter { it.showOnHome() }.map { id(it.item) } != list.filter { it.showOnHome() }.map { id(it.item) }) progressRevision.intValue++
-        p.edit().putString("progress", gson.toJson(list.sortedByDescending { it.ts }.take(30))).apply()
+        val ordered=list.sortedByDescending { it.ts }
+        val key=RESET+syncId("library","progress",id(c))
+        val edit=p.edit()
+        if(cleared) edit.putLong(key,now) else edit.remove(key)
+        edit.putString("progress",gson.toJson(if(CloudSync.retaining(Part.PROGRESS)) ordered else ordered.take(30))).apply()
     }
     fun resumeFrom(c: Channel): Long = progress().firstOrNull { id(it.item) == id(c) }?.pos ?: 0L
 }

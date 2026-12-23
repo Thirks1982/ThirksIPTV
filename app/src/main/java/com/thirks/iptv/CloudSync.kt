@@ -17,6 +17,22 @@ import java.util.Date
 private class SyncJournal(ctx:Context) {
     private val file=AtomicFile(File(ctx.noBackupFilesDir,"sync-base-v1"))
     private val alias="thirks.sync.base.v1"
+    // Only Dropbox ciphertext goes on disk. Its digest lives in the
+    // authenticated local journal next to the exact Dropbox revision.
+    private val mirror=AtomicFile(File(ctx.noBackupFilesDir,"sync-ciphertext-v1"))
+    fun cached(base:SyncBase?,file:Snapshot):ByteArray? {
+        if(base==null || !base.canReuse(file)) return null
+        return runCatching {
+            if(mirror.baseFile.length()!=file.size) return null
+            mirror.readFully().takeIf { ciphertextHash(it)==base.cipherHash }
+        }.getOrNull()
+    }
+    fun remember(bytes:ByteArray):String?=runCatching {
+        val output=mirror.startWrite()
+        try { output.write(bytes); mirror.finishWrite(output) }
+        catch(e:Exception) { mirror.failWrite(output); throw e }
+        ciphertextHash(bytes)
+    }.getOrNull()
     fun read():SyncBase? {
         if(!file.baseFile.exists() && !File(file.baseFile.path+".bak").exists()) return null
         val json=PassphraseCipher.open(deviceKey(alias,false),file.readFully())
@@ -34,7 +50,7 @@ private class SyncJournal(ctx:Context) {
         }
         check(file.readFully().contentEquals(bytes))
     }
-    fun clear()=file.delete()
+    fun clear() { mirror.delete(); file.delete() }
 }
 
 private class RetrySync:Exception()
@@ -49,6 +65,7 @@ internal object CloudSync {
     private var pending by mutableStateOf(false)
     private var last by mutableStateOf(0L)
     private var status by mutableStateOf("")
+    private var traffic by mutableStateOf("")
     private var enabled by mutableStateOf(Part.values().toSet())
     var applied by mutableIntStateOf(0)
         private set
@@ -57,18 +74,26 @@ internal object CloudSync {
     private var retry=15000L
     private val listeners=mutableListOf<SharedPreferences.OnSharedPreferenceChangeListener>()
 
+    fun retaining(part:Part)=auto && part in enabled
+
     @Synchronized fun start(ctx:Context) {
         if(!::app.isInitialized) {
+            generation++
             app=ctx.applicationContext
             options=app.getSharedPreferences("cloud_sync",0)
             auto=options.getBoolean("automatic",false)
             pending=options.getBoolean("pending",false)
             last=options.getLong("last",0)
+            traffic=options.getString("traffic","").orEmpty()
             enabled=Part.values().filter { options.getBoolean(it.name,true) }.toSet()
             val data=BackupData(app)
             data.stores.forEach { store ->
-                val listener=SharedPreferences.OnSharedPreferenceChangeListener { _,key ->
-                    if(key==null) changed() else data.category(store,key)?.let { changed(it) }
+                val listener=SharedPreferences.OnSharedPreferenceChangeListener { prefs,key ->
+                    when {
+                        key==null -> changed()
+                        store=="library" && Library.isReset(key) && prefs.contains(key) -> changed(Part.PROGRESS)
+                        else -> data.category(store,key)?.let { changed(it) }
+                    }
                 }
                 listeners.add(listener)
                 app.getSharedPreferences(store,0).registerOnSharedPreferenceChangeListener(listener)
@@ -88,12 +113,14 @@ internal object CloudSync {
         if(!::app.isInitialized || (part!=null && part !in enabled)) return
         generation++
         mark(true)
+        if(auto && part in LibrarySyncJob.parts) LibrarySyncJob.queue(app)
         schedule(12000)
     }
     private fun mark(value:Boolean) {
         if(pending==value) return
         pending=value
         options.edit().putBoolean("pending",value).apply()
+        if(!value) LibrarySyncJob.cancel(app)
     }
     @Synchronized fun playback(active:Boolean) {
         val stopped=playing && !active
@@ -109,6 +136,7 @@ internal object CloudSync {
         timer?.cancel()
         generation++
         auto=false
+        LibrarySyncJob.cancel(app)
         check(options.edit().putBoolean("automatic",false).commit())
         status="Review restored settings before syncing."
     }
@@ -116,9 +144,11 @@ internal object CloudSync {
     @Synchronized fun unlink() {
         timer?.cancel()
         auto=false
+        LibrarySyncJob.cancel(app)
         last=0
         status=""
-        options.edit().putBoolean("automatic",false).remove("last").apply()
+        traffic=""
+        options.edit().putBoolean("automatic",false).remove("last").remove("traffic").apply()
         SyncJournal(app).clear()
     }
 
@@ -143,9 +173,11 @@ internal object CloudSync {
             try {
                 synchronized(cloudLock) {
                     if(token!=synchronized(this@CloudSync) { generation } || (!manual && !auto)) return@synchronized
-                    status=sync(manual,token)
+                    val cloud=Dropbox(app)
+                    status=sync(manual,token,cloud=cloud)
+                    traffic=cloud.traffic()
                     last=System.currentTimeMillis()
-                    options.edit().putLong("last",last).apply()
+                    options.edit().putLong("last",last).putString("traffic",traffic).apply()
                     retry=15000
                     synchronized(this@CloudSync) { if(generation==token) mark(false) }
                 }
@@ -171,37 +203,62 @@ internal object CloudSync {
         }
     }
 
-    private fun sync(manual:Boolean,token:Long):String {
+    // A process restarted by Android can reconcile the library without loading
+    // the provider catalogue, initialising a VPN or touching account settings.
+    internal fun recoverLibrary(ctx:Context,job:Job) {
+        synchronized(cloudLock) {
+            val prefs=ctx.getSharedPreferences("cloud_sync",0)
+            val token=synchronized(this) {
+                if(::app.isInitialized) {
+                    retryPending()
+                    return
+                }
+                if(!prefs.getBoolean("automatic",false) || !prefs.getBoolean("pending",false)) return
+                generation
+            }
+            val selected=LibrarySyncJob.parts.filter { prefs.getBoolean(it.name,true) }.toSet()
+            if(selected.isNotEmpty()) sync(false,token,ctx,selected,job)
+            // Leave pending set until all other categories have reconciled.
+        }
+    }
+
+    private fun sync(manual:Boolean,token:Long,app:Context=this.app,selection:Set<Part> = enabled,
+                     recovery:Job?=null,cloud:Dropbox=Dropbox(app)):String {
         if(Store.loadingCatalogue) throw RetrySync()
-        val cloud=Dropbox(app)
         if(!cloud.linked) throw CloudFailure("Connect Dropbox to sync.")
         val saved=DevicePassphrase(app)
         val pass=runCatching { saved.read() }.getOrNull()
             ?: throw CloudFailure("Save a passphrase by backing up or unlocking a backup.")
         val journal=SyncJournal(app)
         val base=journal.read()
+        // Never seed a new household from a restricted background selection.
+        if(recovery!=null && base==null) return "Initial sync required."
         val data=BackupData(app)
-        val converter=SyncRows(data)
+        val converter=SyncRows(data::isSet)
         val blocked=mutableSetOf<Part>()
-        val selection=enabled
         if(selection.isEmpty()) throw CloudFailure("Choose at least one sync category.")
         val current=data.capture(selection,blocked).first.entries
         val parts=selection-blocked
         val local=converter.split(current)
-        val clean=!manual && blocked.isEmpty() && base!=null &&
+        val library=app.getSharedPreferences("library",0)
+        val resets=if(Part.PROGRESS in parts) Library.resets(library) else emptyMap()
+        val clean=resets.isEmpty() && !manual && blocked.isEmpty() && base!=null &&
             base.saveId!=null && base.saveId==saved.saveId && base.matches(local,parts)
         val inventory=lazy { cloud.inventory() }
         val file=if(clean) cloud.syncMetadata() else inventory.value.sync
         if(clean && file!=null && file.rev==base?.revision) return "Sync up to date."
         if(file==null && !base?.revision.isNullOrEmpty()) throw CloudFailure("Sync file missing. Check Dropbox before reconnecting.")
+        var nextHash:String?=null
         val remote=if(file==null) emptyMap() else {
-            val encrypted=cloud.download(file)
+            val cached=if(manual) null else journal.cached(base,file)
+            val encrypted=cached ?: cloud.download(file)
             try {
                 val items=decodeSync(Backup.open(encrypted,pass))
                 val rows=converter.join(items)
                 if(rows.isNotEmpty()) data.validate(Archive(rows))
                 val checked=converter.split(rows)
                 require(checked.keys==items.filterValues { it.row!=null }.keys)
+                nextHash=if(cached!=null) base?.cipherHash else journal.remember(encrypted)
                 items
             } catch(e:Exception) {
                 throw CloudFailure("Cannot unlock or validate sync data. Check the saved passphrase. Nothing applied.")
@@ -209,20 +266,22 @@ internal object CloudSync {
         }
         val seen=base?.confirmed(remote).orEmpty()
         if(!remote.keys.containsAll(seen.keys)) throw CloudFailure("Sync history changed. Check Dropbox before reconnecting.")
-        val merged=reconcile(local,remote,seen,parts)
+        val merged=reconcile(local,remote,seen,parts,resets)
         val conflicts=remote.count { (id,item) ->
             item.part in parts && seen[id]?.version!=item.version &&
                 local[id]?.row?.fingerprint()!=seen[id]?.hash &&
                 local[id]?.row?.fingerprint()!=item.row?.fingerprint() && merged[id]===item
         }
         val selected=merged.filterValues { it.part in parts }
-        val (writes,removals)=converter.changes(current,selected)
+        val window=displayWindow(selected)
+        val (writes,removals)=converter.changes(current,window)
         if(writes.isNotEmpty()) data.validate(Archive(writes))
         if(removals.any { it.part==Part.VPN && !Profiles.canRemove(it.key) })
             throw CloudFailure("A deleted VPN profile is active or set as default. Choose another location before syncing.")
         fun guard() {
             synchronized(this) {
-                if(token!=generation || playing || (!manual && !auto)) throw RetrySync()
+                if(token!=generation || playing || (recovery==null && !manual && !auto)) throw RetrySync()
+                if(recovery!=null && (!recovery.isActive || this::app.isInitialized)) throw RetrySync()
             }
         }
         guard()
@@ -238,13 +297,15 @@ internal object CloudSync {
                 .mapValues { Seen(it.value.version,it.value.row?.fingerprint()) }
             journal.write(SyncBase(file?.rev.orEmpty(),seen,attempts))
             guard()
-            cloud.writeSync(bytes,file).rev
+            cloud.writeSync(bytes,file).rev.also { nextHash=journal.remember(bytes) }
         } else file?.rev ?: return "No data to sync."
         guard()
         synchronized(Store) {
             if(writes.isNotEmpty() || removals.isNotEmpty()) {
                 if(!manual && HomeDiagnostics.navigating()) throw RetrySync()
-                val fresh=data.capture(selection,mutableSetOf()).first.entries
+                val freshBlocked=mutableSetOf<Part>()
+                val fresh=data.capture(selection,freshBlocked).first.entries
+                if(freshBlocked!=blocked || Part.PROGRESS in parts && Library.resets(library)!=resets) throw RetrySync()
                 if(converter.split(fresh).mapValues { it.value.row!!.fingerprint() } !=
                     local.mapValues { it.value.row!!.fingerprint() }) throw RetrySync()
                 guard()
@@ -257,8 +318,9 @@ internal object CloudSync {
         }
         // cloudLock still serialises transfers. Store readers can resume during disk IO.
         journal.write(SyncBase(rev,seen+selected.mapValues { Seen(it.value.version,it.value.row?.fingerprint()) },
-            confirmedState=if(blocked.isEmpty()) stateFingerprint(selected,parts) else null,
-            saveId=saved.saveId))
+            confirmedState=if(blocked.isEmpty()) stateFingerprint(window,parts) else null,
+            saveId=saved.saveId,cipherHash=nextHash))
+        Library.acknowledge(library,resets)
         return when {
             blocked.isNotEmpty() -> "Skipped categories containing session credentials."
             writes.any { it.part==Part.ACCOUNT } -> "Account synced. Refresh the catalogue."
@@ -275,11 +337,12 @@ internal object CloudSync {
             pending -> "Changes pending"+if(status.isEmpty() || status=="Sync complete.") "" else " · "+status
             else -> status
         })
+        if(traffic.isNotEmpty()) Text(traffic)
         if(last==0L) Text("Review sync categories first. Dropbox wins conflicting settings. Replacing the IPTV account clears the local catalogue.")
         TvCommand(enabled=!running && (saved || auto),onClick={
             auto=!auto
             options.edit().putBoolean("automatic",auto).apply()
-            if(auto) schedule(0)
+            if(auto) schedule(0) else LibrarySyncJob.cancel(app)
         }) { Text("Automatic sync · "+if(auto) "On" else "Off") }
         TvCommand(enabled=saved && !running,onClick={ schedule(0,true) }) { Text("Sync now") }
         if(!saved) Text("First make or unlock a backup to save this device’s passphrase.")

@@ -117,6 +117,11 @@ internal class DropboxAccess(private val refresh:()->String) {
 }
 
 internal class Dropbox(ctx:Context):BackupStorage {
+    private var requests=0
+    private var downloaded=0L
+    private var uploaded=0L
+    fun traffic()="Dropbox · $requests requests including authentication · file data $downloaded B down / $uploaded B up"
+
     private val alias="thirks.dropbox.v1"
     private val token=AtomicFile(File(ctx.noBackupFilesDir,alias))
     val linked get()=token.baseFile.exists()
@@ -159,6 +164,7 @@ internal class Dropbox(ctx:Context):BackupStorage {
         return if(auth) access.execute(::send) else send(null) ?: throw CloudFailure(REJECTED)
     }
     private fun request(url:String,body:ByteArray,type:String,arg:String?,max:Int,bearer:String?):ByteArray? {
+        requests++
         val c=MetadataRoutes.open(URL(url))
         try {
             c.instanceFollowRedirects=false
@@ -173,7 +179,10 @@ internal class Dropbox(ctx:Context):BackupStorage {
             if(arg!=null) c.setRequestProperty("Dropbox-API-Arg",arg)
             c.outputStream.use { it.write(body) }
             when(c.responseCode) {
-                200 -> return c.inputStream.limited(max)
+                200 -> return c.inputStream.limited(max).also {
+                    if(url==CONTENT+"download") downloaded+=it.size
+                    if(url==CONTENT+"upload") uploaded+=body.size
+                }
                 401 -> return null
                 400 -> throw CloudFailure(REJECTED)
                 409 -> if(arg?.contains(SYNC_PATH)==true) throw SyncConflict() else throw CloudFailure("Backup changed or unavailable. Refresh and retry.")

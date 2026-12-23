@@ -16,7 +16,9 @@ Owner wants one shared personal app experience across living-room TV, bedroom TV
 - [x] Sync Phase 1 source audit and design in [SYNC_DATA.md](SYNC_DATA.md). Owner approved proceeding including encrypted WireGuard sync.
 - [x] Expand manual category coverage, pause automatic sync on restore and check confirmed revisions before downloading unchanged data.
 - [ ] Verify 3A recovery, rollback, key loss, quota, restore pause and inactive WireGuard profile isolation. Add detailed first-merge preview.
-- [ ] Verify 3B across both TVs and Android mobile. Verify revision checks and stage durable offline edits, conflict/deletion handling and compatible incremental migration per the audit. Keep 3C pairing, management and cloning separately gated.
+- [x] Phase 3 library changes in 0.23.63. Retain offline rows, date resets and recent events, retry pending library edits and reuse verified Dropbox ciphertext.
+- [ ] Verify 3B on both TVs and Android mobile per SYNC_DATA.md. Check process loss, clock skew, mixed versions, concurrent completion/replay, offline limits and Dropbox traffic.
+- [ ] Design compatible source identities, conflict review and bounded incremental transfers before v2 cutover. Keep 3C pairing, management and cloning separately gated.
 - [x] Phase 2 bounded SQLite Home preview, background catalogue load, stable card keys and local launch diagnostics. See [device baseline](SYNC_DATA.md#startup-baseline-and-device-checks).
 - [ ] Compare 0.23.62 against 0.23.61 on both TVs and mobile. Verify cold start, resume, focus, playback, slow/offline Dropbox and full catalogue counts.
 
