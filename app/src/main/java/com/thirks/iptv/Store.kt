@@ -253,10 +253,8 @@ object Store {
         Epg.load(c,before,onlyIfStale)
         if (!onlyIfStale && state===before) status=Epg.status
     }
-    private fun key(type: String): String {
-        val source = state.xtream?.let { it.host.trim().trimEnd('/') + "|" + it.user } ?: state.playlistUrl
-        return java.security.MessageDigest.getInstance("SHA-256").digest(source.toByteArray()).joinToString("") { "%02x".format(it) } + ":" + type
-    }
+    private val keys=GroupKeys()
+    private fun key(type:String)=keys.key(state,type)
     fun groupOrder(type: String): List<String> = groups.getString(key(type) + ":order", "").orEmpty().split('\u0001').filter { it.isNotEmpty() }
     fun setGroupOrder(type: String, order: List<String>) { groups.edit().putString(key(type) + ":order", order.joinToString("\u0001")).apply() }
     /** Groups in your saved order, otherwise alphabetical. */
@@ -292,5 +290,22 @@ object Store {
         val rows=if (type == "live") Filter.apply(all, profile) else all
         visibleCache[type]=VisibleEntry(source,hid,order,profile,hidePlaceholders,rows)
         return rows
+    }
+}
+
+// Keep only the current source. Switching accounts drops all previous entries.
+internal class GroupKeys {
+    private var source:String?=null
+    private var digest=""
+    private val values=mutableMapOf<String,String>()
+
+    @Synchronized fun key(state:State,type:String):String {
+        val next=state.xtream?.let { it.host.trim().trimEnd('/')+"|"+it.user } ?: state.playlistUrl
+        if(source!=next) {
+            digest=java.security.MessageDigest.getInstance("SHA-256").digest(next.toByteArray()).joinToString("") { "%02x".format(it) }
+            source=next
+            values.clear()
+        }
+        return values.getOrPut(type) { "$digest:$type" }
     }
 }
