@@ -81,11 +81,43 @@ internal class DevicePassphrase(ctx:Context) {
     }
 }
 
+private const val REJECTED="Dropbox rejected the request. Check permissions or reconnect."
+
+// A null response represents HTTP 401 only. Compare token generations by identity
+// so a late rejection cannot invalidate another request's replacement token.
+internal class DropboxAccess(private val refresh:()->String) {
+    private class Token(val value:String)
+    private var current:Token?=null
+
+    @Synchronized fun reset(value:String?) { current=value?.let(::Token) }
+
+    private fun renew():Token {
+        current=null
+        return try {
+            Token(refresh().also { check(it.isNotBlank()) }).also { current=it }
+        } catch(e:CloudFailure) { throw e }
+        catch(e:Exception) { throw CloudFailure(REJECTED) }
+    }
+
+    fun execute(send:(String)->ByteArray?):ByteArray {
+        val first=synchronized(this) { current ?: renew() }
+        send(first.value)?.let { return it }
+        val retry=synchronized(this) {
+            if(current===first) renew() else current ?: throw CloudFailure(REJECTED)
+        }
+        send(retry.value)?.let { return it }
+        synchronized(this) { if(current===retry) current=null }
+        throw CloudFailure(REJECTED)
+    }
+}
+
 internal class Dropbox(ctx:Context):BackupStorage {
     private val alias="thirks.dropbox.v1"
     private val token=AtomicFile(File(ctx.noBackupFilesDir,alias))
     val linked get()=token.baseFile.exists()
-    private var access:String?=null
+    private val access=DropboxAccess {
+        exchange(mapOf("grant_type" to "refresh_token","refresh_token" to refresh()))["access_token"].asString
+    }
 
     private fun refresh():String = try {
         val bytes=token.readFully()
@@ -107,18 +139,21 @@ internal class Dropbox(ctx:Context):BackupStorage {
         val stream=token.startWrite()
         try { stream.write(encrypted); token.finishWrite(stream) }
         catch(e:Exception) { token.failWrite(stream); throw e }
-        access=reply["access_token"].asString
+        access.reset(reply["access_token"].asString)
     }
     fun disconnect():Boolean {
         val revoked=runCatching { rpc("auth/token/revoke",null) }.isSuccess
         token.delete()
-        access=null
+        access.reset(null)
         KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias) }
         check(!linked)
         return revoked
     }
     private fun post(url:String,body:ByteArray,type:String,arg:String?=null,auth:Boolean=true,max:Int=2_000_000):ByteArray {
-        if(auth && access==null) access=exchange(mapOf("grant_type" to "refresh_token","refresh_token" to refresh()))["access_token"].asString
+        fun send(bearer:String?)=request(url,body,type,arg,max,bearer)
+        return if(auth) access.execute(::send) else send(null) ?: throw CloudFailure(REJECTED)
+    }
+    private fun request(url:String,body:ByteArray,type:String,arg:String?,max:Int,bearer:String?):ByteArray? {
         val c=MetadataRoutes.open(URL(url))
         try {
             c.instanceFollowRedirects=false
@@ -128,13 +163,14 @@ internal class Dropbox(ctx:Context):BackupStorage {
             c.readTimeout=30000
             c.doOutput=true
             c.setFixedLengthStreamingMode(body.size)
-            if(auth) c.setRequestProperty("Authorization","Bearer "+access)
+            if(bearer!=null) c.setRequestProperty("Authorization","Bearer "+bearer)
             c.setRequestProperty("Content-Type",type)
             if(arg!=null) c.setRequestProperty("Dropbox-API-Arg",arg)
             c.outputStream.use { it.write(body) }
             when(c.responseCode) {
                 200 -> return c.inputStream.limited(max)
-                400,401 -> throw CloudFailure("Dropbox rejected the request. Check permissions or reconnect.")
+                401 -> return null
+                400 -> throw CloudFailure(REJECTED)
                 409 -> if(arg?.contains(SYNC_PATH)==true) throw SyncConflict() else throw CloudFailure("Backup changed or unavailable. Refresh and retry.")
                 507 -> throw CloudFailure("Dropbox is full. Upload paused.")
                 else -> throw CloudFailure("Dropbox unavailable. Refresh before retrying.")
