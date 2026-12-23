@@ -88,6 +88,9 @@ class BackupTest {
         assertFalse(bytes.contentEquals(Backup.seal(archive,password)))
         assertEquals("one",Backup.open(bytes,password).entries.first().values.single())
     }
+    @Test fun manualBackupOffersEverySyncCategory() {
+        assertEquals(Part.values().toSet(),Part.manual)
+    }
     @Test fun selectiveAndVpnDefault() {
         assertEquals(setOf(Part.VPN),archive.defaultSelection())
         assertTrue(Archive(archive.select(setOf(Part.FAV))).defaultSelection().isEmpty())

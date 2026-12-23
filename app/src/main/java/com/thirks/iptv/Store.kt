@@ -16,6 +16,8 @@ object Store {
     private lateinit var groups: android.content.SharedPreferences
     private var catalogue: android.database.sqlite.SQLiteDatabase? = null
     private var persistedChannels: List<Channel>? = null
+    @Volatile private var preview:List<Channel>?=null
+    val loadingCatalogue get()=preview!=null
     @Volatile var state = State()
     @Volatile var status = "Idle"
     @Synchronized fun init(ctx: Context) {
@@ -58,7 +60,12 @@ object Store {
                 val backup=File(ctx.filesDir,"state.legacy.json")
                 if(file.exists() && !backup.exists() && !File(ctx.filesDir,"state.corrupt.json").exists()) runCatching { backup.writeText(gson.toJson(state.copy(xtream=null))) }
             } else {
-                state=state.copy(channels=readCatalogue())
+                // Read a bounded sample via the existing type index. Never copy
+                // stream URLs or provider credentials into a separate Home cache.
+                val large=d.rawQuery("SELECT 1 FROM catalogue LIMIT 1 OFFSET 192",null).use { it.moveToFirst() }
+                val rows=if(large) readPreview(d) else readCatalogue()
+                state=state.copy(channels=rows)
+                preview=if(large) rows else null
             }
             persistedChannels=state.channels
             if(!accountUnavailable) {
@@ -70,6 +77,7 @@ object Store {
             catalogue?.let{runCatching{it.close()}}
             catalogue=null
             persistedChannels=null
+            preview=null
             if(state.channels.isEmpty()) {
                 val backup=File(ctx.filesDir,"state.legacy.json")
                 if(backup.exists()) runCatching { val legacy=gson.fromJson(backup.readText(),State::class.java);state=state.copy(channels=legacy.channels) }
@@ -125,6 +133,31 @@ object Store {
             d.setTransactionSuccessful()
         } finally {d.endTransaction()}
     }
+    private fun readPreview(db:android.database.sqlite.SQLiteDatabase):List<Channel> {
+        val rows=mutableListOf<Pair<Long,Channel>>()
+        for(type in listOf("movie","series","live")) {
+            db.rawQuery("SELECT ordinal,payload FROM catalogue WHERE type=? LIMIT 64",arrayOf(type)).use { c ->
+                while(c.moveToNext()) rows.add(c.getLong(0) to gson.fromJson(c.getString(1),Channel::class.java))
+            }
+        }
+        return rows.sortedBy { it.first }.map { it.second }
+    }
+
+    // Serialise with provider refresh, without blocking settings during the read.
+    // A source replacement invalidates the sample even if the old read finishes.
+    internal fun finishCatalogue()=refreshLock.withLock {
+        val sample=preview ?: return@withLock
+        val rows=readCatalogue()
+        synchronized(this) {
+            if(state.channels===sample && persistedChannels===sample) {
+                persistedChannels=rows
+                state=state.copy(channels=rows)
+                visibleCache.clear()
+            }
+            preview=null
+        }
+    }
+
     private fun readCatalogue():List<Channel> {
         val d=catalogue ?: return emptyList()
         return d.rawQuery("SELECT payload FROM catalogue ORDER BY ordinal",null).use { c ->
@@ -148,6 +181,8 @@ object Store {
         val rows=state.channels
         val old=persistedChannels
         val changed=catalogue!=null && old!==rows
+        // Never use a partial catalogue as a replacement or rollback snapshot.
+        check(!changed || preview==null) { "Catalogue is still loading" }
         if(changed) { writeCatalogue(rows); visibleCache.clear() }
         try {
             val bytes = settingsJson(state,catalogue!=null).toByteArray(Charsets.UTF_8)
@@ -161,7 +196,7 @@ object Store {
         }
     }
     @Synchronized internal fun restoreAccount(login:Xtream?, playlist:String) {
-        check(catalogue!=null)
+        check(catalogue!=null && !loadingCatalogue)
         val previous=state
         val changed=previous.xtream!=login || previous.playlistUrl!=playlist
         if(!changed) return
@@ -192,6 +227,7 @@ object Store {
     // Serialise provider work without holding the settings/backup monitor.
     // State replacements (including account changes and restores) invalidate the snapshot.
     internal fun <T> refresh(load:(State)->T, apply:(State,T)->Unit) {
+        if(loadingCatalogue) finishCatalogue()
         val before=state
         refreshLock.withLock {
             check(state===before)
@@ -216,6 +252,7 @@ object Store {
 
     /** Pulls live, movies, series and EPG from the Xtream account (run off the main thread). */
     fun syncXtream():Unit = refreshLock.withLock {
+        finishCatalogue()
         var expected=state
         val login=expected.xtream?.takeIf { it.host.isNotBlank() }
             ?: run { status="Failed: add Xtream login first"; return@withLock }

@@ -10,7 +10,12 @@ internal class SyncItem(val part:Part,val version:String,val row:Entry?,val even
 internal class Seen(val version:String,val hash:String?)
 internal typealias Items = Map<String,SyncItem>
 internal class SyncBase(val revision:String,val seen:Map<String,Seen>,
-                        val attempted:Map<String,Seen> = emptyMap()) {
+                        val attempted:Map<String,Seen> = emptyMap(),
+                        val confirmedState:String? = null, val saveId:String? = null) {
+    fun matches(local:Items,parts:Set<Part>) =
+        revision.isNotBlank() && attempted.isEmpty() && confirmedState!=null &&
+            confirmedState==stateFingerprint(local,parts)
+
     // The server may have committed a conditional write even if the response
     // never arrived. Only acknowledge item versions actually observed there.
     fun confirmed(remote:Items)=seen+attempted.filter { (id,value) -> remote[id]?.version==value.version }
@@ -24,6 +29,13 @@ private fun hexDigest(bytes:ByteArray)=buildString {
     }
 }
 internal fun Entry.fingerprint()=digest(codec.toJson(if(part==Part.VPN) values.last() else values))
+
+// Include scope and live membership so missed preference callbacks, removals and
+// re-enabled categories cannot be mistaken for a clean local replica.
+internal fun stateFingerprint(items:Items,parts:Set<Part>):String {
+    val live=items.filterValues { it.row!=null }.mapValues { it.value.row!!.fingerprint() }
+    return digest(codec.toJson(listOf(parts.map { it.name }.sorted(),live.toSortedMap())))
+}
 
 internal fun reconcile(local:Items,remote:Items,seen:Map<String,Seen>,enabled:Set<Part>):Items {
     val result=remote.toMutableMap()

@@ -7,6 +7,7 @@ import androidx.compose.ui.platform.LocalContext
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.google.gson.Gson
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -14,12 +15,44 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
 
+internal fun recentHomeSamples(previous:String,elapsed:Long):List<Long> =
+    (previous.split(",").mapNotNull { it.toLongOrNull()?.takeIf { n -> n>=0 } } + elapsed).takeLast(5)
+
 internal object HomeDiagnostics {
     private val tracking = ThreadLocal<Boolean>()
     private val requests = AtomicInteger()
     private val hits = AtomicInteger()
     @Volatile private var contentMs: Long? = null
     @Volatile private var heapMiB = 0L
+
+    @Volatile private var lastInput:Long?=null
+    private var firstFrameMs:Long?=null
+    private var catalogueMs:Long?=null
+    private var resumeMs:Long?=null
+    private var firstScreen="Home"
+    private var recorded=false
+    @Volatile private var history=""
+    @Volatile private var activityStart=0L
+    fun interacted() { lastInput=SystemClock.elapsedRealtime() }
+    fun navigating()=lastInput?.let { SystemClock.elapsedRealtime()-it < 1000 } == true
+    private var hitsBefore=0
+    private var requestsBefore=0
+    fun begin(start:Long,settings:Boolean) {
+        hitsBefore=hits.get()
+        requestsBefore=requests.get()
+        contentMs=null
+        heapMiB=0
+        activityStart=start
+        recorded=settings
+        history=""
+        firstScreen=if(settings) "Settings" else "Home"
+        firstFrameMs=null
+        catalogueMs=null
+        resumeMs=null
+    }
+    fun firstFrame() { firstFrameMs=SystemClock.elapsedRealtime()-activityStart }
+    fun resumed(start:Long) { resumeMs=SystemClock.elapsedRealtime()-start }
+    fun catalogueReady(start:Long) { catalogueMs=SystemClock.elapsedRealtime()-start }
 
     fun request() { if (tracking.get() == true) requests.incrementAndGet() }
     fun hit() { hits.incrementAndGet() }
@@ -29,11 +62,32 @@ internal object HomeDiagnostics {
         tracking.set(true)
         return try { block() } finally { tracking.set(previous) }
     }
-    fun rendered(start: Long) {
+    fun rendered(start: Long,ctx:Context) {
         contentMs = SystemClock.elapsedRealtime() - start
         heapMiB = DeviceMemory.sample() / 1048576
+        if(recorded || activityStart==0L) return
+        recorded=true
+        val elapsed=SystemClock.elapsedRealtime()-activityStart
+        val hitsAtLoad=hits.get()-hitsBefore
+        val requestsAtLoad=requests.get()-requestsBefore
+        val application=ctx.applicationContext
+        val launch=activityStart
+        // One sample per Activity launch, excluding recovery to Settings.
+        Thread {
+            runCatching {
+                val prefs=application.getSharedPreferences("home_timings",0)
+                val version=installedVersion(application)
+                val previous=if(prefs.getString("version",null)==version) prefs.getString("ms","").orEmpty() else ""
+                val values=recentHomeSamples(previous,elapsed)
+                prefs.edit().putString("version",version).putString("ms",values.joinToString(",")).apply()
+                val sorted=values.sorted()
+                val median=(sorted[(sorted.size-1)/2]+sorted[sorted.size/2])/2
+                if(activityStart==launch) history="Launch to Home $elapsed ms · median $median ms (${values.size} launches) · cache hits $hitsAtLoad · requests $requestsAtLoad\n"
+            }
+        }.start()
     }
     fun describe(): String =
+        history + "Activity to $firstScreen frame ${firstFrameMs ?: "pending"} ms · full catalogue ${catalogueMs ?: "pending"} ms · resume ${resumeMs ?: "—"} ms\n" +
         "Home content ${contentMs?.let { "$it ms" } ?: "pending"} · Java heap at load $heapMiB MiB\n" +
             "Home this process · cache hits ${hits.get()} · metadata requests ${requests.get()}"
 }
@@ -130,4 +184,63 @@ internal fun homeImageRequest(context: Context, url: String, fade: Int = 0, back
         } else it
     }
     return ImageRequest.Builder(context).data(data).precision(Precision.INEXACT).crossfade(fade)
+}
+
+internal class HomeStartup {
+    var firstFrame by mutableStateOf(false)
+    var loadingCatalogue by mutableStateOf(Store.loadingCatalogue)
+}
+
+@Composable
+internal fun rememberHomeStartup(invalidate:()->Unit):HomeStartup {
+    val ctx=LocalContext.current
+    val createdAt=remember { (ctx as? MainActivity)?.createdAt ?: SystemClock.elapsedRealtime() }
+    val startup=remember { HomeStartup() }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        startup.firstFrame=true
+        HomeDiagnostics.firstFrame()
+        CloudSync.start(ctx.applicationContext)
+        if(startup.loadingCatalogue) {
+            try {
+                withContext(Dispatchers.IO) {
+                    Store.finishCatalogue()
+                    // Prime the existing visibility cache off the UI thread.
+                    for(type in listOf("live","movie","series")) Store.visible(type)
+                }
+                startup.loadingCatalogue=false
+                HomeDiagnostics.catalogueReady(createdAt)
+                invalidate()
+            } catch(e:CancellationException) { throw e }
+            catch(e:Exception) {
+                Store.status="Could not load the full catalogue. Restart to retry."
+                CrashDiagnostics.record("Catalogue startup",e)
+            }
+        } else HomeDiagnostics.catalogueReady(createdAt)
+    }
+    return startup
+}
+
+@Composable
+internal fun RefreshAfterStartup(startup:HomeStartup,catalogueIndex:CatalogueIndex,tab:String,
+                                 playing:Boolean,invalidate:()->Unit) {
+    val refreshAllowed=startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && !playing
+    var handledRequest by remember { mutableIntStateOf(0) }
+    LaunchedEffect(catalogueIndex.request,refreshAllowed) {
+        if(!refreshAllowed) return@LaunchedEffect
+        val request=catalogueIndex.request
+        if(request==handledRequest) delay(750)
+        catalogueIndex.refresh(request!=handledRequest)
+        handledRequest=request
+        while(true) { delay(30*60_000L); catalogueIndex.refresh(false) }
+    }
+    LaunchedEffect(catalogueIndex.revision,CloudSync.applied,playing) {
+        if(!playing && (catalogueIndex.revision>0 || CloudSync.applied>0)) {
+            while(HomeDiagnostics.navigating()) delay(250)
+            invalidate()
+        }
+    }
+    LaunchedEffect(tab) {
+        if(refreshAllowed && tab in listOf("Movies","Series") && !catalogueIndex.running) catalogueIndex.refresh(false)
+    }
 }

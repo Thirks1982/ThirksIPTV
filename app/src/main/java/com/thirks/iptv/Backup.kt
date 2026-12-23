@@ -18,7 +18,7 @@ internal enum class Part(val title:String) {
     TEAMS("Favourite teams"), UI("Appearance and Home"), VPN("Share WireGuard profiles"),
     CHANNELS("Channel merging and preferred sources"), SPORTS("Sports preferences"), SERVICES("Streaming services");
     companion object {
-        val manual=values().toSet()-setOf(CHANNELS,SPORTS,SERVICES)
+        val manual=values().toSet()
     }
 }
 

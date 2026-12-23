@@ -3,13 +3,22 @@
 Consolidated 21 December 2026. Read only relevant sections. [DECISIONS.md](DECISIONS.md) governs approved defaults; [DESIGN.md](DESIGN.md) governs approved UI. Historical implementation claims and individual release notes are preserved verbatim in [archive](docs/archive/BACKLOG-through-2026-12-21.md). Do not read archive routinely. Audit current code before implementing any item; unchecked means outstanding or unverified, not necessarily missing. No new feature approval is implied by consolidation.
 
 ## Cross-device product direction
-Owner wants one shared personal app experience across living-room TV, bedroom TV and Android mobile. Treat Dropbox encrypted sync as a cross-cutting requirement for new persistent features: classify shared versus device-local data, preserve existing approved sync scope and consent, audit progress/history/watchlist/favourites/channel preferences/catalogue identity/Home/sports/AI results and usage. Keep hardware-specific rendering/playback settings and active sessions local. Design for incremental sync, offline changes, conflict/deletion handling and freshness; verify three-device resume and single-connection handoff. Review existing Dropbox implementation before expanding scope; no silent provider/VPN credential sharing or automatic playback transfer. Detailed conflict policy and device overrides require design review. Existing 4K/Settings priority retained; revisit Dropbox acceptance before expanding shared features.
+Owner wants one shared personal app experience across living-room TV, bedroom TV and Android mobile. Treat Dropbox encrypted sync as a cross-cutting requirement for new persistent features: classify shared versus device-local data, preserve existing approved sync scope and consent, audit progress/history/watchlist/favourites/channel preferences/catalogue identity/Home/sports/AI results and usage. Keep hardware-specific rendering/playback settings and active sessions local. Design for incremental sync, offline changes, conflict/deletion handling and freshness; verify three-device resume and single-connection handoff. Review existing Dropbox implementation before expanding scope; no silent provider/VPN credential sharing or automatic playback transfer. Detailed conflict policy and device overrides require design review. Revisit Dropbox acceptance before expanding shared features.
 
 ## Current priority — sync, startup, AI
 1. Audit and improve existing Dropbox incremental sync, shared/device-local scope, conflict handling and three-device acceptance. Start with audit and proposed milestones, no rebuild by default.
 2. Measure cold/warm startup, show cached Home without waiting for Dropbox or network, refresh in background without focus loss.
 3. Implement optional AI enrichment per AI_DATA.md after sync/startup foundations.
 4. Native 4K and wider visual refinement parked; existing redesigned Settings sufficient, minor additions only as needed.
+
+## Cross-device synchronisation and startup
+
+- [x] Sync Phase 1 source audit and design in [SYNC_DATA.md](SYNC_DATA.md). Owner approved proceeding including encrypted WireGuard sync.
+- [x] Expand manual category coverage, pause automatic sync on restore and check confirmed revisions before downloading unchanged data.
+- [ ] Verify 3A recovery, rollback, key loss, quota, restore pause and inactive WireGuard profile isolation. Add detailed first-merge preview.
+- [ ] Verify 3B across both TVs and Android mobile. Verify revision checks and stage durable offline edits, conflict/deletion handling and compatible incremental migration per the audit. Keep 3C pairing, management and cloning separately gated.
+- [x] Phase 2 bounded SQLite Home preview, background catalogue load, stable card keys and local launch diagnostics. See [device baseline](SYNC_DATA.md#startup-baseline-and-device-checks).
+- [ ] Compare 0.23.62 against 0.23.61 on both TVs and mobile. Verify cold start, resume, focus, playback, slow/offline Dropbox and full catalogue counts.
 
 ## Deferred — 4K and wider Settings refinement
 - [ ] 8A: verify actual Fire TV Cube Gen 3 UI rendering versus video output, density, GPU/memory and artwork pipeline; source-backed previews and shared design foundations. No forced 4K or production changes before approval.
@@ -51,7 +60,6 @@ Owner wants one shared personal app experience across living-room TV, bedroom TV
 
 ## Parked / later roadmap
 - [ ] VPN: verify routing, DNS/IPv4/IPv6, redirects, revocation, network/location changes and actual protected playback on controlled endpoints; never infer leak protection from handshake. Secure phone-assisted WireGuard import and supported Windscribe authentication remain audit items.
-- [ ] Dropbox: verify 3A/3B encrypted restore and automatic sync on two devices, conflicts, offline deletion/reset, key loss, quota, rollback, inactive WireGuard import and profile isolation. Device management/pairing/cloning (3C) later.
 - [ ] Streaming service deep links: installed UK apps, exact episode 3, Prime Video Channels, no browser fallback; audit existing implementation and acceptance.
 - [ ] Phone companion and confirmed playback transfer.
 - [ ] Recording/catch-up, reminders, sleep timer, subtitles, audio preferences and skip metadata: audit approved scope in DECISIONS.md; deferred items require approval.

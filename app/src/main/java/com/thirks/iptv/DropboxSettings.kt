@@ -279,7 +279,7 @@ internal fun DropboxSettings() {
         TvCommand(onClick={confirm=true},enabled=selected.isNotEmpty()) { Text("Review restore") }
         TvCommand(onClick={preview=null; message=""}) { Text("Cancel restore") }
         if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Confirm restore")},
-            text={Text("Replace saved values for "+selected.joinToString { it.title }+"? Missing settings are kept."+
+            text={Text("Replace saved values for "+selected.joinToString { it.title }+"? Missing settings are kept. Automatic sync will stay off until you turn it back on."+
                 (if(Part.ACCOUNT in selected) " A changed account clears the old catalogue. Refresh it after restore." else "")+
                 (if(Part.VPN in selected) " VPN profiles are added inactive. Confirm the source VPN is disconnected and will stay off." else ""))},
             dismissButton={TvCommand(onClick={confirm=false}) { Text("Cancel") }},
@@ -287,6 +287,7 @@ internal fun DropboxSettings() {
                 confirm=false
                 val parts=selected
                 task {
+                    CloudSync.pauseForRestore()
                     val summary=data.restore(archive,parts)
                     CloudSync.changed()
                     preview=null

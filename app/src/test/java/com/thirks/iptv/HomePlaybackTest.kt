@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HomePlaybackTest {
+    @Test fun startupSamplesKeepOnlyFiveValidDurations() {
+        assertEquals(listOf(20L),recentHomeSamples("broken,-1",20))
+        assertEquals(listOf(2L,3L,4L,5L,6L),recentHomeSamples("1,2,3,4,5",6))
+    }
+
+    @Test fun homeKeysSurviveInsertionAndDistinguishRepeatedIds() {
+        val a=Channel("A","",streamId="1")
+        val b=Channel("B","",streamId="2")
+        val before=homeCardKeys(listOf(a,a))
+        assertEquals(2,before.distinct().size)
+        assertEquals(before,homeCardKeys(listOf(b,a,a)).drop(1))
+    }
+
     @Test fun alternateBackdropSkipsTileAcrossImageSizes() {
         val art=Ratings.CinematicArt("main.jpg",alternatives=listOf("w1280/tile.jpg","w1280/other.jpg"))
         assertEquals("w1280/other.jpg",art.backgroundFor("w500/tile.jpg?size=small"))

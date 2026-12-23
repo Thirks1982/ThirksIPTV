@@ -53,7 +53,8 @@ internal fun formatBytes(n:Long):String=when {
         }
     } ?: Text("Calculating storage…")
     Text("Heap used: "+formatBytes(Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory())+" / "+formatBytes(Runtime.getRuntime().maxMemory()))
-    Text("Startup library ready: $startupMs ms",color=Color.LightGray)
+    Text("Startup local cache ready: $startupMs ms",color=Color.LightGray)
+    Text(HomeDiagnostics.describe(),color=Color.LightGray)
     OutlinedButton(onClick={refresh()},enabled=!busy){Text("Refresh storage usage")}
     HorizontalDivider()
     Text("Artwork disk cache limit",color=Theme.accent)

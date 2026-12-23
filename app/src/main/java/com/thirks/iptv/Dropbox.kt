@@ -53,12 +53,17 @@ internal class DevicePassphrase(ctx:Context) {
     private val alias="thirks.backup.passphrase.v1"
     private val file=AtomicFile(File(ctx.noBackupFilesDir,alias))
 
+    // Each save uses a fresh GCM IV. Bind clean checks to that save so
+    // unlocking an older backup forces validation with the new passphrase.
+    var saveId:String?=null
+        private set
+
     fun read():String? {
         val encrypted=try { file.readFully() } catch(e:java.io.FileNotFoundException) {
             if(file.baseFile.exists()) throw e
             return null
         }
-        return PassphraseCipher.open(deviceKey(alias,false),encrypted)
+        return PassphraseCipher.open(deviceKey(alias,false),encrypted).also { saveId=encode(encrypted.copyOf(12)) }
     }
 
     fun save(value:String) {
@@ -179,6 +184,12 @@ internal class Dropbox(ctx:Context):BackupStorage {
     }
     private fun rpc(path:String,args:Any?)=post(API+"2/"+path,json.toJson(args).toByteArray(),"application/json")
     private fun snapshot(obj:JsonObject)=Snapshot(obj["path_lower"].asString,obj["rev"].asString,obj["size"].asLong,obj["server_modified"].asString)
+    fun syncMetadata():Snapshot {
+        val metadata=parse(rpc("files/get_metadata",mapOf("path" to SYNC_PATH)))
+        check(metadata["path_lower"].asString==SYNC_PATH)
+        return snapshot(metadata)
+    }
+
     override fun inventory():Inventory {
         val space=parse(rpc("users/get_space_usage",null))
         val allocation=space["allocation"].asJsonObject

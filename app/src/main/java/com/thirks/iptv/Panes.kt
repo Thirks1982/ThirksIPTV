@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -339,13 +340,25 @@ internal fun Modifier.selectWithHold(open: () -> Unit, holdLabel: String, hold: 
         }
     }.combinedClickable(onClick = open, onLongClickLabel = holdLabel, onLongClick = hold)
 
+// Stable across insertions. Providers may reuse an ID for several variants.
+internal fun homeCardKeys(cards:List<Channel>):List<String> {
+    val counts=HashMap<String,Int>()
+    return cards.map { card ->
+        val id=Library.id(card)
+        val occurrence=counts[id] ?: 0
+        counts[id]=occurrence+1
+        "$occurrence:$id"
+    }
+}
+
 @Composable private fun CardRow(list: List<Channel>, poster: Boolean, width: Int, action: (Channel) -> Unit, focus: (Channel) -> Unit) {
     val compact=compactHomeTv()
+    val keys=remember(list) { homeCardKeys(list) }
     LazyRow(state = homeRowState(), contentPadding = PaddingValues(horizontal = if(compact) 2.dp else 4.dp),
         horizontalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 8.dp)) {
-        items(list) { c ->
+        itemsIndexed(list,key={ i,_ -> keys[i] }) { i,c ->
             Box(Modifier.width(if(compact && poster) homeTvPosterWidth else if(compact && !poster) homeTvLandscapeWidth else (width * LocalHomeSize.current.scale).dp)) {
-                MediaCard(c, poster, onFocused = focus, home = true, modifier = homeFocus(Library.id(c)),compactCatalogue=compact) { action(c) }
+                MediaCard(c, poster, onFocused = focus, home = true, modifier = homeFocus(keys[i]),compactCatalogue=compact) { action(c) }
             }
         }
     }
@@ -504,6 +517,7 @@ private object HomeCache {
                     }
                 }
                 if (refreshed != cached) {
+                    while(HomeDiagnostics.navigating()) kotlinx.coroutines.delay(250)
                     value = match(refreshed.first, refreshed.second).also {
                         HomeCache.store(libraryMovies, series, metadataKey, watched, it)
                     }
@@ -511,13 +525,20 @@ private object HomeCache {
             }
         }
     }
-    val snapshot = cachedContent.value
+    // Keep the displayed cards mounted while the same source is being matched.
+    // A source, profile, quality or visibility change invalidates the fallback.
+    val lastContent=remember(Store.state.xtream,Store.state.playlistUrl,Store.state.active,
+        Store.hidden("movie"),Store.hidden("series"),MovieQuality.rules,watched,metadataKey) {
+        mutableStateOf<HomeContent?>(null)
+    }
+    val snapshot = cachedContent.value ?: lastContent.value
+    cachedContent.value?.let { ready -> SideEffect { lastContent.value=ready } }
     var measured by remember { mutableStateOf(false) }
     val hasContent = snapshot?.featured?.isNotEmpty() == true || series.isNotEmpty() ||
         recent.isNotEmpty() || unfinished.isNotEmpty() || watch.isNotEmpty()
     LaunchedEffect(hasContent || !catalogueLoading && snapshot != null) {
         if ((hasContent || !catalogueLoading && snapshot != null) && !measured) {
-            withFrameNanos { HomeDiagnostics.rendered(start) }
+            withFrameNanos { HomeDiagnostics.rendered(start,context) }
             measured = true
         }
     }
@@ -724,7 +745,7 @@ private object HomeCache {
     val recentMovies = remember(recent) { recent.filter(::isHomeMovie) }
     val recentSeries = remember(recent, recentMovies) { recent.filter { it.type!="live" && it !in recentMovies } }
     val recentLive = remember(recent) { recent.filter { it.type=="live" } }
-    val movieCards = content.movieCards
+    val movieCards = if(snapshot==null && watched.isEmpty()) libraryMovies.take(30) else content.movieCards
     val seriesCards = remember(series) { series.take(30) }
     val addedCards = remember(added) { added.take(20) }
     val trendingMovieCards = remember(trendingMovies) { trendingMovies.map { it.first } }

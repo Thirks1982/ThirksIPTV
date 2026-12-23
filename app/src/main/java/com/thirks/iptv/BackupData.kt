@@ -71,7 +71,7 @@ internal class BackupData(private val ctx:Context) {
             catch(e:Exception) { throw CloudFailure("WireGuard: 0 exported, at least 1 failed. No backup uploaded.") }
             rows.addAll(profiles)
         }
-        val storesToScan=if(blocked==null) listOf("groups") else listOf("groups","live_quality")
+        val storesToScan=listOf("groups","live_quality")
         val snapshots=mutableMapOf<String,Map<String,*>>()
         fun snapshot(store:String)=snapshots.getOrPut(store) { prefs(store).all }
         val keys=schema.keys + storesToScan.flatMap { store -> snapshot(store).keys.map { store to it } }

@@ -102,6 +102,17 @@ internal object CloudSync {
     }
     @Synchronized fun foreground() { schedule(3000) }
     @Synchronized fun exit() { playing=false; if(pending) schedule(0) }
+    // Called under cloudLock before the first restore write. A queued sync
+    // must not publish the restored settings without a new user action.
+    @Synchronized fun pauseForRestore() {
+        if(playing) throw CloudFailure("Stop playback before restoring settings.")
+        timer?.cancel()
+        generation++
+        auto=false
+        check(options.edit().putBoolean("automatic",false).commit())
+        status="Review restored settings before syncing."
+    }
+
     @Synchronized fun unlink() {
         timer?.cancel()
         auto=false
@@ -115,11 +126,15 @@ internal object CloudSync {
     // lock used by manual backup, unlink, restore and passphrase changes.
     @Synchronized private fun schedule(wait:Long,manual:Boolean=false) {
         if(!::app.isInitialized || running || (!auto && !manual)) return
+        if(manual && playing) {
+            status="Stop playback before syncing manually."
+            return
+        }
         timer?.cancel()
         timer=scope.launch {
             delay(wait)
             val token=synchronized(this@CloudSync) {
-                if(!isActive || running || (!manual && (!auto || playing))) return@launch
+                if(!isActive || running || playing || (!manual && !auto)) return@launch
                 timer=null
                 running=true
                 generation
@@ -127,7 +142,7 @@ internal object CloudSync {
             var again=false
             try {
                 synchronized(cloudLock) {
-                    if(!manual && !auto) return@synchronized
+                    if(token!=synchronized(this@CloudSync) { generation } || (!manual && !auto)) return@synchronized
                     status=sync(manual,token)
                     last=System.currentTimeMillis()
                     options.edit().putLong("last",last).apply()
@@ -157,9 +172,11 @@ internal object CloudSync {
     }
 
     private fun sync(manual:Boolean,token:Long):String {
+        if(Store.loadingCatalogue) throw RetrySync()
         val cloud=Dropbox(app)
         if(!cloud.linked) throw CloudFailure("Connect Dropbox to sync.")
-        val pass=runCatching { DevicePassphrase(app).read() }.getOrNull()
+        val saved=DevicePassphrase(app)
+        val pass=runCatching { saved.read() }.getOrNull()
             ?: throw CloudFailure("Save a passphrase by backing up or unlocking a backup.")
         val journal=SyncJournal(app)
         val base=journal.read()
@@ -171,8 +188,11 @@ internal object CloudSync {
         val current=data.capture(selection,blocked).first.entries
         val parts=selection-blocked
         val local=converter.split(current)
-        val info=cloud.inventory()
-        val file=info.sync
+        val clean=!manual && blocked.isEmpty() && base!=null &&
+            base.saveId!=null && base.saveId==saved.saveId && base.matches(local,parts)
+        val inventory=lazy { cloud.inventory() }
+        val file=if(clean) cloud.syncMetadata() else inventory.value.sync
+        if(clean && file!=null && file.rev==base?.revision) return "Sync up to date."
         if(file==null && !base?.revision.isNullOrEmpty()) throw CloudFailure("Sync file missing. Check Dropbox before reconnecting.")
         val remote=if(file==null) emptyMap() else {
             val encrypted=cloud.download(file)
@@ -202,11 +222,13 @@ internal object CloudSync {
             throw CloudFailure("A deleted VPN profile is active or set as default. Choose another location before syncing.")
         fun guard() {
             synchronized(this) {
-                if(token!=generation || (!manual && (!auto || playing))) throw RetrySync()
+                if(token!=generation || playing || (!manual && !auto)) throw RetrySync()
             }
         }
         guard()
         val rev=if(merged!=remote) {
+            val info=inventory.value
+            if(info.sync?.rev!=file?.rev) throw RetrySync()
             val bytes=Backup.seal(encodeSync(merged),pass)
             if((!manual && info.percent>=95) || info.allocated-info.used<bytes.size ||
                 info.appBytes-(file?.size ?: 0)+bytes.size>50_000_000)
@@ -221,6 +243,7 @@ internal object CloudSync {
         guard()
         synchronized(Store) {
             if(writes.isNotEmpty() || removals.isNotEmpty()) {
+                if(!manual && HomeDiagnostics.navigating()) throw RetrySync()
                 val fresh=data.capture(selection,mutableSetOf()).first.entries
                 if(converter.split(fresh).mapValues { it.value.row!!.fingerprint() } !=
                     local.mapValues { it.value.row!!.fingerprint() }) throw RetrySync()
@@ -231,8 +254,11 @@ internal object CloudSync {
                 if(Part.UI in touched) Theme.init(app)
                 if(touched.any { it in setOf(Part.WATCH,Part.HISTORY,Part.PROGRESS) }) Library.progressRevision.intValue++
             }
-            journal.write(SyncBase(rev,seen+selected.mapValues { Seen(it.value.version,it.value.row?.fingerprint()) }))
         }
+        // cloudLock still serialises transfers. Store readers can resume during disk IO.
+        journal.write(SyncBase(rev,seen+selected.mapValues { Seen(it.value.version,it.value.row?.fingerprint()) },
+            confirmedState=if(blocked.isEmpty()) stateFingerprint(selected,parts) else null,
+            saveId=saved.saveId))
         return when {
             blocked.isNotEmpty() -> "Skipped categories containing session credentials."
             writes.any { it.part==Part.ACCOUNT } -> "Account synced. Refresh the catalogue."
@@ -249,6 +275,7 @@ internal object CloudSync {
             pending -> "Changes pending"+if(status.isEmpty() || status=="Sync complete.") "" else " · "+status
             else -> status
         })
+        if(last==0L) Text("Review sync categories first. Dropbox wins conflicting settings. Replacing the IPTV account clears the local catalogue.")
         TvCommand(enabled=!running && (saved || auto),onClick={
             auto=!auto
             options.edit().putBoolean("automatic",auto).apply()

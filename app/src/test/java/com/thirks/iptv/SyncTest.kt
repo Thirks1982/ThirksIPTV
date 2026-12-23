@@ -15,6 +15,30 @@ class SyncTest {
     private fun merge(here:SyncItem?,there:SyncItem)=reconcile(
         if(here==null) emptyMap() else mapOf(id to here),mapOf(id to there),seen,enabled).getValue(id)
 
+    @Test fun revisionShortcutRequiresConfirmedUnchangedScopeAndRows() {
+        val rows=mapOf(id to original)
+        val fingerprint=stateFingerprint(rows,enabled)
+        val base=SyncBase("rev",seen,confirmedState=fingerprint)
+        assertTrue(base.matches(rows,enabled))
+        assertFalse(base.matches(emptyMap(),enabled))
+        assertFalse(base.matches(mapOf(id to item("edited")),enabled))
+        assertFalse(base.matches(rows,enabled-Part.VPN))
+        assertFalse(SyncBase("rev",seen).matches(rows,enabled))
+        assertFalse(SyncBase("rev",seen,seen,fingerprint).matches(rows,enabled))
+        assertTrue(base.matches(rows+("gone" to item(null)),enabled))
+    }
+
+    @Test fun legacyJournalMustReconcileBeforeMetadataOnlyChecks() {
+        val gson=com.google.gson.Gson()
+        val legacy=gson.fromJson("""{"revision":"rev","seen":{},"attempted":{}}""",SyncBase::class.java)
+        assertFalse(legacy.matches(emptyMap(),enabled))
+        val rows=mapOf(id to original)
+        val current=SyncBase("rev",seen,confirmedState=stateFingerprint(rows,enabled),saveId="save")
+        val decoded=gson.fromJson(gson.toJson(current),SyncBase::class.java)
+        assertEquals("save",decoded.saveId)
+        assertTrue(decoded.matches(rows,enabled))
+    }
+
     @Test fun independentEditsSurvive() {
         val second="b".repeat(64)
         val result=reconcile(mapOf(id to item("offline")),mapOf(id to original,second to item("remote")),seen,enabled)

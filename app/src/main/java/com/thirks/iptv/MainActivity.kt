@@ -141,7 +141,21 @@ class MainActivity : ComponentActivity() {
         Stremio.clearIndexCaches()
         TitleStreams.clear()
     }
-    override fun onStart() { super.onStart(); CloudSync.foreground(); CrashDiagnostics.event("Start"); VpnGuard.start(this); MovieProbe.foreground.value=true }
+    internal val createdAt=android.os.SystemClock.elapsedRealtime()
+    private var resumedAt by mutableLongStateOf(0L)
+    private var startedOnce=false
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        HomeDiagnostics.interacted()
+    }
+    override fun onStart() { super.onStart()
+        if(startedOnce) {
+            resumedAt=android.os.SystemClock.elapsedRealtime()
+            CloudSync.foreground()
+        }
+        startedOnce=true
+        CrashDiagnostics.event("Start"); VpnGuard.start(this); MovieProbe.foreground.value=true }
     override fun onStop() { CrashDiagnostics.event("Stop"); MovieProbe.foreground.value=false; MovieProbe.stop(); stopPlayback?.invoke(); CloudSync.exit(); VpnGuard.stop(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -175,9 +189,9 @@ class MainActivity : ComponentActivity() {
                 Theme.init(this@MainActivity)
 
                 withContext(Dispatchers.IO) { Store.init(applicationContext); MovieQuality.init(applicationContext) }
-                CrashDiagnostics.event("Library loaded")
-                CloudSync.start(applicationContext)
+                CrashDiagnostics.event("Local cache ready")
                 startupMs=android.os.SystemClock.elapsedRealtime()-started
+                HomeDiagnostics.begin(createdAt,openSettings)
                 ready=true
             } catch(cancel:CancellationException) {
                 throw cancel
@@ -202,6 +216,9 @@ class MainActivity : ComponentActivity() {
         } else {
             MaterialTheme(typography=(if(isTelevision(this)) Theme.tvTypography() else Typography()).withTypeface(Theme.typeface),colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Theme.accent, onSecondary=navy, secondaryContainer=if(Theme.midnight) Theme.midnightSelection else Theme.accent.copy(alpha=0.35f), onSecondaryContainer=Color.White, background=Theme.base, onBackground=Color.White, surface=Theme.panel, onSurface=Color.White, surfaceVariant=Theme.panel.copy(alpha=1f), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=Theme.base, contentColor=Color.White) {
                 App(startupMs,openSettings)
+                LaunchedEffect(resumedAt) {
+                    if(resumedAt>0) withFrameNanos { HomeDiagnostics.resumed(resumedAt) }
+                }
                 LaunchedEffect(Unit) {
                     withFrameNanos { }
                     delay(1500)
@@ -338,7 +355,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var tab by remember { mutableStateOf(if(openSettings) "Settings" else "Home") }; var tick by remember { mutableStateOf(0) }
     var status by remember { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }
     var homeMatch by remember { mutableStateOf<SportEvent?>(null) }
-    LaunchedEffect(CloudSync.applied) { if(CloudSync.applied>0) tick++ }
+    val startup=rememberHomeStartup { tick++ }
     var playing by remember { mutableStateOf<Channel?>(null) }; var full by remember { mutableStateOf(false) }
     LaunchedEffect(playing!=null) { CloudSync.playback(playing!=null) }
     var showAllQuality by remember(tab) { mutableStateOf(false) }
@@ -858,7 +875,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     fun step(d: Int) { val c = playing ?: return; if (c.type != "live") return; val l = liveRows(); val i = l.indexOfFirst { liveQuality.key(it) == liveQuality.key(c) }; if (i >= 0) play(l[(i + d + l.size) % l.size]) }
     LaunchedEffect(playing?.streamId) { val c = playing; if (c != null && c.type == "live" && Epg.now(c) == null) { if (withContext(Dispatchers.IO) { Epg.fetchShort(c) }) tick++ } }
     fun work(block: () -> Unit) { if(!busy) scope.launch { busy=true; status="Working..."; try { withContext(Dispatchers.IO) { block() }; status=Store.status; tick++ } catch(e: Exception) { status="Request failed. Check your source and connection." } finally { tick++; busy=false } } }
-    val guideVisible = MovieProbe.foreground.value && !full &&
+    val guideVisible = startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && !full &&
         (tab in setOf("Live TV", "Sports Centre", "Catch-up") || tab == "Home" && homeGuideVisible)
     LaunchedEffect(guideVisible) {
         if (!guideVisible) return@LaunchedEffect
@@ -883,14 +900,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     val seriesState=catalogues.getValue("Series")
     PrepareCatalogue(movieState,catalogueIndex,visibleMovies,movieCatalogue)
     PrepareCatalogue(seriesState,catalogueIndex,visibleSeries)
-    LaunchedEffect(catalogueIndex.request) {
-        catalogueIndex.refresh(catalogueIndex.request>0)
-        while(true) { delay(30*60_000L); catalogueIndex.refresh(false) }
-    }
-    LaunchedEffect(catalogueIndex.revision) { if(catalogueIndex.revision>0) tick++ }
-    LaunchedEffect(tab) {
-        if(tab in listOf("Movies","Series") && !catalogueIndex.running) catalogueIndex.refresh(false)
-    }
+    RefreshAfterStartup(startup,catalogueIndex,tab,playing!=null) { tick++ }
     fun libraryGroup(c:Channel):TitleGroup? {
         val id=watchTitleKey(c)
         return movieState.byId[id] ?: seriesState.byId[id]
@@ -999,7 +1009,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     }
     var guideMode by remember { mutableStateOf(isTelevision(ctx)) }
     var liveRecent by remember { mutableStateOf(true) }
-    var watch by remember { mutableStateOf(Library.watch()) }
+    var watch by remember(CloudSync.applied) { mutableStateOf(Library.watch()) }
     val account = Store.state.xtream
     var acct by remember(account) { mutableStateOf<Map<String, String>?>(null) }
     LaunchedEffect(account, tab, busy) {
@@ -1877,7 +1887,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     }
                     Text("Applies to next movie or episode playback. Live TV bypasses cache.")
                     Text("Heap used: ${(Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory())/1048576} MB · Free storage: ${ctx.filesDir.usableSpace/1048576} MB")
-                    Text("EPG: ${Epg.storageBytes()/1024} KB · Catalogue: ${Store.storageBytes(ctx)/1024} KB"); Text("Startup library ready: $startupMs ms")
+                    Text("EPG: ${Epg.storageBytes()/1024} KB · Catalogue: ${Store.storageBytes(ctx)/1024} KB"); Text("Startup local cache ready: $startupMs ms")
                     }
                     if(section=="Storage") { StorageScreen(canClearVideo=playing==null && !busy,externalBusy=busy,startupMs=startupMs,videoEnabled=cacheEnabled) }
                     if(section=="Provider") {
@@ -2124,8 +2134,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     }
                 },
                 { select(it) },wide=wide,onHomeArt={ homeArt.value=it },onFixturePlay=::playHomeMatch,
-                    active=homeActive, navigationFocused=wide && headerFocused,
-                    catalogueLoading=movieState.homeRows==null || seriesState.homeRows==null,
+                    active=startup.firstFrame && homeActive && playing==null, navigationFocused=wide && headerFocused,
+                    catalogueLoading=startup.loadingCatalogue || movieState.homeRows==null || seriesState.homeRows==null,
                     navigation=homeNavigation, liveQuality=liveQuality, playing=playing, guideRevision=tick,
                     guideSources=::eligible, onGuideVisible={ homeGuideVisible=it },homeSources=homeSources,favouriteLive=favouriteChannels,onPinOpen={ pin ->
                         if(pin.kind=="addon") homeSources.catalogue(pin)?.let { cat ->
