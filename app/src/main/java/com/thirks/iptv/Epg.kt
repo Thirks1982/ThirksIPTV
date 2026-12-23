@@ -156,7 +156,8 @@ object Epg {
             automaticAttempt.compareAndSet(last, now)
     }
 
-    @Synchronized fun load(c:XtreamClient,channels:List<Channel>,onlyIfStale:Boolean=false) {
+    internal fun load(c:XtreamClient,source:State,onlyIfStale:Boolean=false) {
+        val channels=source.channels.filter { it.type=="live" }
         if (onlyIfStale && !stale(updated, System.currentTimeMillis(), refreshInterval)) {
             HomeDiagnostics.trackedHit()
             return
@@ -193,15 +194,18 @@ object Epg {
             } finally {d.endTransaction()}
             val n=d.rawQuery("SELECT count(*) FROM incoming",null).use{if(it.moveToFirst())it.getInt(0) else 0}
             if(n==0){status="No matching XMLTV programmes; previous guide retained";return}
-            synchronized(lock) {
-                d.beginTransaction()
-                try {
-                    d.execSQL("DELETE FROM programmes")
-                    d.execSQL("INSERT INTO programmes SELECT * FROM incoming")
-                    d.execSQL("INSERT OR REPLACE INTO meta VALUES('updated',?)",arrayOf<Any>(System.currentTimeMillis()))
-                    d.setTransactionSuccessful()
-                } finally {d.endTransaction()}
-                metadata(d)
+            synchronized(Store) {
+                if(Store.state!==source) return
+                synchronized(lock) {
+                    d.beginTransaction()
+                    try {
+                        d.execSQL("DELETE FROM programmes")
+                        d.execSQL("INSERT INTO programmes SELECT * FROM incoming")
+                        d.execSQL("INSERT OR REPLACE INTO meta VALUES('updated',?)",arrayOf<Any>(System.currentTimeMillis()))
+                        d.setTransactionSuccessful()
+                    } finally {d.endTransaction()}
+                    metadata(d)
+                }
             }
             status="XMLTV refreshed: ${channelKeys.size} channels, ${count()} programmes"
         }catch(e:Exception){status="XMLTV refresh failed (${e.javaClass.simpleName}); previous guide retained"}

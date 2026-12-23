@@ -1887,7 +1887,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     ProviderField(host,{host=it},"Xtream server URL",fieldMod(0),uri=true)
                     ProviderField(user,{user=it},"Username",fieldMod(1))
                     ProviderField(pass,{pass=it},"Password",fieldMod(2),password=true)
-                    SettingsButton(modifier=fieldMod(3),enabled=!busy,onClick={work { val x=Xtream(host.trim(),user.trim(),pass); XtreamClient(x).account(); Store.state.xtream=x; Store.save(); Store.syncXtream() }}) {Text("Connect and sync")}
+                    SettingsButton(modifier=fieldMod(3),enabled=!busy,onClick={work { val x=Xtream(host.trim(),user.trim(),pass); XtreamClient(x).account(); Store.setLogin(x); Store.syncXtream() }}) {Text("Connect and sync")}
                     SettingsButton(modifier=fieldMod(4), enabled=!busy, onClick={
                         val entered = Xtream(host.trim(),user.trim(),pass)
                         val saved = Store.state.xtream

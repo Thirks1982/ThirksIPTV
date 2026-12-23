@@ -4,6 +4,8 @@ import android.content.Context
 import com.google.gson.Gson
 import java.io.File
 import java.net.URL
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 object Store {
     private val gson = Gson()
@@ -117,42 +119,81 @@ object Store {
 
     fun client() = state.xtream?.takeIf { it.host.isNotBlank() }?.let { XtreamClient(it) }
 
-    @Synchronized fun importPlaylist(url: String) {
-        val text = URL(url).openStream().bufferedReader().use { it.readText() }
+    private val refreshLock=ReentrantLock()
+
+    @Synchronized internal fun setLogin(login:Xtream) {
+        replace(state.copy(xtream=login))
+    }
+
+    private fun replace(next:State) {
         val previous=state
-        state = state.copy(playlistUrl = url, channels = M3u.parse(text))
-        try { save() } catch(e:Exception) { state=previous;throw e }
+        state=next
+        try { save() } catch(e:Exception) { state=previous; throw e }
     }
-    /** Pulls live, movies, series and EPG from the Xtream account (run off the main thread). */
-    @Synchronized fun syncXtream() {
-        val c = client() ?: run { status = "Failed: add Xtream login first"; return }
-        val errors = mutableListOf<String>()
-        fun fetch(type: String, load: () -> List<Channel>) {
-            status = "Fetching $type…"
-            val previous=state
-            try { val items = load(); if (items.isEmpty() && state.channels.any { it.type == type }) error("Empty catalogue"); state = state.copy(channels = state.channels.filter { it.type != type } + items); save() }
-            catch (e: Exception) { state=previous; errors.add(type) }
-        }
-        fetch("live", c::live); fetch("movie", c::movies); fetch("series", c::series)
-        runCatching { Epg.load(c, state.channels.filter { it.type == "live" }) }.onFailure { errors.add("guide") }
-        status = listOf("live", "movie", "series").joinToString(", ") { t -> "$t: ${state.channels.count { it.type == t }}" } + if (errors.isEmpty()) "" else "; failed: ${errors.joinToString()} (previous data retained)"
-    }
-    internal fun refreshVod(account:Xtream,type:String) {
-        val client=XtreamClient(account)
-        val fresh=if(type=="movie") client.movies() else client.series()
-        synchronized(this) {
-            check(state.xtream==account)
-            val previous=state
-            check(fresh.isNotEmpty() || previous.channels.none { it.type==type })
-            state=previous.copy(channels=previous.channels.filter { it.type!=type }+fresh)
-            try { save() } catch(e:Exception) { state=previous; throw e }
+
+    // Serialise provider work without holding the settings/backup monitor.
+    // State replacements (including account changes and restores) invalidate the snapshot.
+    internal fun <T> refresh(load:(State)->T, apply:(State,T)->Unit) {
+        val before=state
+        refreshLock.withLock {
+            check(state===before)
+            val result=load(before)
+            synchronized(this) {
+                check(state===before)
+                apply(before,result)
+            }
         }
     }
 
-    fun refreshEpg(onlyIfStale:Boolean=false) {
-        val c=client() ?: run { status="Connect an Xtream account first"; return }
-        Epg.load(c,state.channels.filter{it.type=="live"},onlyIfStale)
-        if (!onlyIfStale) status=Epg.status
+    fun importPlaylist(url: String) {
+        refresh({ M3u.parse(URL(url).openStream().bufferedReader().use { it.readText() }) }) { previous,rows ->
+            replace(previous.copy(playlistUrl=url,channels=rows))
+        }
+    }
+
+    private fun updateType(previous:State,type:String,items:List<Channel>) {
+        check(items.isNotEmpty() || previous.channels.none { it.type==type })
+        replace(previous.copy(channels=previous.channels.filter { it.type!=type }+items))
+    }
+
+    /** Pulls live, movies, series and EPG from the Xtream account (run off the main thread). */
+    fun syncXtream():Unit = refreshLock.withLock {
+        var expected=state
+        val login=expected.xtream?.takeIf { it.host.isNotBlank() }
+            ?: run { status="Failed: add Xtream login first"; return@withLock }
+        val c=XtreamClient(login)
+        val errors=mutableListOf<String>()
+        fun fetch(type:String,load:()->List<Channel>) {
+            if(state!==expected) return
+            status="Fetching $type…"
+            try {
+                val items=load()
+                synchronized(this) {
+                    if(state!==expected) return
+                    updateType(expected,type,items)
+                    expected=state
+                }
+            } catch(e:Exception) { errors.add(type) }
+        }
+        fetch("live",c::live); fetch("movie",c::movies); fetch("series",c::series)
+        if(state!==expected) return@withLock
+        runCatching { Epg.load(c,expected) }.onFailure { errors.add("guide") }
+        if(state===expected) status = listOf("live", "movie", "series").joinToString(", ") { t -> "$t: ${expected.channels.count { it.type == t }}" } + if (errors.isEmpty()) "" else "; failed: ${errors.joinToString()} (previous data retained)"
+    }
+    internal fun refreshVod(account:Xtream,type:String) {
+        refresh({ previous ->
+            check(previous.xtream==account)
+            val client=XtreamClient(account)
+            if(type=="movie") client.movies() else client.series()
+        }) { previous,items -> updateType(previous,type,items) }
+    }
+
+    fun refreshEpg(onlyIfStale:Boolean=false):Unit = refreshLock.withLock {
+        val before=state
+        val c=before.xtream?.takeIf { it.host.isNotBlank() }?.let(::XtreamClient)
+            ?: run { status="Connect an Xtream account first"; return@withLock }
+        Epg.load(c,before,onlyIfStale)
+        if (!onlyIfStale && state===before) status=Epg.status
     }
     private fun key(type: String): String {
         val source = state.xtream?.let { it.host.trim().trimEnd('/') + "|" + it.user } ?: state.playlistUrl
