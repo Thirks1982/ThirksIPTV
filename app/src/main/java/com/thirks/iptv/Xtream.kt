@@ -17,9 +17,7 @@ class XtreamClient(private val x: Xtream) {
     private val auth get() = "username=${enc(x.user)}&password=${enc(x.pass)}"
     fun open(path: String): InputStream {
         HomeDiagnostics.request()
-        val c = URL("$base/$path").openConnection() as HttpURLConnection
-        c.connectTimeout = 15000; c.readTimeout = 60000; c.setRequestProperty("User-Agent", "ThirksIPTV/0.2")
-        return c.inputStream
+        return providerStream("$base/$path")
     }
     private fun api(action: String? = null, extra: String = ""): JsonElement =
         open("player_api.php?$auth" + (action?.let { "&action=$it" } ?: "") + extra)
@@ -105,4 +103,41 @@ class XtreamClient(private val x: Xtream) {
         return "$base/timeshift/${StreamUrl.segment(x.user)}/${StreamUrl.segment(x.pass)}/$minutes/$f/$streamId.ts"
     }
     fun epgStream() = open("xmltv.php?$auth")
+}
+
+private const val PLAYLIST_LIMIT=32*1024*1024
+
+internal fun playlistText(url:String,max:Int=PLAYLIST_LIMIT):String = try {
+    String(providerStream(url,max).limited(max),Charsets.UTF_8)
+} catch(e:Exception) {
+    throw java.io.IOException("Could not read playlist. Check the address and size.")
+}
+
+internal fun providerStream(address:String,max:Int?=null,
+                            connect:(URL)->HttpURLConnection={ it.openConnection() as HttpURLConnection }):InputStream {
+    val c=try {
+        val url=URL(address)
+        require(url.protocol in listOf("http","https") && url.host.isNotBlank())
+        connect(url)
+    } catch(e:Exception) { throw java.io.IOException("Invalid provider address or connection unavailable") }
+    try {
+        c.connectTimeout=15000
+        c.readTimeout=60000
+        c.setRequestProperty("User-Agent","ThirksIPTV/0.2")
+        val code=c.responseCode
+        if(code !in 200..299) throw java.io.IOException()
+        if(max!=null) require((c.getHeaderField("Content-Length")?.toLongOrNull() ?: -1)<=max)
+        return object:java.io.FilterInputStream(c.inputStream) {
+            private inline fun <T> safe(block:()->T):T = try { block() }
+                catch(e:java.io.IOException) { throw java.io.IOException("Provider stream unavailable") }
+            override fun read():Int=safe { super.read() }
+            override fun read(b:ByteArray,off:Int,len:Int):Int=safe { super.read(b,off,len) }
+            override fun close() {
+                try { safe { super.close() } } finally { c.disconnect() }
+            }
+        }
+    } catch(e:Exception) {
+        c.disconnect()
+        throw java.io.IOException("Provider request failed")
+    }
 }

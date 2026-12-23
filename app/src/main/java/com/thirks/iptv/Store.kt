@@ -3,7 +3,6 @@ package com.thirks.iptv
 import android.content.Context
 import com.google.gson.Gson
 import java.io.File
-import java.net.URL
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -146,7 +145,7 @@ object Store {
     }
 
     fun importPlaylist(url: String) {
-        refresh({ M3u.parse(URL(url).openStream().bufferedReader().use { it.readText() }) }) { previous,rows ->
+        refresh({ M3u.parse(playlistText(url)).also { check(it.isNotEmpty()) { "No playlist entries" } } }) { previous,rows ->
             replace(previous.copy(playlistUrl=url,channels=rows))
         }
     }
