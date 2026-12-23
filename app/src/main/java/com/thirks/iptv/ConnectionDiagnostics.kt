@@ -1,7 +1,6 @@
 package com.thirks.iptv
 
 import com.google.gson.JsonParser
-import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
@@ -38,14 +37,14 @@ object ConnectionDiagnostics {
         fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
         val auth = "username=${enc(entered.user)}&password=${enc(entered.pass)}"
         fun probe(label: String, action: String?, agent: String?, account: Boolean = false): Boolean {
-            var c: HttpURLConnection? = null
+            var c: HttpExchange? = null
             try {
-                val conn = URL("$base/player_api.php?$auth" + (action?.let { "&action=$it" } ?: "")).openConnection() as HttpURLConnection
+                val conn = HttpExchange(URL("$base/player_api.php?$auth" + (action?.let { "&action=$it" } ?: "")))
                 c = conn
-                conn.instanceFollowRedirects = false
+                conn.redirects = false
                 conn.connectTimeout = 10000; conn.readTimeout = 15000
-                if (agent != null) conn.setRequestProperty("User-Agent", agent)
-                val code = conn.responseCode
+                if (agent != null) conn.header("User-Agent", agent)
+                val code = conn.status
                 lines += "$label: HTTP $code"
                 if (code in 300..399) {
                     lines += "$label: redirect returned (not followed for safety)"
@@ -69,7 +68,7 @@ object ConnectionDiagnostics {
                 lines += "$label response starts with JSON array: ${yes(first == 91)}"
                 return first == 91
             } catch (e: Exception) { lines += "$label: ${safeError(e)}"; return false }
-            finally { c?.disconnect() }
+            finally { c?.close() }
         }
         val accepted = probe("Authentication (catalogue client)", null, "ThirksIPTV/0.2", true)
         if (accepted) {

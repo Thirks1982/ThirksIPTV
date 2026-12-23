@@ -167,18 +167,14 @@ internal class Dropbox(ctx:Context):BackupStorage {
         requests++
         val c=MetadataRoutes.open(URL(url))
         try {
-            c.instanceFollowRedirects=false
-            c.useCaches=false
-            c.requestMethod="POST"
+            c.redirects=false
             c.connectTimeout=12000
             c.readTimeout=30000
-            c.doOutput=true
-            c.setFixedLengthStreamingMode(body.size)
-            if(bearer!=null) c.setRequestProperty("Authorization","Bearer "+bearer)
-            c.setRequestProperty("Content-Type",type)
-            if(arg!=null) c.setRequestProperty("Dropbox-API-Arg",arg)
-            c.outputStream.use { it.write(body) }
-            when(c.responseCode) {
+            if(bearer!=null) c.header("Authorization","Bearer "+bearer)
+            c.header("Content-Type",type)
+            if(arg!=null) c.header("Dropbox-API-Arg",arg)
+            c.post(body)
+            when(c.status) {
                 200 -> return c.inputStream.limited(max).also {
                     if(url==CONTENT+"download") downloaded+=it.size
                     if(url==CONTENT+"upload") uploaded+=body.size
@@ -189,7 +185,7 @@ internal class Dropbox(ctx:Context):BackupStorage {
                 507 -> throw CloudFailure("Dropbox is full. Upload paused.")
                 else -> throw CloudFailure("Dropbox unavailable. Refresh before retrying.")
             }
-        } finally { c.disconnect() }
+        } finally { c.close() }
     }
     private fun rpc(path:String,args:Any?)=post(API+"2/"+path,json.toJson(args).toByteArray(),"application/json")
     private fun snapshot(obj:JsonObject)=Snapshot(obj["path_lower"].asString,obj["rev"].asString,obj["size"].asLong,obj["server_modified"].asString)

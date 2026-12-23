@@ -2,7 +2,6 @@ package com.thirks.iptv
 
 import android.content.Context
 import com.google.gson.JsonObject
-import java.net.HttpURLConnection
 import java.text.Normalizer
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -120,17 +119,17 @@ internal object SportsRequests {
     @Synchronized fun withinQuota(source:String) = windows.getValue(source).level(System.currentTimeMillis()) < 95
     @Synchronized fun ready(source: String) = System.currentTimeMillis() >= windows.getValue(source).until
     @Synchronized fun limited(source: String) = windows.getValue(source).response(429,null,System.currentTimeMillis())
-    fun code(source: String, c: HttpURLConnection): Int {
+    fun code(source: String, c: HttpExchange): Int {
         val window = windows.getValue(source)
         synchronized(this) {
             if (!ready(source)) throw java.io.IOException("Provider paused")
             window.count++
         }
-        val status = c.responseCode
+        val status = c.status
         synchronized(this) {
-            window.response(status, c.getHeaderField("Retry-After"), System.currentTimeMillis())
-            window.allowance(c.getHeaderField("x-ratelimit-requests-remaining")?.toIntOrNull(),
-                c.getHeaderField("x-ratelimit-requests-limit")?.toIntOrNull(),System.currentTimeMillis())
+            window.response(status, c.responseHeader("Retry-After"), System.currentTimeMillis())
+            window.allowance(c.responseHeader("x-ratelimit-requests-remaining")?.toIntOrNull(),
+                c.responseHeader("x-ratelimit-requests-limit")?.toIntOrNull(),System.currentTimeMillis())
         }
         return status
     }

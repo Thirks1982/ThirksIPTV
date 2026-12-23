@@ -70,17 +70,17 @@ internal class PersonalSportsApi(
         return runCatching {
             val c = MetadataRoutes.open(URL("$base/$path"))
             try {
-                c.instanceFollowRedirects = false
+                c.redirects = false
                 c.connectTimeout = 6000
                 c.readTimeout = 8000
-                c.setRequestProperty("Authorization","Bearer $token")
+                c.header("Authorization","Bearer $token")
                 val status = SportsRequests.code(provider,c)
                 if (status==429) {
-                    val seconds = c.getHeaderField("Retry-After")?.toLongOrNull()?.coerceIn(1,86400) ?: 900L
+                    val seconds = c.responseHeader("Retry-After")?.toLongOrNull()?.coerceIn(1,86400) ?: 900L
                     prefs(ctx).edit().putLong("paused_until",now+seconds*1000).apply()
                 }
-                val remaining = c.getHeaderField("X-RateLimit-Remaining")?.toIntOrNull()
-                val total = c.getHeaderField("X-RateLimit-Limit")?.toIntOrNull()
+                val remaining = c.responseHeader("X-RateLimit-Remaining")?.toIntOrNull()
+                val total = c.responseHeader("X-RateLimit-Limit")?.toIntOrNull()
                 if (monthly && remaining!=null && total!=null && total>0 && remaining in 0..total) {
                     val equivalentUsed = ((total-remaining)*allowance.toLong()/total).toInt()
                     ledger.edit().putInt("used",maxOf(count+1,equivalentUsed)).apply()
@@ -109,7 +109,7 @@ internal class PersonalSportsApi(
                     trimSportsCache(ctx.cacheDir,"${namespace}_",48)
                 }
                 root
-            } finally { c.disconnect() }
+            } finally { c.close() }
         }.getOrNull() ?: saved
     }
 

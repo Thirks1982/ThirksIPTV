@@ -3,7 +3,6 @@ package com.thirks.iptv
 import android.content.Context
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -96,19 +95,19 @@ internal object UfcData {
         fun report(message:String,failed:Boolean) = FixtureLog.add(FixtureTrace("API-MMA","GET $path",message,failed))
         HomeDiagnostics.request()
         if (path!="status" && !SportsRequests.withinQuota(MMA)) return null
-        val connection=URL("https://v1.mma.api-sports.io/$path").openConnection() as HttpURLConnection
+        val connection=HttpExchange(URL("https://v1.mma.api-sports.io/$path"))
         return try {
-            connection.instanceFollowRedirects=false
+            connection.redirects=false
             connection.connectTimeout=8000
             connection.readTimeout=15000
-            connection.setRequestProperty("x-apisports-key",key)
+            connection.header("x-apisports-key",key)
             val code=SportsRequests.code(MMA,connection)
             if (code !in 200..299) {
                 report("HTTP $code · MMA access failed",true)
                 return null
             }
             val json=connection.inputStream.bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
-            val left=connection.getHeaderField("x-ratelimit-requests-remaining")?.toIntOrNull()
+            val left=connection.responseHeader("x-ratelimit-requests-remaining")?.toIntOrNull()
             val quota=left?.let { " · $it MMA requests left" }.orEmpty()
             val reason=rejection(json)
             if (reason!=null) {
@@ -124,7 +123,7 @@ internal object UfcData {
         } catch (ex:Exception) {
             report(FixtureLog.failure(ex),true)
             null
-        } finally { connection.disconnect() }
+        } finally { connection.close() }
     }
 
     fun test(ctx:Context):String {
@@ -221,7 +220,7 @@ internal object UfcData {
                     FixtureLog.add(FixtureTrace("API-MMA","ESPN · GET $path",
                         "${it.size} UFC cards · $photos/${bouts.size * 2} fighter image URLs", false))
                 }
-            } finally { c.disconnect() }
+            } finally { c.close() }
         }.onFailure { FixtureLog.add(FixtureTrace("API-MMA","ESPN · GET $path",FixtureLog.failure(it),true)) }.getOrNull()
         return cards
     }

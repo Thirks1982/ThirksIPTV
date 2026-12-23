@@ -34,7 +34,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -184,11 +183,11 @@ object Sports {
         val c = MetadataRoutes.open(URL(urlStr))
         c.connectTimeout = 10000
         c.readTimeout = 15000
-        c.setRequestProperty("User-Agent", "ThirksIPTV/1.0 (Android)")
+        c.header("User-Agent", "ThirksIPTV/1.0 (Android)")
         return try {
             val provider = if (c.url.host == "www.thesportsdb.com") DB else ESPN
             check(SportsRequests.code(provider,c) in 200..299)
-            c.inputStream.bufferedReader().use { JsonParser.parseString(it.readText()).asJsonObject } } finally { c.disconnect() }
+            c.inputStream.bufferedReader().use { JsonParser.parseString(it.readText()).asJsonObject } } finally { c.close() }
     }
 
     private val dbLock = Any()
@@ -756,7 +755,7 @@ object Sports {
             val request = FixtureLog.request(endpoint)
             val started = System.nanoTime()
             var status = "No HTTP response"
-            var connection: HttpURLConnection? = null
+            var connection: HttpExchange? = null
             fun record(summary: String, failed: Boolean) {
                 val elapsed = (System.nanoTime() - started) / 1_000_000
                 FixtureLog.add(FixtureTrace(league, request, "$status · ${elapsed}ms · $summary", failed))
@@ -766,9 +765,8 @@ object Sports {
                 connection = c
                 c.connectTimeout = 10000
                 c.readTimeout = 15000
-                c.useCaches = false
-                c.setRequestProperty("Accept", "application/json")
-                c.setRequestProperty("User-Agent", "ThirksIPTV/1.0 (Android)")
+                c.header("Accept", "application/json")
+                c.header("User-Agent", "ThirksIPTV/1.0 (Android)")
                 val code = SportsRequests.code(ESPN,c)
                 status = "HTTP $code"
                 if (code !in 200..299) {
@@ -820,7 +818,7 @@ object Sports {
                 record(FixtureLog.failure(error), true)
                 return null
             } finally {
-                connection?.disconnect()
+                connection?.close()
             }
         }
         fun monthly(month: String): List<SportEvent>? {
@@ -1116,14 +1114,13 @@ object Sports {
             val request = FixtureLog.request(endpoint)
             val start = System.nanoTime()
             var status = "No HTTP response"
-            var connection: HttpURLConnection? = null
+            var connection: HttpExchange? = null
             try {
                 val c = MetadataRoutes.open(URL(endpoint))
                 connection = c
                 c.connectTimeout = 10000
                 c.readTimeout = 15000
-                c.useCaches = false
-                c.setRequestProperty("User-Agent", "ThirksIPTV/1.0 (Android)")
+                c.header("User-Agent", "ThirksIPTV/1.0 (Android)")
                 val code = SportsRequests.code(ESPN,c)
                 status = "HTTP $code"
                 if (code !in 200..299) {
@@ -1151,7 +1148,7 @@ object Sports {
             } catch (error: Exception) {
                 log(request, "$status · ${(System.nanoTime()-start)/1000000}ms · " + FixtureLog.failure(error), true)
                 return null
-            } finally { connection?.disconnect() }
+            } finally { connection?.close() }
         }
         fun attempt(kind: String) = summary(kind)?.let {
             runCatching { parseMatchSummary(e, it) }.onFailure { error ->

@@ -13,7 +13,6 @@ import java.util.Locale
 import android.util.Base64
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.TimeZone
@@ -136,8 +135,8 @@ object Epg {
         short[c.streamId]?.let{ if(System.currentTimeMillis()-it.first<600000L) return it.second.isNotEmpty() }
         return try {
             val u="${x.host.trim().trimEnd('/')}/player_api.php?username=${URLEncoder.encode(x.user,"UTF-8")}&password=${URLEncoder.encode(x.pass,"UTF-8")}&action=get_short_epg&stream_id=${c.streamId}&limit=12"
-            val conn=URL(u).openConnection() as HttpURLConnection; conn.connectTimeout=10000; conn.readTimeout=15000
-            val arr=try { conn.inputStream.bufferedReader().use{JsonParser.parseString(it.readText())}.asJsonObject.getAsJsonArray("epg_listings") } finally { conn.disconnect() }
+            val conn=HttpExchange(URL(u)); conn.connectTimeout=10000; conn.readTimeout=15000
+            val arr=try { conn.inputStream.bufferedReader().use{JsonParser.parseString(it.readText())}.asJsonObject.getAsJsonArray("epg_listings") } finally { conn.close() }
             fun dec(s:String?)=runCatching{String(Base64.decode(s.orEmpty(),Base64.DEFAULT),Charsets.UTF_8)}.getOrDefault(s.orEmpty())
             val list=arr?.mapNotNull{ val o=it.asJsonObject
                 val st=o.str("start_timestamp")?.toLongOrNull() ?: return@mapNotNull null

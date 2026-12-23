@@ -33,18 +33,18 @@ object Stremio {
         repeat(4) {
             val u = java.net.URL(url)
             if (u.protocol != "https") throw StremioHttp("Blocked a non-HTTPS address")
-            val c = u.openConnection() as java.net.HttpURLConnection
-            c.connectTimeout = 15000; c.readTimeout = 30000; c.instanceFollowRedirects = false
-            c.setRequestProperty("User-Agent", "ThirksIPTV/0.8"); c.setRequestProperty("Accept", "application/json")
+            val c = HttpExchange(u)
+            c.connectTimeout = 15000; c.readTimeout = 30000; c.redirects = false
+            c.header("User-Agent", "ThirksIPTV/0.8"); c.header("Accept", "application/json")
             try {
-                val code = c.responseCode
+                val code = c.status
                 if (code in 301..308 && code != 304) {
-                    val loc = c.getHeaderField("Location") ?: throw StremioHttp("Redirect without an address from ${u.host}")
+                    val loc = c.responseHeader("Location") ?: throw StremioHttp("Redirect without an address from ${u.host}")
                     url = java.net.URL(u, loc).toString(); return@repeat
                 }
                 if (code != 200) throw StremioHttp("HTTP $code from ${u.host}")
                 return c.inputStream.bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
-            } finally { c.disconnect() }
+            } finally { c.close() }
         }
         throw StremioHttp("Too many redirects")
     }

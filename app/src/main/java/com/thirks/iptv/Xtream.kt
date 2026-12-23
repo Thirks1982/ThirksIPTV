@@ -4,7 +4,6 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.io.InputStream
-import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
@@ -114,7 +113,7 @@ internal fun playlistText(url:String,max:Int=PLAYLIST_LIMIT):String = try {
 }
 
 internal fun providerStream(address:String,max:Int?=null,
-                            connect:(URL)->HttpURLConnection={ it.openConnection() as HttpURLConnection }):InputStream {
+                            connect:(URL)->HttpExchange={ HttpExchange(it) }):InputStream {
     val c=try {
         val url=URL(address)
         require(url.protocol in listOf("http","https") && url.host.isNotBlank())
@@ -123,21 +122,21 @@ internal fun providerStream(address:String,max:Int?=null,
     try {
         c.connectTimeout=15000
         c.readTimeout=60000
-        c.setRequestProperty("User-Agent","ThirksIPTV/0.2")
-        val code=c.responseCode
+        c.header("User-Agent","ThirksIPTV/0.2")
+        val code=c.status
         if(code !in 200..299) throw java.io.IOException()
-        if(max!=null) require((c.getHeaderField("Content-Length")?.toLongOrNull() ?: -1)<=max)
+        if(max!=null) require((c.responseHeader("Content-Length")?.toLongOrNull() ?: -1)<=max)
         return object:java.io.FilterInputStream(c.inputStream) {
             private inline fun <T> safe(block:()->T):T = try { block() }
                 catch(e:java.io.IOException) { throw java.io.IOException("Provider stream unavailable") }
             override fun read():Int=safe { super.read() }
             override fun read(b:ByteArray,off:Int,len:Int):Int=safe { super.read(b,off,len) }
             override fun close() {
-                try { safe { super.close() } } finally { c.disconnect() }
+                try { safe { super.close() } } finally { c.close() }
             }
         }
     } catch(e:Exception) {
-        c.disconnect()
+        c.close()
         throw java.io.IOException("Provider request failed")
     }
 }

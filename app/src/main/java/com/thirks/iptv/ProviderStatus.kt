@@ -11,22 +11,21 @@ import androidx.compose.ui.unit.dp
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 
 object ProviderStatus {
-    private fun request(url: String, network: Network? = null, read: (HttpURLConnection) -> String): String {
+    private fun request(url: String, network: Network? = null, read: (HttpExchange) -> String): String {
         val target = URL(url)
-        val c = (network?.openConnection(target) ?: target.openConnection()) as HttpURLConnection
+        val c = if (network == null) HttpExchange(target) else SharedHttp.bound(target, network)
         try {
-            c.instanceFollowRedirects = false
+            c.redirects = false
             c.connectTimeout = 5000
             c.readTimeout = 5000
-            c.setRequestProperty("User-Agent", "ThirksIPTV/0.2")
+            c.header("User-Agent", "ThirksIPTV/0.2")
             return read(c)
-        } finally { c.disconnect() }
+        } finally { c.close() }
     }
     fun check(account: Xtream, network: Network? = null): String = try {
         val base = account.host.trim().trimEnd('/')
@@ -34,8 +33,7 @@ object ProviderStatus {
         require(u.scheme in listOf("http","https") && u.host != null && u.userInfo == null && u.rawQuery == null && u.rawFragment == null)
         fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
         request("$base/player_api.php?username=${enc(account.user)}&password=${enc(account.pass)}", network) { c ->
-            c.useCaches = false
-            val code = c.responseCode
+            val code = c.status
             if (code !in 200..299) {
                 val outcome = if (code == 401 || code == 403) "The provider denied the account check" else "The account check failed"
                 "$outcome (HTTP $code). Account status and active connections are unavailable."
@@ -73,7 +71,7 @@ object ProviderStatus {
         val vpnState = vpn(ctx)
         val status = check(account)
         val ip = try { request("https://api.ipify.org") { c ->
-            if (c.responseCode == 200) c.inputStream.bufferedReader().use { it.readLine().orEmpty().take(64) }.takeIf { it.matches(Regex("[0-9a-fA-F:.]+")) } ?: "Unknown" else "Unknown"
+            if (c.status == 200) c.inputStream.bufferedReader().use { it.readLine().orEmpty().take(64) }.takeIf { it.matches(Regex("[0-9a-fA-F:.]+")) } ?: "Unknown" else "Unknown"
         } } catch (e: Exception) { "Unknown" }
         val entry = "${java.text.DateFormat.getDateTimeInstance().format(java.util.Date())} | $outcome | VPN: $vpnState | Public IP: $ip\n$status"
         synchronized(this) {

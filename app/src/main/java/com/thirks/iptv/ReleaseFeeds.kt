@@ -29,17 +29,17 @@ private object Maze {
         after = System.currentTimeMillis() + 600 // below 20 calls per ten seconds
         val connection = MetadataRoutes.open(URL("https://api.tvmaze.com/schedule/$path"))
         try {
-            connection.instanceFollowRedirects = false
+            connection.redirects = false
             connection.connectTimeout = 10000
             connection.readTimeout = 30000
-            connection.setRequestProperty("User-Agent", "ThirksIPTV (https://github.com/Thirks1982/ThirksIPTV)")
-            val status = connection.responseCode
+            connection.header("User-Agent", "ThirksIPTV (https://github.com/Thirks1982/ThirksIPTV)")
+            val status = connection.status
             if (status == 429) {
-                after = System.currentTimeMillis() + mazeCooldown(status, connection.getHeaderField("Retry-After"))
+                after = System.currentTimeMillis() + mazeCooldown(status, connection.responseHeader("Retry-After"))
             }
             check(status == 200)
             schedule.read(connection.inputStream.bufferedReader()) { job.ensureActive() }
-        } finally { connection.disconnect() }
+        } finally { connection.close() }
     }
 }
 

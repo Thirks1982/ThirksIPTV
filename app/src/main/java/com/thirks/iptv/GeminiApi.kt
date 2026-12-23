@@ -4,7 +4,6 @@ import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -12,10 +11,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Foreground credential check only. No prompt, model invocation or search tools. */
 internal object GeminiApi {
     private val testing=AtomicBoolean()
-    private val client by lazy {
-        OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+    private val client get() =
+        SharedHttp.client().newBuilder().followRedirects(false).followSslRedirects(false)
             .retryOnConnectionFailure(false).callTimeout(15,TimeUnit.SECONDS).build()
-    }
     private val modelName=Regex("models/gemini-[A-Za-z0-9._-]{1,80}")
     private const val invalid="Unexpected response from Google. Check the connection."
     fun request(enabled:Boolean,key:String):Request? {
