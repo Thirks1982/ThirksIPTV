@@ -5,7 +5,13 @@ Consolidated 21 December 2026. Read only relevant sections. [DECISIONS.md](DECIS
 ## Cross-device product direction
 Owner wants one shared personal app experience across living-room TV, bedroom TV and Android mobile. Treat Dropbox encrypted sync as a cross-cutting requirement for new persistent features: classify shared versus device-local data, preserve existing approved sync scope and consent, audit progress/history/watchlist/favourites/channel preferences/catalogue identity/Home/sports/AI results and usage. Keep hardware-specific rendering/playback settings and active sessions local. Design for incremental sync, offline changes, conflict/deletion handling and freshness; verify three-device resume and single-connection handoff. Review existing Dropbox implementation before expanding scope; no silent provider/VPN credential sharing or automatic playback transfer. Detailed conflict policy and device overrides require design review. Existing 4K/Settings priority retained; revisit Dropbox acceptance before expanding shared features.
 
-## Current priority — 4K and Settings
+## Current priority — sync, startup, AI
+1. Audit and improve existing Dropbox incremental sync, shared/device-local scope, conflict handling and three-device acceptance. Start with audit and proposed milestones, no rebuild by default.
+2. Measure cold/warm startup, show cached Home without waiting for Dropbox or network, refresh in background without focus loss.
+3. Implement optional AI enrichment per AI_DATA.md after sync/startup foundations.
+4. Native 4K and wider visual refinement parked; existing redesigned Settings sufficient, minor additions only as needed.
+
+## Deferred — 4K and wider Settings refinement
 - [ ] 8A: verify actual Fire TV Cube Gen 3 UI rendering versus video output, density, GPU/memory and artwork pipeline; source-backed previews and shared design foundations. No forced 4K or production changes before approval.
 - [ ] Settings: inventory existing settings, compact two-pane TV layout, search, focus, prominent VPN controls, responsive mobile, preserve values and backup compatibility. Audit already shipped Settings changes first.
 - [ ] Wider Dark Glass rollout after individual design approval; realistic source-backed previews only, no aspirational mockups. Android/Fire TV only.
@@ -61,4 +67,4 @@ See [AI_DATA.md](AI_DATA.md) for tested capabilities and approved economy defaul
 - [ ] AI.3: missing sports cards, UK broadcaster schedules, biographies, honours and sourced reports; validate against existing providers, distinguish confirmed from suggested data, retain ESPN/live APIs for scores. No invented results or automatic playback based on AI claims.
 - [ ] AI.4: discover new UK digital/streaming releases and returning series; cross-check TMDB and available sources, distinguish release from watch availability; optional cached Home collections; combined recent Monday/Friday and upcoming weekly, configurable/manual-only.
 - [ ] AI.5–7 later: catalogue identity matching, recommendations/smart collections, natural-language search and rare manual diagnostics (reserve funded). Review separately before implementation.
-- Existing providers first; no per-scroll or per-focus AI requests. Batch where supported, respect quota and source terms; do not persist grounded results or images unless permitted. Present research and implementation plan for owner approval before production changes. Keep current 4K/Settings priority unchanged pending explicit reprioritisation.
+- Existing providers first; no per-scroll or per-focus AI requests. Batch where supported, respect quota and source terms; do not persist grounded results or images unless permitted. Present research and implementation plan for owner approval before production changes. Follow revised sync → startup → AI → 4K priority.
