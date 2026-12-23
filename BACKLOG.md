@@ -5,11 +5,14 @@ Consolidated 21 December 2026. Read only relevant sections. [DECISIONS.md](DECIS
 ## Cross-device product direction
 Owner wants one shared personal app experience across living-room TV, bedroom TV and Android mobile. Treat Dropbox encrypted sync as a cross-cutting requirement for new persistent features: classify shared versus device-local data, preserve existing approved sync scope and consent, audit progress/history/watchlist/favourites/channel preferences/catalogue identity/Home/sports/AI results and usage. Keep hardware-specific rendering/playback settings and active sessions local. Design for incremental sync, offline changes, conflict/deletion handling and freshness; verify three-device resume and single-connection handoff. Review existing Dropbox implementation before expanding scope; no silent provider/VPN credential sharing or automatic playback transfer. Detailed conflict policy and device overrides require design review. Revisit Dropbox acceptance before expanding shared features.
 
-## Current priority — sync, startup, AI
-1. Audit and improve existing Dropbox incremental sync, shared/device-local scope, conflict handling and three-device acceptance. Start with audit and proposed milestones, no rebuild by default.
-2. Measure cold/warm startup, show cached Home without waiting for Dropbox or network, refresh in background without focus loss.
-3. Implement optional AI enrichment per AI_DATA.md after sync/startup foundations.
-4. Native 4K and wider visual refinement parked; existing redesigned Settings sufficient, minor additions only as needed.
+## Current priority — 0.23.67
+Follow ROADMAP.md phases 1–9; sync implemented, initial startup tuning shipped, TVmaze/TMDB shipped. Retain open acceptance checks.
+
+## Phase 2 — Core networking prerequisite
+- [ ] Verify reported 16 HttpURLConnection files; consolidate shared OkHttpClient preserving route isolation.
+- [ ] Xtream.kt streaming JsonReader for large catalogues.
+- [ ] Epg.kt network outside SQLite transactions, nested Store/Epg locks and ten-minute empty error cache.
+- [ ] M3u.kt comma-containing channel names; regression tests and startup measurement before YouTube/Gemini.
 
 ## Cross-device synchronisation and startup
 
@@ -23,7 +26,9 @@ Owner wants one shared personal app experience across living-room TV, bedroom TV
 - [ ] Startup stability 0.23.64. Compare ten cold launches after cache warm-up against the 0.23.63 TV median of 4,320 ms (four launches). Record interrupted stages, peak heap, routed calls, full catalogue and first usable Home. Target under 1,500 ms. Check all carousel modes offline, remote focus, live scores and provider isolation.
 - [ ] Compare 0.23.62 against 0.23.61 on both TVs and mobile. Verify cold start, resume, focus, playback, slow/offline Dropbox and full catalogue counts.
 
-## Deferred — 4K and wider Settings refinement
+## Phase 8 — Deferred 4K and wider Settings refinement
+- [ ] Optional approved quick wins: HomeCards.kt 1280x720 cap, TMDB backdrop/title logo and WhereToWatch w92 sizing, DeviceMemory.init tiered cacheBudget up to 64 MiB, conditional RGB_565 opaque backdrops and smoother scrims. Preserve colour precision and low-RAM safeguards.
+- [ ] SoftBackdrop API 31+ GPU blur, bounded older Fire OS fallback, hairline borders, portrait TopCenter/fit; preserve high contrast focus.
 - [ ] 8A: verify actual Fire TV Cube Gen 3 UI rendering versus video output, density, GPU/memory and artwork pipeline; source-backed previews and shared design foundations. No forced 4K or production changes before approval.
 - [ ] Settings: inventory existing settings, compact two-pane TV layout, search, focus, prominent VPN controls, responsive mobile, preserve values and backup compatibility. Audit already shipped Settings changes first.
 - [ ] Wider Dark Glass rollout after individual design approval; realistic source-backed previews only, no aspirational mockups. Android/Fire TV only.
@@ -32,6 +37,7 @@ Owner wants one shared personal app experience across living-room TV, bedroom TV
 - [x] 0.23.67 · Hold OK or long-press a release card for Not interested. Restore hidden movies and shows in Settings → Release discovery. Verify remote focus after hiding the last card and synced preferences on upgraded devices.
 - [x] 0.23.66 · Phase 3A release discovery. TVmaze and TMDB, UK provider evidence, catalogue matches, five configurable Home rows and Settings → Release discovery. See [scope and checks](docs/RELEASE_DISCOVERY.md).
 - [ ] Verify live TVmaze coverage and memory on Fire TV, GB digital dates and JustWatch offers, offline Home and multi-device reuse. Compare startup with 0.23.64 and repeat the pending 0.23.63 sync checks above.
+- [ ] Verify TMDB sampled movie coverage, UK watch-provider evidence, season/episode availability and upcoming-to-recent promotion.
 - [ ] Audit 6C Next Up, unified Continue Watching, Because you watched, recommendations, watched exclusion, availability and deduplication.
 - [ ] Add to Home for catalogue/group (e.g. Cinemata Featured Movies); dynamic cached rows. Proposed rename/reorder/hide/remove, source identity, Dropbox sync, full catalogue navigation.
 - [ ] Per-row sizing including carousel and sports; optional Favourite Channels row. Preview actual rows first; proposed Inherit/Small/Standard/Large.
@@ -73,14 +79,30 @@ Owner wants one shared personal app experience across living-room TV, bedroom TV
 ## Acceptance and historical lookup
 Use TEST_PLAN.md for targeted device checks. Older per-version checks and original feature proposals are retained in the archive, including partial acceptance review of 17 December and releases through 0.23.55. Consult specific historical sections only when a regression, decision conflict, migration or compatibility question requires it. No historical test status has been promoted to passed.
 
-## Optional Gemini AI enrichment — feasibility handover
+## Phase 4 — YouTube
+- [ ] Research nearly complete; 27 approved channels. Verify IDs, uploads playlists, official trailers/highlights and promoter thumbnails tied to videos, regional/Fire TV playback, quota, spoilers and terms. Phase 2 prerequisite.
+
+## Phase 5 — Gemini enrichment
 See [AI_DATA.md](AI_DATA.md) for tested capabilities and approved economy defaults. Production acceptance, terms verification and Gemini CLI evaluation remain open.
+- [x] AI research complete; production validation remains open.
 - [ ] AI.0: verify current Gemini API models, Search grounding, URL/image discovery, structured output, free-tier quotas, billing, attribution, privacy and caching terms. Test real responses in AI Studio before implementation; never commit keys. Separately evaluate Gemini CLI as a development agent using AGENTS.md.
 - [x] 0.23.65 initial Gemini connection only. Default off, manual model list and device-local encrypted key in Settings → Google AI. No prompts, grounding, scheduling or Dropbox changes.
 - [ ] Verify on Fire TV and mobile with a restricted Gemini API key. Test invalid key, offline, restart, key removal and disabled state. Confirm generation scope and budget separately.
+- [ ] AI.1 mandatory gate: encrypted Dropbox /thirks-ai-v1.tip leader lease (rev + strict_conflict), append-only UUID usage ledger, deduplication and shared budget reservations. Conflict abort before paid call; expiry/interruption/offline tests. No scheduled paid calls across three devices until gate passes.
 - [ ] AI.1: optional shared enrichment engine, disabled by default, user-configured key, independent feature toggles and configurable lookup schedules (recommended days, weekly, custom or manual), economy model, 50p/month target, 40p warning, estimated balance and usage display, Dropbox usage accounting and permitted AI result sync with expiry/deduplication, bounded request/token budgets, deduplication, permitted caching and negative lookup cache, manual refresh, graceful fallback. No credentials, private stream URLs, VPN data or viewing history sent without appropriate consent.
 - [ ] AI.2: prioritise UFC/boxing artwork; 8/8 candidate URLs owner-validated, landscape presentation and rights still open; forward scan 30 days; discover official event artwork and verified portraits, validate identity, provenance, URL, dimensions and reuse rights; compose local fallback banners. No fabricated portraits or official posters.
-- [ ] AI.3: missing sports cards, UK broadcaster schedules, biographies, honours and sourced reports; validate against existing providers, distinguish confirmed from suggested data, retain ESPN/live APIs for scores. No invented results or automatic playback based on AI claims.
+- [ ] AI.3: missing sports cards, capped favourite/featured UK broadcaster schedules, biographies, honours and sourced reports; validate against existing providers, distinguish confirmed from suggested data, retain ESPN/live APIs for scores. No invented results or automatic playback based on AI claims.
 - [ ] AI.4: discover new UK digital/streaming releases and returning series; cross-check TMDB and available sources, distinguish release from watch availability; optional cached Home collections; combined recent Monday/Friday and upcoming weekly, configurable/manual-only.
-- [ ] AI.5–7 later: catalogue identity matching, recommendations/smart collections, natural-language search and rare manual diagnostics (reserve funded). Review separately before implementation.
-- Existing providers first; no per-scroll or per-focus AI requests. Batch where supported, respect quota and source terms; do not persist grounded results or images unless permitted. Present research and implementation plan for owner approval before production changes. Follow revised sync → startup → AI → 4K priority.
+- [ ] AI.5–7: on-demand Flash Lite ambiguous matching, opt-in recommendations/smart collections, NL filters and manual redacted diagnostics (reserve funded). Review separately before implementation.
+- Existing providers first; no per-scroll or per-focus AI requests. Batch where supported, respect quota and source terms; do not persist grounded results or images unless permitted. Present research and implementation plan for owner approval before production changes. Follow ROADMAP.md phase order.
+
+## Phase 6 — Billing and three-device acceptance
+- [ ] Reconcile one week estimated vs actual AI Studio billing; calibrate FX/VAT multiplier, projected <= £0.50/month.
+- [ ] Verify lease conflict prevents duplicate spend across both TVs/mobile; concurrent reservations and offline tests.
+- [ ] Cube Gen 3 cold-start and peak memory (HomeDiagnostics.describe(), DeviceMemory.describe()); owner acceptance.
+
+## Phase 7 — Production release/R8 (deferred)
+- [ ] Explicit approval after hardening 1–5 and Phase 6 acceptance; feature branch scripts/release.sh and CI from assembleDebug to signed non-debuggable minified release. Preserve signing and upgrade, keep rules, full device regression; benchmark speed.
+
+## Phase 9 — Repo hygiene (after 4K)
+- [ ] Split MainActivity.kt and Sports.kt by feature; separate ktfmt PR; audit obsolete root zip/apply-*.sh before pruning.
