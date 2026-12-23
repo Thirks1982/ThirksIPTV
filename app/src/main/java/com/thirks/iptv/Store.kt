@@ -63,7 +63,7 @@ object Store {
                 // Read a bounded sample via the existing type index. Never copy
                 // stream URLs or provider credentials into a separate Home cache.
                 val large=d.rawQuery("SELECT 1 FROM catalogue LIMIT 1 OFFSET 192",null).use { it.moveToFirst() }
-                val rows=if(large) readPreview(d) else readCatalogue()
+                val rows=if(large) readPreview(d,HomePreview.read(ctx)) else readCatalogue()
                 state=state.copy(channels=rows)
                 preview=if(large) rows else null
             }
@@ -133,14 +133,22 @@ object Store {
             d.setTransactionSuccessful()
         } finally {d.endTransaction()}
     }
-    private fun readPreview(db:android.database.sqlite.SQLiteDatabase):List<Channel> {
+    private fun readPreview(db:android.database.sqlite.SQLiteDatabase,ordinals:List<Int>):List<Channel> {
         val rows=mutableListOf<Pair<Long,Channel>>()
-        for(type in listOf("movie","series","live")) {
-            db.rawQuery("SELECT ordinal,payload FROM catalogue WHERE type=? LIMIT 64",arrayOf(type)).use { c ->
+        if(ordinals.isNotEmpty()) {
+            val args=ordinals.map { it.toString() }.toTypedArray()
+            val placeholders=args.joinToString(",") { "?" }
+            db.rawQuery("SELECT ordinal,payload FROM catalogue WHERE ordinal IN ($placeholders)",args).use { c ->
                 while(c.moveToNext()) rows.add(c.getLong(0) to gson.fromJson(c.getString(1),Channel::class.java))
             }
         }
-        return rows.sortedBy { it.first }.map { it.second }
+        val fallback=(192-rows.size)/3
+        for(type in listOf("movie","series","live")) {
+            db.rawQuery("SELECT ordinal,payload FROM catalogue WHERE type=? LIMIT $fallback",arrayOf(type)).use { c ->
+                while(c.moveToNext()) rows.add(c.getLong(0) to gson.fromJson(c.getString(1),Channel::class.java))
+            }
+        }
+        return rows.distinctBy { it.first }.sortedBy { it.first }.map { it.second }
     }
 
     // Serialise with provider refresh, without blocking settings during the read.

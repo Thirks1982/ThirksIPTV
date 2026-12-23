@@ -503,19 +503,23 @@ object Sports {
     }
 
     fun refresh(ctx: Context, force: Boolean, includeUfc: Boolean = true, isActive: () -> Boolean = { true }): List<SportEvent> =
-        refresh(ctx, force, System.currentTimeMillis(), includeUfc, isActive)
+        refresh(ctx, force, System.currentTimeMillis(), includeUfc, isActive, history=true)
+
+    fun homeSchedule(ctx:Context,includeUfc:Boolean,isActive:()->Boolean):List<SportEvent> =
+        refresh(ctx,false,System.currentTimeMillis(),includeUfc,isActive,history=false)
 
     @Synchronized
-    private fun refresh(ctx: Context, force: Boolean, requestedAt: Long, includeUfc: Boolean, isActive: () -> Boolean): List<SportEvent> {
+    private fun refresh(ctx: Context, force: Boolean, requestedAt: Long, includeUfc: Boolean, isActive: () -> Boolean, history:Boolean): List<SportEvent> {
         val saved = cachedCentre(ctx)
         ensureTeamsLoaded(ctx)
         val now = System.currentTimeMillis()
-        val interval = FootballData.interval(ctx)
+        val interval = if(history || saved.isEmpty()) FootballData.interval(ctx) else 60*60_000L
         val chosen = SportsCompetitionPrefs.selected(ctx)
         val selectionState = ctx.getSharedPreferences("sports_cache", 0)
         val changed = (lastCentreSelection ?: selectionState.getStringSet("selection", null)) != chosen
         if (!isActive()) return saved
-        if (!changed && (requestedAt <= centreAttempt ||
+        val needsHistory=history && selectionState.getBoolean("home_schedule_only",false)
+        if (!changed && !needsHistory && (requestedAt <= centreAttempt ||
                 (!force && (now - updated < interval || now - centreAttempt < interval)))) {
             HomeDiagnostics.trackedHit()
             if (includeUfc && selectionState.getBoolean("football_only", false)) {
@@ -529,7 +533,7 @@ object Sports {
         val failures = mutableSetOf<String>()
         val refreshed = targets.flatMap { slug ->
             if (!isActive()) return saved
-            val (rows, complete) = runCatching { scheduleWindow(ctx, slug, now, force, history = true) }
+            val (rows, complete) = runCatching { scheduleWindow(ctx, slug, now, force, history = history) }
                 .getOrDefault(emptyList<SportEvent>() to false)
             if (!complete) failures += slug
             // Keep confirmed scores if a provider omits them or a request only partially succeeds.
@@ -565,6 +569,7 @@ object Sports {
         updated = now
         selectionState.edit().putStringSet("selection", chosen)
             .putBoolean("football_only", !includeUfc)
+            .putBoolean("home_schedule_only",!history)
             .apply {
                 if (ufc != null) putLong("ufc_time", now)
             }.apply()

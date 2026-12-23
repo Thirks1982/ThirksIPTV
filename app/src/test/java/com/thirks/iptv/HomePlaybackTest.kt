@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HomePlaybackTest {
+    @Test fun previewTargetsSavedCardsBeyondFirstPage() {
+        val channels=(0..400).map { Channel("Movie $it","",type="movie",streamId="$it") }
+        val requested=listOf(channels[311],channels[200],channels[311],Channel("Missing",""))
+        assertEquals(listOf(311,200),HomePreview.locate(channels,requested))
+        assertEquals(120,HomePreview.locate(channels,channels).size)
+    }
+
+    @Test fun previewRejectsInvalidAndDuplicateDatabasePointers() {
+        assertEquals(listOf(9,2),HomePreview.ordinals("9,,x,-1,2,9,999999999999"))
+        assertEquals(120,HomePreview.ordinals((0..300).joinToString(",")).size)
+    }
+
     @Test fun startupSamplesKeepOnlyFiveValidDurations() {
         assertEquals(listOf(20L),recentHomeSamples("broken,-1",20))
         assertEquals(listOf(2L,3L,4L,5L,6L),recentHomeSamples("1,2,3,4,5",6))

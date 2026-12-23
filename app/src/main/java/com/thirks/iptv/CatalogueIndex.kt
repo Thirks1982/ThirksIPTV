@@ -134,6 +134,39 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
         finally { maintenance=false; running=false }
     }
 
+    // Read only Home's configured cached partitions before general refresh.
+    suspend fun restoreHome(ctx:Context) {
+        val urls=Addons.saved()
+        val layout=HomeLayout.load(ctx)
+        val pins=layout.pins.filter { it.kind=="addon" && it.id !in layout.hiddenPins }.map { it.id }
+        val featured=layout.visible(HomeRow.Featured) && layout.carousel==HomeCarousel.Featured
+        if(!featured && pins.isEmpty()) return
+        for(url in urls) {
+            val saved=withContext(Dispatchers.IO) {
+                runCatching { file(url).openRead().bufferedReader().use { gson.fromJson(it,Array<StCat>::class.java).toList() } }.getOrNull()
+            } ?: continue
+            if(maintenance || running || url !in Addons.saved()) return
+            val cats=saved.filter { it.addonUrl==url && !it.searchOnly && it.type in listOf("movie","series") && !Stremio.isHidden(it) }
+            val targets=cats.filter {
+                val id=homeCataloguePin(it).id
+                id in pins || featured && it.type=="movie" && (id==layout.carouselCatalogue ||
+                    layout.carouselCatalogue.isEmpty() && (it.name.contains("featured",true) || url==Stremio.CINEMETA && it.id=="top"))
+            }
+            for(cat in targets) {
+                val page=withContext(Dispatchers.IO) {
+                    runCatching { file(key(cat)).openRead().bufferedReader().use { gson.fromJson(it,CataloguePage::class.java) } }.getOrNull()
+                } ?: continue
+                if(maintenance || running || url !in Addons.saved() || Stremio.isHidden(cat)) return
+                val owner=state(cat.type)
+                if(url !in owner.manifests) install(url,cats)
+                if(cat !in owner.pages && cat in owner.manifests[url].orEmpty()) {
+                    owner.pages[cat]=page
+                    HomeDiagnostics.hit()
+                }
+            }
+        }
+    }
+
     suspend fun refresh(force:Boolean) = coroutineScope {
         if(running || maintenance) return@coroutineScope
         CrashDiagnostics.indexStage="Refreshing"

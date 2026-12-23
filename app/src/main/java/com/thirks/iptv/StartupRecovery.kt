@@ -17,14 +17,16 @@ import kotlinx.coroutines.delay
 internal class StartupRecovery(ctx:Context) {
     private val prefs=ctx.getSharedPreferences("startup_recovery",Context.MODE_PRIVATE)
     private val version=installedVersion(ctx)
+    val previousStage=prefs.getString("stage",null)?.takeIf { prefs.getString("launching",null)==version }
+    fun stage(name:String) { prefs.edit().putString("stage",name).apply() }
     val interrupted=prefs.getString("launching",null)==version
 
     fun begin() {
         // Write before loading the catalogue or constructing the player.
-        prefs.edit().putString("launching",version).commit()
+        prefs.edit().putString("launching",version).putString("stage","Initialising").commit()
     }
     fun complete() {
-        prefs.edit().remove("launching").apply()
+        prefs.edit().remove("launching").remove("stage").apply()
     }
 }
 

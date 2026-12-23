@@ -20,6 +20,7 @@ Owner wants one shared personal app experience across living-room TV, bedroom TV
 - [ ] Verify 3B on both TVs and Android mobile per SYNC_DATA.md. Check process loss, clock skew, mixed versions, concurrent completion/replay, offline limits and Dropbox traffic.
 - [ ] Design compatible source identities, conflict review and bounded incremental transfers before v2 cutover. Keep 3C pairing, management and cloning separately gated.
 - [x] Phase 2 bounded SQLite Home preview, background catalogue load, stable card keys and local launch diagnostics. See [device baseline](SYNC_DATA.md#startup-baseline-and-device-checks).
+- [ ] Startup stability 0.23.64. Compare ten cold launches after cache warm-up against the 0.23.63 TV median of 4,320 ms (four launches). Record interrupted stages, peak heap, routed calls, full catalogue and first usable Home. Target under 1,500 ms. Check all carousel modes offline, remote focus, live scores and provider isolation.
 - [ ] Compare 0.23.62 against 0.23.61 on both TVs and mobile. Verify cold start, resume, focus, playback, slow/offline Dropbox and full catalogue counts.
 
 ## Deferred — 4K and wider Settings refinement

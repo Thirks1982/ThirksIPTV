@@ -568,19 +568,32 @@ private object HomeCache {
             HomeCarousel.Recent -> added.take(8).map { Triple(it, "RECENTLY ADDED", "") }
         }
     }
-    val cachedFeaturedState=remember(showFeatured,mode,sourceId,homeSources.movies,watched,metadataKey,Store.state.active,Store.state.xtream,Store.state.playlistUrl) {
+    val candidates=if(mode==HomeCarousel.Featured) catalogueTitles.value.orEmpty() else homeSources.movies
+    val cachedFeaturedState=remember(showFeatured,mode,sourceId,watched,metadataKey,
+        Store.state.active,Store.state.xtream,Store.state.playlistUrl,Store.hidden("movie"),MovieQuality.rules) {
         mutableStateOf(emptyList<Triple<Channel,String,String>>())
     }
-    LaunchedEffect(cachedFeaturedState) {
-        if (showFeatured && mode != HomeCarousel.Featured) cachedFeaturedState.value = withContext(Dispatchers.IO) {
-            FeaturedLineup.restore(context, mode, sourceId, homeSources.movies, watched)
+    val carouselLoading = catalogueLoading || if (mode == HomeCarousel.Featured) catalogueTitles.value == null else snapshot == null
+    var held by remember(cachedFeaturedState) { mutableStateOf(true) }
+    LaunchedEffect(cachedFeaturedState,candidates,carouselLoading) {
+        if(!showFeatured) return@LaunchedEffect
+        val restored=withContext(Dispatchers.Default) {
+            FeaturedLineup.restore(context,mode,sourceId,candidates,watched)
+        }
+        if(restored.isNotEmpty()) HomeDiagnostics.hit()
+        cachedFeaturedState.value=restored
+        if(!carouselLoading) {
+            kotlinx.coroutines.delay(1200)
+            while(HomeDiagnostics.navigating()) kotlinx.coroutines.delay(300)
+            held=false
         }
     }
     val cachedFeatured = cachedFeaturedState.value
-    val carouselLoading = catalogueLoading || if (mode == HomeCarousel.Featured) catalogueTitles.value == null else snapshot == null
-    val featuredList = if (carouselLoading && cachedFeatured.isNotEmpty()) cachedFeatured else currentFeatured
-    LaunchedEffect(showFeatured,mode,sourceId,currentFeatured,catalogueLoading) {
-        if (showFeatured && mode != HomeCarousel.Featured && !catalogueLoading && currentFeatured.isNotEmpty()) {
+    val featuredList = (if (held && cachedFeatured.isNotEmpty()) cachedFeatured else currentFeatured)
+        .distinctBy { Library.id(it.first) }
+    LaunchedEffect(showFeatured,mode,sourceId,currentFeatured,carouselLoading,held) {
+        if (showFeatured && !held && !carouselLoading && currentFeatured.isNotEmpty()) {
+            kotlinx.coroutines.delay(500)
             withContext(Dispatchers.IO) { FeaturedLineup.save(context, mode, sourceId, currentFeatured) }
         }
     }
@@ -784,6 +797,14 @@ private object HomeCache {
         }.toSet()
     }
     val displaySlots = remember(layout, rowsWithContent) { layout.displaySlots(rowsWithContent) }
+    HomePreview.RememberRows(active && !catalogueLoading && cachedContent.value!=null,
+        if(showFeatured) currentFeatured.map { it.first } else emptyList(),
+        pinCards + mapOf(
+            HomeRow.Movies.name to movieCards, HomeRow.Shows.name to seriesCards,
+            HomeRow.AddedMovies.name to addedCards, HomeRow.AddedShows.name to addedShows.value,
+            HomeRow.TrendingMovies.name to trendingMovieCards, HomeRow.TrendingShows.name to trendingSeriesCards,
+            HomeRow.FavouriteLive.name to favouriteLive, HomeRow.RecentLive.name to recentLive
+        ),displaySlots)
     val rowKeys by rememberUpdatedState(
         displaySlots + (if (count == 0) listOf("connect") else emptyList()) + "customise"
     )
@@ -860,8 +881,8 @@ private object HomeCache {
                             if (!active || !visible || customise) sportsActive = false
                             else if (!sportsActive) {
                                 // Crossing a row on a D-pad press need not start a sports refresh.
-                                kotlinx.coroutines.delay(260)
-                                snapshotFlow { scroll.isScrollInProgress }.first { !it }
+                                kotlinx.coroutines.delay(1200)
+                                while(!HomeDiagnostics.sportsReady() || scroll.isScrollInProgress) kotlinx.coroutines.delay(350)
                                 sportsActive = true
                             }
                         }

@@ -115,7 +115,8 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
     private var startupMs by mutableStateOf(0L)
-    private var imageLoader:coil.ImageLoader?=null
+    // Coil disk caches must have a single owner across Activity recreation.
+    private companion object { var imageLoader:coil.ImageLoader?=null }
     private fun configureArtwork() {
         if(imageLoader!=null) return
         val diskMiB=getSharedPreferences("storage_limits",0).getInt("image_mb",250).coerceIn(100,1000)
@@ -156,13 +157,16 @@ class MainActivity : ComponentActivity() {
         }
         startedOnce=true
         CrashDiagnostics.event("Start"); VpnGuard.start(this); MovieProbe.foreground.value=true }
-    override fun onStop() { CrashDiagnostics.event("Stop"); MovieProbe.foreground.value=false; MovieProbe.stop(); stopPlayback?.invoke(); CloudSync.exit(); VpnGuard.stop(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
+    override fun onStop() {
+        if(!isChangingConfigurations) StartupRecovery(this).complete()
+        CrashDiagnostics.event("Stop"); MovieProbe.foreground.value=false; MovieProbe.stop(); stopPlayback?.invoke(); CloudSync.exit(); VpnGuard.stop(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         CrashDiagnostics.install(this)
         DeviceMemory.init(applicationContext)
         CrashDiagnostics.event("Create")
         val recovery=StartupRecovery(this)
+        HomeDiagnostics.previousStage=recovery.previousStage
         if(recovery.interrupted) {
             setContent {
                 var settings by remember { mutableStateOf<Boolean?>(null) }
@@ -188,7 +192,12 @@ class MainActivity : ComponentActivity() {
                 Ratings.init(this@MainActivity)
                 Theme.init(this@MainActivity)
 
-                withContext(Dispatchers.IO) { Store.init(applicationContext); MovieQuality.init(applicationContext) }
+                withContext(Dispatchers.IO) {
+                    recovery.stage("Reading local library")
+                    Store.init(applicationContext)
+                    MovieQuality.init(applicationContext)
+                    recovery.stage("Composing Home")
+                }
                 CrashDiagnostics.event("Local cache ready")
                 startupMs=android.os.SystemClock.elapsedRealtime()-started
                 HomeDiagnostics.begin(createdAt,openSettings)
@@ -221,9 +230,8 @@ class MainActivity : ComponentActivity() {
                 }
                 LaunchedEffect(Unit) {
                     withFrameNanos { }
-                    delay(1500)
-                    recovery.complete()
-                    CrashDiagnostics.event("First frame settled")
+                    recovery.stage("Home frame · loading catalogue")
+                    HomeDiagnostics.monitorStartup(recovery)
                 }
             } }
         }

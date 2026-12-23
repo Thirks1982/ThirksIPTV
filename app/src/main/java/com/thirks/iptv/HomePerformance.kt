@@ -27,17 +27,61 @@ internal object HomeDiagnostics {
 
     @Volatile private var lastInput:Long?=null
     private var firstFrameMs:Long?=null
-    private var catalogueMs:Long?=null
+    @Volatile private var catalogueMs:Long?=null
+    var previousStage:String?=null
+    private var startupPeak=0L
+    private val services=java.util.concurrent.ConcurrentHashMap<String,AtomicInteger>()
+    private var window=true
+    fun routed(host:String) {
+        if(!window) return
+        val service=when {
+            host.endsWith(".espn.com") -> "ESPN"
+            host.endsWith(".themoviedb.org") -> "TMDB"
+            host.endsWith(".dropboxapi.com") -> "Dropbox"
+            host.endsWith(".api-sports.io") -> "API Sports"
+            host.contains("thesportsdb") -> "SportsDB"
+            else -> "Other"
+        }
+        services.getOrPut(service) { AtomicInteger() }.incrementAndGet()
+    }
+    suspend fun monitorStartup(recovery:StartupRecovery) {
+        val start=activityStart
+        var settled=false
+        while(activityStart==start) {
+            val elapsed=SystemClock.elapsedRealtime()-start
+            startupPeak=maxOf(startupPeak,DeviceMemory.sample()/1048576)
+            if(!settled && catalogueMs!=null) {
+                recovery.stage("Catalogue loaded · preparing rows")
+                settled=true
+            }
+            if(settled && elapsed >= (catalogueMs ?: elapsed)+1500) {
+                recovery.complete()
+                CrashDiagnostics.event("Catalogue settled")
+                break
+            }
+            if(elapsed>=60000) break
+            delay(300)
+        }
+        while(activityStart==start && SystemClock.elapsedRealtime()-start<20000) {
+            startupPeak=maxOf(startupPeak,DeviceMemory.sample()/1048576)
+            delay(500)
+        }
+        if(activityStart==start) window=false
+    }
     private var resumeMs:Long?=null
     private var firstScreen="Home"
     private var recorded=false
     @Volatile private var history=""
     @Volatile private var activityStart=0L
+    fun sportsReady()=catalogueMs!=null && SystemClock.elapsedRealtime()-activityStart >= (catalogueMs ?: 0L)+3000 && !navigating()
     fun interacted() { lastInput=SystemClock.elapsedRealtime() }
     fun navigating()=lastInput?.let { SystemClock.elapsedRealtime()-it < 1000 } == true
     private var hitsBefore=0
     private var requestsBefore=0
     fun begin(start:Long,settings:Boolean) {
+        startupPeak=DeviceMemory.sample()/1048576
+        services.clear()
+        window=true
         hitsBefore=hits.get()
         requestsBefore=requests.get()
         contentMs=null
@@ -87,6 +131,9 @@ internal object HomeDiagnostics {
         }.start()
     }
     fun describe(): String =
+        (previousStage?.let { "Previous launch unfinished · $it\n" } ?: "") +
+        "Startup sampled Java peak $startupPeak MiB · routed calls " +
+        services.entries.sortedBy { it.key }.joinToString { "${it.key} ${it.value.get()}" }.ifBlank { "0" } + "\n" +
         history + "Activity to $firstScreen frame ${firstFrameMs ?: "pending"} ms · full catalogue ${catalogueMs ?: "pending"} ms · resume ${resumeMs ?: "—"} ms\n" +
         "Home content ${contentMs?.let { "$it ms" } ?: "pending"} · Java heap at load $heapMiB MiB\n" +
             "Home this process · cache hits ${hits.get()} · metadata requests ${requests.get()}"
@@ -160,7 +207,8 @@ internal fun rememberHomeArt(key: String?, active: Boolean, fetch: () -> Ratings
             artwork = it.art
         }
         if (cached?.fresh(System.currentTimeMillis()) == true) return@LaunchedEffect
-        delay(160)
+        delay(600)
+        while(Store.loadingCatalogue || HomeDiagnostics.navigating()) delay(350)
         val refreshed = withContext(Dispatchers.IO) { HomeArtworkCache.refresh(context, cacheKey, fetch) }
         if (refreshed != null) artwork = refreshed.art
     }
@@ -224,12 +272,21 @@ internal fun rememberHomeStartup(invalidate:()->Unit):HomeStartup {
 @Composable
 internal fun RefreshAfterStartup(startup:HomeStartup,catalogueIndex:CatalogueIndex,tab:String,
                                  playing:Boolean,invalidate:()->Unit) {
+    val context=LocalContext.current.applicationContext
+    LaunchedEffect(catalogueIndex) {
+        try { catalogueIndex.restoreHome(context) }
+        catch(e:CancellationException) { throw e }
+        catch(e:Exception) { CrashDiagnostics.record("Home add-on cache",e) }
+    }
     val refreshAllowed=startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && !playing
     var handledRequest by remember { mutableIntStateOf(0) }
     LaunchedEffect(catalogueIndex.request,refreshAllowed) {
         if(!refreshAllowed) return@LaunchedEffect
         val request=catalogueIndex.request
-        if(request==handledRequest) delay(750)
+        if(request==handledRequest) {
+            delay(1800)
+            while(HomeDiagnostics.navigating()) delay(400)
+        }
         catalogueIndex.refresh(request!=handledRequest)
         handledRequest=request
         while(true) { delay(30*60_000L); catalogueIndex.refresh(false) }

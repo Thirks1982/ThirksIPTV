@@ -21,9 +21,21 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private val homeSportWork=Semaphore(2)
+private suspend fun <T> sportRead(fallback:T,read:()->T):T {
+    while(HomeDiagnostics.navigating()) delay(350)
+    return homeSportWork.withPermit {
+        try { withContext(Dispatchers.IO) { HomeDiagnostics.track(read) } }
+        catch(e:CancellationException) { throw e }
+        catch(e:Exception) { fallback }
+    }
+}
 
 internal fun upcomingFootball(rows: List<SportEvent>, now: Long): List<SportEvent> =
     Sports.dedupeFixtures(rows.filter {
@@ -108,7 +120,30 @@ internal fun HomeFootball(
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var refreshedRows by remember { mutableStateOf<List<SportEvent>?>(null) }
     var schedule by remember { mutableStateOf(emptyList<SportEvent>()) }
-    val rows = refreshedRows ?: cached.fixtures
+    val scheduled=refreshedRows ?: cached.fixtures
+    var scores by remember { mutableStateOf(emptyMap<String,SportEvent>()) }
+    val rows=remember(scheduled,scores) { scheduled.map { event ->
+        val update=scores[event.id]
+        if(update==null || update.start!=event.start || Sports.finished(event,System.currentTimeMillis())) event
+        else event.copy(score=update.score,phase=update.phase,liveStatus=update.liveStatus)
+    } }
+    val latest by rememberUpdatedState(scheduled)
+    LaunchedEffect(active,dialog,ufcOnly,scheduled.isNotEmpty()) {
+        if(!active || dialog || ufcOnly || scheduled.isEmpty()) return@LaunchedEffect
+        while(isActive) {
+            val at=System.currentTimeMillis()
+            val targets=latest.filter { it.kind=="football" && Sports.liveNow(it,at) }
+                .sortedByDescending { e -> cached.teams.any { Sports.forTeam(e,it) } }.take(6)
+            val fresh=mutableMapOf<String,SportEvent>()
+            for(event in targets) {
+                val result=sportRead<SportEvent?>(null) { Sports.liveMatch(ctx,event,false).first }
+                if(result!=null && result.savedAt==null && result.score.isNotBlank()) fresh[event.id]=result
+            }
+            awaitStableScroll()
+            scores=fresh
+            delay(FootballData.interval(ctx))
+        }
+    }
     val sportsDay = featuredSportsDay(now)
     val boxing = remember(cached.boxing, schedule) {
         combineBoxingCards((cached.boxing.filter { it.phase == "post" } + schedule + cached.boxing).distinctBy { it.id })
@@ -116,7 +151,8 @@ internal fun HomeFootball(
     var loaded by remember { mutableStateOf(false) }
     LaunchedEffect(active, featured, sportsDay) {
         if (active && featured && SportPolicy.read(ctx).allows(SportField.Boxing, BOXER)) {
-            val newer = withContext(Dispatchers.IO) { Boxerbook.schedule(ctx) }
+            delay(1500)
+            val newer = sportRead(emptyList<SportEvent>()) { Boxerbook.schedule(ctx) }
             awaitStableScroll()
             if (newer.isNotEmpty()) schedule = newer
         }
@@ -133,11 +169,9 @@ internal fun HomeFootball(
         if (!active || dialog) return@LaunchedEffect
         if (cached.fixtures.isNotEmpty()) HomeDiagnostics.hit()
         while (true) {
-            val results = withContext(Dispatchers.IO) {
-                HomeDiagnostics.track {
-                    if (ufcOnly) Sports.refreshHomeUfc(ctx, false) { isActive }
-                    else Sports.refresh(ctx, false, includeUfc = featured) { isActive }
-                }
+            val results = sportRead(emptyList<SportEvent>()) {
+                if (ufcOnly) Sports.refreshHomeUfc(ctx, false) { isActive }
+                else Sports.homeSchedule(ctx,featured) { isActive }
             }
             awaitStableScroll()
             // The dedicated UFC call returns only UFC. A failed fetch leaves a cached shelf usable.
@@ -159,7 +193,7 @@ internal fun HomeFootball(
         LaunchedEffect(active, leagues, sportsDay) {
             if (active && SportPolicy.read(ctx).allows(SportField.Competition, ESPN)) {
                 for (league in leagues - standings.keys) {
-                    val positions = withContext(Dispatchers.IO) { FeaturedStandings.positions(ctx, league, sportsDay) }
+                    val positions = sportRead(emptyMap<String,Int>()) { FeaturedStandings.positions(ctx, league, sportsDay) }
                     awaitStableScroll()
                     standings = standings + (league to positions)
                 }
@@ -173,7 +207,7 @@ internal fun HomeFootball(
         var coverage by remember(live, sportsDay) { mutableStateOf(emptyMap<String, FeaturedCoverage>()) }
         LaunchedEffect(active, targets, live) {
             if (active) {
-                val matches = withContext(Dispatchers.IO) {
+                val matches = sportRead(emptyMap<String,FeaturedCoverage>()) {
                     val policy = SportPolicy.read(ctx)
                     targets.associate { event ->
                         event.id to SportsChannelMatching.featuredCoverage(event, live, SportsMetadata.featuredBroadcasters(ctx, event, policy))
