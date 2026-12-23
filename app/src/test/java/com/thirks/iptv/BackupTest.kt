@@ -73,6 +73,13 @@ class BackupTest {
         assertTrue(sessionBearing("""{"url":"https://example.invalid/?token\u003dexample"}"""))
         assertFalse(sessionBearing("https://example.invalid/manifest.json"))
     }
+    @Test fun nativeAndLegacyKeysMatch() {
+        val salt=ByteArray(16) { (it*17).toByte() }
+        for(value in listOf(password,"päss 密碼 🔐","e\u0301+%")) {
+            assertArrayEquals(Backup.derive(value,salt,1024,25),Backup.derive(value,salt,1024,26))
+        }
+    }
+
     @Test fun knownPbkdfVector() {
         val hex=Backup.derive("password","salt".toByteArray(),2).joinToString("") { "%02x".format(it) }
         assertEquals("ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43",hex)

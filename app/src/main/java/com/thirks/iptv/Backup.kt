@@ -51,8 +51,17 @@ internal object Backup {
 
     // PBKDF2-HMAC-SHA256, one 256-bit block. SecretKeyFactory for this
     // algorithm is unavailable before Android 26. Always use UTF-8.
-    fun derive(password:String,salt:ByteArray,iterations:Int=600_000):ByteArray {
-        require(password.isNotBlank())
+    fun derive(password:String,salt:ByteArray,iterations:Int=600_000,
+               sdk:Int=android.os.Build.VERSION.SDK_INT):ByteArray {
+        require(password.isNotBlank() && iterations>0)
+        if(sdk>=26) {
+            val chars=password.toCharArray()
+            val spec=try { javax.crypto.spec.PBEKeySpec(chars,salt,iterations,256) }
+                     finally { chars.fill('\u0000') }
+            return try {
+                javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+            } finally { spec.clearPassword() }
+        }
         val mac=Mac.getInstance("HmacSHA256")
         val bytes=password.toByteArray()
         mac.init(SecretKeySpec(bytes,"HmacSHA256"))
