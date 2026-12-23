@@ -58,6 +58,7 @@ internal class BackupData(private val ctx:Context) {
         val rows=mutableListOf<Entry>()
         val skipped=mutableMapOf<Part,Int>()
         fun skip(part:Part,n:Int) { if(n>0) skipped[part]=(skipped[part] ?: 0)+n }
+        if(Part.ACCOUNT in parts && Store.accountUnavailable) throw CloudFailure("Provider account unavailable. Reconnect or restore before backup.")
         val state=Store.state
         if(Part.ACCOUNT in parts && (sessionBearing(state.playlistUrl) || sessionBearing(state.xtream?.host.orEmpty()))) skip(Part.ACCOUNT,1)
         if(Part.ACCOUNT in parts && !sessionBearing(state.playlistUrl) && !sessionBearing(state.xtream?.host.orEmpty()) && (state.xtream!=null || state.playlistUrl.isNotBlank())) {

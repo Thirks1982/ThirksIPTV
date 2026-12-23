@@ -10,7 +10,9 @@ object Store {
     private val gson = Gson()
     private lateinit var file: File
     private lateinit var atomic: android.util.AtomicFile
-    private lateinit var account: android.content.SharedPreferences
+    private lateinit var account: ProviderAccount
+    internal var accountUnavailable=false
+        private set
     private lateinit var groups: android.content.SharedPreferences
     private var catalogue: android.database.sqlite.SQLiteDatabase? = null
     private var persistedChannels: List<Channel>? = null
@@ -21,7 +23,10 @@ object Store {
         groups = ctx.getSharedPreferences("groups", 0)
         file = File(ctx.filesDir, "state.json")
         atomic = android.util.AtomicFile(file)
-        account = ctx.getSharedPreferences("provider_account", 0)
+        val prefs=ctx.getSharedPreferences("provider_account",0)
+        account=ProviderAccount(prefs.getString("xtream",null),{ deviceKey("thirks.provider.v1",it) }) {
+            prefs.edit().putString("xtream",it).commit()
+        }
         val raw=try { atomic.readFully() } catch(e:java.io.FileNotFoundException) {
             if(file.exists() || File(ctx.filesDir,"state.json.bak").exists()) throw e
             null
@@ -29,9 +34,14 @@ object Store {
         state=if(raw==null) State() else recoverState(ctx.filesDir,raw) {
             status="Saved damaged settings. Check restored settings and provider."
         }
-        val saved = runCatching { gson.fromJson(account.getString("xtream", null), Xtream::class.java) }.getOrNull()
-        if (saved != null) state = state.copy(xtream = saved)
-        else state.xtream?.let { account.edit().putString("xtream", gson.toJson(it)).commit() }
+        accountUnavailable=false
+        try {
+            state=state.copy(xtream=account.load(state.xtream))
+        } catch(e:IllegalStateException) {
+            accountUnavailable=true
+            state=state.copy(xtream=null)
+            status="Provider account unavailable. Reconnect or restore an encrypted backup."
+        }
         // Keep settings independent of catalogue storage. Legacy JSON is migrated
         // only once; the database is authoritative after a successful transaction.
         runCatching {
@@ -46,12 +56,16 @@ object Store {
             if(!migrated) {
                 writeCatalogue(state.channels)
                 val backup=File(ctx.filesDir,"state.legacy.json")
-                if(file.exists() && !backup.exists() && !File(ctx.filesDir,"state.corrupt.json").exists()) runCatching{file.copyTo(backup)}
+                if(file.exists() && !backup.exists() && !File(ctx.filesDir,"state.corrupt.json").exists()) runCatching { backup.writeText(gson.toJson(state.copy(xtream=null))) }
             } else {
                 state=state.copy(channels=readCatalogue())
             }
             persistedChannels=state.channels
-            save()
+            if(!accountUnavailable) {
+                try { save() } catch(e:IllegalStateException) {
+                    status="Could not save provider settings. Existing files retained."
+                }
+            }
         }.onFailure {
             catalogue?.let{runCatching{it.close()}}
             catalogue=null
@@ -119,13 +133,24 @@ object Store {
     }
     fun storageBytes(ctx:Context):Long=listOf("catalogue.db","catalogue.db-wal","catalogue.db-shm","state.json","state.legacy.json").sumOf{File(ctx.filesDir,it).length()}
     @Synchronized fun save() {
-        state.xtream?.let { check(account.edit().putString("xtream", gson.toJson(it)).commit()) }
+        // Leave the unreadable preference untouched until explicit reconnection or restore.
+        if(accountUnavailable && state.xtream==null) {
+            saveState()
+            return
+        }
+        account.save(state.xtream) { saveState() }
+        accountUnavailable=false
+    }
+    internal fun settingsJson(value:State,hasCatalogue:Boolean):String =
+        gson.toJson(value.copy(xtream=null,channels=if(hasCatalogue) emptyList() else value.channels))
+
+    private fun saveState() {
         val rows=state.channels
         val old=persistedChannels
         val changed=catalogue!=null && old!==rows
         if(changed) { writeCatalogue(rows); visibleCache.clear() }
         try {
-            val bytes = gson.toJson(if(catalogue!=null) state.copy(channels=emptyList()) else state).toByteArray(Charsets.UTF_8)
+            val bytes = settingsJson(state,catalogue!=null).toByteArray(Charsets.UTF_8)
             val out = atomic.startWrite()
             try { out.write(bytes); atomic.finishWrite(out) } catch (e: Exception) { atomic.failWrite(out); throw e }
             if(catalogue!=null) persistedChannels=rows
@@ -142,11 +167,9 @@ object Store {
         if(!changed) return
         try {
             state=previous.copy(xtream=login,playlistUrl=playlist,channels=emptyList())
-            if(login==null) check(account.edit().remove("xtream").commit())
             save()
         } catch(e:Exception) {
             state=previous
-            if(previous.xtream==null) check(account.edit().remove("xtream").commit())
             save()
             throw e
         }
