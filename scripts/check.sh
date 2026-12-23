@@ -39,4 +39,4 @@ PY
     fi
 fi
 
-exec gradle --no-daemon --build-cache "${proxy_args[@]}" :app:compileDebugSources "$@"
+exec gradle --no-daemon --build-cache "${proxy_args[@]}" :app:compileDebugSources :app:testDebugUnitTest "$@"
