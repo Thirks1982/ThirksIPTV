@@ -190,7 +190,7 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
                     try {
                         if(force || due(token)) {
                             withContext(Dispatchers.IO) {
-                                if(login!=null) Store.refreshVod(login,type)
+                                if(login!=null) Store.refreshVod(login,type) { ensureActive() }
                                 else if(Store.state.playlistUrl==playlist) Store.importPlaylist(playlist)
                                 stamp(token)
                             }

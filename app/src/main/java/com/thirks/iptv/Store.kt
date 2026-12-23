@@ -272,28 +272,30 @@ object Store {
             try {
                 val items=load()
                 synchronized(this) {
+                    if(Thread.currentThread().isInterrupted) throw java.util.concurrent.CancellationException()
                     if(state!==expected) return
                     updateType(expected,type,items)
                     expected=state
                 }
-            } catch(e:Exception) { errors.add(type) }
+            } catch(e:java.util.concurrent.CancellationException) { throw e }
+            catch(e:Exception) { errors.add(type) }
         }
         fetch("live",c::live); fetch("movie",c::movies); fetch("series",c::series)
         if(state!==expected) return@withLock
         runCatching { Epg.load(c,expected) }.onFailure { errors.add("guide") }
         if(state===expected) status = listOf("live", "movie", "series").joinToString(", ") { t -> "$t: ${expected.channels.count { it.type == t }}" } + if (errors.isEmpty()) "" else "; failed: ${errors.joinToString()} (previous data retained)"
     }
-    internal fun refreshVod(account:Xtream,type:String) {
+    internal fun refreshVod(account:Xtream,type:String,active:()->Unit = {}) {
         refresh({ previous ->
             check(previous.xtream==account)
-            val client=XtreamClient(account)
+            val client=XtreamClient(account,active)
             if(type=="movie") client.movies() else client.series()
-        }) { previous,items -> updateType(previous,type,items) }
+        }) { previous,items -> active(); updateType(previous,type,items) }
     }
 
     fun refreshEpg(onlyIfStale:Boolean=false):Unit = refreshLock.withLock {
         val before=state
-        val c=before.xtream?.takeIf { it.host.isNotBlank() }?.let(::XtreamClient)
+        val c=before.xtream?.takeIf { it.host.isNotBlank() }?.let { XtreamClient(it) }
             ?: run { status="Connect an Xtream account first"; return@withLock }
         Epg.load(c,before,onlyIfStale)
         if (!onlyIfStale && state===before) status=Epg.status
