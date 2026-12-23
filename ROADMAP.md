@@ -1,5 +1,11 @@
 # Approved development roadmap
 
+## Separate follow-up pending owner approval — production release build
+
+Start only after hardening points 1–5 have passed review and physical testing. Enable release minification in `app/build.gradle.kts`. Verify R8 keep rules for Gson, Media3/ExoPlayer, WireGuard, Coil and ZXing. Update `scripts/release.sh` and `android.yml` to build and sign the release APK. Match the installed signing certificate and use an increasing version code. Never commit signing keys or secrets. Stop if an upgrade would require uninstalling or losing settings.
+
+Require the [device regression checklist](TEST_PLAN.md#hardening-device-regression) on Fire TV Cube Gen 3 and Android mobile before merging. Repeat against the minified release candidate.
+
 Owner-approved order, 15 December 2026. No committed release dates or version numbers. Essential dependencies may be implemented earlier with explanation. Audit before each phase; do not repeat shipped work. Obtain owner testing feedback before advancing major phases.
 
 ## Phase 1 — Bug fixes, remote focus and playback stability

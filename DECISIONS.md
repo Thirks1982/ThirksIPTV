@@ -160,3 +160,10 @@ Keep quality visibility separate from identity and retain the original provider 
 ## 0.21.51 · Android 9 stability
 
 Keep the existing largeHeap request. Budget against the granted Java limit, Android low-RAM flag and total physical memory. Retain playback buffer preferences and persistent storage. Trim disposable caches on pressure. Sampling and memory limits do not correct bytecode verification. Automatic checks stay off by default. Skip optional IPTV checks without a matching provider and confirmed capacity. Preserve normal playback on a status API failure.
+
+## Hardening review on feature/hardening-fixes
+
+- Keep provider traffic on the existing route. Accept HTTP and HTTPS, require successful HTTP status and cap playlist imports at 32 MiB of actual data. Allow 15 seconds to connect and 60 seconds per read. Preserve existing raw catch-up links and encode new credential segments once.
+- Serialise catalogue refreshes separately from settings and reject stale results after a source replacement. Preserve damaged settings before reset and treat corruption copies as sensitive local files.
+- Keep the provider login encrypted in device preferences. Verify encryption before removing the JSON login. Preserve the existing passphrase-protected account row for transfer between devices. Keep THIRKS01 and UTF-8 PBKDF2-HMAC-SHA256 at 600,000 iterations on all supported APIs.
+- Keep production packaging and signing unchanged pending explicit owner approval and device acceptance.

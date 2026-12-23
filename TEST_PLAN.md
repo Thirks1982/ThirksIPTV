@@ -1,5 +1,21 @@
 # Testing and release acceptance
 
+## Hardening device regression
+
+Run every row on both devices. Record OS version, installed and candidate builds, results and any failure using redacted diagnostics. Use an upgrade-compatible signed candidate with a higher version code. Stop on a certificate mismatch. Keep an encrypted backup from the previous version.
+
+| Cube Gen 3 | Android mobile | Check |
+|---|---|---|
+| [ ] | [ ] | Upgrade in place. Restart twice. Verify login, playlists, groups, hidden channels, favourites, profiles and progress. |
+| [ ] | [ ] | Import HTTP and HTTPS playlists. Failures retain existing channels. Change accounts during refresh and verify the new catalogue and guide win. |
+| [ ] | [ ] | Play Live TV with ExoPlayer HLS on SurfaceView and TextureView. Verify sound, picture, channel switching, EPG and catch-up with special characters. |
+| [ ] | [ ] | Play Movies and TV shows in original format. Resume episodes. Check Add ons, sports data and launching an external app. |
+| [ ] | [ ] | Check VPN consent, routing, drop and reconnect. Verify protected requests never bypass the VPN. |
+| [ ] | [ ] | Open the old backup. Restore selected settings and provider locally. Test wrong passphrase, interruption and rollback. |
+| [ ] | [ ] | Back up to Dropbox, restore after token expiry and check revoked access fails safely. Transfer each device’s backup to the other, restart and play authenticated content. |
+
+Where available repeat Unicode passphrase restore between API 23–25 and API 26+. Use disposable test data for corruption, key loss and storage failure tests. Never share state files, credentials or authenticated URLs.
+
 Use Fire TV Cube Gen 3 and Android mobile (including rotation/foldable), Android TV/API 23 compatibility where available. Record version/build, device, player, format, network/VPN, pass/fail/not tested, redacted evidence. Do not mark untested as passed. Supply update-only checklist plus relevant regression tests. Owner feedback gates next major phase.
 
 | Area | Acceptance checks |

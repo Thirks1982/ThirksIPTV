@@ -1,5 +1,11 @@
 # Codex handover — 15 December 2026
 
+## Hardening branch awaiting owner review
+
+`feature/hardening-fixes` adds debug JUnit to `bash scripts/check.sh`. Run the [device checklist](TEST_PLAN.md#hardening-device-regression) before approval. Keep production releases and merges on hold. The separate release build phase is recorded in ROADMAP.md.
+
+Treat catalogue URLs, playlist URLs, historical state and corruption backups as sensitive. Only the provider login record is migrated. A lost device key requires reconnecting or restoring the provider from a portable backup. Before any downgrade retain an encrypted backup. Older builds cannot read the encrypted preference. Never uninstall to force a signing mismatch.
+
 Repository: Thirks1982/ThirksIPTV, main. Pre-documentation head b2f299f12e40e7e65ca4ba07bac8ef00286865d1. Existing BACKLOG.md identifies current release 0.21.42; this is repository documentation, not a fresh APK verification. Planning completed with 104 decision references and 11 ordered phases; five features deferred. No app code changes or builds in this handover.
 
 Read AGENTS.md, DECISIONS.md, ROADMAP.md, BACKLOG.md and TEST_PLAN.md. Start Phase 1 only when asked. Audit actual code, current branch/build and existing tests; reconcile partial implementations before proposing changes. Immediate historical verification: split routing/playback rules on Fire TV and Android mobile; manual WireGuard confirmed 0.21.38; IPv4 direct route tests on mobile 0.21.41, IPv6 unverified. Preserve this evidence and do not infer all playback is protected.
