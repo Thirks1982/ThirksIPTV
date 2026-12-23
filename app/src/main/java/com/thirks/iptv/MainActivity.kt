@@ -935,6 +935,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var playbackMenu by remember(playing) { mutableStateOf(false) }
     var closeAppPrompt by remember { mutableStateOf(false) }
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }  // youtube id, title
+    val releases = rememberReleases(startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && trailerKey==null && !full, tab=="Settings")
     val canInspect = MovieProbe.foreground.value && playing==null && trailerKey==null && !full && VpnGuard.canProbe()
     LaunchedEffect(playbackState) {
         if (playbackState==Player.STATE_ENDED) playing?.takeIf { it.type=="movie" }?.let { Library.setWatched(it,true) }
@@ -1827,7 +1828,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 val tv = isTelevision(ctx)
                 var section by remember { mutableStateOf("Appearance") }
                 fun fieldMod(i:Int):Modifier=Modifier
-                val sections=listOf("Appearance","Updates","Provider","VPN","Dropbox Sync & Backup","Playback","Storage","API settings","Google AI","Sports","Diagnostics","Library","History")
+                val sections=listOf("Appearance","Updates","Provider","VPN","Dropbox Sync & Backup","Playback","Storage","API settings","Release discovery","Google AI","Sports","Diagnostics","Library","History")
                 val sectionScroll=key(section) { rememberScrollState() }
                 Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -1846,6 +1847,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     Column(Modifier.fillMaxWidth().weight(1f).then(if(tv) Modifier else Modifier.glass(RoundedCornerShape(18.dp))).tvScroll(sectionScroll).verticalScroll(sectionScroll).padding(if(tv) 10.dp else 14.dp),verticalArrangement=Arrangement.spacedBy(if(tv) 6.dp else 10.dp)) {
                     if(wide) Text(section,style=MaterialTheme.typography.titleLarge,color=Color.White,fontWeight=FontWeight.SemiBold)
                     if(section=="Updates") { AppUpdatesScreen() }
+                    if(section=="Release discovery") ReleaseSettings(releases)
                     if(section=="VPN") { VpnSettings() }
                     if(section=="Dropbox Sync & Backup") { DropboxSettings() }
                     if(section=="Playback") {
@@ -2098,6 +2100,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     HomeSources(movieCatalogue,visibleSeries,visibleLive,availablePages)
                 }
                 val favouriteChannels=remember(tick,fav,visibleLive){liveRows(visibleLive.filter(::isLiveFavourite))}
+                val releaseRows = rememberReleaseRows(releases, movieState, seriesState, watch, remember(tick,playing){Library.recent()})
                 HomeScreen(Store.state.channels.size, remember(tick,playing,movieState.byId,seriesState.byId){
                     Library.recent().filter { !Store.hideChannelPlaceholders() || !Store.isChannelPlaceholder(it) }
                         .mapNotNull { c ->
@@ -2145,7 +2148,18 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 { select(it) },wide=wide,onHomeArt={ homeArt.value=it },onFixturePlay=::playHomeMatch,
                     active=startup.firstFrame && homeActive && playing==null, navigationFocused=wide && headerFocused,
                     catalogueLoading=startup.loadingCatalogue || movieState.homeRows==null || seriesState.homeRows==null,
-                    navigation=homeNavigation, liveQuality=liveQuality, playing=playing, guideRevision=tick,
+                    navigation=homeNavigation, liveQuality=liveQuality, playing=playing, guideRevision=tick, releaseRows=releaseRows,
+                    openRelease={ card ->
+                        // Keep the precise match. A second lookup by provider ID alone
+                        // could select a different group after a conflict or a refresh.
+                        val dest=if(card.item.movie) "Movies" else "Series"
+                        val state=catalogues.getValue(dest)
+                        val match=card.group?.takeIf { it in state.knownGroups }
+                        val group=match ?: groupTitles(listOf(homeListing(card.item.channel()))).single()
+                        select(dest)
+                        returnHomeFromCatalogue=true
+                        state.detail=TitleDetails(group,group.listings.first(), discoveryOnly=match==null)
+                    },
                     guideSources=::eligible, onGuideVisible={ homeGuideVisible=it },homeSources=homeSources,favouriteLive=favouriteChannels,onPinOpen={ pin ->
                         if(pin.kind=="addon") homeSources.catalogue(pin)?.let { cat ->
                             val dest=if(cat.type=="movie") "Movies" else "Series"

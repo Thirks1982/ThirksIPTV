@@ -123,6 +123,9 @@ object Ratings {
         }?.s("id")?.toIntOrNull()
     }
 
+    internal fun releaseQuery(path: String, query: String, key: String): JsonObject =
+        get("https://api.themoviedb.org/3/$path?api_key=${enc(key)}&language=en-GB&$query")
+
     internal fun tmdbDetails(path: String, append: String, key: String): JsonObject =
         get("https://api.themoviedb.org/3/$path?api_key=${enc(key)}&language=en-GB&append_to_response=$append")
 

@@ -79,7 +79,8 @@ internal fun reconcile(local:Items,remote:Items,seen:Map<String,Seen>,enabled:Se
             if(there!=null && there.version!=before?.version) {
                 // A legacy undated deletion remains authoritative. For a timed
                 // completion a genuinely newer replay can win, even at 30s.
-                if(part!=Part.PROGRESS && here?.recent()!=true) continue
+                val releaseFeed=here?.row?.let { it.store==RELEASE_STORE && it.key in setOf("tv","movies") } == true
+                if(part!=Part.PROGRESS && here?.recent()!=true && !releaseFeed) continue
                 if(there.row==null && there.event==0L) continue
                 if(here==null || event<=validEvent(there.event,now)) continue
             }
@@ -118,6 +119,7 @@ internal class SyncRows(private val isSet:(Entry)->Boolean) {
                 if(event>(items[id]?.event ?: Long.MIN_VALUE)) items[id]=SyncItem(row.part,"",Entry(row.part,row.store,row.key,values),event)
             }
             when {
+                row.store==RELEASE_STORE && row.key!="options" -> put("",row.values,parseBatch(row.values.single()).time)
                 row.part==Part.VPN -> put(row.values.last(),row.values)
                 collection(row) -> row.values.forEach { put(it,listOf(it)) }
                 library(row) -> for(element in JsonParser.parseString(row.values.single()).asJsonArray) {

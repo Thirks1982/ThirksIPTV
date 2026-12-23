@@ -74,6 +74,7 @@ internal object CloudSync {
     private var retry=15000L
     private val listeners=mutableListOf<SharedPreferences.OnSharedPreferenceChangeListener>()
 
+    fun checkingServices() = running && Part.SERVICES in enabled
     fun retaining(part:Part)=auto && part in enabled
 
     @Synchronized fun start(ctx:Context) {

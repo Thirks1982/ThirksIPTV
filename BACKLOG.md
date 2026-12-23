@@ -29,6 +29,8 @@ Owner wants one shared personal app experience across living-room TV, bedroom TV
 - [ ] Wider Dark Glass rollout after individual design approval; realistic source-backed previews only, no aspirational mockups. Android/Fire TV only.
 
 ## Home and discovery
+- [x] 0.23.66 · Phase 3A release discovery. TVmaze and TMDB, UK provider evidence, catalogue matches, five configurable Home rows and Settings → Release discovery. See [scope and checks](docs/RELEASE_DISCOVERY.md).
+- [ ] Verify live TVmaze coverage and memory on Fire TV, GB digital dates and JustWatch offers, offline Home and multi-device reuse. Compare startup with 0.23.64 and repeat the pending 0.23.63 sync checks above.
 - [ ] Audit 6C Next Up, unified Continue Watching, Because you watched, recommendations, watched exclusion, availability and deduplication.
 - [ ] Add to Home for catalogue/group (e.g. Cinemata Featured Movies); dynamic cached rows. Proposed rename/reorder/hide/remove, source identity, Dropbox sync, full catalogue navigation.
 - [ ] Per-row sizing including carousel and sports; optional Favourite Channels row. Preview actual rows first; proposed Inherit/Small/Standard/Large.

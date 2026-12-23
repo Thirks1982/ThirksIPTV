@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.withPermit
 
-internal class TitleDetails(val group:TitleGroup,val selected:Listing) {
+internal class TitleDetails(val group:TitleGroup,val selected:Listing,val discoveryOnly:Boolean=false) {
     val iptv=group.listings.filter { it.meta==null }
     val addons=group.listings.filter { it.meta!=null }
     val series=selected.identity.type=="series"
@@ -263,7 +263,7 @@ internal fun UnifiedDetails(
                 if(trailer.isNotBlank()) DetailCommand({ video(trailer,title.name) }) { Text("▶ Trailer") }
             }
             DetailArtworkPanel(title.name,title.logo.ifBlank { metas.firstOrNull()?.poster.orEmpty() },backdrop,if(tv) (80*Theme.tvScale).dp else 96.dp,metadata=meta) {
-                val sources=listOfNotNull("IPTV".takeIf { details.iptv.isNotEmpty() },"Add ons".takeIf { details.addons.isNotEmpty() })
+                val sources=listOfNotNull("IPTV".takeIf { details.iptv.isNotEmpty() },"Add ons".takeIf { !details.discoveryOnly && details.addons.isNotEmpty() })
                 if(sources.isNotEmpty()) Text(sources.joinToString(" · "),style=MaterialTheme.typography.labelSmall,color=Theme.accent)
                 DetailSynopsis(synopsis)
                 DetailActions {

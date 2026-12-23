@@ -450,7 +450,8 @@ private object HomeCache {
 }
 @Composable internal fun HomeScreen(count: Int, recent: List<Channel>, cont: List<WatchProgress>, watch: List<Channel>, live: List<Channel>, libraryMovies: List<Channel>, series: List<Channel>,
                            onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit, wide:Boolean=false, onHomeArt: (List<String>) -> Unit, onFixturePlay: (SportEvent,Channel) -> Unit, active: Boolean, navigationFocused: Boolean, catalogueLoading: Boolean,
-    navigation: HomeNavigation, liveQuality: LiveQuality, playing: Channel?, guideRevision: Int,
+    navigation: HomeNavigation, liveQuality: LiveQuality, playing: Channel?, guideRevision: Int, releaseRows: Map<HomeRow,List<ReleaseCard>>,
+    openRelease: (ReleaseCard) -> Unit,
     guideSources: (Channel) -> List<Channel>, onGuideVisible: (Boolean) -> Unit,
     homeSources:HomeSources, favouriteLive:List<Channel>, onPinOpen:(HomePin)->Unit, openMyTeams: () -> Unit
 ) {
@@ -774,7 +775,7 @@ private object HomeCache {
             }
         }
     }
-    val rowsWithContent = remember(unfinished.isNotEmpty(), recentLive.isNotEmpty(), favouriteLive.isNotEmpty(), homeWatchlist.isNotEmpty(),
+    val rowsWithContent = remember(releaseRows.keys, unfinished.isNotEmpty(), recentLive.isNotEmpty(), favouriteLive.isNotEmpty(), homeWatchlist.isNotEmpty(),
         trendingMovieCards.isNotEmpty(), trendingSeriesCards.isNotEmpty(), addedCards.isNotEmpty(),
         addedShows.value.isNotEmpty(), recentMovies.isNotEmpty(), recentSeries.isNotEmpty(),
         movieCards.isNotEmpty(), seriesCards.isNotEmpty()) {
@@ -793,6 +794,7 @@ private object HomeCache {
                 HomeRow.RecentShows -> recentSeries.isNotEmpty()
                 HomeRow.Movies -> movieCards.isNotEmpty()
                 HomeRow.Shows -> seriesCards.isNotEmpty()
+                else -> section in releaseRows
             }
         }.toSet()
     }
@@ -844,6 +846,8 @@ private object HomeCache {
                             else CardRow(cards,true,146,onOpen,focusRow)
                         }
                     }
+                    HomeRow.NewMovies, HomeRow.NewShows, HomeRow.Returning, HomeRow.ComingSoon, HomeRow.NewEpisodes ->
+                        Section(section.label) { ReleaseRow(releaseRows[section].orEmpty(), openRelease, focusRow) }
                     HomeRow.FavouriteLive -> Section(section.label) {
                         CardRow(favouriteLive,false,170,onPlay,focusRow)
                     }

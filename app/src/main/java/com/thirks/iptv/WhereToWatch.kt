@@ -146,7 +146,7 @@ object WhereToWatch {
                     val entries=res?.optJSONArray(kind) ?: continue
                     for(i in 0 until entries.length()) {
                         val o=entries.optJSONObject(i) ?: continue
-                        val label=serviceLabel(o.optString("provider_name")) ?: continue
+                        val label=serviceLabel(o.optString("provider_name")) ?: o.optString("provider_name")
                         val path=o.optString("logo_path")
                         if(path.startsWith("/")) logos[label]="https://image.tmdb.org/t/p/w92$path"
                     }
@@ -429,6 +429,17 @@ private fun saveAvailability(ctx: Context, key: String, value: WtwCached) {
     val entries = prefs.all
     if (entries.size >= 100) entries.keys.take(entries.size - 99).forEach { edit.remove(it) }
     edit.putString(key, o.toString()).apply()
+}
+
+internal suspend fun ukAvailability(ctx: Context, release: Release, key: String): WhereToWatch.Availability {
+    val media = if (release.movie) "movie" else "tv"
+    val cacheKey = listOf(release.name, (!release.movie).toString(), release.imdb, release.year, "GB").joinToString("|")
+    val cached = readAvailability(ctx, cacheKey)
+    if (cached?.hit?.id == release.tmdb && cached.hit.media == media) return cached.availability
+    val hit = WhereToWatch.TitleHit(release.tmdb, media, release.name)
+    val result = WhereToWatch.availability(key, hit, "GB").data ?: error("Provider lookup failed")
+    saveAvailability(ctx, cacheKey, WtwCached(System.currentTimeMillis(), hit, result))
+    return result
 }
 
 private fun serviceHome(label: String): String? = when (label) {
