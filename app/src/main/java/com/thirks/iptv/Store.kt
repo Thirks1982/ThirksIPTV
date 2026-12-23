@@ -22,7 +22,13 @@ object Store {
         file = File(ctx.filesDir, "state.json")
         atomic = android.util.AtomicFile(file)
         account = ctx.getSharedPreferences("provider_account", 0)
-        state = runCatching { gson.fromJson(String(atomic.readFully(), Charsets.UTF_8), State::class.java) ?: State() }.getOrElse { State() }
+        val raw=try { atomic.readFully() } catch(e:java.io.FileNotFoundException) {
+            if(file.exists() || File(ctx.filesDir,"state.json.bak").exists()) throw e
+            null
+        }
+        state=if(raw==null) State() else recoverState(ctx.filesDir,raw) {
+            status="Saved damaged settings. Check restored settings and provider."
+        }
         val saved = runCatching { gson.fromJson(account.getString("xtream", null), Xtream::class.java) }.getOrNull()
         if (saved != null) state = state.copy(xtream = saved)
         else state.xtream?.let { account.edit().putString("xtream", gson.toJson(it)).commit() }
@@ -40,7 +46,7 @@ object Store {
             if(!migrated) {
                 writeCatalogue(state.channels)
                 val backup=File(ctx.filesDir,"state.legacy.json")
-                if(file.exists() && !backup.exists()) runCatching{file.copyTo(backup)}
+                if(file.exists() && !backup.exists() && !File(ctx.filesDir,"state.corrupt.json").exists()) runCatching{file.copyTo(backup)}
             } else {
                 state=state.copy(channels=readCatalogue())
             }
@@ -58,6 +64,36 @@ object Store {
         }
         Epg.init(ctx); Library.init(ctx)
     }
+    internal fun recoverState(dir:File,raw:ByteArray,onCorrupt:()->Unit):State {
+        fun parse(bytes:ByteArray):State? = try {
+            gson.fromJson(String(bytes,Charsets.UTF_8),State::class.java)?.also {
+                requireNotNull(it.channels)
+                requireNotNull(it.profiles)
+                requireNotNull(it.active)
+                requireNotNull(it.playlistUrl)
+            }
+        } catch(e:com.google.gson.JsonParseException) { null }
+          catch(e:IllegalArgumentException) { null }
+        parse(raw)?.let { return it }
+
+        // Preserve exact bytes before any reset. A failed copy must abort startup.
+        var target=File(dir,"state.corrupt.json")
+        var index=0
+        while(target.exists() && !target.readBytes().contentEquals(raw)) {
+            target=File(dir,"state.corrupt.${++index}.json")
+        }
+        if(!target.exists()) {
+            val tmp=File.createTempFile("state-corrupt-",null,dir)
+            try {
+                tmp.outputStream().use { it.write(raw); it.fd.sync() }
+                check(tmp.renameTo(target)) { "Could not preserve damaged settings" }
+            } finally { tmp.delete() }
+        }
+        onCorrupt()
+        val legacy=File(dir,"state.legacy.json")
+        return if(legacy.exists()) parse(legacy.readBytes()) ?: State() else State()
+    }
+
     private fun writeCatalogue(rows:List<Channel>) {
         val d=catalogue ?: return
         d.beginTransaction()
