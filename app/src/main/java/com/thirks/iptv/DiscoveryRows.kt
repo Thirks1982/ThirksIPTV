@@ -54,7 +54,7 @@ private fun Artwork(url: String, label: String, modifier: Modifier, shape: Shape
 }
 
 @Composable
-private fun Highlight(modifier: Modifier, action: () -> Unit, content: @Composable (Color, Color) -> Unit) {
+internal fun Highlight(modifier: Modifier, action: () -> Unit, content: @Composable (Color, Color) -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val tv=isTelevision(LocalContext.current)
     val surface by animateColorAsState(if (focused) pearl else if(Theme.midnight) Theme.panel else Color(0x40121E31), label = "Card focus")
@@ -160,7 +160,7 @@ private fun Profile(actor: Performer, channel: Channel, apiKey: String, close: (
 internal fun DiscoveryRows(
     channel: Channel, providerCast: String, trailer: String,
     playVideo: (String, String) -> Unit, openTitle: (Channel) -> Unit,
-    providerDirector:String="",trailerInHeader:Boolean=false
+    providerDirector:String="",trailerInHeader:Boolean=false, videoSeason:Int?=null
 ) = key(channel) {
     val apiKey = Ratings.tmdbKey
     var data by remember { mutableStateOf(Discovery()) }
@@ -228,6 +228,9 @@ internal fun DiscoveryRows(
             if(data.cast.isEmpty() && providerCast.isNotBlank()) {
                 Text(providerCast,color=pearl,style=MaterialTheme.typography.bodySmall)
             }
+        }
+        key(channel.tmdbId,channel.streamId) {
+            VideoFilter(VideoGroup.Entertainment,listOf(Ratings.clean(channel.name).first),videoSeason)
         }
         val allVideos = data.videos + if (youtubeKey.matches(trailer) && data.videos.none { it.key == trailer })
             listOf(Extra(trailer, "Trailer", "Trailer")) else emptyList()

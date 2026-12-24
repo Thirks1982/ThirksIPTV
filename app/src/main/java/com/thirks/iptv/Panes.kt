@@ -784,7 +784,8 @@ private object HomeCache {
             }
         }
     }
-    val rowsWithContent = remember(releaseRows.keys, unfinished.isNotEmpty(), recentLive.isNotEmpty(), favouriteLive.isNotEmpty(), homeWatchlist.isNotEmpty(),
+    val videoRows = rememberVideoRows()
+    val rowsWithContent = remember(videoRows.keys, releaseRows.keys, unfinished.isNotEmpty(), recentLive.isNotEmpty(), favouriteLive.isNotEmpty(), homeWatchlist.isNotEmpty(),
         trendingMovieCards.isNotEmpty(), trendingSeriesCards.isNotEmpty(), addedCards.isNotEmpty(),
         addedShows.value.isNotEmpty(), recentMovies.isNotEmpty(), recentSeries.isNotEmpty(),
         movieCards.isNotEmpty(), seriesCards.isNotEmpty()) {
@@ -803,7 +804,7 @@ private object HomeCache {
                 HomeRow.RecentShows -> recentSeries.isNotEmpty()
                 HomeRow.Movies -> movieCards.isNotEmpty()
                 HomeRow.Shows -> seriesCards.isNotEmpty()
-                else -> section in releaseRows
+                else -> section in releaseRows || section in videoRows
             }
         }.toSet()
     }
@@ -855,6 +856,13 @@ private object HomeCache {
                             else if(pin.kind=="live") CardRow(cards,false,170,onPlay,focusRow)
                             else CardRow(cards,true,146,onOpen,focusRow)
                         }
+                    }
+                    HomeRow.TeamVideos -> Section(section.label) {
+                        VideoFilter(VideoGroup.Football,Sports.myTeams,teams=true)
+                    }
+                    HomeRow.FootballVideos, HomeRow.FightVideos, HomeRow.FightPreviews,
+                    HomeRow.MovieTrailers, HomeRow.TvTrailers -> Section(section.label+" · YouTube") {
+                        VideoRow(videoRows[section].orEmpty(),section != HomeRow.MovieTrailers && section != HomeRow.TvTrailers)
                     }
                     HomeRow.NewMovies, HomeRow.NewShows, HomeRow.Returning, HomeRow.ComingSoon, HomeRow.NewEpisodes ->
                         Section(section.label) {
