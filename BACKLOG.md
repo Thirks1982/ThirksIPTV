@@ -84,3 +84,7 @@ See [AI_DATA.md](AI_DATA.md) for tested capabilities and approved economy defaul
 - [ ] AI.4: discover new UK digital/streaming releases and returning series; cross-check TMDB and available sources, distinguish release from watch availability; optional cached Home collections; combined recent Monday/Friday and upcoming weekly, configurable/manual-only.
 - [ ] AI.5–7 later: catalogue identity matching, recommendations/smart collections, natural-language search and rare manual diagnostics (reserve funded). Review separately before implementation.
 - Existing providers first; no per-scroll or per-focus AI requests. Batch where supported, respect quota and source terms; do not persist grounded results or images unless permitted. Present research and implementation plan for owner approval before production changes. Follow revised sync → startup → AI → 4K priority.
+
+## Phase 3B · YouTube
+
+- [ ] Complete [publisher and policy verification, association review and device acceptance](docs/YOUTUBE.md) before enabling publisher defaults.
