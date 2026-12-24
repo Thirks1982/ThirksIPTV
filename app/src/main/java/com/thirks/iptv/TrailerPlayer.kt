@@ -30,7 +30,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 /** Plays a YouTube trailer inside the app via an origin-verified embed wrapper, avoiding Error 150/153 on Fire TV. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun TrailerPlayer(youtubeId: String, title: String, onClose: () -> Unit) {
+fun TrailerPlayer(youtubeId: String, title: String, onUnavailable: (() -> Unit)? = null, onClose: () -> Unit) {
     // Full-window dialog keeps the underlying movie / series / add-on detail state alive.
     androidx.compose.ui.window.Dialog(
         onDismissRequest=onClose,
@@ -95,6 +95,11 @@ fun TrailerPlayer(youtubeId: String, title: String, onClose: () -> Unit) {
                         userAgentString = userAgentString.replace("; wv", "")
                     }
                     webChromeClient = object : WebChromeClient() {
+                        // Only the top-level wrapper changes its title. Do not expose a
+                        // JavaScript interface to third-party frames or launch external apps here.
+                        override fun onReceivedTitle(view: WebView?, title: String?) {
+                            if (title == "embed-unavailable" && view === web) onUnavailable?.invoke()
+                        }
                         override fun onShowCustomView(v:android.view.View,callback:CustomViewCallback) {
                             if(customView!=null){callback.onCustomViewHidden();return}
                             customView=v;customCallback=callback
@@ -130,7 +135,12 @@ fun TrailerPlayer(youtubeId: String, title: String, onClose: () -> Unit) {
                             <script src="https://www.youtube.com/iframe_api"></script>
                             <script>
                               var player; var ready=false;
-                              function onYouTubeIframeAPIReady(){ player=new YT.Player("trailer",{events:{onReady:function(){ready=true;}}}); }
+                              function onYouTubeIframeAPIReady() {
+                                player = new YT.Player("trailer", {events: {
+                                  onReady: function(){ready=true;},
+                                  onError: function(){document.title="embed-unavailable";}
+                                }});
+                              }
                               window.trailerCommand=function(a){if(!ready)return;try{if(a==="play")player.playVideo();else if(a==="pause")player.pauseVideo();else if(a==="toggle"){if(player.getPlayerState()===1)player.pauseVideo();else player.playVideo();}else if(a==="forward"||a==="back")player.seekTo(Math.max(0,player.getCurrentTime()+(a==="forward"?10:-10)),true);}catch(e){}};
                             </script>
                         </body>

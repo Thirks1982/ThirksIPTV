@@ -110,6 +110,7 @@ internal fun VideoRow(items: List<YouTubeVideo>, sport: Boolean) {
     val hide = sport && ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false)
     var selected by remember { mutableStateOf<YouTubeVideo?>(null) }
     var embed by remember { mutableStateOf(false) }
+    var rejected by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val width = if (compactHomeTv()) homeTvLandscapeWidth else 202.dp * LocalHomeSize.current.scale
     val px = with(LocalDensity.current) { width.roundToPx() }
@@ -118,7 +119,7 @@ internal fun VideoRow(items: List<YouTubeVideo>, sport: Boolean) {
             var revealed by remember(v.id,protected,hide) { mutableStateOf(false) }
             val masked = maskVideo(sport,protected,hide,revealed)
             Highlight(homeFocus(v.id).width(width),{
-                if (masked) revealed=true else { selected=v; failed=false }
+                if (masked) revealed=true else { selected=v; failed=false; rejected=false }
             }) { primary, secondary ->
                 Column {
                     if (masked) Text("Sports video · Reveal",color=primary)
@@ -137,14 +138,23 @@ internal fun VideoRow(items: List<YouTubeVideo>, sport: Boolean) {
             }
         }
     }
-    selected?.let { v ->
+    selected?.let { chosen ->
+        val v = items.firstOrNull { it.id == chosen.id }
+        if (v == null || !v.current(System.currentTimeMillis()) || v.region != videoRegion()) {
+            LaunchedEffect(chosen.id) { selected=null; embed=false; state.playing=false }
+            return@let
+        }
         fun close() { selected=null; embed=false; state.playing=false }
         DisposableEffect(v.id) { onDispose { state.playing=false } }
-        if (embed) TrailerPlayer(v.id,v.title) { close() }
+        if (embed && v.embed) TrailerPlayer(v.id,v.title,onUnavailable={
+            rejected=true
+            embed=false
+            state.playing=false
+        }) { close() }
         else AlertDialog(onDismissRequest=::close,title={ Text(v.title) },text={
             Column {
                 Text("YouTube · ${v.publisher} · Playback stops any IPTV preview.")
-                if (!v.embed) Text("Embedding unavailable. Open on YouTube.")
+                if (!v.embed || rejected) Text("Embedding unavailable. Open on YouTube.")
                 if (failed) Text("Install YouTube or a browser to open this link.")
                 SettingsButton(onClick={
                     state.stop()
@@ -153,7 +163,7 @@ internal fun VideoRow(items: List<YouTubeVideo>, sport: Boolean) {
                 }) { Text("Open on YouTube") }
             }
         },confirmButton={
-            if (v.embed) SettingsButton(onClick={state.stop(); state.playing=true; embed=true}) { Text("Play here") }
+            if (v.embed && !rejected) SettingsButton(onClick={state.stop(); state.playing=true; embed=true}) { Text("Play here") }
         },dismissButton={ SettingsButton(onClick=::close) { Text("Back") } })
     }
 }
