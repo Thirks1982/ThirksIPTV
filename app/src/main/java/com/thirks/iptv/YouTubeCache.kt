@@ -6,9 +6,63 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.util.AtomicFile
+import com.google.gson.Gson
 import kotlinx.coroutines.*
 import java.io.File
 import java.net.URL
+
+internal fun currentVideos(items: List<YouTubeVideo>, now: Long, options: VideoOptions? = null,
+                           region: String = videoRegion()): List<YouTubeVideo> {
+    val enabled = options?.channels?.filter { it.enabled }?.map { it.id }?.toSet()
+    return items.filter { it.current(now) && (enabled == null || it.channel in enabled && it.region == region) }
+}
+
+// AtomicFile needs a shared lock across the foreground refresh and Android's expiry job.
+internal object VideoCache {
+    private val gson = Gson()
+    private fun file(ctx: Context) = AtomicFile(File(ctx.cacheDir,"youtube-v1.json"))
+
+    @Synchronized fun clear(ctx: Context) = file(ctx).delete()
+
+    @Synchronized fun read(ctx: Context, now: Long, options: VideoOptions? = null): List<YouTubeVideo> {
+        val cache = file(ctx)
+        if (!cache.baseFile.exists() && !File(cache.baseFile.path+".bak").exists()) return emptyList()
+        val all = try {
+            cache.openRead().bufferedReader().use {
+                require(cache.baseFile.length() <= 10_000_000)
+                gson.fromJson(it, Array<YouTubeVideo>::class.java).filterNotNull().also { rows ->
+                    require(rows.size <= 2500)
+                }
+            }
+        } catch (_: Exception) {
+            cache.delete()
+            return emptyList()
+        }
+        val retained = currentVideos(all,now,options)
+        if (retained.size != all.size) {
+            try { write(ctx,retained) }
+            catch (_: java.io.IOException) { cache.delete() }
+        }
+        return retained
+    }
+
+    @Synchronized fun write(ctx: Context, items: List<YouTubeVideo>) {
+        val cache = file(ctx)
+        if (items.isEmpty()) { cache.delete(); return }
+        val stream = cache.startWrite()
+        try {
+            val writer = stream.bufferedWriter()
+            gson.toJson(items,writer)
+            writer.flush()
+            if (stream.channel.size() > 10_000_000) throw java.io.IOException("YouTube cache size limit")
+        } catch (e: Exception) {
+            cache.failWrite(stream)
+            throw e
+        }
+        cache.finishWrite(stream)
+    }
+}
 
 // Refresh owns network access. Scrolling only reads local files via Coil.
 internal class VideoArtwork(private val ctx: Context) {
@@ -75,11 +129,10 @@ class YouTubeExpiryJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         task = CoroutineScope(Dispatchers.IO).launch {
             try {
-                val cache = File(cacheDir,"youtube-v1.json")
                 val now = System.currentTimeMillis()
-                if (cache.exists() && now-cache.lastModified() !in 0 until 26*DAY_MS) android.util.AtomicFile(cache).delete()
+                val current = VideoCache.read(applicationContext,now).mapTo(hashSetOf()) { it.id }
                 VideoArtwork(applicationContext).files().values.forEach {
-                    if (now-it.lastModified() !in 0 until 26*DAY_MS) it.delete()
+                    if (it.name.substringBeforeLast('-') !in current || now-it.lastModified() !in 0 until 26*DAY_MS) it.delete()
                 }
             } finally { if (isActive) jobFinished(params,false) }
         }

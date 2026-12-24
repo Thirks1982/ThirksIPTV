@@ -109,6 +109,38 @@ class YouTubeTest {
         assertFalse(v.current(now-1))
     }
 
+    @Test fun mixedCacheRetainsFreshVideosWithoutResettingAge() {
+        val fresh = requireNotNull(parse(video()))
+        val disabled = fresh.copy(channel=b,id=id(2))
+        val otherRegion = fresh.copy(region="US",id=id(3))
+        val expired = fresh.copy(fetched=now-28*DAY_MS,id=id(4))
+        val items = listOf(fresh,disabled,otherRegion,expired)
+        assertEquals(items.take(3),currentVideos(items,now))
+        val options = VideoOptions(channels=listOf(Subscription(a,VideoGroup.Combat),
+            Subscription(b,VideoGroup.Football,false)))
+        assertEquals(listOf(fresh),currentVideos(items,now,options,"GB"))
+        assertEquals(listOf(otherRegion),currentVideos(items,now,options,"US"))
+    }
+
+    @Test fun quotaResetRespectsDaylightSavingAndLongerSchedules() {
+        fun millis(iso: String) = java.time.Instant.parse(iso).toEpochMilli()
+        val start = millis("2026-03-08T08:00:00Z")
+        val reset = millis("2026-03-09T07:00:00Z")
+        assertEquals(reset,quotaReset(start))
+        assertEquals(start,nextVideoRefresh(start,0,94,100,start))
+        assertEquals(reset,nextVideoRefresh(start,0,95,100,start))
+        assertEquals(reset+DAY_MS,nextVideoRefresh(reset+DAY_MS,0,100,100,start))
+        assertEquals(reset+1,nextVideoRefresh(start,reset+1,95,100,start))
+    }
+
+    @Test fun malformedRegionalRulesAndMismatchedArtworkFailClosed() {
+        assertNull(parse(video().replace("""["GB"]""","null")))
+        assertNull(parse(video().replace("""["GB"]""","[null]")))
+        assertNull(parse(video().replace("""["GB"]""","[]")))
+        assertNotNull(parse(video().replace("allowed","blocked").replace("""["GB"]""","[]")))
+        assertTrue(requireNotNull(parse(video().replace("/vi/${id(1)}/","/vi/${id(2)}/"))).art.isEmpty())
+    }
+
     @Test fun budgets() {
         assertEquals("",quotaStatus(79,100))
         assertTrue("warning" in quotaStatus(80,100))

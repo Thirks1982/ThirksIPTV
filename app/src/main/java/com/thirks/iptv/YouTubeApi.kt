@@ -37,11 +37,16 @@ internal fun parseVideo(item: JsonObject, region: String, now: Long): YouTubeVid
     val snippet = item.child("snippet")
     val status = item.child("status")
     val details = item.child("contentDetails")
+    if (details.has("regionRestriction") && details.obj("regionRestriction") == null) return null
     val rules = details.child("regionRestriction")
-    fun listed(key: String) = rules.getAsJsonArray(key).any { it.asString == region }
+    for (name in listOf("allowed","blocked")) {
+        val list = rules.get(name) ?: continue
+        if (!list.isJsonArray || list.asJsonArray.any { !it.isJsonPrimitive || !it.asJsonPrimitive.isString }) return null
+        val listed = list.asJsonArray.any { it.asString == region }
+        if (listed != (name == "allowed")) return null
+    }
     if (!videoIdPattern.matches(id) || status.field("privacyStatus") != "public" ||
-        status.field("uploadStatus") != "processed" ||
-        rules.has("allowed") && !listed("allowed") || rules.has("blocked") && listed("blocked")) return null
+        status.field("uploadStatus") != "processed") return null
     val title = snippet.field("title")
     val publisher = snippet.field("channelTitle")
     val channel = snippet.field("channelId")
@@ -62,7 +67,14 @@ internal fun parseVideo(item: JsonObject, region: String, now: Long): YouTubeVid
 }
 
 internal class VideoFailure(val safeMessage: String) : Exception(safeMessage)
-internal fun quotaDay(now: Long) = Instant.ofEpochMilli(now).atZone(ZoneId.of("America/Los_Angeles")).toLocalDate().toString()
+private val quotaZone = ZoneId.of("America/Los_Angeles")
+internal fun quotaDay(now: Long) = Instant.ofEpochMilli(now).atZone(quotaZone).toLocalDate().toString()
+internal fun quotaReset(now: Long) = Instant.ofEpochMilli(now).atZone(quotaZone).toLocalDate()
+    .plusDays(1).atStartOfDay(quotaZone).toInstant().toEpochMilli()
+
+internal fun nextVideoRefresh(due: Long, retry: Long, used: Int, limit: Int, now: Long): Long =
+    maxOf(due, retry, if (used * 100L >= limit * 95L) quotaReset(now) else 0L)
+
 internal fun quotaStatus(used: Int, limit: Int) = when {
     used >= limit -> "Daily quota exhausted"
     used * 100L >= limit * 95L -> "Automatic requests paused at 95%"

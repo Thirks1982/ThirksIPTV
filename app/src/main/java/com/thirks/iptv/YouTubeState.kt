@@ -6,8 +6,6 @@ import androidx.compose.ui.platform.LocalContext
 import com.google.gson.Gson
 import kotlinx.coroutines.*
 import java.io.File
-import java.time.Instant
-import java.time.ZoneId
 import java.util.Locale
 
 internal data class VideoOptions(
@@ -40,7 +38,6 @@ internal class YouTubeState(private val ctx: Context) {
     var artwork by mutableStateOf(emptyMap<String,File>())
     var width = 320
     var available by mutableStateOf(false)
-    private val cache by lazy { File(ctx.cacheDir,"youtube-v1.json") }
     var options by mutableStateOf(VideoOptions())
         private set
     var videos by mutableStateOf(emptyList<YouTubeVideo>())
@@ -57,11 +54,6 @@ internal class YouTubeState(private val ctx: Context) {
     var playing by mutableStateOf(false)
     var stop: () -> Unit = {}
     private fun count(now: Long) = if (local.getString("day","") == quotaDay(now)) local.getInt("used",0) else 0
-    private fun keep(items: List<YouTubeVideo>, now: Long): List<YouTubeVideo> {
-        val ids = options.channels.filter { it.enabled }.map { it.id }.toSet()
-        return items.filter { it.current(now) && it.channel in ids && it.region == videoRegion() }
-    }
-
     suspend fun load() {
         val now = System.currentTimeMillis()
         withContext(Dispatchers.IO) {
@@ -74,32 +66,10 @@ internal class YouTubeState(private val ctx: Context) {
             retry = local.getLong("retry",0)
             status = local.getString("error","").orEmpty()
             last = listOf(false,true).associateWith { local.getLong("last$it",0L) }
-            videos = runCatching {
-                if (!cache.exists()) emptyList() else {
-                    require(cache.length() <= 10_000_000)
-                    val all = android.util.AtomicFile(cache).openRead().bufferedReader().use {
-                        gson.fromJson(it,Array<YouTubeVideo>::class.java).toList()
-                    }
-                    keep(all,now).also { if (all.size != it.size) write(it) }
-                }
-            }.getOrElse { cache.delete(); emptyList() }
+            videos = VideoCache.read(ctx,now,options)
         }
         artwork = withContext(Dispatchers.IO) { images.files() }
         ready = true
-    }
-
-    private fun write(items: List<YouTubeVideo>) {
-        if (items.isEmpty()) { android.util.AtomicFile(cache).delete(); return }
-        val file = android.util.AtomicFile(cache)
-        val stream = file.startWrite()
-        try {
-            val writer = stream.bufferedWriter()
-            gson.toJson(items, writer)
-            writer.flush()
-            file.finishWrite(stream)
-            cache.setLastModified(items.minOf { it.fetched })
-            YouTubeExpiryJob.schedule(ctx)
-        } catch (e: Exception) { file.failWrite(stream); throw e }
     }
 
     fun save(value: VideoOptions) {
@@ -108,7 +78,7 @@ internal class YouTubeState(private val ctx: Context) {
         changed.forEach { local.edit().remove("last$it").apply(); last = last - it }
         choices.edit().putString("options",gson.toJson(value)).apply()
         options = value
-        videos = keep(videos,System.currentTimeMillis())
+        videos = currentVideos(videos,System.currentTimeMillis(),options)
     }
 
     suspend fun credential(input: String?, remove: Boolean = false) {
@@ -137,7 +107,7 @@ internal class YouTubeState(private val ctx: Context) {
     }
 
     private fun clear() {
-        android.util.AtomicFile(cache).delete()
+        VideoCache.clear(ctx)
         images.clear()
         artwork = emptyMap()
         videos = emptyList()
@@ -148,12 +118,8 @@ internal class YouTubeState(private val ctx: Context) {
     fun next(movies: Boolean): Long? {
         val hours = options.hours(movies)
         if (!enabled || hours == 0 || options.ids(movies).isEmpty()) return null
-        if (used * 100 >= options.limit * 95) {
-            val zone = ZoneId.of("America/Los_Angeles")
-            return Instant.now().atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        }
         val due = last[movies]?.takeIf { it > 0 }?.plus(hours * 3600000L) ?: 0L
-        return maxOf(due,retry)
+        return nextVideoRefresh(due,retry,used,options.limit,System.currentTimeMillis())
     }
 
     private fun reserve(manual: Boolean, now: Long) {
@@ -175,11 +141,11 @@ internal class YouTubeState(private val ctx: Context) {
         val manual = request != null
         val selected = options
         used = count(now)
-        val retained = keep(videos,now)
+        val retained = currentVideos(videos,now,selected)
         if (retained.size != videos.size) {
             videos = retained
-            try { withContext(Dispatchers.IO) { write(retained) } }
-            catch (_: java.io.IOException) { cache.delete() }
+            try { withContext(Dispatchers.IO) { VideoCache.write(ctx,retained) } }
+            catch (_: java.io.IOException) { VideoCache.clear(ctx) }
         }
         val due = listOf(false,true).filter {
             selected.ids(it).isNotEmpty() && (request == VideoRequest.Refresh || !manual && (next(it) ?: Long.MAX_VALUE) <= now)
@@ -194,9 +160,8 @@ internal class YouTubeState(private val ctx: Context) {
                 if (!enabled || options != selected || playing) throw CancellationException()
                 reserve(manual,System.currentTimeMillis())
                 youtubeRequest(secret,endpoint,params) { exhausted, seconds ->
-                    val zone = ZoneId.of("America/Los_Angeles")
                     local.edit().putBoolean("limited",true).apply()
-                    pause(if (exhausted) Instant.now().atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                    pause(if (exhausted) quotaReset(System.currentTimeMillis())
                         else System.currentTimeMillis() + seconds.coerceIn(60,86400)*1000)
                 }
             }
@@ -222,7 +187,8 @@ internal class YouTubeState(private val ctx: Context) {
                         val fresh = api.refresh(ids,old,videoRegion(),now)
                         ensureActive()
                         val merged = old.filterNot { it.channel in ids } + fresh
-                        write(merged)
+                        YouTubeExpiryJob.schedule(ctx)
+                        VideoCache.write(ctx,merged)
                         merged
                     }
                     while (HomeDiagnostics.navigating()) delay(300)
