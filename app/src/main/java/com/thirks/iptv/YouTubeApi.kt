@@ -91,6 +91,25 @@ internal class YouTubeApi(private val get: suspend (String, Map<String,String>) 
         return root.rows("items")
     }
 
+    // Regional handles have no reliable archived ID. Require an explicit publisher check as well.
+    suspend fun verifyRegional(publisher: VideoPublisher): String {
+        require(publisher.id.isEmpty() && handlePattern.matches(publisher.handle))
+        val row = list("channels","id,snippet,contentDetails",
+            "id,snippet(title,customUrl),contentDetails/relatedPlaylists/uploads",
+            "forHandle" to publisher.handle).singleOrNull()
+        if (row == null || !publisher.matches(row)) throw VideoFailure("Regional channel unconfirmed · left off")
+        return row.field("id")
+    }
+
+    suspend fun verifyDefaults(publishers: List<VideoPublisher>): List<VideoPublisher> {
+        if (publishers.isEmpty()) return emptyList()
+        require(publishers.size <= 50 && publishers.all { channelIdPattern.matches(it.id) })
+        val rows = list("channels","id,snippet,contentDetails",
+            "id,snippet(title,customUrl,description),contentDetails/relatedPlaylists/uploads",
+            "id" to publishers.joinToString(",") { it.id }).groupBy { it.field("id") }
+        return publishers.filter { p -> rows[p.id]?.singleOrNull()?.let(p::matches) == true }
+    }
+
     private suspend fun channels(filter: Pair<String,String>) =
         list("channels","id,contentDetails","id,contentDetails/relatedPlaylists/uploads",filter)
             .associate { it.field("id") to it.child("contentDetails").child("relatedPlaylists").field("uploads") }
