@@ -14,6 +14,7 @@ internal enum class VideoGroup { Football, Combat, Entertainment }
 
 internal data class Subscription(val id: String, val group: VideoGroup, val enabled: Boolean = true)
 internal val channelIdPattern = Regex("UC[A-Za-z0-9_-]{22}")
+internal val handlePattern = Regex("@[a-zA-Z0-9._-]{3,30}")
 private val videoIdPattern = Regex("[A-Za-z0-9_-]{11}")
 private val shorts = Regex("""(?i)(?:#(?:youtube)?shorts?\b|/shorts/|\[shorts?])""")
 
@@ -78,18 +79,29 @@ internal class YouTubeApi(private val get: suspend (String, Map<String,String>) 
         return root.rows("items")
     }
 
-    suspend fun resolve(handle: String): String {
-        val id = list("channels","id","id","forHandle" to handle).singleOrNull()?.field("id").orEmpty()
-        if (!channelIdPattern.matches(id)) throw VideoFailure("Channel handle not found")
-        return id
+    private suspend fun channels(filter: Pair<String,String>) =
+        list("channels","id,contentDetails","id,contentDetails/relatedPlaylists/uploads",filter)
+            .associate { it.field("id") to it.child("contentDetails").child("relatedPlaylists").field("uploads") }
+
+    // The same channel resource must supply both the identity and its uploads playlist.
+    suspend fun verify(handle: String, expectedId: String): String {
+        require(expectedId.isEmpty() || channelIdPattern.matches(expectedId))
+        if (handle.isEmpty()) {
+            uploads(listOf(expectedId))
+            return expectedId
+        }
+        require(handlePattern.matches(handle))
+        val match = channels("forHandle" to handle).entries.singleOrNull()
+        if (match == null || !channelIdPattern.matches(match.key) || match.value.isBlank())
+            throw VideoFailure("Check the channel handle and public uploads")
+        if (expectedId.isNotEmpty() && expectedId != match.key)
+            throw VideoFailure("Publisher handle and ID differ")
+        return match.key
     }
 
     suspend fun uploads(ids: List<String>): Map<String,String> {
         require(ids.size in 1..50 && ids.all(channelIdPattern::matches))
-        val playlists = list("channels","contentDetails","id,contentDetails/relatedPlaylists/uploads",
-            "id" to ids.joinToString(",")).associate {
-            it.field("id") to it.child("contentDetails").child("relatedPlaylists").field("uploads")
-        }
+        val playlists = channels("id" to ids.joinToString(","))
         if (ids.any { playlists[it].isNullOrBlank() }) throw VideoFailure("Check channel IDs and public uploads")
         return playlists
     }
@@ -122,6 +134,7 @@ internal class YouTubeApi(private val get: suspend (String, Map<String,String>) 
 internal suspend fun youtubeRequest(key: String, endpoint: String, params: Map<String,String>,
                                     onLimit: (Boolean, Long) -> Unit): JsonObject {
     currentCoroutineContext().ensureActive()
+    require(endpoint in setOf("channels", "playlistItems", "videos"))
     val query = params.entries.joinToString("&") { (name,value) -> name+"="+URLEncoder.encode(value,"UTF-8") }
     val connection = MetadataRoutes.open(URL("https://www.googleapis.com/youtube/v3/$endpoint?$query"))
     try {

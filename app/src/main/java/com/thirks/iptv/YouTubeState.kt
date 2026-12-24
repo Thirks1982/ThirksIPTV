@@ -77,7 +77,9 @@ internal class YouTubeState(private val ctx: Context) {
             videos = runCatching {
                 if (!cache.exists()) emptyList() else {
                     require(cache.length() <= 10_000_000)
-                    val all = gson.fromJson(cache.readText(),Array<YouTubeVideo>::class.java).toList()
+                    val all = android.util.AtomicFile(cache).openRead().bufferedReader().use {
+                        gson.fromJson(it,Array<YouTubeVideo>::class.java).toList()
+                    }
                     keep(all,now).also { if (all.size != it.size) write(it) }
                 }
             }.getOrElse { cache.delete(); emptyList() }
@@ -91,7 +93,9 @@ internal class YouTubeState(private val ctx: Context) {
         val file = android.util.AtomicFile(cache)
         val stream = file.startWrite()
         try {
-            stream.write(gson.toJson(items).toByteArray())
+            val writer = stream.bufferedWriter()
+            gson.toJson(items, writer)
+            writer.flush()
             file.finishWrite(stream)
             cache.setLastModified(items.minOf { it.fetched })
             YouTubeExpiryJob.schedule(ctx)
@@ -198,15 +202,13 @@ internal class YouTubeState(private val ctx: Context) {
             }
             when {
                 request == VideoRequest.Test -> {
-                    withContext(Dispatchers.IO) { api.resolve("@YouTube") }
+                    withContext(Dispatchers.IO) { api.verify("@YouTube","") }
                     status = "Connected to YouTube"
                 }
                 request is VideoRequest.Verify -> {
-                    val (id,group,label,handle) = request
-                    withContext(Dispatchers.IO) {
-                        if (handle.isNotEmpty() && api.resolve(handle) != id) throw VideoFailure("Publisher handle and ID differ")
-                        api.uploads(listOf(id))
-                    }
+                    val id = withContext(Dispatchers.IO) { api.verify(request.handle,request.id) }
+                    val group = request.group
+                    val label = request.label.ifBlank { id }
                     if (selected.channels.any { it.id == id }) throw VideoFailure("Channel already added")
                     save(selected.copy(channels = selected.channels + Subscription(id,group),
                         labels = selected.labels + (id to label)))

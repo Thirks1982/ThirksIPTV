@@ -53,6 +53,25 @@ class YouTubeTest {
         assertEquals(listOf(50,2,1,50,2),sizes)
     }
 
+    @Test fun handleAndUploadsAreCheckedTogether() {
+        var calls = 0
+        var playlist = "uploads"
+        val api = YouTubeApi { endpoint, params ->
+            calls++
+            assertEquals("channels",endpoint)
+            assertEquals("@publisher",params["forHandle"])
+            assertFalse(params.containsKey("id"))
+            json("""{"items":[{"id":"$a","contentDetails":{"relatedPlaylists":{"uploads":"$playlist"}}}]}""")
+        }
+        assertEquals(a,runBlocking { api.verify("@publisher","") })
+        assertEquals(1,calls)
+        assertThrows(VideoFailure::class.java) { runBlocking { api.verify("@publisher",b) } }
+        playlist = ""
+        assertThrows(VideoFailure::class.java) { runBlocking { api.verify("@publisher",a) } }
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { api.verify("@bad/path","") } }
+        assertEquals(3,calls)
+    }
+
     @Test fun missingOrWrongIdentityFailsClosed() {
         val api = YouTubeApi { _,_ -> json("""{"items":[{"id":"$b","contentDetails":{"relatedPlaylists":{"uploads":"pl"}}}]}""") }
         assertThrows(VideoFailure::class.java) { runBlocking { api.uploads(listOf(a)) } }

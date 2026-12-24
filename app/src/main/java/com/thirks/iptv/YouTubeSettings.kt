@@ -112,11 +112,14 @@ internal fun YouTubeSettings(state: YouTubeState) {
                 publishers[name]?.let { site ->
                     SettingsButton(onClick={ link(site,"https://$site/") }) { Text("Publisher · $site") }
                     SettingsButton(enabled=idle,onClick={ state.save(o.copy(removed=o.removed+name)) }) { Text("Remove suggestion") }
-                    ProviderField(handle,{handle=it.trim().substringAfterLast('/') },"Publisher’s YouTube @handle")
                 }
-                ProviderField(id,{id=it.trim().substringAfterLast('/')},"Channel ID (UC…) or channel URL")
-                SettingsButton(enabled=available && o.channels.size<50 && channelIdPattern.matches(id) &&
-                    (name==custom || handle.matches(Regex("@[a-zA-Z0-9._-]{3,30}"))),onClick={
+                ProviderField(handle,{handle=it.trim().trimEnd('/').substringAfterLast('/')},
+                    if (name==custom) "YouTube @handle or enter ID below" else "Publisher’s YouTube @handle")
+                ProviderField(id,{id=it.trim().trimEnd('/').substringAfterLast('/')},"Channel ID (optional with handle)")
+                val validHandle = handlePattern.matches(handle)
+                val validId = channelIdPattern.matches(id)
+                val valid = (validHandle && (id.isEmpty() || validId)) || (name==custom && handle.isEmpty() && validId)
+                SettingsButton(enabled=available && o.channels.size<50 && valid,onClick={
                     state.action=VideoRequest.Verify(id,group,if(name==custom) id else name,handle)
                     selected=""
                 }) { Text("I checked the publisher link · Verify ID and enable") }
