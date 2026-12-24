@@ -1,6 +1,6 @@
 # Phase 4 · YouTube integration in progress
 
-The original YouTube work predates the networking release. This branch now builds on 0.23.68 and uses its shared OkHttp transport. The 0.23.68 release contains Phase 2 only. No Phase 4 APK has been published.
+The original YouTube work predates the networking release. This branch now builds on 0.23.68 and uses its shared OkHttp transport. The 0.23.68 release contains Phase 2 only. The [signed YouTube test artifact](https://github.com/Thirks1982/ThirksIPTV/actions/runs/51537422941/artifacts/17748551386) is available from [build 432](https://github.com/Thirks1982/ThirksIPTV/actions/runs/51537422941) until GitHub artifact expiry. Extract ThirksIPTV.apk from the ZIP. Version 0.23.69-youtube-test (532001) uses the same application ID and signing certificate as build 430 (530001). Device installation and playback remain unverified. The temporary signing option was removed after dispatch. Main and the public release are unchanged.
 
 This is a partial integration. Keep automatic cross-provider associations off pending a current [YouTube API Developer Policies](https://developers.google.com/youtube/terms/developer-policies) review. The Cloud network returned 403 on the policy request. Verify the current rules for attribution, metadata display, retention, API client identification, privacy notices, aggregation and association with external records before distribution. Review the [YouTube terms](https://www.youtube.com/t/terms) and [Google privacy policy](https://policies.google.com/privacy).
 
