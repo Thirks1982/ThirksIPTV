@@ -76,7 +76,7 @@ class YouTubeTest {
         val api = YouTubeApi { _,_ -> json("""{"items":[{"id":"$b","contentDetails":{"relatedPlaylists":{"uploads":"pl"}}}]}""") }
         assertThrows(VideoFailure::class.java) { runBlocking { api.uploads(listOf(a)) } }
         assertThrows(IllegalArgumentException::class.java) { runBlocking { api.uploads(listOf("not an id")) } }
-        assertEquals(27,videoPublishers.values.sumOf { it.size })
+        assertEquals(28,videoPublishers.values.sumOf { it.size })
         assertTrue(VideoOptions().channels.isEmpty())
     }
 
