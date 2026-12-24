@@ -31,9 +31,9 @@ private val homeSportWork=Semaphore(2)
 private suspend fun <T> sportRead(fallback:T,read:()->T):T {
     while(HomeDiagnostics.navigating()) delay(350)
     return homeSportWork.withPermit {
-        try { withContext(Dispatchers.IO) { HomeDiagnostics.track(read) } }
+        try { withContext(Dispatchers.IO) { refreshing(Refresh.Sports) { HomeDiagnostics.track(read) } } }
         catch(e:CancellationException) { throw e }
-        catch(e:Exception) { fallback }
+        catch(e:Exception) { Terminations.failed(Refresh.Sports); fallback }
     }
 }
 
@@ -118,7 +118,7 @@ internal fun HomeFootball(
         onDispose { dialogCallback(false) }
     }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var refreshedRows by remember { mutableStateOf<List<SportEvent>?>(null) }
+    var refreshedRows by remember(layout.competitions, ufcOnly, featured) { mutableStateOf<List<SportEvent>?>(null) }
     var schedule by remember { mutableStateOf(emptyList<SportEvent>()) }
     val scheduled=refreshedRows ?: cached.fixtures
     var scores by remember { mutableStateOf(emptyMap<String,SportEvent>()) }
@@ -128,7 +128,7 @@ internal fun HomeFootball(
         else event.copy(score=update.score,phase=update.phase,liveStatus=update.liveStatus)
     } }
     val latest by rememberUpdatedState(scheduled)
-    LaunchedEffect(active,dialog,ufcOnly,scheduled.isNotEmpty()) {
+    LaunchedEffect(active,dialog,ufcOnly,scheduled.isNotEmpty(),cached.teams) {
         if(!active || dialog || ufcOnly || scheduled.isEmpty()) return@LaunchedEffect
         while(isActive) {
             val at=System.currentTimeMillis()
@@ -165,7 +165,7 @@ internal fun HomeFootball(
             delay(30000)
         }
     }
-    LaunchedEffect(layout.competitions, active, dialog) {
+    LaunchedEffect(layout.competitions, active, dialog, ufcOnly, featured) {
         if (!active || dialog) return@LaunchedEffect
         if (cached.fixtures.isNotEmpty()) HomeDiagnostics.hit()
         while (true) {

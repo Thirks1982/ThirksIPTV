@@ -121,6 +121,7 @@ class MainActivity : ComponentActivity() {
         if(imageLoader!=null) return
         val diskMiB=getSharedPreferences("storage_limits",0).getInt("image_mb",250).coerceIn(100,1000)
         val loader=coil.ImageLoader.Builder(applicationContext)
+            .bitmapFactoryMaxParallelism(DeviceMemory.budget.workers.coerceAtMost(2))
             .memoryCache { coil.memory.MemoryCache.Builder(applicationContext)
                 .maxSizeBytes(DeviceMemory.budget.artMiB*1024*1024).build() }
             .diskCache { coil.disk.DiskCache.Builder().directory(java.io.File(cacheDir,"image_cache"))
@@ -130,9 +131,10 @@ class MainActivity : ComponentActivity() {
     }
     override fun onTrimMemory(level:Int) {
         super.onTrimMemory(level)
+        Terminations.trim(level)
         if(level>=TRIM_MEMORY_RUNNING_LOW) trimCaches(level)
     }
-    override fun onLowMemory() { super.onLowMemory(); trimCaches(TRIM_MEMORY_COMPLETE) }
+    override fun onLowMemory() { super.onLowMemory(); Terminations.trim(null); trimCaches(TRIM_MEMORY_COMPLETE) }
     private fun trimCaches(level:Int) {
         CrashDiagnostics.event("Trim $level")
         imageLoader?.memoryCache?.clear()
@@ -150,7 +152,10 @@ class MainActivity : ComponentActivity() {
         super.onUserInteraction()
         HomeDiagnostics.interacted()
     }
+    override fun onResume() { super.onResume(); Terminations.lifecycle(Life.Resumed) }
+    override fun onPause() { Terminations.lifecycle(Life.Paused); super.onPause() }
     override fun onStart() { super.onStart()
+        Terminations.lifecycle(Life.Started)
         if(startedOnce) {
             resumedAt=android.os.SystemClock.elapsedRealtime()
             CloudSync.foreground()
@@ -158,11 +163,15 @@ class MainActivity : ComponentActivity() {
         startedOnce=true
         CrashDiagnostics.event("Start"); VpnGuard.start(this); MovieProbe.foreground.value=true }
     override fun onStop() {
+        Terminations.lifecycle(if(isFinishing) Life.Finished else Life.Stopped)
         if(!isChangingConfigurations) StartupRecovery(this).complete()
         CrashDiagnostics.event("Stop"); MovieProbe.foreground.value=false; MovieProbe.stop(); stopPlayback?.invoke(); CloudSync.exit(); VpnGuard.stop(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         CrashDiagnostics.install(this)
+        CrashDiagnostics.screen="Startup"
+        Terminations.lifecycle(Life.Created)
+        Terminations.start(applicationContext)
         DeviceMemory.init(applicationContext)
         CrashDiagnostics.event("Create")
         val recovery=StartupRecovery(this)
@@ -199,6 +208,7 @@ class MainActivity : ComponentActivity() {
                     recovery.stage("Composing Home")
                 }
                 CrashDiagnostics.event("Local cache ready")
+                Terminations.completed(Stage.Library)
                 startupMs=android.os.SystemClock.elapsedRealtime()-started
                 HomeDiagnostics.begin(createdAt,openSettings)
                 ready=true
@@ -892,10 +902,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             if (!busy && Store.client() != null && Epg.claimAutomaticRefresh()) {
                 val fromHome = tab == "Home"
                 withContext(Dispatchers.IO) {
-                    runCatching {
+                    refreshing(Refresh.Guide) { homeRow(Refresh.Guide, Unit) {
                         if (fromHome) HomeDiagnostics.track { Store.refreshEpg(onlyIfStale = true) }
                         else Store.refreshEpg(onlyIfStale = true)
-                    }
+                    } }
                 }
                 tick++
             }
@@ -920,11 +930,15 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         CrashDiagnostics.screen=when {
             full -> "Player"
             embedded!=null -> "Title details"
-            else -> tab
+            else -> safeScreen(tab)
         }
+        Terminations.changed()
         CrashDiagnostics.playback=if(playing==null) "Idle" else engine
         CrashDiagnostics.event(CrashDiagnostics.screen)
-        while(isActive) { DeviceMemory.sample(); delay(5000) }
+        while(isActive) {
+            delay(5000)
+            if(MovieProbe.foreground.value) Terminations.changed()
+        }
     }
     var returnHomeFromCatalogue by remember { mutableStateOf(false) }
     var movieDetails by remember { mutableStateOf<Channel?>(null) }
@@ -1982,7 +1996,11 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     if(diagnostic=="Streaming services") StreamingServiceTester()
                     if(diagnostic=="Crash log") {
                     Text("Local crash diagnostics",color=blue)
-                    val crashReport = remember { CrashDiagnostics.read() }
+                    val reports by Terminations.reports.collectAsState()
+                    val crashReport = remember(reports) {
+                        listOfNotNull(reports.takeIf { it.isNotBlank() }?.let { "Recent process exits\n$it" },
+                            CrashDiagnostics.read().takeIf { it.isNotBlank() }).joinToString("\n---\n")
+                    }
                     Text(crashReport.ifBlank { "No recorded crashes or guarded playback failures." }, color=muted)
                     if (crashReport.isNotBlank()) TextButton(onClick={ val clipboard=ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager; clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Crash diagnostics",crashReport)) }) { Text("Copy safe crash report") }
                     }

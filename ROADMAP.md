@@ -4,6 +4,8 @@
 
 This sequence supersedes historical priorities below. Follow AGENTS.md and DECISIONS.md; feature branches for app work, owner acceptance before advancing. External review findings require source verification; shipped is not device acceptance.
 
+**Performance optimisation starts with [Milestone 0A — Fire TV Home stability and unexpected termination diagnostics](docs/FIRE_TV_HOME.md).** Include it in the next planned performance test APK before increasing artwork resolution or cache budgets. Reuse the measurement and artwork work in phases 6 and 8.
+
 1. **Cross-device sync — implemented.** Retain recovery, conflict and three-device acceptance refinements. AI lease is a Phase 5 prerequisite.
 2. **Startup and core networking.** Initial tuning shipped 0.23.62–0.23.64. Before YouTube/Gemini, consolidate reported 16 HttpURLConnection files onto shared OkHttpClient (route-specific configuration where required; preserve VPN, redirects and credential isolation); stream Xtream.kt large catalogues with JsonReader instead of readText(); move Epg.kt network outside SQLite transactions, resolve nested Store/Epg lock risk and reported ten-minute empty error cache; fix M3u.kt comma-containing channel names. Test regressions and measure startup.
 3. **TVmaze/TMDB — shipped.** 0.23.66 TVmaze shows and UK digital movies; 0.23.67 Not interested. See docs/RELEASE_DISCOVERY.md. Verify sampled movie coverage, GB JustWatch offers, season/episode availability and upcoming-to-recent promotion. Missing evidence is unknown.
