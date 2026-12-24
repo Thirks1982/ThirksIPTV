@@ -138,6 +138,12 @@ internal fun UfcFightDetails(entry: SportEvent, find: () -> Unit, close: () -> U
                                 else java.time.Instant.ofEpochMilli(event.start).atZone(java.time.ZoneOffset.UTC).toLocalDate().toString()+" · Start time unconfirmed") }
                             if (fights.isNotEmpty()) item { Text("${fights.size} verified bouts listed",style=MaterialTheme.typography.titleMedium) }
                             fights.firstOrNull()?.let { bout -> item { Text("Headliner · ${bout.first} v ${bout.second}") } }
+                            item {
+                                val bout = fights.firstOrNull()
+                                val names = if (bout == null) listOf(event.title)
+                                    else listOf(bout.first.substringAfterLast(' '),bout.second.substringAfterLast(' '))
+                                VideoFilter(VideoGroup.Combat,names,eventTime=event.start)
+                            }
                             if (fights.isEmpty()) item { Text("Individual bouts unavailable from this listing.") }
                         }
                         "Where to watch" -> item { DetailCommand(onClick=find) { Text("Find channels") } }

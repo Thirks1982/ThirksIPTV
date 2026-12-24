@@ -314,7 +314,7 @@ internal fun UnifiedDetails(
         }
         item {
             DiscoveryRows(title,details.info["cast"].orEmpty().ifBlank { details.info["actors"].orEmpty() },trailer,video,openRelated,
-                providerDirector=details.info["director"].orEmpty().ifBlank{metas.firstNotNullOfOrNull{it.director?.takeIf{v->v.isNotBlank()}}.orEmpty()},trailerInHeader=trailer.isNotBlank())
+                providerDirector=details.info["director"].orEmpty().ifBlank{metas.firstNotNullOfOrNull{it.director?.takeIf{v->v.isNotBlank()}}.orEmpty()},trailerInHeader=trailer.isNotBlank(),videoSeason=details.season ?: selected?.season)
         }
     }
     if(where) AlertDialog(onDismissRequest={where=false},title={Text("Where to Watch")},text={
