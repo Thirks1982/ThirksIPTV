@@ -19,7 +19,6 @@ import androidx.compose.ui.unit.dp
 import com.google.gson.JsonParser
 import kotlinx.coroutines.*
 import java.io.File
-import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
@@ -32,15 +31,15 @@ private object AppUpdates {
         val p=ctx.packageManager.getPackageInfo(ctx.packageName,0)
         return if(Build.VERSION.SDK_INT>=28) p.longVersionCode else p.versionCode.toLong()
     }
-    private fun connection(url:String):HttpURLConnection=(URL(url).openConnection() as HttpURLConnection).apply {
+    private fun connection(url:String):HttpExchange=HttpExchange(URL(url)).apply {
         connectTimeout=15000;readTimeout=25000
-        setRequestProperty("User-Agent","ThirksIPTV-Updater")
+        header("User-Agent","ThirksIPTV-Updater")
     }
     suspend fun check():Release?=withContext(Dispatchers.IO) {
         val c=connection("https://api.github.com/repos/$repo/releases?per_page=30")
         try {
-            c.setRequestProperty("Accept","application/vnd.github+json")
-            check(c.responseCode==200){"GitHub returned HTTP ${c.responseCode}. Try again later."}
+            c.header("Accept","application/vnd.github+json")
+            check(c.status==200){"GitHub returned HTTP ${c.status}. Try again later."}
             val rows=c.inputStream.bufferedReader().use{JsonParser.parseReader(it).asJsonArray}
             val titlePattern=Regex("""^ThirksIPTV v([0-9]+(?:\.[0-9]+)+) \(code ([0-9]+)\)$""")
             val tagPattern=Regex("""^build-[0-9]+-[0-9]+$""")
@@ -58,7 +57,7 @@ private object AppUpdates {
                 if(size !in 1..maxBytes) return@mapNotNull null
                 Release(title.groupValues[1],code,url,size,item.get("body")?.takeIf{!it.isJsonNull}?.asString.orEmpty().take(1200),asset.get("digest")?.takeIf{!it.isJsonNull}?.asString.orEmpty(),tag.removePrefix("build-"),item.get("published_at")?.takeIf{!it.isJsonNull}?.asString.orEmpty())
             }.maxByOrNull{it.code}
-        } finally {c.disconnect()}
+        } finally {c.close()}
     }
     private fun directory(ctx:Context)=File(ctx.cacheDir,"app_updates").apply{mkdirs()}
     @Suppress("DEPRECATION")
@@ -86,7 +85,7 @@ private object AppUpdates {
         temp.delete();apk.delete()
         val c=connection(release.url)
         try {
-            check(c.responseCode==200){"Download returned HTTP ${c.responseCode}."}
+            check(c.status==200){"Download returned HTTP ${c.status}."}
             check(c.url.protocol=="https"){"Insecure download redirect refused."}
             var count=0L;var last=0L
             c.inputStream.use { input -> temp.outputStream().use { output ->
@@ -105,7 +104,7 @@ private object AppUpdates {
             withContext(Dispatchers.Main){progress(1f)}
             apk
         } catch(e:Exception){apk.delete();throw e}
-        finally {c.disconnect();temp.delete()}
+        finally {c.close();temp.delete()}
     }
     fun install(ctx:Context,apk:File):String {
         if(!apk.isFile)return "Download the update again."

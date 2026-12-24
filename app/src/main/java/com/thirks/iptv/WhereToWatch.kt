@@ -38,7 +38,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
@@ -96,12 +95,12 @@ object WhereToWatch {
         val c = MetadataRoutes.open(URL(url))
         try {
             c.connectTimeout = 10000; c.readTimeout = 15000
-            c.setRequestProperty("Accept", "application/json")
-            val code = c.responseCode
+            c.header("Accept", "application/json")
+            val code = c.status
             val stream = if (code in 200..299) c.inputStream else c.errorStream
             val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
             return code to body
-        } finally { c.disconnect() }
+        } finally { c.close() }
     }
 
     /** Never put the URL in an error message: it contains the key. */

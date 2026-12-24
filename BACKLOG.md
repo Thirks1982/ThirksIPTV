@@ -9,10 +9,11 @@ Owner wants one shared personal app experience across living-room TV, bedroom TV
 Follow ROADMAP.md phases 1–9; sync implemented, initial startup tuning shipped, TVmaze/TMDB shipped. Retain open acceptance checks.
 
 ## Phase 2 — Core networking prerequisite
-- [ ] Verify reported 16 HttpURLConnection files; consolidate shared OkHttpClient preserving route isolation.
-- [ ] Xtream.kt streaming JsonReader for large catalogues.
-- [ ] Epg.kt network outside SQLite transactions, nested Store/Epg locks and ten-minute empty error cache.
-- [ ] M3u.kt comma-containing channel names; regression tests and startup measurement before YouTube/Gemini.
+- [x] Audited 16 production references on 7c30303, including import-only references. Shared OkHttp now covers these and indirect MetadataRoutes callers. Explicit routes isolate sockets and DNS. Media3 is unchanged.
+- [x] Xtream categories and live, movie and series arrays previously buffered whole responses. JsonReader now maps rows incrementally before Store publishes each complete type.
+- [x] XMLTV previously read from the network inside a transaction and copied the table under Store and guide locks. Batch staging and transactional rename remove that nesting. No reproducible deadlock established. Short-guide exceptions previously cached empty results for ten minutes. Only successful responses now receive that TTL.
+- [x] M3U took the last comma. Tests cover the first unquoted separator, metadata and multi-comma names.
+- [ ] Owner acceptance on Fire TV and mobile, including on-device SQLite, VPN, catalogue completeness and before/after diagnostics. See [Phase 2 checks](TEST_PLAN.md#phase-2-networking-upgrade).
 
 ## Cross-device synchronisation and startup
 

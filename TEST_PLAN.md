@@ -76,3 +76,14 @@ Install over 0.21.50 with no reset. Record Pass, Fail or Not tested per device. 
 | Library, credentials, profiles, preferences, history, watchlists and resume retained | Not tested | Not tested |
 
 On an API 28 test image check logcat for VerifyError on the first real launch. A loading screen or a successful build is insufficient. ART can reject a class before any corresponding UI branch is selected.
+
+## Phase 2 networking upgrade
+
+Use the same provider, network, warmed cache and device for each comparison. Keep diagnostics local and redact addresses, credentials and URLs.
+
+1. On Fire TV (including low RAM where available) and Android mobile, capture 0.23.67 cold/warm HomeDiagnostics.describe() and DeviceMemory.describe(), then repeat on 0.23.68. Compare ten cold launches, peak heap, routed calls, first usable Home and catalogue counts. Record device and OS. No device timings were collected in CI.
+2. Install over the existing app. Stop if asked to uninstall. Verify settings, favourites, cached offline Home, TV remote focus, touch and resume.
+3. Check VPN lockdown, reconnect, network change, IPv4/IPv6 and DNS on controlled endpoints. Verify exact direct service routing and refused redirects. Exercise Dropbox token renewal, offline edits and three-device sync.
+4. Compare large live/movie/series counts and groups. Interrupt refresh, switch account and retry. Verify cached rows survive failure. Check M3U comma titles, logos, groups and existing Xtream catch-up.
+5. Browse the guide while refreshing plain and gzip XMLTV. Interrupt after several batches and restart. Verify old guide and timestamp survive, then retry and verify replacement. Confirm failed short EPG retries immediately and valid empty replies cache for ten minutes.
+6. Check single-connection handoff, live HLS, VOD and resume. Verify TVmaze/TMDB rows, Not interested and the manual Google AI Settings connection check.

@@ -5,7 +5,6 @@ import android.content.SharedPreferences
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
@@ -32,9 +31,9 @@ object Ratings {
         val c = MetadataRoutes.open(URL(url))
         c.connectTimeout = 10000; c.readTimeout = 15000
         try {
-            check(c.responseCode == 200) { "HTTP ${c.responseCode}" }   // message never includes the link, so keys are not exposed
+            check(c.status == 200) { "HTTP ${c.status}" }   // message never includes the link, so keys are not exposed
             return JsonParser.parseString(c.inputStream.bufferedReader().use { it.readText() }).asJsonObject
-        } finally { c.disconnect() }
+        } finally { c.close() }
     }
     private fun JsonObject.s(k: String) = get(k)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
 

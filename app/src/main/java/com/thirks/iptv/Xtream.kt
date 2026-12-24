@@ -3,15 +3,45 @@ package com.thirks.iptv
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import java.io.InputStream
-import java.net.HttpURLConnection
+import java.io.Reader
+import java.util.concurrent.CancellationException
 import java.net.URL
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class XtreamClient(private val x: Xtream) {
+// Strict framing matters here. A truncated response must never look like a smaller catalogue.
+internal fun <T> catalogueRows(reader: Reader, active: () -> Unit = {}, map: (JsonObject) -> T): List<T> =
+    JsonReader(reader).use { json ->
+        val rows = ArrayList<T>()
+        json.beginArray()
+        while (json.hasNext()) {
+            if (Thread.currentThread().isInterrupted) throw CancellationException()
+            active()
+            json.beginObject()
+            val row = JsonObject()
+            while (json.hasNext()) {
+                val key = json.nextName()
+                when (json.peek()) {
+                    JsonToken.STRING, JsonToken.NUMBER -> row.addProperty(key, json.nextString())
+                    JsonToken.BOOLEAN -> row.addProperty(key, json.nextBoolean())
+                    else -> json.skipValue()
+                }
+            }
+            json.endObject()
+            rows.add(map(row))
+        }
+        json.endArray()
+        check(json.peek() == JsonToken.END_DOCUMENT)
+        active()
+        rows
+    }
+
+class XtreamClient(private val x: Xtream, private val active: () -> Unit = {}) {
     private val base = x.host.trim().trimEnd('/')
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
     private val auth get() = "username=${enc(x.user)}&password=${enc(x.pass)}"
@@ -21,10 +51,15 @@ class XtreamClient(private val x: Xtream) {
     }
     private fun api(action: String? = null, extra: String = ""): JsonElement =
         open("player_api.php?$auth" + (action?.let { "&action=$it" } ?: "") + extra)
-            .bufferedReader().use { JsonParser.parseString(it.readText()) }
+            .bufferedReader().use { JsonParser.parseReader(it) }
     private fun JsonObject.s(k: String) = get(k)?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asString ?: ""
-    private fun cats(action: String) = api(action).asJsonArray.associate {
-        val o = it.asJsonObject; o.s("category_id") to o.s("category_name") }
+    private fun <T> rows(action: String, map: (JsonObject) -> T): List<T> {
+        active()
+        return catalogueRows(open("player_api.php?$auth&action=$action").bufferedReader(), active, map)
+    }
+    private fun cats(action: String) = rows(action) { o ->
+        o.s("category_id") to o.s("category_name")
+    }.toMap()
 
     /** Account info for the editor: status, expiry, connections. */
     fun account(): Map<String, String> {
@@ -35,19 +70,22 @@ class XtreamClient(private val x: Xtream) {
             "activeConnections" to u.s("active_cons"), "trial" to u.s("is_trial"))
     }
     fun live(): List<Channel> { val c = cats("get_live_categories")
-        return api("get_live_streams").asJsonArray.map { val o = it.asJsonObject
+        return rows("get_live_streams") { o ->
+            require(o.s("stream_id").isNotBlank())
             val id = o.s("stream_id")
             Channel(o.s("name"), StreamUrl.build(x, "live", id, "ts"), c[o.s("category_id")] ?: "", o.s("stream_icon"),
                 o.s("epg_channel_id"), "", "live", id, if (o.s("tv_archive") == "1") (o.s("tv_archive_duration").toIntOrNull() ?: 0) else 0) } }
     fun movies(): List<Channel> { val c = cats("get_vod_categories")
-        return api("get_vod_streams").asJsonArray.map { val o = it.asJsonObject
+        return rows("get_vod_streams") { o ->
+            require(o.s("stream_id").isNotBlank())
             val ext = o.s("container_extension").ifEmpty { "mp4" }
             Channel(o.s("name"), StreamUrl.build(x, "movie", o.s("stream_id"), ext), c[o.s("category_id")] ?: "",
                 o.s("stream_icon"), type = "movie", streamId = o.s("stream_id"), rating = o.s("rating"), addedAt = o.s("added").toLongOrNull() ?: 0L,
                 imdbId=o.s("imdb_id").ifBlank { o.s("imdb") }, tmdbId=o.s("tmdb_id").ifBlank { o.s("tmdb") },
                 releaseYear=o.s("year").ifBlank { o.s("releaseDate") }.ifBlank { o.s("release_date") }.take(4)) } }
     fun series(): List<Channel> { val c = cats("get_series_categories")
-        return api("get_series").asJsonArray.map { val o = it.asJsonObject
+        return rows("get_series") { o ->
+            require(o.s("series_id").isNotBlank())
             Channel(o.s("name"), "", c[o.s("category_id")] ?: "", o.s("cover"), type = "series",
                 plot = o.s("plot"), rating = o.s("rating"), seriesId = o.s("series_id"), addedAt = o.s("added").toLongOrNull() ?: 0L,
                 imdbId=o.s("imdb_id").ifBlank { o.s("imdb") }, tmdbId=o.s("tmdb_id").ifBlank { o.s("tmdb") },
@@ -114,7 +152,7 @@ internal fun playlistText(url:String,max:Int=PLAYLIST_LIMIT):String = try {
 }
 
 internal fun providerStream(address:String,max:Int?=null,
-                            connect:(URL)->HttpURLConnection={ it.openConnection() as HttpURLConnection }):InputStream {
+                            connect:(URL)->HttpExchange={ HttpExchange(it) }):InputStream {
     val c=try {
         val url=URL(address)
         require(url.protocol in listOf("http","https") && url.host.isNotBlank())
@@ -123,21 +161,21 @@ internal fun providerStream(address:String,max:Int?=null,
     try {
         c.connectTimeout=15000
         c.readTimeout=60000
-        c.setRequestProperty("User-Agent","ThirksIPTV/0.2")
-        val code=c.responseCode
+        c.header("User-Agent","ThirksIPTV/0.2")
+        val code=c.status
         if(code !in 200..299) throw java.io.IOException()
-        if(max!=null) require((c.getHeaderField("Content-Length")?.toLongOrNull() ?: -1)<=max)
+        if(max!=null) require((c.responseHeader("Content-Length")?.toLongOrNull() ?: -1)<=max)
         return object:java.io.FilterInputStream(c.inputStream) {
             private inline fun <T> safe(block:()->T):T = try { block() }
                 catch(e:java.io.IOException) { throw java.io.IOException("Provider stream unavailable") }
             override fun read():Int=safe { super.read() }
             override fun read(b:ByteArray,off:Int,len:Int):Int=safe { super.read(b,off,len) }
             override fun close() {
-                try { safe { super.close() } } finally { c.disconnect() }
+                try { safe { super.close() } } finally { c.close() }
             }
         }
     } catch(e:Exception) {
-        c.disconnect()
+        c.close()
         throw java.io.IOException("Provider request failed")
     }
 }

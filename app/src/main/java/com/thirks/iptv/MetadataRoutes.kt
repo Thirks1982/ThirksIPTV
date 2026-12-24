@@ -14,9 +14,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.google.gson.JsonParser
 import kotlinx.coroutines.*
-import java.net.HttpURLConnection
 import java.net.InetAddress
-import java.net.Proxy
 import java.net.URL
 
 internal object MetadataRoutes {
@@ -47,6 +45,7 @@ internal object MetadataRoutes {
 
     fun init(ctx:Context) {
         app=ctx.applicationContext
+        SharedHttp.connectivity=ctx.getSystemService(ConnectivityManager::class.java)
         val p=prefs(ctx)
         lastSuccess=p.getLong("last_success",0L)
         if(!p.getBoolean("routing_42",false)) {
@@ -105,20 +104,19 @@ internal object MetadataRoutes {
         return false
     }
 
-    private fun bound(url:URL,net:Network?):HttpURLConnection {
-        val c=(net?.openConnection(url,Proxy.NO_PROXY) ?: url.openConnection(Proxy.NO_PROXY)) as HttpURLConnection
-        c.instanceFollowRedirects=false
-        c.useCaches=false
+    private fun bound(url:URL,net:Network?):HttpExchange {
+        val c=SharedHttp.bound(url,net)
+        c.redirects=false
         c.connectTimeout=6000
         c.readTimeout=8000
-        c.setRequestProperty("Connection","close")
-        c.setRequestProperty("Cache-Control","no-cache")
-        c.setRequestProperty("User-Agent","ThirksIPTV/1.0 (Android)")
+        c.header("Connection","close")
+        c.header("Cache-Control","no-cache")
+        c.header("User-Agent","ThirksIPTV/1.0 (Android)")
         return c
     }
 
     // Only metadata call sites use this entry point. No process-wide network change.
-    fun open(url:URL):HttpURLConnection {
+    fun open(url:URL):HttpExchange {
         HomeDiagnostics.request()
         HomeDiagnostics.routed(url.host)
         val ctx=app
@@ -128,19 +126,19 @@ internal object MetadataRoutes {
             enabled(ctx,url.host) && valid() && verified===p) {
             return bound(url,p.direct)
         }
-        return url.openConnection() as HttpURLConnection
+        return HttpExchange(url)
     }
 
     private fun address(net:Network?,six:Boolean):InetAddress {
         val host=if(six) "api6.ipify.org" else "api.ipify.org"
         val c=bound(URL("https://$host/"),net)
         try {
-            check(c.responseCode==200)
+            check(c.status==200)
             val raw=c.inputStream.bufferedReader().use { it.readLine().orEmpty().trim() }
             require(if(six) ':' in raw && raw.matches(Regex("[0-9A-Fa-f:]{2,39}"))
                     else android.util.Patterns.IP_ADDRESS.matcher(raw).matches() && ':' !in raw)
             return InetAddress.getByName(raw).also { require(it.address.size==if(six) 16 else 4) }
-        } finally { c.disconnect() }
+        } finally { c.close() }
     }
 
     private fun test(ctx:Context,p:Path,host:String,net:Network):String {
@@ -163,13 +161,13 @@ internal object MetadataRoutes {
         try {
             val c=bound(URL("https://$host$endpoint"),net)
             try {
-                if(host==FOOTBALL) c.setRequestProperty("x-apisports-key",key)
-                c.setRequestProperty("Accept","application/json")
-                val code=c.responseCode
+                if(host==FOOTBALL) c.header("x-apisports-key",key)
+                c.header("Accept","application/json")
+                val code=c.status
                 result="HTTP $code"
                 if(host==FOOTBALL) {
-                    val left=c.getHeaderField("x-ratelimit-requests-remaining")?.toIntOrNull()
-                    val limit=c.getHeaderField("x-ratelimit-requests-limit")?.toIntOrNull()
+                    val left=c.responseHeader("x-ratelimit-requests-remaining")?.toIntOrNull()
+                    val limit=c.responseHeader("x-ratelimit-requests-limit")?.toIntOrNull()
                     if(left!=null) {
                         quota=" · $left left"
                         FootballData.prefs(ctx).edit().putInt("remaining",left)
@@ -189,7 +187,7 @@ internal object MetadataRoutes {
                     }.getOrDefault(false)
                     result+=if(valid) " · valid data" else " · invalid data or API error"
                 }
-            } finally { c.disconnect() }
+            } finally { c.close() }
         } catch (_:Exception) { /* Never surface URLs, response bodies or keys. */ }
         return "$result · ${SystemClock.elapsedRealtime()-start} ms$quota"
     }

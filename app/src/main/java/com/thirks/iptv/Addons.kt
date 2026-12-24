@@ -13,9 +13,9 @@ object Addons {
     fun save(urls: List<String>) { ctx.getSharedPreferences("addons", 0).edit().putStringSet("urls", urls.toSet()).apply() }
     fun get(url: String): JsonObject {
         require(URL(url).protocol == "https") { "HTTPS required" }
-        val c = URL(url).openConnection() as java.net.HttpURLConnection
-        c.connectTimeout = 15000; c.readTimeout = 20000; c.instanceFollowRedirects = false
-        return try { require(c.responseCode == 200) { "Add-on request failed" }; c.inputStream.bufferedReader().use { JsonParser.parseReader(it).asJsonObject } } finally { c.disconnect() }
+        val c = HttpExchange(URL(url))
+        c.connectTimeout = 15000; c.readTimeout = 20000; c.redirects = false
+        return try { require(c.status == 200) { "Add-on request failed" }; c.inputStream.bufferedReader().use { JsonParser.parseReader(it).asJsonObject } } finally { c.close() }
     }
     fun manifest(url: String): JsonObject { require(url.endsWith("/manifest.json")) { "Enter a manifest.json URL" }; return get(url) }
     fun resource(url: String, resource: String, type: String, id: String): JsonObject = get(url.removeSuffix("manifest.json") + "$resource/${enc(type)}/${enc(id)}.json")

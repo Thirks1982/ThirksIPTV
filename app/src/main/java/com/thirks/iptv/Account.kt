@@ -1,7 +1,6 @@
 package com.thirks.iptv
 
 import com.google.gson.JsonParser
-import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
@@ -12,10 +11,10 @@ import java.util.Locale
 object Account {
     fun fetch(x: Xtream,timeout:Int?=null): Map<String, String> {
         val u = "${x.host.trim().trimEnd('/')}/player_api.php?username=${URLEncoder.encode(x.user, "UTF-8")}&password=${URLEncoder.encode(x.pass, "UTF-8")}"
-        val c = URL(u).openConnection() as HttpURLConnection; c.connectTimeout = timeout ?: 10000; c.readTimeout = timeout ?: 15000
+        val c = HttpExchange(URL(u)); c.connectTimeout = timeout ?: 10000; c.readTimeout = timeout ?: 15000
         val info = try {
             c.inputStream.bufferedReader().use { JsonParser.parseString(it.readText()) }.asJsonObject.getAsJsonObject("user_info") ?: error("No account info")
-        } finally { c.disconnect() }
+        } finally { c.close() }
         fun s(k: String) = info.get(k)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
         val out = LinkedHashMap<String, String>()
         out["Status"] = s("status").ifBlank { "Unknown" }

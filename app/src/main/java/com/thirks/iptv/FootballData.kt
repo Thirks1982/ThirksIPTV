@@ -12,7 +12,6 @@ import androidx.compose.ui.unit.dp
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.*
-import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.*
@@ -93,11 +92,11 @@ internal object FootballData {
         return try {
             c.connectTimeout = 8000
             c.readTimeout = 12000
-            c.instanceFollowRedirects = false
-            c.setRequestProperty("x-apisports-key", key)
+            c.redirects = false
+            c.header("x-apisports-key", key)
             val code = SportsRequests.code(FOOT,c)
-            val remaining = c.getHeaderField("x-ratelimit-requests-remaining")?.toIntOrNull()
-            val limit = c.getHeaderField("x-ratelimit-requests-limit")?.toIntOrNull()
+            val remaining = c.responseHeader("x-ratelimit-requests-remaining")?.toIntOrNull()
+            val limit = c.responseHeader("x-ratelimit-requests-limit")?.toIntOrNull()
             if (remaining != null && limit != null) quota(remaining,limit)
             if (code == 403 && path.startsWith("fixtures?league=")) scheduleRetry = System.currentTimeMillis() + 900000L
             else if (code in listOf(401,403)) blockedUntil = System.currentTimeMillis() + 900000L
@@ -130,7 +129,7 @@ internal object FootballData {
             val reason = ex.message?.takeIf { it.matches(Regex("HTTP [0-9]+")) } ?: FixtureLog.failure(ex)
             report("$label failed · $reason", true)
             null
-        } finally { c.disconnect() }
+        } finally { c.close() }
     }
 
     @Synchronized fun test(ctx: Context) = request(ctx, "status") != null

@@ -7,7 +7,6 @@ import androidx.media3.extractor.*
 import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.extractor.mp4.Mp4Extractor
 import kotlinx.coroutines.*
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -21,10 +20,9 @@ internal object MovieProbe {
     val gate=InspectionGate()
     val handoff=MediaHandoff()
     private val active = AtomicReference<okhttp3.Call?>()
-    private val client by lazy {
-        OkHttpClient.Builder().callTimeout(7, TimeUnit.SECONDS)
+    private val client get() =
+        SharedHttp.client().newBuilder().callTimeout(7, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false).build()
-    }
 
     fun stop() { active.get()?.cancel() }
 
