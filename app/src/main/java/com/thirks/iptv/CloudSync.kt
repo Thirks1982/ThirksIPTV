@@ -175,7 +175,7 @@ internal object CloudSync {
                 synchronized(cloudLock) {
                     if(token!=synchronized(this@CloudSync) { generation } || (!manual && !auto)) return@synchronized
                     val cloud=Dropbox(app)
-                    status=sync(manual,token,cloud=cloud)
+                    status=refreshing(Refresh.Dropbox) { sync(manual,token,cloud=cloud) }
                     traffic=cloud.traffic()
                     last=System.currentTimeMillis()
                     options.edit().putLong("last",last).putString("traffic",traffic).apply()
@@ -218,7 +218,7 @@ internal object CloudSync {
                 generation
             }
             val selected=LibrarySyncJob.parts.filter { prefs.getBoolean(it.name,true) }.toSet()
-            if(selected.isNotEmpty()) sync(false,token,ctx,selected,job)
+            if(selected.isNotEmpty()) refreshing(Refresh.Dropbox) { sync(false,token,ctx,selected,job) }
             // Leave pending set until all other categories have reconciled.
         }
     }

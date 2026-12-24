@@ -8,6 +8,15 @@ Owner wants one shared personal app experience across living-room TV, bedroom TV
 ## Current priority — 0.23.67
 Follow ROADMAP.md phases 1–9; sync implemented, initial startup tuning shipped, TVmaze/TMDB shipped. Retain open acceptance checks.
 
+## Performance optimisation
+
+### Milestone 0A — Fire TV Home stability and unexpected termination diagnostics
+
+Highest priority within this phase. Include in the next planned performance test APK. Keep diagnostics device-local. Defer artwork resolution and cache increases until the Cube Gen 3 memory and stability checks pass.
+
+- [ ] Reproduce intermittent Home exits, correlate exported reports with [system evidence](docs/FIRE_TV_HOME.md), and verify owner acceptance. Cause unknown.
+- [ ] Reuse the Phase 6 cold-start and peak-memory measurements for the Phase 8 artwork review. Compare refresh completion, navigation and playback under the same load.
+
 ## Phase 2 — Core networking prerequisite
 - [x] Audited 16 production references on 7c30303, including import-only references. Shared OkHttp now covers these and indirect MetadataRoutes callers. Explicit routes isolate sockets and DNS. Media3 is unchanged.
 - [x] Xtream categories and live, movie and series arrays previously buffered whole responses. JsonReader now maps rows incrementally before Store publishes each complete type.

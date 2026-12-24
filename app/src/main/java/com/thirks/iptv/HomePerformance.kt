@@ -10,6 +10,7 @@ import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -57,6 +58,7 @@ internal object HomeDiagnostics {
             if(settled && elapsed >= (catalogueMs ?: elapsed)+1500) {
                 recovery.complete()
                 CrashDiagnostics.event("Catalogue settled")
+                Terminations.completed(Stage.Settled)
                 break
             }
             if(elapsed>=60000) break
@@ -94,9 +96,9 @@ internal object HomeDiagnostics {
         catalogueMs=null
         resumeMs=null
     }
-    fun firstFrame() { firstFrameMs=SystemClock.elapsedRealtime()-activityStart }
+    fun firstFrame() { Terminations.completed(Stage.FirstFrame); firstFrameMs=SystemClock.elapsedRealtime()-activityStart }
     fun resumed(start:Long) { resumeMs=SystemClock.elapsedRealtime()-start }
-    fun catalogueReady(start:Long) { catalogueMs=SystemClock.elapsedRealtime()-start }
+    fun catalogueReady(start:Long) { Terminations.completed(Stage.Catalogue); catalogueMs=SystemClock.elapsedRealtime()-start }
 
     fun request() { if (tracking.get() == true) requests.incrementAndGet() }
     fun hit() { hits.incrementAndGet() }
@@ -107,6 +109,7 @@ internal object HomeDiagnostics {
         return try { block() } finally { tracking.set(previous) }
     }
     fun rendered(start: Long,ctx:Context) {
+        Terminations.homeRendered()
         contentMs = SystemClock.elapsedRealtime() - start
         heapMiB = DeviceMemory.sample() / 1048576
         if(recorded || activityStart==0L) return
@@ -158,15 +161,16 @@ private object HomeArtworkCache {
 
     private fun prefs(context: Context) = context.getSharedPreferences("home_artwork", Context.MODE_PRIVATE)
 
-    fun read(context: Context, key: String): Entry? = peek(key) ?: runCatching {
+    fun read(context: Context, key: String): Entry? = peek(key) ?: homeRow<Entry?>(Refresh.Artwork, null) {
         prefs(context).getString(key, null)?.let { gson.fromJson(it, Entry::class.java) }
-    }.getOrNull()?.let { keep(key, it) }
+    }?.let { keep(key, it) }
 
     suspend fun refresh(context: Context, key: String, fetch: () -> Ratings.CinematicArt): Entry? =
         refresh.withLock {
             val old = read(context, key)
             if (old?.fresh(System.currentTimeMillis()) == true) return@withLock old
-            val artwork = HomeDiagnostics.track(fetch)
+            val artwork = refreshing(Refresh.Artwork) { HomeDiagnostics.track(fetch) }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             val now = System.currentTimeMillis()
             val entry = if (artwork == Ratings.CinematicArt()) Entry(old?.updated ?: 0, old?.art ?: artwork, now)
                 else Entry(now, artwork)
@@ -209,16 +213,18 @@ internal fun rememberHomeArt(key: String?, active: Boolean, fetch: () -> Ratings
         if (cached?.fresh(System.currentTimeMillis()) == true) return@LaunchedEffect
         delay(600)
         while(Store.loadingCatalogue || HomeDiagnostics.navigating()) delay(350)
-        val refreshed = withContext(Dispatchers.IO) { HomeArtworkCache.refresh(context, cacheKey, fetch) }
+        val refreshed = homeRow(Refresh.Artwork, cached) {
+            withContext(Dispatchers.IO) { HomeArtworkCache.refresh(context, cacheKey, fetch) }
+        }
         if (refreshed != null) artwork = refreshed.art
     }
     return artwork
 }
 
 internal fun homeMovieBackdrop(channel: Channel, source: Xtream?): String =
-    runCatching {
+    homeRow(Refresh.Artwork, "") {
         source?.takeIf { it.host.isNotBlank() }?.let { XtreamClient(it).movieInfo(channel.streamId)["backdrop"] }.orEmpty()
-    }.getOrDefault("")
+    }
 
 internal fun homeArtKey(channel: Channel): String =
     "${Store.state.xtream}:${Ratings.tmdbKey}:${Library.id(channel)}:${channel.name}"
@@ -252,7 +258,7 @@ internal fun rememberHomeStartup(invalidate:()->Unit):HomeStartup {
         if(startup.loadingCatalogue) {
             try {
                 withContext(Dispatchers.IO) {
-                    Store.finishCatalogue()
+                    refreshing(Refresh.Catalogue) { Store.finishCatalogue() }
                     // Prime the existing visibility cache off the UI thread.
                     for(type in listOf("live","movie","series")) Store.visible(type)
                 }

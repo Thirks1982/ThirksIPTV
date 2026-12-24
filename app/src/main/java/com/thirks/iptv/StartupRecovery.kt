@@ -34,8 +34,12 @@ internal class StartupRecovery(ctx:Context) {
     var updates by remember { mutableStateOf(false) }
     val focus=remember { FocusRequester() }
     val context=androidx.compose.ui.platform.LocalContext.current
-    val report=remember { CrashDiagnostics.read().substringBefore("\n---\n") }
-    LaunchedEffect(Unit) { CrashDiagnostics.screen="Recovery"; CrashDiagnostics.event("Recovery") }
+    val reports by Terminations.reports.collectAsState()
+    val report = remember(reports) {
+        listOf(reports, CrashDiagnostics.read()).map { it.substringBefore("\n---\n") }
+            .filter { it.isNotBlank() }.joinToString("\n---\n")
+    }
+    LaunchedEffect(Unit) { CrashDiagnostics.screen="Recovery"; Terminations.changed(); CrashDiagnostics.event("Recovery") }
     MaterialTheme(colorScheme=darkColorScheme()) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),

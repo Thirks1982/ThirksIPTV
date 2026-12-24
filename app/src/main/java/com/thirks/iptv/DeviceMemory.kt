@@ -18,6 +18,13 @@ internal fun cacheBudget(heapMiB:Int,lowRam:Boolean,ramMiB:Long):CacheBudget {
     }
 }
 
+// Respect the existing ceilings even when the tier permits a larger cache.
+internal fun runtimeBudget(heapMiB: Int, lowRam: Boolean, ramMiB: Long): CacheBudget {
+    val tier = cacheBudget(heapMiB, lowRam, ramMiB)
+    return tier.copy(artMiB = minOf(tier.artMiB, (heapMiB / 10).coerceIn(16, 32)),
+        pages = minOf(tier.pages, 48), channels = minOf(tier.channels, 128))
+}
+
 internal object DeviceMemory {
     private const val MIB=1048576L
     private val runtime=Runtime.getRuntime()
@@ -32,7 +39,7 @@ internal object DeviceMemory {
         manager.getMemoryInfo(info)
         val enabled=ctx.applicationInfo.flags and ApplicationInfo.FLAG_LARGE_HEAP != 0
         classes="Normal ${manager.memoryClass} · Large ${manager.largeMemoryClass} MiB · largeHeap $enabled · Low RAM ${manager.isLowRamDevice}"
-        budget=CacheBudget((max/10).coerceIn(16,32),48,128,3,300)
+        budget=runtimeBudget(max,manager.isLowRamDevice,info.totalMem/MIB)
         sample()
     }
     fun sample():Long {

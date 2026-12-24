@@ -63,7 +63,9 @@ object CrashDiagnostics {
                 }
             }.take(32768)
             val history = (listOf(report) + read().split("\n---\n").filter { it.isNotBlank() }).take(6)
-            prefs?.edit()?.putString("last", history.joinToString("\n---\n").take(65536))?.commit()
+            val editor = prefs?.edit()
+            if (stage == "Uncaught exception") editor?.putLong("fatal", Terminations.launched)
+            editor?.putString("last", history.joinToString("\n---\n").take(65536))?.commit()
         } catch (_: Throwable) { /* Never replace the original failure. */ }
     }
     fun read(): String = prefs?.getString("last", "").orEmpty()

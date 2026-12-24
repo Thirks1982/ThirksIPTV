@@ -432,7 +432,9 @@ private data class HomeContent(
     val featured:List<Triple<Channel,String,String>> = emptyList(),
     val movieCards:List<Channel> = emptyList()
 )
-internal fun trimHomeCache() { HomeCache.trim(); trimHomeArtwork() }
+// Reuse the derived colour without retaining another bitmap.
+private val accentColors by lazy { android.util.LruCache<String, Color>(32) }
+internal fun trimHomeCache() { accentColors.evictAll(); HomeCache.trim(); trimHomeArtwork() }
 private object HomeCache {
     fun trim() { movieSource=null; seriesSource=null; cached=null }
     private var movieSource:java.lang.ref.WeakReference<List<Channel>>?=null
@@ -482,9 +484,9 @@ private object HomeCache {
     val showSports = showFeaturedSport || layout.visible(HomeRow.Teams) || layout.visible(HomeRow.Ufc)
     val sportsCache by produceState(HomeSportsSnapshot(Sports.events, Sports.myTeams), showSports, showFeaturedSport) {
         if (showSports) {
-            val cached = withContext(Dispatchers.IO) { readHomeSportsCache(context) }
+            val cached = homeRow(Refresh.Sports, value) { withContext(Dispatchers.IO) { readHomeSportsCache(context) } }
             value = cached
-            if (showFeaturedSport) value = cached.copy(boxing = withContext(Dispatchers.IO) { readHomeBoxingCache(context) })
+            if (showFeaturedSport) value = cached.copy(boxing = homeRow(Refresh.Sports, cached.boxing) { withContext(Dispatchers.IO) { readHomeBoxingCache(context) } })
         }
     }
     val needMovieTrending = layout.visible(HomeRow.TrendingMovies) ||
@@ -508,23 +510,23 @@ private object HomeCache {
                     val movies = eligible ?: if (watched.isEmpty()) libraryMovies
                         else libraryMovies.filterNot { hideWatchedHomeMovie(it, watched) }
                     eligible = movies
-                    HomeCache.build(movies, Ratings.matchTrending(movies, movieHits),
-                        Ratings.matchTrending(series, seriesHits), added)
+                    HomeCache.build(movies, homeRow(Refresh.Trending, emptyList()) { Ratings.matchTrending(movies, movieHits) },
+                        homeRow(Refresh.Trending, emptyList()) { Ratings.matchTrending(series, seriesHits) }, added)
                 }
             }
             val cached = withContext(Dispatchers.IO) {
-                (if (needMovieTrending) Ratings.cachedTrending(false) else emptyList()) to
-                    (if (needShowTrending) Ratings.cachedTrending(true) else emptyList())
+                (if (needMovieTrending) homeRow(Refresh.Trending, emptyList()) { Ratings.cachedTrending(false) } else emptyList()) to
+                    (if (needShowTrending) homeRow(Refresh.Trending, emptyList()) { Ratings.cachedTrending(true) } else emptyList())
             }
             if (value == null) value = match(cached.first, cached.second)
             else HomeDiagnostics.hit()
             value?.let { HomeCache.store(libraryMovies, series, metadataKey, watched, it) }
             if (active && !catalogueLoading && (libraryMovies.isNotEmpty() || series.isNotEmpty())) {
                 val refreshed = withContext(Dispatchers.IO) {
-                    HomeDiagnostics.track {
-                        (if (libraryMovies.isEmpty() || !needMovieTrending) cached.first else Ratings.trending(false)) to
-                            (if (series.isEmpty() || !needShowTrending) cached.second else Ratings.trending(true))
-                    }
+                    refreshing(Refresh.Trending) { HomeDiagnostics.track {
+                        (if (libraryMovies.isEmpty() || !needMovieTrending) cached.first else homeRow(Refresh.Trending, cached.first) { Ratings.trending(false) }) to
+                            (if (series.isEmpty() || !needShowTrending) cached.second else homeRow(Refresh.Trending, cached.second) { Ratings.trending(true) })
+                    } }
                 }
                 if (refreshed != cached) {
                     while(HomeDiagnostics.navigating()) kotlinx.coroutines.delay(250)
@@ -558,12 +560,12 @@ private object HomeCache {
     val added=content.added
     val mode = layout.carousel
     val sourceId = layout.carouselCatalogue.takeIf { mode == HomeCarousel.Featured }.orEmpty()
-    val catalogueTitles = remember(showFeatured, mode, sourceId, watched) {
+    val catalogueTitles = remember(showFeatured, mode, sourceId, watched, homeSources) {
         mutableStateOf<List<Channel>?>(null)
     }
     LaunchedEffect(catalogueTitles, homeSources) {
         if (showFeatured && mode == HomeCarousel.Featured) {
-            catalogueTitles.value = withContext(Dispatchers.Default) { homeSources.featuredMovies(sourceId, watched) }
+            catalogueTitles.value = withContext(Dispatchers.Default) { homeRow(Refresh.Catalogue, emptyList()) { homeSources.featuredMovies(sourceId, watched) } }
         }
     }
     val currentFeatured = remember(mode, content, catalogueTitles.value) {
@@ -588,7 +590,7 @@ private object HomeCache {
     LaunchedEffect(cachedFeaturedState,candidates,carouselLoading) {
         if(!showFeatured) return@LaunchedEffect
         val restored=withContext(Dispatchers.Default) {
-            FeaturedLineup.restore(context,mode,sourceId,candidates,watched)
+            homeRow(Refresh.Catalogue, emptyList()) { FeaturedLineup.restore(context,mode,sourceId,candidates,watched) }
         }
         if(restored.isNotEmpty()) HomeDiagnostics.hit()
         cachedFeaturedState.value=restored
@@ -604,7 +606,7 @@ private object HomeCache {
     LaunchedEffect(showFeatured,mode,sourceId,currentFeatured,carouselLoading,held) {
         if (showFeatured && !held && !carouselLoading && currentFeatured.isNotEmpty()) {
             kotlinx.coroutines.delay(500)
-            withContext(Dispatchers.IO) { FeaturedLineup.save(context, mode, sourceId, currentFeatured) }
+            withContext(Dispatchers.IO) { homeRow(Refresh.Catalogue, Unit) { FeaturedLineup.save(context, mode, sourceId, currentFeatured) } }
         }
     }
     val emptyCarouselMessage = when {
@@ -695,19 +697,23 @@ private object HomeCache {
         if(heroActive && Theme.mode=="adaptive" && featured!=null) {
             val url=heroArt.ifBlank { featured.logo }
             if(url.startsWith("http")) {
-                val accent=withContext(Dispatchers.IO) { runCatching {
-                    val request=homeImageRequest(context,url).size(64).allowHardware(false).memoryCachePolicy(coil.request.CachePolicy.DISABLED).build()
-                    val drawable=(coil.Coil.imageLoader(context).execute(request) as? coil.request.SuccessResult)?.drawable as? android.graphics.drawable.BitmapDrawable
-                    val bmp=drawable?.bitmap ?: return@runCatching null
-                    var best=0f; var result: Color?=null
-                    val hsv=FloatArray(3)
-                    for(y in 0 until bmp.height step 3) for(x in 0 until bmp.width step 3) {
-                        android.graphics.Color.colorToHSV(bmp.getPixel(x,y),hsv)
-                        val score=hsv[1]*hsv[2]
-                        if(score>best) { best=score; result=Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0],0.55f,1f))) }
+                val accent=withContext(Dispatchers.IO) {
+                    val key = streamKey(url)
+                    accentColors.get(key)?.let { return@withContext it }
+                    homeRow<Color?>(Refresh.Artwork, null) {
+                        val request=homeImageRequest(context,url).size(64).allowHardware(false).memoryCachePolicy(coil.request.CachePolicy.DISABLED).build()
+                        val drawable=(coil.Coil.imageLoader(context).execute(request) as? coil.request.SuccessResult)?.drawable as? android.graphics.drawable.BitmapDrawable
+                        val bmp=drawable?.bitmap ?: return@homeRow null
+                        var best=0f; var result: Color?=null
+                        val hsv=FloatArray(3)
+                        for(y in 0 until bmp.height step 3) for(x in 0 until bmp.width step 3) {
+                            android.graphics.Color.colorToHSV(bmp.getPixel(x,y),hsv)
+                            val score=hsv[1]*hsv[2]
+                            if(score>best) { best=score; result=Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0],0.55f,1f))) }
+                        }
+                        result?.also { accentColors.put(key,it) }
                     }
-                    result
-                }.getOrNull() }
+                }
                 Theme.updateArtworkAccent(accent)
             }
         }
@@ -754,7 +760,12 @@ private object HomeCache {
     }
     val pinCardsState=remember(layout.pins,layout.hiddenPins,homeSources,watched){mutableStateOf(emptyMap<String,List<Channel>>())}
     LaunchedEffect(pinCardsState) {
-        pinCardsState.value=withContext(Dispatchers.Default){layout.pins.filterNot{it.id in layout.hiddenPins}.associate { it.id to homeSources.cards(it, watched) }}
+        val pins = layout.pins.filterNot { it.id in layout.hiddenPins }
+        pinCardsState.value = withContext(Dispatchers.Default) {
+            pins.associate { pin ->
+                pin.id to homeRow(Refresh.Catalogue, emptyList()) { homeSources.cards(pin, watched) }
+            }
+        }
     }
     val pinCards=pinCardsState.value
     if (customise) CustomiseHome(layout,pinChoices,carouselChoices, { customise = false }) {

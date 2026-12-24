@@ -92,7 +92,7 @@ internal fun rememberReleaseRows(state: ReleaseState, movies: CatalogueState, sh
         val cards = batches.filter { (feed,batch) -> options.enabled(feed) && batch.usable(now) }
             .values.flatMap { it.cards }
         if (cards.isEmpty()) { value = emptyMap(); return@produceState }
-        val prepared = withContext(Dispatchers.Default) {
+        val prepared = homeRow(Refresh.Releases, emptyMap()) { withContext(Dispatchers.Default) {
             val matches = ReleaseMatches(cards)
             val history = watch + recent + Library.progress().map { it.item }
             history.forEach(matches::history)
@@ -104,7 +104,7 @@ internal fun rememberReleaseRows(state: ReleaseState, movies: CatalogueState, sh
                     group.listings.forEach { matches.history(it.channel) }
             }
             releaseRows(cards, today, options, services, matches, now)
-        }
+        } }
         while (HomeDiagnostics.navigating()) delay(250)
         value = prepared
     }

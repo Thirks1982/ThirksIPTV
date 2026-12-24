@@ -9,6 +9,25 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.File
 
+// Keep coroutine count bounded as well as limiting the underlying network calls.
+internal suspend fun <T> boundedForEach(items: List<T>, workers: Int, work: suspend (T) -> Unit) = coroutineScope {
+    val next = java.util.concurrent.atomic.AtomicInteger()
+    repeat(minOf(items.size, workers)) {
+        launch {
+            while (isActive) {
+                val index = next.getAndIncrement()
+                if (index >= items.size) break
+                work(items[index])
+            }
+        }
+    }
+}
+
+// Recheck on the caller's UI dispatcher after disk I/O. A live request owns
+// its row until it completes, even if it has not published a first page yet.
+internal fun canRestorePage(cat: StCat, visible: List<StCat>, loading: Set<StCat>, loaded: Set<StCat>) =
+    cat !in loading && cat !in loaded && cat in visible
+
 internal fun stale(timestamp:Long,now:Long,ttl:Long)=timestamp<=0 || now<timestamp || now-timestamp>=ttl
 
 // Xtream rows live in Store's SQLite database. Add-on partitions are replaced
@@ -27,6 +46,14 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
     var revision by mutableIntStateOf(0)
     var request by mutableIntStateOf(0)
     private fun file(key:String)=AtomicFile(File(directory,streamKey(key)))
+    private fun cachedManifest(url: String) = readCache(url) { gson.fromJson(it, Array<StCat>::class.java).toList() }
+    private fun cachedPage(cat: StCat) = readCache(key(cat)) { gson.fromJson(it, CataloguePage::class.java) }
+    private fun <T> readCache(key: String, decode: (java.io.Reader) -> T): T? =
+        homeRow<T?>(Refresh.Catalogue, null) {
+            try { file(key).openRead().bufferedReader().use(decode) }
+            catch (_: java.io.FileNotFoundException) { null }
+        }
+
     private fun save(key:String,value:Any) {
         val target=file(key)
         val output=target.startWrite()
@@ -86,7 +113,8 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
         if(maintenance || cat in owner.loading) return
         owner.loading[cat]=true
         try {
-            val old=owner.pages[cat] ?: CataloguePage()
+            val previous=owner.pages[cat]
+            val old=previous ?: CataloguePage()
             val next=slots.withPermit { withContext(Dispatchers.IO) {
                 val start=if(reset) CataloguePage() else old
                 val fresh=start.next(cat) { Stremio.catalog(cat,skip=it) }
@@ -97,7 +125,7 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
                 if(reset) stamp(key(cat))
                 merged
             } }
-            owner.pages[cat]=next
+            if (owner.pages[cat] === previous) owner.pages[cat]=next
         } catch(e:CancellationException) { throw e }
         catch(e:Exception) {
             owner.pages[cat]=(owner.pages[cat] ?: CataloguePage()).copy(failed=true)
@@ -143,7 +171,7 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
         if(!featured && pins.isEmpty()) return
         for(url in urls) {
             val saved=withContext(Dispatchers.IO) {
-                runCatching { file(url).openRead().bufferedReader().use { gson.fromJson(it,Array<StCat>::class.java).toList() } }.getOrNull()
+                cachedManifest(url)
             } ?: continue
             if(maintenance || running || url !in Addons.saved()) return
             val cats=saved.filter { it.addonUrl==url && !it.searchOnly && it.type in listOf("movie","series") && !Stremio.isHidden(it) }
@@ -154,12 +182,12 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
             }
             for(cat in targets) {
                 val page=withContext(Dispatchers.IO) {
-                    runCatching { file(key(cat)).openRead().bufferedReader().use { gson.fromJson(it,CataloguePage::class.java) } }.getOrNull()
+                    cachedPage(cat)
                 } ?: continue
                 if(maintenance || running || url !in Addons.saved() || Stremio.isHidden(cat)) return
                 val owner=state(cat.type)
                 if(url !in owner.manifests) install(url,cats)
-                if(cat !in owner.pages && cat in owner.manifests[url].orEmpty()) {
+                if (canRestorePage(cat, owner.manifests[url].orEmpty(), owner.loading.keys, owner.pages.keys)) {
                     owner.pages[cat]=page
                     HomeDiagnostics.hit()
                 }
@@ -171,75 +199,86 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
         if(running || maintenance) return@coroutineScope
         CrashDiagnostics.indexStage="Refreshing"
         running=true
+        try {
+            refreshing(Refresh.Catalogue) { refreshSources(force) }
+        } finally { running=false; CrashDiagnostics.indexStage="Idle" }
+    }
+
+    private suspend fun refreshSources(force: Boolean) = coroutineScope {
         completed=0
         errors=emptyList()
         val urls=Addons.saved()
         val login=Store.state.xtream?.takeIf { it.host.isNotBlank() }
         val playlist=Store.state.playlistUrl
         total=urls.size+if(login!=null) 2 else if(playlist.isNotBlank()) 1 else 0
-        try {
-            states.values.forEach { owner ->
-                owner.manifests.keys.toList().filter { it !in urls }.forEach { owner.manifests.remove(it) }
-                owner.pages.keys.toList().filter { it.addonUrl !in urls || Stremio.isHidden(it) }.forEach { owner.pages.remove(it) }
-            }
-            if(force) Stremio.clearCatalogues()
-            launch {
-                val types=if(login!=null) listOf("movie","series") else if(playlist.isNotBlank()) listOf("playlist") else emptyList()
-                for(type in types) {
-                    val token="iptv|$login|$playlist|$type"
-                    try {
-                        if(force || due(token)) {
-                            withContext(Dispatchers.IO) {
-                                if(login!=null) Store.refreshVod(login,type) { ensureActive() }
-                                else if(Store.state.playlistUrl==playlist) Store.importPlaylist(playlist)
-                                stamp(token)
-                            }
-                            revision++
-                        }
-                    } catch(e:CancellationException) { throw e }
-                    catch(e:Exception) { errors=errors+"IPTV $type" }
-                    finally { completed++ }
-                }
-            }
-            urls.forEach { url -> launch {
-                val cached=withContext(Dispatchers.IO) {
-                    runCatching { file(url).openRead().bufferedReader().use { gson.fromJson(it,Array<StCat>::class.java).toList() } }.getOrNull()
-                }
-                if(cached!=null) {
-                    install(url,cached)
-                    for(cat in cached.filter { !it.searchOnly && it.type in listOf("movie","series") && !Stremio.isHidden(it) }) {
-                        val owner=state(cat.type)
-                        if(cat !in owner.pages) withContext(Dispatchers.IO) {
-                            runCatching { file(key(cat)).openRead().bufferedReader().use { gson.fromJson(it,CataloguePage::class.java) } }.getOrNull()
-                        }?.let { owner.pages[cat]=it }
-                    }
-                }
+        states.values.forEach { owner ->
+            owner.manifests.keys.toList().filter { it !in urls }.forEach { owner.manifests.remove(it) }
+            owner.pages.keys.toList().filter { it.addonUrl !in urls || Stremio.isHidden(it) }.forEach { owner.pages.remove(it) }
+        }
+        if(force) Stremio.clearCatalogues()
+        launch {
+            val types=if(login!=null) listOf("movie","series") else if(playlist.isNotBlank()) listOf("playlist") else emptyList()
+            for(type in types) {
+                val token="iptv|$login|$playlist|$type"
                 try {
-                    if(force || cached==null || due(url)) {
-                        val cats=slots.withPermit { withContext(Dispatchers.IO) {
-                            Stremio.cats(Stremio.load(url,true)).distinct().also { save(url,it.toTypedArray()); stamp(url) }
-                        } }
-                        install(url,cats)
+                    if(force || due(token)) {
+                        withContext(Dispatchers.IO) {
+                            if(login!=null) Store.refreshVod(login,type) { ensureActive() }
+                            else if(Store.state.playlistUrl==playlist) Store.importPlaylist(playlist)
+                            stamp(token)
+                        }
+                        revision++
                     }
                 } catch(e:CancellationException) { throw e }
-                catch(e:Exception) { errors=errors+(cached?.firstOrNull()?.addon ?: "Add on ${urls.indexOf(url)+1}") }
+                catch(e:Exception) { errors=errors+"IPTV $type" }
                 finally { completed++ }
-                val cats=states.values.flatMap { it.manifests[url].orEmpty() }
-                total+=cats.size
-                cats.forEach { cat -> launch {
-                    val old=state(cat.type).pages[cat]
-                    try {
-                        if(force || old==null || due(key(cat))) page(cat,true)
-                        val current=state(cat.type).pages[cat]
-                        if(current!=null && !current.failed && !current.ended && current.titles.size<DeviceMemory.budget.prefetch && due("next"+key(cat))) {
-                            page(cat)
-                            stamp("next"+key(cat))
-                        }
-                    } finally { completed++ }
+            }
+        }
+        boundedForEach(urls.indices.toList(), DeviceMemory.budget.workers) { index ->
+            homeRow(Refresh.Catalogue, Unit) { refreshAddon(urls[index], force, index) }
+        }
+    }
+
+    private suspend fun refreshAddon(url: String, force: Boolean, index: Int) {
+        val cached=withContext(Dispatchers.IO) {
+            cachedManifest(url)
+        }
+        if(cached!=null) {
+            install(url,cached)
+            for(cat in cached.filter { !it.searchOnly && it.type in listOf("movie","series") && !Stremio.isHidden(it) }) {
+                val owner=state(cat.type)
+                if(cat !in owner.pages && cat !in owner.loading) withContext(Dispatchers.IO) {
+                    cachedPage(cat)
+                }?.let { page ->
+                    if (canRestorePage(cat, owner.manifests[url].orEmpty(), owner.loading.keys, owner.pages.keys))
+                        owner.pages[cat] = page
+                }
+            }
+        }
+        try {
+            if(force || cached==null || due(url)) {
+                val cats=slots.withPermit { withContext(Dispatchers.IO) {
+                    Stremio.cats(Stremio.load(url,true)).distinct().also { save(url,it.toTypedArray()); stamp(url) }
                 } }
-            } }
-            coroutineContext.job.children.toList().joinAll()
-        } finally { running=false; CrashDiagnostics.indexStage="Idle" }
+                install(url,cats)
+            }
+        } catch(e:CancellationException) { throw e }
+        catch(e:Exception) { errors=errors+(cached?.firstOrNull()?.addon ?: "Add on ${index+1}") }
+        finally { completed++ }
+        val cats=states.values.flatMap { it.manifests[url].orEmpty() }
+        total+=cats.size
+        for (cat in cats) {
+            currentCoroutineContext().ensureActive()
+            val old=state(cat.type).pages[cat]
+            try {
+                if(force || old==null || due(key(cat))) page(cat,true)
+                val current=state(cat.type).pages[cat]
+                if(current!=null && !current.failed && !current.ended && current.titles.size<DeviceMemory.budget.prefetch && due("next"+key(cat))) {
+                    page(cat)
+                    stamp("next"+key(cat))
+                }
+            } finally { completed++ }
+        }
     }
 }
 
