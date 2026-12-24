@@ -935,6 +935,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var playbackMenu by remember(playing) { mutableStateOf(false) }
     var closeAppPrompt by remember { mutableStateOf(false) }
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }  // youtube id, title
+    val youtube = rememberYouTube(startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && trailerKey==null && !full)
+    SideEffect { youtube.stop = { if (playing != null) stopPlayback() } }
     val releases = rememberReleases(startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && trailerKey==null && !full, tab=="Settings")
     val canInspect = MovieProbe.foreground.value && playing==null && trailerKey==null && !full && VpnGuard.canProbe()
     LaunchedEffect(playbackState) {
@@ -1707,6 +1709,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
     }
     if(full) { FullScreenPlayer(); return }
+    CompositionLocalProvider(LocalYouTube provides youtube) {
     BoxWithConstraints(Modifier.fillMaxSize().glassBackdrop().onPreviewKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && playing != null && !isTelevision(ctx)) { full = !full; true } else if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && isTelevision(ctx)) { more=!more;true } else false }) {
         val tvLayout=isTelevision(ctx)
         val wide=tvLayout || maxWidth>=720.dp
@@ -2380,6 +2383,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             if(!full && !wide) MobileNavigation(tabs,tab,more,::select) { more=it }
         }
         if(wide && !full && more) WideNavigation(tabs,tab,::select) { more=it }
+        }
         }
     }
 }

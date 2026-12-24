@@ -106,6 +106,7 @@ internal fun TeamDetails(initial: String, events: List<SportEvent>, close: () ->
                 LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(sportsDp(tv,7,4))) {
                     when(tab) {
                         "Overview" -> {
+                            item { VideoFilter(VideoGroup.Football,listOf(club)) }
                             val lead = matches.firstOrNull { Sports.liveNow(it,now) } ?: upcoming.firstOrNull()
                             if (lead!=null) item { Text("Live or next match",style=MaterialTheme.typography.titleMedium); MatchLink(lead,hideScores,fmt) { openMatch(lead) } }
                             if (recent.isNotEmpty()) item { Text("Recent form",style=MaterialTheme.typography.titleMedium) }

@@ -1763,7 +1763,7 @@ private fun ScoreboardIncidentSummary(rows: List<ScoreboardIncident>, modifier: 
                         items(incidents) { MatchIncidentRow(it) }
                     }
                     "Ratings" -> if (centre != null) CentreSection(centre,current,"Players",revision) { section="Ratings" }
-                    else -> MatchOverview(centre, incidents, message, Modifier.weight(1f))
+                    else -> MatchOverview(centre, incidents, message, Modifier.weight(1f), e)
                 }
             }
         }

@@ -18,6 +18,7 @@ internal class BackupData(private val ctx:Context) {
         fields(Part.SPORTS,"sports_ui",Kind.FLAG,"hideScores")
         fields(Part.SPORTS,"football_data",Kind.STRING,"provider",*SportField.values().map { it.key }.toTypedArray())
         fields(Part.SPORTS,"football_data",Kind.FLAG,"fallback")
+        fields(Part.SERVICES,"youtube_choices",Kind.STRING,"options")
         fields(Part.SERVICES,RELEASE_STORE,Kind.STRING,"options","movies","tv")
         fields(Part.SERVICES,"where_to_watch",Kind.FLAG,"auto")
         fields(Part.SERVICES,"where_to_watch",Kind.STRING,"services2")

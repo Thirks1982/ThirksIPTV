@@ -31,6 +31,9 @@ internal fun ApiSettings() {
     var showTests by remember { mutableStateOf(false) }
 
     ApiProviderTable()
+    var youtube by remember { mutableStateOf(false) }
+    SettingsButton(onClick={ youtube = !youtube }) { Text("YouTube") }
+    if (youtube) LocalYouTube.current?.let { YouTubeSettings(it) }
 
     SettingsButton(onClick = { showKeys = !showKeys }) {
         Text(if (showKeys) "Hide API keys and options" else "API keys and options")

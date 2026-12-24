@@ -44,7 +44,13 @@ internal enum class HomeRow(val label: String) {
     RecentShows("Recently watched TV shows & add-ons"),
     Movies("Movies"),
     Shows("TV shows"),
-    FavouriteLive("Favourite Channels")
+    FavouriteLive("Favourite Channels"),
+    FootballVideos("Latest Football Highlights"),
+    TeamVideos("My Teams Videos"),
+    FightVideos("UFC & Boxing Highlights"),
+    FightPreviews("Upcoming Fight Previews"),
+    MovieTrailers("New Movie Trailers"),
+    TvTrailers("New TV Trailers")
 }
 
 private val homeRowsById = HomeRow.entries.associateBy { it.name }

@@ -162,11 +162,14 @@ private fun Modifier.drawPitch() = drawBehind {
 @Composable
 internal fun MatchOverview(
     centre: MatchCentreData?, incidents: List<String>, emptyIncidents: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier, event: SportEvent? = null
 ) {
     val tv = isTelevision(LocalContext.current)
     val stats = centre?.stats.orEmpty()
     LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(sportsDp(tv,10,5))) {
+        if (event != null) item {
+            VideoFilter(VideoGroup.Football,listOf(event.home,event.away),eventTime=event.start)
+        }
         item {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val statistics: @Composable (Modifier) -> Unit = { columnModifier ->
