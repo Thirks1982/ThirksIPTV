@@ -1,4 +1,4 @@
-# YouTube integration · 0.23.69
+# YouTube integration · 0.23.70
 
 The original YouTube work predates the networking release. Version 0.23.69 builds on 0.23.68 and uses its shared OkHttp transport. The 0.23.68 release contains Phase 2 only. The [signed YouTube test artifact](https://github.com/Thirks1982/ThirksIPTV/actions/runs/51537422941/artifacts/17748551386) is available from [build 432](https://github.com/Thirks1982/ThirksIPTV/actions/runs/51537422941) until GitHub artifact expiry. Extract ThirksIPTV.apk from the ZIP. Version 0.23.69-youtube-test (532001) uses the same application ID and signing certificate as build 430 (530001). Device installation and playback remain unverified. The temporary signing option was removed after dispatch. Version 0.23.69 carries the same app code as this test build with YouTube off by default.
 
@@ -10,15 +10,43 @@ Open Settings → API settings → YouTube. Save a YouTube Data API v3 key local
 
 Dropbox Streaming services preferences include user-entered channel IDs, selected publisher labels, categories, enablement per channel, removed suggestions, cadence, daily budget and spoiler option. Home layout follows existing UI sync. Upgrade peers before editing. The master switch, credentials, estimated usage, errors, refresh dates, returned metadata, thumbnails and responses stay outside the sync schema. Video and artwork caches are device-local. Clear the cache in Settings. Disable first to prevent repopulation. The app discards individual metadata records at 28 days. A daily Android job also removes expired records and orphaned thumbnails while retaining fresh records from other feeds. Android can defer jobs, particularly on force-stopped devices.
 
-## Publisher verification register
+## Preset channel checks · 0.23.70
 
-**0 of 27 independently verified in this workspace.** No guessed IDs ship enabled. Publisher starting points are in YouTubeSettings.kt. Follow the publisher’s own link and confirm the official handle and canonical UC ID. Enter the publisher’s @handle in the suggestion. One channels.list call returns both the canonical ID and its uploads playlist. If you also enter an ID, the two must match. A successful lookup establishes consistency only. It cannot establish ownership of a user-supplied link. Custom channels also accept an explicit ID alone and check the uploads playlist. Record each official source URL, exact ID and check date here after independent verification.
+In Settings → API settings → YouTube, save a key and enable YouTube. **Verify publishers and refresh** starts setup immediately. Otherwise the next scheduled refresh checks the relevant category, including after upgrade. Manual schedules stay manual. **Test connection** only checks API access. **Test YouTube link** opens YouTube in the system app or browser without a key, a Data API call or autoplay. Expand a publisher to test that particular link. Opening it stops a playing IPTV preview.
 
-| Group | Pending publishers |
-| --- | --- |
-| Football | Sky Sports Premier League, Sky Sports Football, TNT Sports, Premier League, EFL, Oxford United, Manchester United |
-| Combat | UFC, UFC Europe, Queensberry, Matchroom Boxing, DAZN Boxing, Top Rank, PFL |
-| Movies and TV | Netflix, Netflix UK & Ireland, Prime Video, Apple TV, Disney+, BBC, HBO, Paramount+, Focus Features, Universal Pictures, Warner Bros., Sony Pictures, Lionsgate |
+The 25 pinned IDs below match archived YouTube uploader links. Direct access to publisher sites and YouTube was blocked in the development environment. Archive evidence does not establish current ownership. Before enabling a preset, the app requests the exact ID from channels.list, checks its title and uploads playlist, and requires a matching handle or a link to the publisher domain in the channel description. An absent or conflicting response leaves that entry off. If the handle changed, check the publisher link yourself before using the confirmation button. This still requires the pinned ID and an uploads playlist. Successful checks save the preset selection. Existing custom, disabled and removed channels take priority. No search requests are used.
+
+**Two regional entries require confirmation.** The historical Netflix UK & Ireland ID [UCGie8GMlUo3kBKIopdvumVQ](https://www.youtube.com/channel/UCGie8GMlUo3kBKIopdvumVQ) subsequently appeared as Still Watching Netflix. UFC Europe has no independent ID in the sources checked. Their prefilled handles are candidates only. Test the link and check the publisher before confirming. Setup checks the returned handle, channel name, ID format and uploads playlist. Leave unavailable or mismatched entries off. Do not substitute a similarly named regional channel.
+
+| Publisher | YouTube link | ID evidence |
+| --- | --- | --- |
+| [Sky Sports Premier League](https://www.skysports.com/) | [UCNAf1k0yIjyGu3k9BwAg3lg](https://www.youtube.com/channel/UCNAf1k0yIjyGu3k9BwAg3lg) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week1/Ireland.html) |
+| [Sky Sports Football](https://www.skysports.com/) | [UCZ7wY7MRDSygp63HIEfdQZA](https://www.youtube.com/channel/UCZ7wY7MRDSygp63HIEfdQZA) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week1/Austria.html) |
+| [TNT Sports](https://www.tntsports.co.uk/) | [UC4i_9WvfPRTuRWEaWyfKuFw](https://www.youtube.com/channel/UC4i_9WvfPRTuRWEaWyfKuFw) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week29/Ireland.html) |
+| [Premier League](https://www.premierleague.com/) | [UCG5qGWdu8nIRZqJ_GgDwQ-w](https://www.youtube.com/channel/UCG5qGWdu8nIRZqJ_GgDwQ-w) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week1/Croatia.html) |
+| [EFL](https://www.efl.com/) | [UCCmo_NIuQR5eU4AvBa6sEQQ](https://www.youtube.com/channel/UCCmo_NIuQR5eU4AvBa6sEQQ) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week10/Ghana.html) |
+| [Oxford United](https://www.oufc.co.uk/) | [UCuLAsHtoOl-GF33JKmo8kzA](https://www.youtube.com/channel/UCuLAsHtoOl-GF33JKmo8kzA) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2024/blob/main/week34/Indonesia.html) |
+| [Manchester United](https://www.manutd.com/) | [UC6yW44UGJJBvYTlfC7CRg2Q](https://www.youtube.com/channel/UC6yW44UGJJBvYTlfC7CRg2Q) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week1/Algeria.html) |
+| [UFC](https://www.ufc.com/) | [UCvgfXK4nTYKudb0rFR6noLA](https://www.youtube.com/channel/UCvgfXK4nTYKudb0rFR6noLA) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week10/Algeria.html) |
+| [UFC Europe](https://www.ufc.com/) | [@UFCEurope](https://www.youtube.com/@UFCEurope) | Unconfirmed |
+| [Queensberry](https://queensberry.co.uk/) | [UCP3MOjimNiqqkhBcuXzO0RA](https://www.youtube.com/channel/UCP3MOjimNiqqkhBcuXzO0RA) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week14/United_Kingdom.html) |
+| [Matchroom Boxing](https://www.matchroomboxing.com/) | [UC7LReVje9aPB4B6XAsXX8WQ](https://www.youtube.com/channel/UC7LReVje9aPB4B6XAsXX8WQ) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week14/Australia.html) |
+| [DAZN Boxing](https://www.dazn.com/) | [UCurvRE5fGcdUgCYWgh-BDsg](https://www.youtube.com/channel/UCurvRE5fGcdUgCYWgh-BDsg) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week10/Australia.html) |
+| [Top Rank](https://toprank.com/) | [UCbzRzJNHx7ZLlJML9BjZQVQ](https://www.youtube.com/channel/UCbzRzJNHx7ZLlJML9BjZQVQ) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week10/Australia.html) |
+| [PFL](https://pflmma.com/) | [UCPrONRG9hO1f-OrxW-WH-xg](https://www.youtube.com/channel/UCPrONRG9hO1f-OrxW-WH-xg) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week39/France.html) |
+| [Netflix](https://www.netflix.com/) | [UCWOA1ZGywLbqmigxE4Qlvuw](https://www.youtube.com/channel/UCWOA1ZGywLbqmigxE4Qlvuw) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week1/Brazil.html) |
+| [Netflix UK & Ireland](https://www.netflix.com/) | [@NetflixUK](https://www.youtube.com/@NetflixUK) | Unconfirmed |
+| [Prime Video](https://www.primevideo.com/) | [UCQJWtTnAHhEG5w4uN0udnUQ](https://www.youtube.com/channel/UCQJWtTnAHhEG5w4uN0udnUQ) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week1/Denmark.html) |
+| [Apple TV](https://tv.apple.com/) | [UC1Myj674wRVXB9I4c6Hm5zA](https://www.youtube.com/channel/UC1Myj674wRVXB9I4c6Hm5zA) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week10/Australia.html) |
+| [Disney+](https://www.disneyplus.com/) | [UCIrgJInjLS2BhlHOMDW7v0g](https://www.youtube.com/channel/UCIrgJInjLS2BhlHOMDW7v0g) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week12/United_Kingdom.html) |
+| [BBC](https://www.bbc.co.uk/) | [UCCj956IF62FbT7Gouszaj9w](https://www.youtube.com/channel/UCCj956IF62FbT7Gouszaj9w) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week1/Australia.html) |
+| [HBO](https://www.hbo.com/) | [UCVTQuK2CaWaTgSsoNkn5AiQ](https://www.youtube.com/channel/UCVTQuK2CaWaTgSsoNkn5AiQ) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week1/Iceland.html) |
+| [Paramount+](https://www.paramountplus.com/) | [UCrRttZIypNTA1Mrfwo745Sg](https://www.youtube.com/channel/UCrRttZIypNTA1Mrfwo745Sg) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week16/USA.html) |
+| [Focus Features](https://www.focusfeatures.com/) | [UCU4SM3j_9TNWaSu8KdGV50g](https://www.youtube.com/channel/UCU4SM3j_9TNWaSu8KdGV50g) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week13/Australia.html) |
+| [Universal Pictures](https://www.universalpictures.com/) | [UCq0OueAsdxH6b8nyAspwViw](https://www.youtube.com/channel/UCq0OueAsdxH6b8nyAspwViw) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week1/Canada.html) |
+| [Warner Bros.](https://www.warnerbros.com/) | [UCjmJDM5pRKbUlVIzDYYWb6g](https://www.youtube.com/channel/UCjmJDM5pRKbUlVIzDYYWb6g) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week1/Australia.html) |
+| [Sony Pictures](https://www.sonypictures.com/) | [UCz97F7dMxBNOfGYu3rx8aCw](https://www.youtube.com/channel/UCz97F7dMxBNOfGYu3rx8aCw) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week1/Bahrain.html) |
+| [Lionsgate](https://www.lionsgate.com/) | [UCJ6nMHaJPZvsJ-HmUmj1SeA](https://www.youtube.com/channel/UCJ6nMHaJPZvsJ-HmUmj1SeA) | [Archived uploader link](https://github.com/cwd0075/yt-weekly-trends-2023/blob/main/week10/Nigeria.html) |
 
 ## Behaviour and limitations
 

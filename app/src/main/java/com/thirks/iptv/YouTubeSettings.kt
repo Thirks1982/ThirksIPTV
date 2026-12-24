@@ -1,31 +1,11 @@
 package com.thirks.iptv
 
-import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
-
-// These are publisher starting points, never channel identities.
-internal val videoPublishers = mapOf(
-    VideoGroup.Football to mapOf(
-        "Sky Sports Premier League" to "www.skysports.com", "Sky Sports Football" to "www.skysports.com",
-        "TNT Sports" to "www.tntsports.co.uk", "Premier League" to "www.premierleague.com",
-        "EFL" to "www.efl.com", "Oxford United" to "www.oufc.co.uk", "Manchester United" to "www.manutd.com"),
-    VideoGroup.Combat to mapOf(
-        "UFC" to "www.ufc.com", "UFC Europe" to "www.ufc.com", "Queensberry" to "queensberry.co.uk",
-        "Matchroom Boxing" to "www.matchroomboxing.com", "DAZN Boxing" to "www.dazn.com",
-        "Top Rank" to "toprank.com", "PFL" to "pflmma.com"),
-    VideoGroup.Entertainment to mapOf(
-        "Netflix" to "www.netflix.com", "Netflix UK & Ireland" to "www.netflix.com", "Prime Video" to "www.primevideo.com",
-        "Apple TV" to "tv.apple.com", "Disney+" to "www.disneyplus.com", "BBC" to "www.bbc.co.uk",
-        "HBO" to "www.hbo.com", "Paramount+" to "www.paramountplus.com", "Focus Features" to "www.focusfeatures.com",
-        "Universal Pictures" to "www.universalpictures.com", "Warner Bros." to "www.warnerbros.com",
-        "Sony Pictures" to "www.sonypictures.com", "Lionsgate" to "www.lionsgate.com")
-)
 
 @Composable
 internal fun YouTubeSettings(state: YouTubeState) {
@@ -38,6 +18,10 @@ internal fun YouTubeSettings(state: YouTubeState) {
     var quota by remember(o.limit) { mutableStateOf(o.limit.toString()) }
     fun link(label: String, url: String) {
         runCatching { uri.openUri(url) }.onFailure { state.status = "$label · $url" }
+    }
+    fun test(url: String) {
+        state.stop()
+        link("No YouTube app or browser available",url)
     }
     Text("YouTube Data API v3 · By enabling, you agree to YouTube’s Terms of Service. Google receives the device’s IP, key and channel/video requests. Playback may use cookies. No YouTube account access.")
     Text("Videos and artwork stay on this device for up to 28 days. Channel choices, schedules and display settings follow Dropbox Services and Home sync. Remove the key to disable and clear local videos.")
@@ -58,7 +42,8 @@ internal fun YouTubeSettings(state: YouTubeState) {
     val available = idle && state.available && state.enabled && draft.isEmpty()
     if (!state.available) Text("Stop playback to test or refresh YouTube.")
     SettingsButton(enabled=available,onClick={ state.action=VideoRequest.Test }) { Text("Test connection") }
-    SettingsButton(enabled=available,onClick={ state.action=VideoRequest.Refresh }) { Text("Refresh enabled channels") }
+    SettingsButton(onClick={ test("https://www.youtube.com/") }) { Text("Test YouTube link") }
+    SettingsButton(enabled=available,onClick={ state.action=VideoRequest.Refresh }) { Text("Verify publishers and refresh") }
     SettingsButton(enabled=idle,onClick={ scope.launch { state.deleteCache() } }) { Text("Delete cached videos and artwork") }
     Text(if (state.busy) "Working…" else if (!idle) "Queued until idle" else state.status)
     Text("Estimated today on this device · Routine ${state.used}/${o.limit} · Search 0 (unused) · Pacific time")
@@ -83,48 +68,73 @@ internal fun YouTubeSettings(state: YouTubeState) {
     SettingsCheckRow("Protect sports videos · Hide scores also applies",o.protect) {
         if (idle) state.save(o.copy(protect=it))
     }
-    Text("Channels · ${o.channels.size}/50 · Verify the publisher’s official YouTube link before adding.")
+    Text("Channels · ${o.channels.count { it.enabled }} on · ${o.channels.size}/50 saved")
+    Text("Refresh checks preset IDs with YouTube and enables matches. Removed and switched-off channels stay off. Test links open YouTube outside the app and stop any IPTV preview.")
     var selected by remember { mutableStateOf("") }
     for ((group,publishers) in videoPublishers) {
         val heading = if (group==VideoGroup.Entertainment) "Movies and TV" else group.name
         Text(heading,style=MaterialTheme.typography.titleMedium)
         for (entry in o.channels.filter { it.group==group }) {
-            Row(Modifier.fillMaxWidth()) {
-                SettingsButton(enabled=idle,onClick={
-                    state.save(o.copy(channels=o.channels.map { if (it==entry) it.copy(enabled=!it.enabled) else it }))
-                }) { Text((o.labels[entry.id] ?: entry.id) + if (entry.enabled) " · On" else " · Off") }
-                SettingsButton(enabled=idle,onClick={
-                    state.save(o.copy(channels=o.channels-entry,labels=o.labels-entry.id,
-                        removed=o.removed + listOfNotNull(o.labels[entry.id]?.takeIf { it in publishers })))
-                }) { Text("Remove") }
+            val label = o.labels[entry.id] ?: entry.id
+            val preset = publishers.firstOrNull { it.id==entry.id || it.name==label }
+            SettingsButton(onClick={ selected=if (selected==entry.id) "" else entry.id }) {
+                Text(label + if (entry.enabled) " · On" else " · Off")
             }
+            if (selected != entry.id) continue
             Text(entry.id)
+            SettingsButton(onClick={ test(youtubeChannelLink(entry.id)) }) { Text("Test YouTube link") }
+            SettingsButton(enabled=idle,onClick={
+                state.save(o.copy(channels=o.channels.map { if (it==entry) it.copy(enabled=!it.enabled) else it }))
+            }) { Text(if (entry.enabled) "Disable" else "Enable") }
+            SettingsButton(enabled=idle,onClick={
+                selected=""
+                state.save(o.copy(channels=o.channels-entry,labels=o.labels-entry.id,
+                    removed=o.removed + listOfNotNull(preset?.name)))
+            }) { Text("Remove") }
+        }
+        for (publisher in publishers) {
+            val name = publisher.name
+            if (name in o.removed || name in o.labels.values || o.channels.any { it.id==publisher.id }) continue
+            val pending = when {
+                publisher.id.isEmpty() -> "ID unconfirmed · Off"
+                publisher.id in state.unmatched -> "Check failed · Off"
+                else -> "Check on refresh"
+            }
+            SettingsButton(onClick={ selected=if (selected==name) "" else name }) { Text("$name · $pending") }
+            if (selected != name) continue
+            Text(publisher.id.ifEmpty { "Unconfirmed handle · ${publisher.handle}" })
+            SettingsButton(onClick={ test(publisher.link) }) { Text("Test YouTube link") }
+            SettingsButton(onClick={ link(publisher.site,"https://${publisher.site}/") }) { Text("Publisher · ${publisher.site}") }
+            if (publisher.id.isNotEmpty()) {
+                SettingsButton(enabled=available && o.channels.size<50,onClick={
+                    state.action=VideoRequest.Refresh
+                }) { Text("Verify publishers and refresh") }
+            }
+            if (publisher.id.isEmpty() || publisher.id in state.unmatched) {
+                Text("Check the publisher’s official link before confirming this channel.")
+                SettingsButton(enabled=available && o.channels.size<50,onClick={
+                    state.action=VideoRequest.Verify(publisher.id,group,name,if (publisher.id.isEmpty()) publisher.handle else "")
+                    selected=""
+                }) { Text("I checked the link · Verify and enable") }
+            }
+            SettingsButton(enabled=idle,onClick={ selected=""; state.save(o.copy(removed=o.removed+name)) }) { Text("Remove") }
         }
         val custom = "Add $heading channel"
-        for (name in publishers.keys.filter { it !in o.removed && it !in o.labels.values } + custom) {
-            SettingsButton(enabled=idle,onClick={ selected=if (selected==name) "" else name }) {
-                Text(if (name==custom) custom else "$name · Unverified · Off")
-            }
-            if (selected != name) continue
-            key(name) {
-                var id by remember { mutableStateOf("") }
-                var handle by remember { mutableStateOf("") }
-                publishers[name]?.let { site ->
-                    SettingsButton(onClick={ link(site,"https://$site/") }) { Text("Publisher · $site") }
-                    SettingsButton(enabled=idle,onClick={ state.save(o.copy(removed=o.removed+name)) }) { Text("Remove suggestion") }
-                }
-                ProviderField(handle,{handle=it.trim().trimEnd('/').substringAfterLast('/')},
-                    if (name==custom) "YouTube @handle or enter ID below" else "Publisher’s YouTube @handle")
-                ProviderField(id,{id=it.trim().trimEnd('/').substringAfterLast('/')},"Channel ID (optional with handle)")
-                val validHandle = handlePattern.matches(handle)
-                val validId = channelIdPattern.matches(id)
-                val valid = (validHandle && (id.isEmpty() || validId)) || (name==custom && handle.isEmpty() && validId)
-                SettingsButton(enabled=available && o.channels.size<50 && valid,onClick={
-                    state.action=VideoRequest.Verify(id,group,if(name==custom) id else name,handle)
-                    selected=""
-                }) { Text("I checked the publisher link · Verify ID and enable") }
-            }
+        SettingsButton(onClick={ selected=if (selected==custom) "" else custom }) { Text(custom) }
+        if (selected==custom) key(custom) {
+            var id by remember { mutableStateOf("") }
+            var handle by remember { mutableStateOf("") }
+            ProviderField(handle,{handle=it.trim().trimEnd('/').substringAfterLast('/')},"YouTube @handle or enter ID below")
+            ProviderField(id,{id=it.trim().trimEnd('/').substringAfterLast('/')},"Channel ID (optional with handle)")
+            val validHandle = handlePattern.matches(handle)
+            val validId = channelIdPattern.matches(id)
+            val valid = (validHandle && (id.isEmpty() || validId)) || (handle.isEmpty() && validId)
+            SettingsButton(enabled=valid,onClick={ test(youtubeChannelLink(id.ifEmpty { handle })) }) { Text("Test YouTube link") }
+            SettingsButton(enabled=available && o.channels.size<50 && valid,onClick={
+                state.action=VideoRequest.Verify(id,group,handle.ifBlank { id },handle)
+                selected=""
+            }) { Text("I checked the publisher link · Verify ID and enable") }
         }
     }
-    if (o.removed.isNotEmpty()) SettingsButton(enabled=idle,onClick={ state.save(o.copy(removed=emptySet())) }) { Text("Restore suggestions") }
+    if (o.removed.isNotEmpty()) SettingsButton(enabled=idle,onClick={ state.save(o.copy(removed=emptySet())) }) { Text("Restore publishers") }
 }

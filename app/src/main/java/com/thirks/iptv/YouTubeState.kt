@@ -48,7 +48,10 @@ internal class YouTubeState(private val ctx: Context) {
     var busy by mutableStateOf(false)
     var status by mutableStateOf("")
     var used by mutableIntStateOf(0)
+    var unmatched by mutableStateOf(emptySet<String>())
+    var revision by mutableIntStateOf(0)
     var action by mutableStateOf<VideoRequest?>(null)
+    private var checked by mutableStateOf(emptyMap<Boolean,Long>())
     var last by mutableStateOf(emptyMap<Boolean,Long>())
     var retry by mutableLongStateOf(0L)
     var playing by mutableStateOf(false)
@@ -65,6 +68,7 @@ internal class YouTubeState(private val ctx: Context) {
             used = count(now)
             retry = local.getLong("retry",0)
             status = local.getString("error","").orEmpty()
+            checked = listOf(false,true).associateWith { local.getLong("check$it",0L) }
             last = listOf(false,true).associateWith { local.getLong("last$it",0L) }
             videos = VideoCache.read(ctx,now,options)
         }
@@ -73,11 +77,21 @@ internal class YouTubeState(private val ctx: Context) {
     }
 
     fun save(value: VideoOptions) {
+        persist(value)
+        revision++
+    }
+
+    private fun persist(value: VideoOptions) {
         require(value.valid())
         val changed = listOf(false,true).filter { options.ids(it) != value.ids(it) }
-        changed.forEach { local.edit().remove("last$it").apply(); last = last - it }
+        changed.forEach {
+            local.edit().remove("last$it").remove("check$it").apply()
+            last = last - it
+            checked = checked - it
+        }
         choices.edit().putString("options",gson.toJson(value)).apply()
         options = value
+        unmatched = unmatched.intersect((value.pendingDefaults(false)+value.pendingDefaults(true)).map { it.id }.toSet())
         videos = currentVideos(videos,System.currentTimeMillis(),options)
     }
 
@@ -117,8 +131,8 @@ internal class YouTubeState(private val ctx: Context) {
 
     fun next(movies: Boolean): Long? {
         val hours = options.hours(movies)
-        if (!enabled || hours == 0 || options.ids(movies).isEmpty()) return null
-        val due = last[movies]?.takeIf { it > 0 }?.plus(hours * 3600000L) ?: 0L
+        if (!enabled || hours == 0 || (options.ids(movies).isEmpty() && options.pendingDefaults(movies).isEmpty())) return null
+        val due = maxOf(last[movies] ?: 0L,checked[movies] ?: 0L).takeIf { it > 0 }?.plus(hours * 3600000L) ?: 0L
         return nextVideoRefresh(due,retry,used,options.limit,System.currentTimeMillis())
     }
 
@@ -139,7 +153,7 @@ internal class YouTubeState(private val ctx: Context) {
         val now = System.currentTimeMillis()
         val request = action
         val manual = request != null
-        val selected = options
+        var selected = options
         used = count(now)
         val retained = currentVideos(videos,now,selected)
         if (retained.size != videos.size) {
@@ -148,7 +162,7 @@ internal class YouTubeState(private val ctx: Context) {
             catch (_: java.io.IOException) { VideoCache.clear(ctx) }
         }
         val due = listOf(false,true).filter {
-            selected.ids(it).isNotEmpty() && (request == VideoRequest.Refresh || !manual && (next(it) ?: Long.MAX_VALUE) <= now)
+            (selected.ids(it).isNotEmpty() || selected.pendingDefaults(it).isNotEmpty()) && (request == VideoRequest.Refresh || !manual && (next(it) ?: Long.MAX_VALUE) <= now)
         }
         if (due.isEmpty() && !manual) return
         busy = true
@@ -165,16 +179,33 @@ internal class YouTubeState(private val ctx: Context) {
                         else System.currentTimeMillis() + seconds.coerceIn(60,86400)*1000)
                 }
             }
+            val pending = due.flatMap { selected.pendingDefaults(it) }.take(50-selected.channels.size)
+            if (pending.isNotEmpty()) {
+                status = "Checking ${pending.size} publishers with YouTube…"
+                val matched = withContext(Dispatchers.IO) { api.verifyDefaults(pending) }
+                if (options != selected) return
+                unmatched = (unmatched + pending.map { it.id }) - matched.map { it.id }.toSet()
+                if (matched.isNotEmpty()) {
+                    selected = selected.addDefaults(matched)
+                    persist(selected)
+                }
+            }
             when {
                 request == VideoRequest.Test -> {
                     withContext(Dispatchers.IO) { api.verify("@YouTube","") }
                     status = "Connected to YouTube"
                 }
                 request is VideoRequest.Verify -> {
-                    val id = withContext(Dispatchers.IO) { api.verify(request.handle,request.id) }
+                    val regional = videoPublishers[request.group]?.firstOrNull {
+                        it.id.isEmpty() && it.name==request.label && it.handle==request.handle
+                    }
+                    val id = withContext(Dispatchers.IO) {
+                        if (regional != null) api.verifyRegional(regional) else api.verify(request.handle,request.id)
+                    }
                     val group = request.group
                     val label = request.label.ifBlank { id }
                     if (selected.channels.any { it.id == id }) throw VideoFailure("Channel already added")
+                    unmatched = unmatched - id
                     save(selected.copy(channels = selected.channels + Subscription(id,group),
                         labels = selected.labels + (id to label)))
                     status = "Channel ID checked · added"
@@ -182,6 +213,13 @@ internal class YouTubeState(private val ctx: Context) {
                 due.isEmpty() -> status = "Enable a channel first"
                 else -> for (movies in due) {
                     val ids = selected.ids(movies)
+                    if (ids.isEmpty()) {
+                        // No verified defaults. Retry at the next scheduled interval, never every minute.
+                        local.edit().putLong("check$movies",now).apply()
+                        checked = checked + (movies to now)
+                        status = "No matching channels · check publisher links"
+                        continue
+                    }
                     val old = videos
                     val result = withContext(Dispatchers.IO) {
                         val fresh = api.refresh(ids,old,videoRegion(),now)
@@ -199,6 +237,7 @@ internal class YouTubeState(private val ctx: Context) {
                 }
             }
             if (due.isNotEmpty()) {
+                if (unmatched.isNotEmpty()) status += " · ${unmatched.size} publisher checks failed"
                 val current = videos
                 artwork = withContext(Dispatchers.IO) {
                     images.refresh(current,width,selected)
@@ -230,7 +269,7 @@ internal fun rememberYouTube(allowed: Boolean): YouTubeState {
     }
     SideEffect { state.width = width; state.available = allowed && !state.playing }
     LaunchedEffect(CloudSync.applied) { state.ready = false; state.load() }
-    LaunchedEffect(state.ready,allowed,state.enabled,state.options,state.action,state.playing) {
+    LaunchedEffect(state.ready,allowed,state.enabled,state.revision,state.action,state.playing) {
         if (!state.ready || !allowed || !state.enabled || state.playing) return@LaunchedEffect
         if (state.action == null) delay(15000)
         while (isActive) {

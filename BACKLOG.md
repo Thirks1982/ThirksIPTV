@@ -81,7 +81,7 @@ Follow ROADMAP.md phases 1–9; sync implemented, initial startup tuning shipped
 Use TEST_PLAN.md for targeted device checks. Older per-version checks and original feature proposals are retained in the archive, including partial acceptance review of 17 December and releases through 0.23.55. Consult specific historical sections only when a regression, decision conflict, migration or compatibility question requires it. No historical test status has been promoted to passed.
 
 ## Phase 4 — YouTube
-- [x] Phase 2 released separately. The [YouTube branch](docs/YOUTUBE.md) has opt-in Data API access, uploads, cached Home and detail rows, quota and spoiler controls. No publisher defaults are enabled.
+- [x] Phase 2 released separately. The [YouTube branch](docs/YOUTUBE.md) has opt-in Data API access, uploads, cached Home and detail rows, quota and spoiler controls. 0.23.70 adds 25 preset channel IDs checked on refresh, two regional candidates requiring confirmation and YouTube link tests.
 - [ ] Verify the 27 publishers, official trailers/highlights, video-specific thumbnails, policies, regional playback, quota, spoilers and device acceptance before distribution.
 
 ## Phase 5 — Gemini enrichment
