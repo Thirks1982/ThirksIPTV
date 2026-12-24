@@ -70,31 +70,45 @@ internal fun rememberVideoRows(): Map<HomeRow,List<YouTubeVideo>> {
     return result
 }
 
-// An explicit local filter. No provider record is linked, modified or sent to Google.
+// Filtering stays local. Only the separate external search action shares the query with YouTube.
 @Composable
 internal fun VideoFilter(group: VideoGroup, terms: List<String>, season: Int? = null,
-                         teams: Boolean = false, eventTime: Long? = null) {
+                         teams: Boolean = false, eventTime: Long? = null, ufcTitle: String? = null) {
     val state = LocalYouTube.current ?: return
-    if (!state.ready || !state.enabled || state.videos.isEmpty()) return
+    if (!state.ready || !state.enabled) return
     val ids = state.options.channels.filter { it.enabled && it.group == group }.map { it.id }.toSet()
-    if (ids.isEmpty()) return
-    var show by remember(terms,season) { mutableStateOf(false) }
+    val searchTnt = ufcTitle != null && TNT_FIGHT_SPORTS in ids
+    if (ids.isEmpty() || (state.videos.isEmpty() && !searchTnt)) return
+    var show by remember(terms,season,eventTime,ufcTitle) { mutableStateOf(false) }
     val label = if (teams) "My Teams" else terms.joinToString(" · ") + (season?.let { " · Season $it" } ?: "")
     HomeCommand(onClick={show=!show},modifier=homeFocus("filter")) {
         Text(if (show) "Hide YouTube results" else "Filter cached YouTube videos · $label")
     }
     if (show) {
         val items = state.videos
-        val results by produceState<List<YouTubeVideo>?>(null,items,ids,terms,season,eventTime) {
+        val results by produceState<List<YouTubeVideo>?>(null,items,ids,terms,season,eventTime,teams,ufcTitle) {
             value = withContext(Dispatchers.Default) {
-                items.filter { it.channel in ids && matchesVideo(it.title,terms,season,teams) &&
-                    (eventTime == null || kotlin.math.abs(it.published-eventTime) <= 21*DAY_MS) }
-                    .sortedByDescending { it.published }
+                if (group == VideoGroup.Entertainment)
+                    items.filter { it.channel in ids && matchesVideo(it.title,terms,season,teams) }
+                        .sortedByDescending { it.published }
+                else sportsVideoResults(items,ids,group,terms,teams,eventTime,ufcTitle)
             }
         }
         results?.let {
             if (it.isEmpty()) Text("No matching public uploads in cache")
             else VideoRow(it, group != VideoGroup.Entertainment)
+        }
+        if (searchTnt && ufcTitle != null) {
+            val ctx = LocalContext.current
+            var failed by remember { mutableStateOf(false) }
+            HomeCommand(onClick={
+                state.stop()
+                failed = runCatching {
+                    val url = tntFightSearch(terms,ufcTitle)
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))
+                }.isFailure
+            }) { Text("Search TNT Fight Sports on YouTube · Spoilers possible") }
+            if (failed) Text("Open YouTube or install a browser to search externally.")
         }
     }
 }

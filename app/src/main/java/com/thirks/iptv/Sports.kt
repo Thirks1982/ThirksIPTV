@@ -1283,7 +1283,7 @@ object Sports {
 
     fun duration(e: SportEvent) = if (e.kind == "football") 2 * 3600000L else 5 * 3600000L
 
-    private fun variants(team: String): List<String> {
+    internal fun variants(team: String): List<String> {
         val b = team.lowercase(Locale.ROOT)
             .replace(Regex("""\b(a?fc)\b"""), "")
             .replace(Regex("""\s+"""), " ")

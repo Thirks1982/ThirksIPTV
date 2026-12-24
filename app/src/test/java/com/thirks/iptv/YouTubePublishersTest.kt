@@ -15,9 +15,9 @@ class YouTubePublishersTest {
     private fun json(raw: String) = JsonParser.parseString(raw).asJsonObject
 
     @Test fun linksAreReadyBeforeConfiguration() {
-        assertEquals(listOf(7,7,13),videoPublishers.values.map { it.size })
-        assertEquals(27,all.map { it.link }.distinct().size)
-        assertEquals(25,pinned.map { it.id }.distinct().size)
+        assertEquals(listOf(7,8,13),videoPublishers.values.map { it.size })
+        assertEquals(28,all.map { it.link }.distinct().size)
+        assertEquals(26,pinned.map { it.id }.distinct().size)
         assertTrue(pinned.all { it.link == "https://www.youtube.com/channel/"+it.id })
         assertTrue(all.all { handlePattern.matches(it.handle) })
         assertThrows(IllegalStateException::class.java) { youtubeChannelLink("@foo?redirect=bad") }
@@ -35,9 +35,9 @@ class YouTubePublishersTest {
         val initial = VideoOptions()
         val candidates = initial.pendingDefaults(false)+initial.pendingDefaults(true)
         val enabled = initial.addDefaults(api.verifyDefaults(candidates))
-        assertEquals(13,enabled.ids(false).size)
+        assertEquals(14,enabled.ids(false).size)
         assertEquals(12,enabled.ids(true).size)
-        assertEquals(25,enabled.labels.size)
+        assertEquals(26,enabled.labels.size)
         assertTrue(enabled.valid())
         assertTrue(api.verifyDefaults(enabled.pendingDefaults(false)+enabled.pendingDefaults(true)).isEmpty())
         assertEquals(1,calls)

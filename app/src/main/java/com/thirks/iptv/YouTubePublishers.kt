@@ -30,6 +30,8 @@ internal fun youtubeChannelLink(value: String): String = when {
     else -> error("Invalid YouTube channel link")
 }
 
+internal const val TNT_FIGHT_SPORTS = "UC-hWvVvE-crFl5vg5G8QbqA"
+
 internal val videoPublishers = mapOf(
     VideoGroup.Football to listOf(
         VideoPublisher("Sky Sports Premier League","www.skysports.com","UCNAf1k0yIjyGu3k9BwAg3lg","@SkySportsPremierLeague"),
@@ -41,6 +43,7 @@ internal val videoPublishers = mapOf(
         VideoPublisher("Manchester United","www.manutd.com","UC6yW44UGJJBvYTlfC7CRg2Q","@manutd")
     ),
     VideoGroup.Combat to listOf(
+        VideoPublisher("TNT Fight Sports","www.tntsports.co.uk",TNT_FIGHT_SPORTS,"@TNTFightSports"),
         VideoPublisher("UFC","www.ufc.com","UCvgfXK4nTYKudb0rFR6noLA","@ufc",listOf("UFC - Ultimate Fighting Championship")),
         // No independent ID evidence for this regional channel. Do not substitute UFC Eurasia.
         VideoPublisher("UFC Europe","www.ufc.com","","@UFCEurope"),

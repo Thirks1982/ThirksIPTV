@@ -140,9 +140,11 @@ internal fun UfcFightDetails(entry: SportEvent, find: () -> Unit, close: () -> U
                             fights.firstOrNull()?.let { bout -> item { Text("Headliner · ${bout.first} v ${bout.second}") } }
                             item {
                                 val bout = fights.firstOrNull()
-                                val names = if (bout == null) listOf(event.title)
-                                    else listOf(bout.first.substringAfterLast(' '),bout.second.substringAfterLast(' '))
-                                VideoFilter(VideoGroup.Combat,names,eventTime=event.start)
+                                val names = if (bout == null) {
+                                    UfcData.cardKey(event.title).split('/').takeIf { it.size == 2 } ?: listOf(event.title)
+                                } else listOf(bout.first.trim().substringAfterLast(' '),bout.second.trim().substringAfterLast(' '))
+                                VideoFilter(VideoGroup.Combat,names,eventTime=event.start,
+                                    ufcTitle=event.title.takeIf { event.kind=="ufc" })
                             }
                             if (fights.isEmpty()) item { Text("Individual bouts unavailable from this listing.") }
                         }
