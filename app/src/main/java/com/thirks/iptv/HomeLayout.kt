@@ -83,7 +83,8 @@ internal data class HomeLayout(
     val slotOrder: List<String> = emptyList(),
     val hiddenPins: Set<String> = emptySet(),
     val carousel: HomeCarousel = HomeCarousel.Automatic,
-    val carouselCatalogue: String = ""
+    val carouselCatalogue: String = "",
+    val featuredFightsEnabled: Boolean = true
 ) {
     val slots: List<String> get() {
         val all = order.map { it.name } + pins.map { it.id }
@@ -119,10 +120,13 @@ internal data class HomeLayout(
             .putStringSet("hidden_pins",hiddenPins)
             .putString("carousel_source", carousel.name)
             .putString("carousel_catalogue", carouselCatalogue)
+            .putBoolean(FEATURED_FIGHTS_ENABLED, featuredFightsEnabled)
             .apply()
     }
 
     companion object {
+        const val FEATURED_FIGHTS_ENABLED = "featured_fights_enabled"
+
         fun load(ctx: Context): HomeLayout {
             val prefs = ctx.getSharedPreferences("home_football", 0)
             return fromPreferences(
@@ -139,7 +143,8 @@ internal data class HomeLayout(
                 slotOrder = prefs.getString("slot_order","").orEmpty().split(',').filter { it.isNotBlank() },
                 hiddenPins = prefs.getStringSet("hidden_pins",emptySet()).orEmpty(),
                 carousel = HomeCarousel.fromPreference(prefs.getString("carousel_source", null)),
-                carouselCatalogue = prefs.getString("carousel_catalogue", "").orEmpty()
+                carouselCatalogue = prefs.getString("carousel_catalogue", "").orEmpty(),
+                featuredFightsEnabled = prefs.getBoolean(FEATURED_FIGHTS_ENABLED, true)
             )
         }
 
@@ -187,6 +192,7 @@ internal fun CustomiseHome(
     var sizes by remember { mutableStateOf(layout.sizes) }
     var adding by remember { mutableStateOf(false) }
     var choosingCarousel by remember { mutableStateOf(false) }
+    var featuredFightsEnabled by remember { mutableStateOf(layout.featuredFightsEnabled) }
     var carousel by remember { mutableStateOf(layout.carousel) }
     var carouselCatalogue by remember { mutableStateOf(layout.carouselCatalogue) }
     var previewId by remember { mutableStateOf(HomeRow.Featured.name) }
@@ -289,6 +295,13 @@ internal fun CustomiseHome(
                             }
                         }
                     }
+                    item("featured-fights") {
+                        BrowseChip(selected = featuredFightsEnabled, onClick = {
+                            featuredFightsEnabled = !featuredFightsEnabled
+                        }) {
+                            Text(if (featuredFightsEnabled) "Featured fights on" else "Featured fights off")
+                        }
+                    }
                     item("default-size") {
                         Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
                             Text("Default card size")
@@ -314,6 +327,7 @@ internal fun CustomiseHome(
                                 defaultSize=HomeSize.Standard;sizes=emptyMap()
                                 order=HomeRow.entries.map{it.name}+pins.map{it.id}
                                 hidden=setOf(HomeRow.FavouriteLive);hiddenPins=emptySet()
+                                featuredFightsEnabled = true
                             }){Text("Reset layout")}
                         }
                     }
@@ -366,7 +380,7 @@ internal fun CustomiseHome(
         confirmButton = {
             SettingsButton(onClick = {
                 val updated = layout.copy(order = order.mapNotNull { id -> HomeRow.entries.firstOrNull { it.name==id } }, hidden = hidden, competitions = selected, selectionCustom = true,defaultSize=defaultSize,sizes=sizes,pins=pins,slotOrder=order,hiddenPins=hiddenPins,
-                    carousel=carousel,carouselCatalogue=carouselCatalogue)
+                    carousel=carousel,carouselCatalogue=carouselCatalogue,featuredFightsEnabled=featuredFightsEnabled)
                 updated.save(ctx)
                 save(HomeLayout.load(ctx))
             }) { Text("Save") }

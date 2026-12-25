@@ -37,7 +37,7 @@ internal class BackupData(private val ctx:Context) {
         fields(Part.UI,"theme",Kind.FLAG,"hideRecordings","autoHideMenu","fadeHeader")
         fields(Part.UI,"home_football",Kind.STRING,"position","league","rows","default_size","pinned_rows","slot_order","carousel_source","carousel_catalogue")
         fields(Part.UI,"home_football",Kind.SET,"competitions","hidden_rows","row_sizes","hidden_pins")
-        fields(Part.UI,"home_football",Kind.FLAG,"competition_selection_custom")
+        fields(Part.UI,"home_football",Kind.FLAG,"competition_selection_custom",HomeLayout.FEATURED_FIGHTS_ENABLED)
         fields(Part.GROUPS,"groups",Kind.FLAG,"hide_channel_placeholders")
     }
     private fun field(store:String,key:String)=

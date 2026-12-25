@@ -119,7 +119,8 @@ internal fun HomeFootball(
     }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var refreshedRows by remember(layout.competitions, ufcOnly, featured) { mutableStateOf<List<SportEvent>?>(null) }
-    var schedule by remember { mutableStateOf(emptyList<SportEvent>()) }
+    val showFeaturedFights = featured && layout.featuredFightsEnabled
+    var schedule by remember(showFeaturedFights) { mutableStateOf(emptyList<SportEvent>()) }
     val scheduled=refreshedRows ?: cached.fixtures
     var scores by remember { mutableStateOf(emptyMap<String,SportEvent>()) }
     val rows=remember(scheduled,scores) { scheduled.map { event ->
@@ -145,12 +146,12 @@ internal fun HomeFootball(
         }
     }
     val sportsDay = featuredSportsDay(now)
-    val boxing = remember(cached.boxing, schedule) {
-        combineBoxingCards((cached.boxing.filter { it.phase == "post" } + schedule + cached.boxing).distinctBy { it.id })
+    val boxing = remember(showFeaturedFights, cached.boxing, schedule) {
+        if (!showFeaturedFights) emptyList() else combineBoxingCards((cached.boxing.filter { it.phase == "post" } + schedule + cached.boxing).distinctBy { it.id })
     }
     var loaded by remember { mutableStateOf(false) }
-    LaunchedEffect(active, featured, sportsDay) {
-        if (active && featured && SportPolicy.read(ctx).allows(SportField.Boxing, BOXER)) {
+    LaunchedEffect(active, showFeaturedFights, sportsDay) {
+        if (active && showFeaturedFights && SportPolicy.read(ctx).allows(SportField.Boxing, BOXER)) {
             delay(1500)
             val newer = sportRead(emptyList<SportEvent>()) { Boxerbook.schedule(ctx) }
             awaitStableScroll()
@@ -165,13 +166,13 @@ internal fun HomeFootball(
             delay(30000)
         }
     }
-    LaunchedEffect(layout.competitions, active, dialog, ufcOnly, featured) {
+    LaunchedEffect(layout.competitions, active, dialog, ufcOnly, showFeaturedFights) {
         if (!active || dialog) return@LaunchedEffect
         if (cached.fixtures.isNotEmpty()) HomeDiagnostics.hit()
         while (true) {
             val results = sportRead(emptyList<SportEvent>()) {
                 if (ufcOnly) Sports.refreshHomeUfc(ctx, false) { isActive }
-                else Sports.homeSchedule(ctx,featured) { isActive }
+                else Sports.homeSchedule(ctx,showFeaturedFights) { isActive }
             }
             awaitStableScroll()
             // The dedicated UFC call returns only UFC. A failed fetch leaves a cached shelf usable.
@@ -220,7 +221,9 @@ internal fun HomeFootball(
         val football = remember(eligible, cached.teams, standings, coverage) {
             featuredFootball(eligible, cached.teams, standings, coverage)
         }
-        val fights = remember(rows, boxing, now) { featuredFights(rows + boxing, now) }
+        val fights = remember(showFeaturedFights, rows, boxing, now) {
+            if (showFeaturedFights) featuredFights(rows + boxing, now) else emptyList()
+        }
         val results = remember(eligible, cached.teams, standings) {
             featuredFootballResults(eligible, cached.teams, standings)
         }
