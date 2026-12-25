@@ -472,7 +472,7 @@ private object HomeCache {
     DisposableEffect(context) {
         val prefs = context.getSharedPreferences("home_football", 0)
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key in setOf("competitions", "competition_selection_custom", "rows", "hidden_rows", "position","default_size","row_sizes","pinned_rows","slot_order","hidden_pins","carousel_source","carousel_catalogue")) {
+            if (key == null || key in setOf("competitions", "competition_selection_custom", "rows", "hidden_rows", "position","default_size","row_sizes","pinned_rows","slot_order","hidden_pins","carousel_source","carousel_catalogue",HomeLayout.FEATURED_FIGHTS_ENABLED)) {
                 layout = HomeLayout.load(context)
             }
         }
@@ -482,11 +482,12 @@ private object HomeCache {
     val showFeatured = layout.visible(HomeRow.Featured)
     val showFeaturedSport = layout.visible(HomeRow.Sport)
     val showSports = showFeaturedSport || layout.visible(HomeRow.Teams) || layout.visible(HomeRow.Ufc)
-    val sportsCache by produceState(HomeSportsSnapshot(Sports.events, Sports.myTeams), showSports, showFeaturedSport) {
+    val showFeaturedFights = showFeaturedSport && layout.featuredFightsEnabled
+    val sportsCache by produceState(HomeSportsSnapshot(Sports.events, Sports.myTeams), showSports, showFeaturedFights) {
         if (showSports) {
             val cached = homeRow(Refresh.Sports, value) { withContext(Dispatchers.IO) { readHomeSportsCache(context) } }
             value = cached
-            if (showFeaturedSport) value = cached.copy(boxing = homeRow(Refresh.Sports, cached.boxing) { withContext(Dispatchers.IO) { readHomeBoxingCache(context) } })
+            if (showFeaturedFights) value = cached.copy(boxing = homeRow(Refresh.Sports, cached.boxing) { withContext(Dispatchers.IO) { readHomeBoxingCache(context) } })
         }
     }
     val needMovieTrending = layout.visible(HomeRow.TrendingMovies) ||
