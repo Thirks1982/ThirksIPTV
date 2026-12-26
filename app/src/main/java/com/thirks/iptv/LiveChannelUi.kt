@@ -52,7 +52,7 @@ internal fun LiveChannelDialog(title: String, onDismiss: () -> Unit,
 @Composable
 internal fun RecentLiveGuide(
     channels: List<Channel>, modifier: Modifier, playing: Channel?, quality: LiveQuality,
-    programmes: (Channel) -> List<Prog>, onSelect: (Channel) -> Unit, onHold: (Channel) -> Unit,
+    programmes: @Composable (Channel) -> List<Prog>, onSelect: (Channel) -> Unit, onHold: (Channel) -> Unit,
     returnFocus: String?, onFocusRestored: () -> Unit
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }

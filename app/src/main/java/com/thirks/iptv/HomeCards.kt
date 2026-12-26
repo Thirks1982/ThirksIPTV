@@ -105,15 +105,7 @@ internal fun HomeRecentChannels(
     LazyRow(state = homeRowState(), contentPadding = PaddingValues(if(compact) 2.dp else 4.dp),
         horizontalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 12.dp)) {
         items(channels, key = quality::key) { channel ->
-            val schedule by produceState(emptyList<Prog>(), channel, guideRevision, active) {
-                if (active) {
-                    val sources = guideSources(channel)
-                    value = withContext(Dispatchers.IO) {
-                        sources.firstNotNullOfOrNull { Epg.forChannel(it).takeIf(List<Prog>::isNotEmpty) }
-                            ?: Epg.forChannel(channel)
-                    }
-                }
-            }
+            val schedule = if (active) guideRows(channel, guideSources(channel)) else emptyList()
             val current = remember(schedule, now) { schedule.firstOrNull { now in it.start until it.stop } }
             val source = playing?.takeIf { quality.key(it) == quality.key(channel) } ?: channel
             val label = liveQualityLabel(source, quality.result(source), quality.hasCurrentFormat(source))

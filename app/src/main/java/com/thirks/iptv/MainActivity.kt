@@ -495,9 +495,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var timedOut by remember { mutableStateOf(false) }
     val liveIndex = rememberLiveChannels(liveQuality)
     fun eligible(c: Channel) = liveIndex.variants[liveIndex.key(c)].orEmpty()
-    fun liveGuide(c: Channel): List<Prog> =
-        eligible(c).firstNotNullOfOrNull { Epg.forChannel(it).takeIf(List<Prog>::isNotEmpty) } ?: Epg.forChannel(c)
-    fun liveNow(c: Channel, time: Long = System.currentTimeMillis()) =
+    @Composable fun liveGuide(c: Channel) = guideRows(c, eligible(c))
+    @Composable fun liveNow(c: Channel, time: Long = System.currentTimeMillis()) =
         liveGuide(c).firstOrNull { it.start <= time && time < it.stop }
 
     var playerDiagnostics by remember(playing) { mutableStateOf(false) }
@@ -920,7 +919,10 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             dismissButton={TextButton(onClick={stopPlayback()}) { Text("Stop playback") }})
     }
     fun step(d: Int) { val c = playing ?: return; if (c.type != "live") return; val l = liveIndex.rows; val i = liveIndex.positions[liveIndex.key(c)] ?: return; if (i >= 0) play(l[(i + d + l.size) % l.size]) }
-    LaunchedEffect(playing?.streamId) { val c = playing; if (c != null && c.type == "live" && Epg.now(c) == null) { if (withContext(Dispatchers.IO) { Epg.fetchShort(c) }) tick++ } }
+    LaunchedEffect(playing, Store.state.xtream) {
+        val c = playing ?: return@LaunchedEffect
+        if (c.type == "live" && homeRow(Refresh.Guide, false) { requestIO { Epg.now(c) == null && Epg.fetchShort(c) } }) tick++
+    }
     fun work(block: () -> Unit) { if(!busy) scope.launch { busy=true; status="Working..."; try { withContext(Dispatchers.IO) { block() }; status=Store.status; tick++ } catch(e: Exception) { status="Request failed. Check your source and connection." } finally { tick++; busy=false } } }
     val foreground = MovieProbe.foreground.value
     SideEffect {
@@ -1178,7 +1180,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         val linked=focusLinks.autoLinked(alert.event,live,liveQuality)
         val selected=linked ?: run {
             val confirmed=withContext(Dispatchers.Default) {
-                SportsChannelMatching.candidates(alert.event,live,alert.event.broadcasts.orEmpty(),emptyList(),Epg::forChannel)
+                SportsChannelMatching.candidates(alert.event,live,alert.event.broadcasts.orEmpty(),emptyList(),Epg.eventGuide(alert.event,live))
                     .filter{it.evidence==ChannelEvidence.Guide || it.evidence==ChannelEvidence.Broadcaster}
             }
             SportsChannelMatching.rank(confirmed,liveQuality).firstOrNull()?.channel
@@ -1238,7 +1240,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     }
     focusLink?.let{event->FocusLinkDialog(event,liveIndex.visible,liveQuality,focusLinks){focusLink=null}}
     focusWatch?.let { (event, isMain) ->
-        FixtureChannels(event, liveIndex.visible, play = { channel ->
+        FixtureChannels(event, liveIndex.visible, index = liveIndex, play = { channel ->
             if (focusSwitch(channel)) {
                 if (isMain) focusMainAttempt = event to channel
                 else focusMainAttempt = null
@@ -1722,7 +1724,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     PlaybackStatus()
                     val channel=playing
                     val live=channel?.type=="live"
-                    if(live && channel!=null) Text("Now: ${liveNow(channel)?.title ?: "No guide data"} · Next: ${Epg.next(channel)?.title ?: "-"}",
+                    if(live && channel!=null) Text("Now: ${liveNow(channel)?.title ?: "No guide data"} · Next: ${liveGuide(channel).firstOrNull { it.start > System.currentTimeMillis() }?.title ?: "-"}",
                         style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
                     if(!live) SeekBar(transport,seekableNow,false,seekFocus,{barFocused=it;if(it)focusLabel="Seek"},{interaction++},Modifier.fillMaxWidth())
                     @Composable fun PrimaryIcons() {
@@ -1760,7 +1762,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         }
     }
     if(full) { FullScreenPlayer(); return }
-    CompositionLocalProvider(LocalYouTube provides youtube) {
+    CompositionLocalProvider(LocalYouTube provides youtube, LocalLiveIndex provides liveIndex) {
     BoxWithConstraints(Modifier.fillMaxSize().glassBackdrop().onPreviewKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && playing != null && !isTelevision(ctx)) { full = !full; true } else if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && isTelevision(ctx)) { more=!more;true } else false }) {
         val tvLayout=isTelevision(ctx)
         val wide=tvLayout || maxWidth>=720.dp
@@ -2095,7 +2097,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 },tick,busy,{work{Store.refreshEpg()}},{selectLive(it, true)},
                     tv=tvLayout,playing=playing?.takeIf{it.type=="live"},onPreview={c->selectLive(c, false)},onStopPreview={stopPlayback()},
                     preview={mod->if(playing?.type=="live") VideoSurface(mod) else Box(mod,contentAlignment=Alignment.Center){Text("OK to preview",style=MaterialTheme.typography.labelMedium,color=muted)}},
-                    groupCommand={TvCommand(onClick={showGroups=true}){Text("Groups: "+when(category){null->"All";"★"->"Favourites";else->category.orEmpty().ifBlank{"Uncategorised"}},maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.widthIn(max=180.dp))}},isFavourite=::isLiveFavourite,onFavourite=::toggleLiveFavourite,programmes=::liveGuide,onChannelActions=::channelActions,channelKey=liveQuality::key,guideTarget=guideTarget,onGuideTargetReached={guideTarget=null; liveReturnFocus=null},previewAlert={ FocusPlayerBanner() }, previewCommands={ playing?.takeIf { it.type == "live" }?.let { FocusPlayerCommands(); LivePlayerCommands(it) } },onManageGroups={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"})
+                    groupCommand={TvCommand(onClick={showGroups=true}){Text("Groups: "+when(category){null->"All";"★"->"Favourites";else->category.orEmpty().ifBlank{"Uncategorised"}},maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.widthIn(max=180.dp))}},isFavourite=::isLiveFavourite,onFavourite=::toggleLiveFavourite,sources=::eligible,onChannelActions=::channelActions,channelKey=liveQuality::key,guideTarget=guideTarget,onGuideTargetReached={guideTarget=null; liveReturnFocus=null},previewAlert={ FocusPlayerBanner() }, previewCommands={ playing?.takeIf { it.type == "live" }?.let { FocusPlayerCommands(); LivePlayerCommands(it) } },onManageGroups={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"})
             }
 
             @Composable fun ColumnScope.GroupsPane() {
@@ -2320,7 +2322,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     }
                 }
                 if(episodes==null && shown.isEmpty()) Text(if(category=="new") "No provider addition dates available. Sync your provider in Settings." else "No matching content. Check group visibility or sync your provider in Settings.",color=muted)
-                if(tab=="Catch-up") playing?.let { c -> if(c.archiveDays>0) { val past=Epg.forChannel(c).filter{it.stop<System.currentTimeMillis()}.takeLast(20); LazyColumn(Modifier.heightIn(max=160.dp)) {items(past){g->Tile(SimpleDateFormat("EEE HH:mm",Locale.UK).format(g.start)+"  "+g.title){Store.client()?.let{play(c.copy(url=it.catchupUrl(c.streamId,g.start,(g.stop-g.start)/60000)))}}}} } }; Text(status) }
+                if(tab=="Catch-up") playing?.let { c -> if(c.archiveDays>0) { val past=archiveRows(c).filter{it.stop<System.currentTimeMillis()}.takeLast(20); LazyColumn(Modifier.heightIn(max=160.dp)) {items(past){g->Tile(SimpleDateFormat("EEE HH:mm",Locale.UK).format(g.start)+"  "+g.title){Store.client()?.let{play(c.copy(url=it.catchupUrl(c.streamId,g.start,(g.stop-g.start)/60000)))}}}} } }; Text(status) }
             }
             @Composable fun Content(mod: Modifier) { Column(mod) {
                 val match = homeMatch
@@ -2360,7 +2362,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         if (continueLive.isEmpty()) Text("Recently watched live channels appear here.", color = muted)
                         RecentLiveGuide(continueLive, Modifier.weight(1f),
                             playing?.takeIf { it.type == "live" && liveQuality.isPlayingSource(it) }, liveQuality,
-                            ::liveGuide, { selectLive(it, true) }, ::channelActions,
+                            { liveGuide(it) }, { selectLive(it, true) }, ::channelActions,
                             liveReturnFocus.takeIf { continueLive.isNotEmpty() }, { liveReturnFocus = null })
                     }
                     "LiveGuide" -> LiveGuidePane()
@@ -2372,7 +2374,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         { c -> liveMenu = LiveChannelMenu(c, LiveChannelPage.Actions, fullScreen = true, channelGuide = !wide) },
                         { stopPlayback() }, wantsPlay, { togglePlayback() },
                         { mod -> if(playing?.type=="live") VideoSurface(mod) else Box(mod, contentAlignment=Alignment.Center) { Text("Select a channel to watch",color=muted) } },
-                        channelKey=liveQuality::key, programmes=::liveGuide,
+                        channelKey=liveQuality::key, sources=::eligible,
                         qualitySources={ channel ->
                             val options = eligible(channel)
                             val source = playing?.takeIf { it in options && liveQuality.isPlayingSource(it) }
@@ -2403,7 +2405,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         val guideChannels = groupRows
                         GuideScreen(guideChannels,tick,busy,{ work { Store.refreshEpg() } },::choose,
                             tv=tvLayout,onPreview=::choose,isFavourite=::isLiveFavourite,onFavourite=::toggleLiveFavourite,
-                            programmes=::liveGuide,channelKey=liveQuality::key,showPreview=false,groupCommand=groupsButton,
+                            sources=::eligible,channelKey=liveQuality::key,showPreview=false,groupCommand=groupsButton,
                             onChannelActions={ liveMenu=LiveChannelMenu(it,LiveChannelPage.Actions,fullScreen=false) },
                             onManageGroups={ playerChannels=false;groupType="live";groupQuery="";groupReturn=tab;tab="Manage Groups" })
                     }
@@ -2534,7 +2536,7 @@ private fun PlaybackClock(channel:Channel, transport:PlaybackTransport, revision
     val format=remember { SimpleDateFormat("HH:mm",Locale.UK) }
     val end=when {
         full -> null
-        channel.type=="live" -> Epg.now(channel,now)?.stop
+        channel.type=="live" -> guideRows(channel).firstOrNull { now in it.start until it.stop }?.stop
         else -> finishAt(now,transport.duration,transport.currentPosition,speed)
     }
     val clock=format.format(java.util.Date(now))

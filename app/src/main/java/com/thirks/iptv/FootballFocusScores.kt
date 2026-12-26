@@ -10,15 +10,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** A single process-wide cache and request gate for all Focus subscriptions. */
 internal object FootballFocusScores {
     private data class Board(val rows: List<FocusMatch>, val stamp: Long, val retryAt: Long, val failures: Int)
     private val boards = boundedSportsMap<Pair<String, String>, Board>(96)
-    private val gate = Mutex()
+    private val gate = SharedReads<Pair<String,String>,Pair<List<FocusMatch>,Boolean>>(2)
 
     fun recent(now: Long): List<SportEvent> = synchronized(boards) {
         boards.values.filter { freshSports(now, it.stamp, 300_000L) }
@@ -27,15 +25,15 @@ internal object FootballFocusScores {
     }
 
     private suspend fun read(slug: String, date: String, seconds: Int): Pair<List<FocusMatch>, Boolean> =
-        gate.withLock {
+        gate.get(slug to date) {
             val key = slug to date
             val now = System.currentTimeMillis()
             val old = synchronized(boards) { boards[key] }
-            if (old != null && freshSports(now, old.stamp, seconds * 1000L)) return@withLock old.rows to true
+            if (old != null && freshSports(now, old.stamp, seconds * 1000L)) return@get old.rows to true
             if (now < (old?.retryAt ?: 0L) || !SportsRequests.ready(ESPN) || !SportsRequests.withinQuota(ESPN))
-                return@withLock emptyList<FocusMatch>() to false
+                return@get emptyList<FocusMatch>() to false
             val board = try {
-                val rows = withContext(Dispatchers.IO) { Sports.focusScoreboard(slug, date) }
+                val rows = requestIO { Sports.focusScoreboard(slug, date) }
                 Board(rows, System.currentTimeMillis(), 0, 0)
             } catch (cancelled: CancellationException) {
                 throw cancelled

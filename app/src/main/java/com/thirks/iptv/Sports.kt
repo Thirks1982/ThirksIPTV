@@ -142,9 +142,9 @@ object Sports {
     private const val day = 86400000L
     private const val resultWindow = 30 * day
     private lateinit var teamsFile: File
-    private val iso get() = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
-    private val espnIsoShort get() = SimpleDateFormat("yyyy-MM-dd'T'HH:mm'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
-    private val espnDateRange get() = SimpleDateFormat("yyyyMMdd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+    private val iso by UtcFormat("yyyy-MM-dd'T'HH:mm:ss")
+    private val espnIsoShort by UtcFormat("yyyy-MM-dd'T'HH:mm'Z'")
+    private val espnDateRange by UtcFormat("yyyyMMdd")
 
     @Volatile var events: List<SportEvent> = emptyList(); private set
     @Volatile var updated = 0L; private set
@@ -190,11 +190,11 @@ object Sports {
             c.inputStream.bufferedReader().use { JsonParser.parseString(it.readText()).asJsonObject } } finally { c.close() }
     }
 
-    private val dbLock = Any()
+    private val dbReads = ProviderReads<String, JsonObject>(2)
     private val dbCache = boundedSportsMap<String,Pair<Long,JsonObject>>(32)
-    internal fun tsdbApi(path: String, ttl: Long = 3600000L): JsonObject = synchronized(dbLock) {
+    internal fun tsdbApi(path: String, ttl: Long = 3600000L): JsonObject = dbReads.read(path) {
         val now = System.currentTimeMillis()
-        dbCache[path]?.takeIf { freshSports(now,it.first,ttl) }?.let { return@synchronized it.second }
+        dbCache[path]?.takeIf { freshSports(now,it.first,ttl) }?.let { return@read it.second }
         check(SportsRequests.ready(DB))
         val k = keys.first()
         fetchJson("https://www.thesportsdb.com/api/v1/json/$k/$path").also { dbCache[path] = now to it }
@@ -862,7 +862,11 @@ object Sports {
             (complete && historical.all { it != null })
     }
     private val competitionCache=java.util.concurrent.ConcurrentHashMap<String,Pair<Long,List<SportEvent>>>()
-    @Synchronized fun competitionFixtures(slug:String,force:Boolean):List<SportEvent> {
+    private val competitions = ProviderReads<String, List<SportEvent>>(2)
+    fun competitionFixtures(slug:String,force:Boolean):List<SportEvent> =
+        competitions.read(slug) { readCompetition(slug,force) }
+
+    private fun readCompetition(slug:String,force:Boolean):List<SportEvent> {
         val name=fixtureCompetitions[slug] ?: return emptyList()
         val old=competitionCache[slug]
         if(!force && old!=null && System.currentTimeMillis()-old.first<15*60000L) return old.second
@@ -1090,8 +1094,11 @@ object Sports {
         }.getOrNull()
     }
 
-    @Synchronized
-    fun matchDetails(ctx:Context,e:SportEvent,force:Boolean=false):MatchDetails? {
+    private val details = ProviderReads<String, MatchDetails?>(2)
+    fun matchDetails(ctx:Context,e:SportEvent,force:Boolean=false):MatchDetails? =
+        details.read(e.id) { loadMatchDetails(ctx, e, force) }
+
+    private fun loadMatchDetails(ctx:Context,e:SportEvent,force:Boolean):MatchDetails? {
         val group = "Match details · " + e.home + " v " + e.away
         fun log(request: String, response: String, failed: Boolean = false) {
             FixtureLog.add(FixtureTrace(group, request, response, failed))
@@ -1227,10 +1234,13 @@ object Sports {
         val horizon = now + 48 * 3600000L
         val found = HashMap<String, MutableList<Channel>>()
         val info = HashMap<String, Pair<Prog, String>>()
-        for (c in live) {
+        val channels = live.filter { c ->
             val tag = c.group + " " + c.name
-            if (!sportChan.containsMatchIn(tag) || notSport.containsMatchIn(tag)) continue
-            for (p in Epg.forChannel(c)) {
+            sportChan.containsMatchIn(tag) && !notSport.containsMatchIn(tag)
+        }
+        val guide = Epg.window(channels, GuideWindow(now,horizon))
+        for (c in channels) {
+            for (p in guide[c].orEmpty()) {
                 if (p.stop <= now || p.start >= horizon || !eventTitle.containsMatchIn(p.title)) continue
                 val key = p.title.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9 ]"), "").trim() + "|" + p.start / 600000L
                 found.getOrPut(key) { ArrayList() }.add(c)

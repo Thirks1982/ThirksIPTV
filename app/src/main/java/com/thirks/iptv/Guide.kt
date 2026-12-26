@@ -27,7 +27,7 @@ import kotlinx.coroutines.delay
     tv:Boolean=false,playing:Channel?=null,onPreview:(Channel)->Unit=play,onStopPreview:()->Unit={},
     preview:@Composable (Modifier)->Unit={ mod -> Box(mod,contentAlignment=Alignment.Center){Text("Press OK to watch")} },
     groupCommand:@Composable ()->Unit={},isFavourite:(Channel)->Boolean = { false },onFavourite:(Channel)->Unit={},onManageGroups:()->Unit={},
-    programmes:(Channel)->List<Prog> = { Epg.forChannel(it) }, previewAlert:@Composable ()->Unit = {}, previewCommands:@Composable RowScope.()->Unit = {},
+    sources:(Channel)->List<Channel> = { emptyList() }, previewAlert:@Composable ()->Unit = {}, previewCommands:@Composable RowScope.()->Unit = {},
     onChannelActions: (Channel) -> Unit = {}, channelKey: (Channel) -> String = LiveIdentity::source,
     guideTarget: String? = null, onGuideTargetReached: () -> Unit = {}, showPreview: Boolean = true
 ){
@@ -39,9 +39,18 @@ import kotlinx.coroutines.delay
     val end=start+3*3600000L
     val fmt=remember{SimpleDateFormat("HH:mm",Locale.UK)}
     val date=remember{SimpleDateFormat("EEE d MMM HH:mm",Locale.UK)}
-    val matched=remember(channels,revision,Epg.updated){Epg.matched(channels)}
-    fun nowFor(c: Channel, time: Long) = programmes(c).firstOrNull { it.start <= time && time < it.stop }
-    val visible=remember(channels,query){channels.filter{it.name.contains(query,true) || LiveIdentity.displayName(it).contains(query,true)}}
+    val matched by produceState(0, SnapshotKey(channels), Epg.generation.intValue) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Epg.matched(channels) }
+    }
+    val visible = if (query.isBlank()) channels else key(SnapshotKey(channels)) {
+        val results by produceState(emptyList<Channel>(),query) {
+            val term = query
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                channels.filter { it.name.contains(term,true) || LiveIdentity.displayName(it).contains(term,true) }
+            }
+        }
+        results
+    }
     val listState = rememberLazyListState()
     val targetFocus = remember { FocusRequester() }
     LaunchedEffect(guideTarget) {
@@ -59,9 +68,11 @@ import kotlinx.coroutines.delay
         }
     }
     var selected by remember{mutableStateOf<Pair<Channel,Prog>?>(null)}
-    var highlighted by remember(channels,start,query){mutableStateOf<Pair<Channel,Prog?>?>(null)}
+    var highlighted by remember(SnapshotKey(channels),start,query){mutableStateOf<Pair<Channel,Prog?>?>(null)}
     var searchOpen by remember{mutableStateOf(false)}
-    val fallback=remember(visible,now,revision,Epg.updated,tv){if(tv) visible.firstOrNull()?.let{it to nowFor(it,now)} else null}
+    val fallback = if (tv) visible.firstOrNull()?.let { c ->
+        c to guideRows(c,sources(c)).firstOrNull { now in it.start until it.stop }
+    } else null
     val active=if(tv) highlighted ?: fallback else null
     var optionsOpen by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(if(tv) 3.dp else 5.dp)){
@@ -121,10 +132,12 @@ import kotlinx.coroutines.delay
                     Row(Modifier.horizontalScroll(scroll)){repeat(6){Text(fmt.format(start+it*1800000L),Modifier.width(unit).padding(6.dp),color=Theme.accent)}}
                 }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=listState,verticalArrangement=Arrangement.spacedBy(if(tv) 2.dp else 3.dp)){
-                    items(visible, key=channelKey){c->
+                    items(visible, key=channelKey, contentType = { "timeline" }){c->
+                        val schedule = guideRows(c,sources(c),GuideWindow(start,end))
+                        val current = schedule.firstOrNull { now in it.start until it.stop }
                         Row(verticalAlignment=Alignment.CenterVertically){
                             var channelFocus by remember(c){mutableStateOf(false)}
-                            Row(Modifier.width(nameWidth).height(rowHeight).then(if (guideTarget == channelKey(c)) Modifier.focusRequester(targetFocus) else Modifier).onFocusChanged{channelFocus=it.isFocused;if(tv && it.isFocused) highlighted=c to nowFor(c,now)}.then(if(tv) Modifier.compactTvFocus(channelFocus, quiet = true, cornerRadius = 6.dp)
+                            Row(Modifier.width(nameWidth).height(rowHeight).then(if (guideTarget == channelKey(c)) Modifier.focusRequester(targetFocus) else Modifier).onFocusChanged{channelFocus=it.isFocused;if(tv && it.isFocused) highlighted=c to current}.then(if(tv) Modifier.compactTvFocus(channelFocus, quiet = true, cornerRadius = 6.dp)
                                 else Modifier.glass(RoundedCornerShape(6.dp),channelFocus)).selectWithHold({ if(tv) onPreview(c) else play(c) }, "Channel options", { onChannelActions(c) }).padding(if(tv) 3.dp else 5.dp),verticalAlignment=Alignment.CenterVertically){
                                 ChannelLogo(c,Modifier.size(if(tv) (rowHeight-8.dp).coerceIn(20.dp,Theme.tvLogoSize.dp) else 40.dp))
                                 Spacer(Modifier.width(5.dp))
@@ -132,7 +145,7 @@ import kotlinx.coroutines.delay
                             }
                             Row(Modifier.horizontalScroll(scroll)){
                                 Box(Modifier.width(timeline).height(rowHeight).background(Theme.base.copy(alpha=0.50f))){
-                                    val timeline=remember(c,revision,start,Epg.updated){programmes(c).filter{it.stop>start && it.start<end}}
+                                    val timeline=schedule
                                     if(timeline.isEmpty())Text("No programme data",Modifier.padding(8.dp),style=MaterialTheme.typography.labelSmall,color=Color.LightGray)
                                     timeline.forEach{p->
                                         val x=unit*((maxOf(p.start,start)-start)/1800000f)

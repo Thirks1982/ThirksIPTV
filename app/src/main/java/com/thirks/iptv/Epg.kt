@@ -16,7 +16,11 @@ import java.util.TimeZone
 
 object Epg {
     private val gson = Gson()
-    private val fmts = HashMap<String, SimpleDateFormat>()
+    private val fmts = object : ThreadLocal<HashMap<String, SimpleDateFormat>>() {
+        override fun initialValue() = HashMap<String, SimpleDateFormat>()
+    }
+    internal val generation = androidx.compose.runtime.mutableIntStateOf(0)
+    private data class CachedWindow(val id: String, val range: GuideWindow)
     private lateinit var file: File
     @Volatile private var db: android.database.sqlite.SQLiteDatabase? = null
     @Volatile private var programmeCount=0
@@ -24,8 +28,8 @@ object Epg {
     @Volatile var updated = 0L; private set
     @Volatile var status = "Not refreshed"; private set
     // Small bounded hot cache; never retain the entire XMLTV guide.
-    private fun newCache():MutableMap<String,List<Prog>> = object:LinkedHashMap<String,List<Prog>>(128,0.75f,true) {
-        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,List<Prog>>?)=size>DeviceMemory.budget.channels
+    private fun newCache():MutableMap<CachedWindow,List<Prog>> = object:LinkedHashMap<CachedWindow,List<Prog>>(128,0.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<CachedWindow,List<Prog>>?)=size>DeviceMemory.budget.channels
     }
     // Readers that started before publication can only populate the old cache.
     @Volatile private var hot = newCache()
@@ -80,6 +84,7 @@ object Epg {
         }
         metadata(d)
         db=d
+        generation.intValue++
         if(programmeCount>0) status="SQLite guide: ${channelKeys.size} channels, $programmeCount programmes"
         return d
     }
@@ -88,21 +93,52 @@ object Epg {
         appContext=ctx.applicationContext
         Thread { runCatching { ensureDb(ctx.applicationContext) }.onFailure { status="Guide database unavailable; refresh to retry" } }.start()
     }
-    fun forChannel(id:String):List<Prog> {
-        val key=norm(id)
-        if(key.isBlank() || key !in channelKeys) return emptyList()
-        val cache=hot
+    private val all = GuideWindow(Long.MIN_VALUE, Long.MAX_VALUE)
+    private fun read(ids: Set<String>, range: GuideWindow): Map<String, List<Prog>> {
+        val cache = hot
+        val d = db ?: return emptyMap()
+        val result = mutableMapOf<String, List<Prog>>()
         synchronized(cache) {
-            cache[key]?.let{return it}
-            val d=db ?: return emptyList()
-            val rows=runCatching { d.rawQuery("SELECT start,stop,title,description FROM programmes WHERE channel=? ORDER BY start",arrayOf(key)).use { c ->
-                buildList {while(c.moveToNext()) add(Prog(c.getLong(0),c.getLong(1),c.getString(2),c.getString(3)))}
-            } }.getOrDefault(emptyList())
-            cache[key]=rows
-            return rows
+            for (id in ids) cache[CachedWindow(id,range)]?.let { result[id] = it }
+        }
+        for (missing in (ids - result.keys).chunked(96)) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val placeholders = missing.joinToString(",") { "?" }
+            val rows = missing.associateWith { mutableListOf<Prog>() }
+            val args = missing + listOf(range.until.toString(), range.from.toString())
+            d.rawQuery("SELECT channel,start,stop,title,description FROM programmes WHERE channel IN ($placeholders) AND start<? AND stop>? ORDER BY channel,start", args.toTypedArray()).use { cursor ->
+                while (cursor.moveToNext()) rows.getValue(cursor.getString(0)).add(
+                    Prog(cursor.getLong(1), cursor.getLong(2), cursor.getString(3), cursor.getString(4)))
+            }
+            synchronized(cache) { rows.forEach { (id, values) -> cache[CachedWindow(id,range)] = values } }
+            result.putAll(rows)
+        }
+        return result
+    }
+    internal fun window(channels: List<Channel>, range: GuideWindow): Map<Channel, List<Prog>> {
+        val keys = channelKeys
+        val routes = channels.associateWith { c ->
+            norm(c.tvgId).takeIf { it.isNotBlank() && it in keys }
+                ?: norm("stream:${c.streamId}").takeIf { it in keys }
+        }
+        val rows = try { read(routes.values.filterNotNull().toSet(), range) }
+        catch (_: android.database.sqlite.SQLiteException) { Terminations.failed(Refresh.Guide); emptyMap() }
+        val fallback = short
+        return routes.mapValues { (c, id) ->
+            if (id == null) fallback[c.streamId].filter(range::overlaps) else rows[id].orEmpty()
         }
     }
-    fun forChannel(c:Channel)=forChannel(c.tvgId).ifEmpty{forChannel("stream:${c.streamId}")}.ifEmpty{short[c.streamId]}
+    fun forChannel(id:String):List<Prog> {
+        val key = norm(id)
+        if (key.isBlank() || key !in channelKeys) return emptyList()
+        return read(setOf(key), all)[key].orEmpty()
+    }
+    fun forChannel(c:Channel)=window(listOf(c),all)[c].orEmpty()
+    internal fun eventGuide(event: SportEvent, channels: List<Channel>): (Channel) -> List<Prog> {
+        val range = GuideWindow(event.start, event.start + Sports.duration(event))
+        val rows = window(channels, range)
+        return { rows[it].orEmpty() }
+    }
     fun now(id:String,t:Long=System.currentTimeMillis())=forChannel(id).firstOrNull{it.start<=t && t<it.stop}
     fun now(c:Channel,t:Long=System.currentTimeMillis())=forChannel(c).firstOrNull{it.start<=t && t<it.stop}
     fun next(id:String,t:Long=System.currentTimeMillis())=forChannel(id).firstOrNull{it.start>t}
@@ -113,7 +149,7 @@ object Epg {
     private fun time(s:String?):Long {
         val raw=s?.trim().orEmpty()
         for(pattern in listOf("yyyyMMddHHmmss Z","yyyyMMddHHmmssZ","yyyyMMddHHmmss")) {
-            val f=fmts.getOrPut(pattern){SimpleDateFormat(pattern,Locale.US).apply{isLenient=false;timeZone=TimeZone.getTimeZone("UTC")}}
+            val f=fmts.get()!!.getOrPut(pattern){SimpleDateFormat(pattern,Locale.US).apply{isLenient=false;timeZone=TimeZone.getTimeZone("UTC")}}
             val pos=java.text.ParsePosition(0); val d=f.parse(raw,pos)
             if(d!=null && pos.index==raw.length)return d.time
         };return 0
@@ -133,7 +169,7 @@ object Epg {
     fun fetchShort(c:Channel):Boolean {
         val x=Store.state.xtream ?: return false
         if(c.streamId.isBlank()) return false
-        return short.fetch(c.streamId) {
+        val fetched = short.fetch(c.streamId) {
             val u="${x.host.trim().trimEnd('/')}/player_api.php?username=${URLEncoder.encode(x.user,"UTF-8")}&password=${URLEncoder.encode(x.pass,"UTF-8")}&action=get_short_epg&stream_id=${c.streamId}&limit=12"
             val conn=HttpExchange(URL(u)); conn.connectTimeout=10000; conn.readTimeout=15000
             conn.use {
@@ -144,6 +180,8 @@ object Epg {
                 }
             }
         }
+        if (fetched) generation.intValue++
+        return fetched
     }
     private const val refreshInterval = 6 * 60 * 60_000L
     private val automaticAttempt = java.util.concurrent.atomic.AtomicLong()
@@ -221,6 +259,7 @@ object Epg {
                 programmeCount=n
                 channelKeys=keys
                 updated=stamp
+                generation.intValue++
             }
             status="XMLTV refreshed: ${channelKeys.size} channels, ${count()} programmes"
         }catch(e:Exception){status="XMLTV refresh failed (${e.javaClass.simpleName}); previous guide retained"}

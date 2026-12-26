@@ -69,7 +69,9 @@ object Ratings {
         }.orEmpty()
     }
     private val trendingAttempts = LongArray(2)
-    @Synchronized fun trending(series:Boolean): List<TrendingTitle> {
+    private val trends = ProviderReads<Pair<Boolean,String>, List<TrendingTitle>>(2)
+    fun trending(series:Boolean): List<TrendingTitle> = trends.read(series to tmdbKey) { readTrending(series) }
+    private fun readTrending(series:Boolean): List<TrendingTitle> {
         val key=tmdbKey
         if(key.isBlank()) return emptyList()
         val kind=if(series) "tv" else "movie"

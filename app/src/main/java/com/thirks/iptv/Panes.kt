@@ -77,7 +77,7 @@ private val blue: Color get() = Theme.accent
 @Composable internal fun LiveBrowser(index: LiveChannelIndex, favourites: List<Channel>, isFavourite: (Channel) -> Boolean, wide: Boolean,
                             grp: String?, setGrp: (String?) -> Unit, chan: Channel?, setChan: (Channel?) -> Unit,
                             onOpen: (Channel) -> Unit, onCatchUp: (Channel, Prog) -> Unit,
-                            onFav: (Channel) -> Unit, onChannelSelect: (Channel) -> Unit, onChannelActions: (Channel) -> Unit, onClosePreview: () -> Unit, previewPlaying: Boolean, onTogglePreview: () -> Unit, preview: @Composable (Modifier) -> Unit, channelKey: (Channel) -> String, programmes: (Channel) -> List<Prog>,
+                            onFav: (Channel) -> Unit, onChannelSelect: (Channel) -> Unit, onChannelActions: (Channel) -> Unit, onClosePreview: () -> Unit, previewPlaying: Boolean, onTogglePreview: () -> Unit, preview: @Composable (Modifier) -> Unit, channelKey: (Channel) -> String, sources: (Channel) -> List<Channel>,
                             qualitySources: (Channel) -> List<Channel>, qualityResult: (Channel) -> LiveQuality.Result?, isPlayingSource: (Channel) -> Boolean,
                             returnFocus: String?, onFocusRestored: () -> Unit,
                             previewAlert: @Composable () -> Unit, previewCommands: @Composable RowScope.() -> Unit, top: @Composable () -> Unit) {
@@ -105,7 +105,7 @@ private val blue: Color get() = Theme.accent
         }
         results
     }
-    fun nowFor(c: Channel) = System.currentTimeMillis().let { now -> programmes(c).firstOrNull { it.start <= now && now < it.stop } }
+    @Composable fun nowFor(c: Channel) = System.currentTimeMillis().let { now -> guideRows(c,sources(c)).firstOrNull { it.start <= now && now < it.stop } }
     val title = when (effective) { "*" -> "All channels"; "★" -> "Favourites"; null -> ""; else -> (effective ?: "").ifBlank { "Uncategorised" } }
     BackHandler(enabled = !wide && (chan != null || grp != null || q.isNotBlank())) { if (chan != null) setChan(null) else { setGrp(null); q = "" } }
     val selectedFocus = remember { FocusRequester() }
@@ -168,7 +168,7 @@ private val blue: Color get() = Theme.accent
         }
     }
     @Composable fun GuidePane(c: Channel, mod: Modifier) {
-        val now = System.currentTimeMillis(); val progs = programmes(c)
+        val now = System.currentTimeMillis(); val progs = guideRows(c,sources(c), GuideWindow(now/60000*60000-86400000L,Long.MAX_VALUE))
         val nowP = progs.firstOrNull { it.start <= now && now < it.stop }
         val later = progs.filter { it.start >= now }.take(10)
         val earlier = if (c.archiveDays > 0) progs.filter { it.stop <= now && it.start > now - 24 * 3600000L }.takeLast(10).reversed() else emptyList()
@@ -241,7 +241,7 @@ private val blue: Color get() = Theme.accent
             }
             if(!tv || Theme.tvDensity=="Large") chan?.let { c ->
                 Text("NOW & NEXT · ${LiveIdentity.displayName(c)}", color = blue, style = MaterialTheme.typography.labelMedium)
-                val upcoming = programmes(c).filter { it.stop > System.currentTimeMillis() }.take(6)
+                val upcoming = guideRows(c,sources(c)).filter { it.stop > System.currentTimeMillis() }.take(6)
                 if (upcoming.isEmpty()) Text("No guide data", color = muted)
                 else LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(upcoming) { g ->
@@ -274,10 +274,7 @@ private val blue: Color get() = Theme.accent
     val arch = remember(channels) { channels.filter { it.archiveDays > 0 } }
     var sel by remember { mutableStateOf<Channel?>(null) }
     val fmt = remember { SimpleDateFormat("EEE d MMM · HH:mm", Locale.UK) }
-    val past = remember(sel) {
-        val c = sel; val now = System.currentTimeMillis()
-        if (c == null) emptyList() else Epg.forChannel(c).filter { it.stop < now && it.start > now - c.archiveDays * 86400000L }.sortedByDescending { it.start }
-    }
+    val past = sel?.let { archiveRows(it).asReversed() }.orEmpty()
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Catch-up", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
         Text("Rewatch programmes that have already aired. Pick a channel that keeps an archive, then a programme. How far back you can go depends on your provider, and the programme list comes from your guide (up to 3 days kept).", color = muted, style = MaterialTheme.typography.bodySmall)

@@ -118,7 +118,7 @@ internal fun PlaybackRailAction(
 /** Channel browsing alongside the current mini-player surface. */
 @Composable internal fun PlayerChannelPicker(
     index: LiveChannelIndex, playing: Channel, quality: LiveQuality, favourites: List<Channel>,
-    currentProgramme: (Channel) -> String?, select: (Channel) -> Unit, close: () -> Unit,
+    currentProgramme: @Composable (Channel) -> String?, select: (Channel) -> Unit, close: () -> Unit,
     modifier: Modifier = Modifier,
     guide: @Composable (List<Channel>, @Composable () -> Unit) -> Unit
 ) {

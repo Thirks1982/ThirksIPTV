@@ -128,7 +128,12 @@ internal object SportsChannelMatching {
         }
     }
 
-    private fun channelService(c: Channel) =
+    private data class Record(val territory: String, val service: String)
+    // Weak keys leave ownership with the visible catalogue, never a global channel list.
+    private val records = java.util.Collections.synchronizedMap(java.util.WeakHashMap<Channel,Record>())
+    private fun record(c: Channel): Record = records[c] ?: Record(channelTerritory(c), computeService(c)).also { records[c] = it }
+    private fun channelService(c: Channel) = record(c).service
+    private fun computeService(c: Channel) =
         serviceName(regionalSuffix.replace(SportIdentity.canonical(LiveIdentity.displayName(c)),"")
             .replace(feedPrefix,"").replace(feedQualitySuffix,"")).replace(" ","")
 
@@ -166,7 +171,7 @@ internal object SportsChannelMatching {
         var availability = 0
         for (channel in channels) {
             if (!eligible(channel)) continue
-            val region = channelTerritory(channel)
+            val region = record(channel).territory
             val score = when {
                 region=="UK" && uk.any { listingMatch(channel,it,region) } -> 12
                 Sports.listedFixture(event,channel.name) -> if (region=="UK") 10 else 8
@@ -230,7 +235,7 @@ internal object SportsChannelMatching {
         return live.mapNotNull { channel ->
             if (!eligible(channel) || blockedService.containsMatchIn(channel.name)) return@mapNotNull null
             val listings = indexed[channelService(channel)] ?: return@mapNotNull null
-            val region = channelTerritory(channel)
+            val region = record(channel).territory
             val listing = listings.firstOrNull { coversRegion(it,region) } ?: return@mapNotNull null
             broadcasterMatch(channel,listing,region)
         }
@@ -252,7 +257,7 @@ internal object SportsChannelMatching {
         val indexedRights = rights.groupBy { serviceName(it.listing.service).replace(" ","") }
         return live.mapNotNull { c ->
             if (!eligible(c)) return@mapNotNull null
-            val region = channelTerritory(c)
+            val region = record(c).territory
             val service = if ((indexed.isNotEmpty() || indexedRights.isNotEmpty()) &&
                 !blockedService.containsMatchIn(c.name)) channelService(c) else ""
             val guide = programmes(c)

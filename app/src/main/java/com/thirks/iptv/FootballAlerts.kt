@@ -11,8 +11,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.Lifecycle
 import com.google.gson.Gson
 import kotlinx.coroutines.*
 
@@ -117,11 +115,25 @@ class FootballJob : JobService() {
 
 @Composable internal fun AlertMonitor() {
     val ctx = LocalContext.current.applicationContext
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle) {
-        while (true) {
-            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
-                withContext(Dispatchers.IO) { runCatching { FootballAlerts.poll(ctx,true) } }
+    val prefs = remember(ctx) { ctx.getSharedPreferences("fixture_alerts",0) }
+    var enabled by remember(prefs) { mutableStateOf(false) }
+    DisposableEffect(prefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { store, _ ->
+            enabled = store.all.isNotEmpty()
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        enabled = prefs.all.isNotEmpty()
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val active = enabled && MovieProbe.foreground.value
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        while (isActive) {
+            withContext(Dispatchers.IO) {
+                try { FootballAlerts.poll(ctx,true) }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { Terminations.failed(Refresh.Sports) }
+            }
             delay(30000)
         }
     }

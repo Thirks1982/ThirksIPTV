@@ -31,11 +31,13 @@ private data class WatchOptions(
 private data class WatchListings(val broadcasts: List<EventBroadcast>, val rights: List<CompetitionBroadcastRight>)
 private val watchListings = boundedSportsMap<SportEvent,WatchListings>(96)
 
+internal val LocalLiveIndex = staticCompositionLocalOf { LiveChannelIndex.Empty }
+
 @Composable
-internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel) -> Unit, close: () -> Unit) {
+internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel) -> Unit, index: LiveChannelIndex = LocalLiveIndex.current, close: () -> Unit) {
     val ctx = LocalContext.current.applicationContext
     val tv=isTelevision(ctx)
-    val quality = remember(ctx) { LiveQuality(ctx) }
+    val quality = remember(ctx,index) { LiveQuality(ctx).apply { publish(index) } }
     val links=remember(ctx){FocusChannelLinks(ctx)}
     val linkRevision=FocusChannelLinks.revision.intValue
     val event = remember(e) { Sports.broadcastEvent(e) }
@@ -120,9 +122,10 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
                 }
                 val guide = timedProviderCheck(6500) {
                     runInterruptible {
+                        val schedules = Epg.eventGuide(event,guideChannels)
                         SportsChannelMatching.candidates(event,guideChannels,broadcasts,rights) {
                             if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                            Epg.forChannel(it)
+                            schedules(it)
                         }
                     }
                 }
@@ -147,7 +150,7 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
     }
     val matches by produceState(emptyList<SportsChannelMatch>(),options,linkRevision,event,live) {
         value = withContext(Dispatchers.Default) {
-            val rankingQuality = LiveQuality(ctx)
+            val rankingQuality = LiveQuality(ctx).apply { publish(index) }
             SportsChannelMatching.rank(links.candidates(event,live,rankingQuality)+options?.matches.orEmpty(),rankingQuality)
                 .sortedBy(SportsChannelMatching::watchPriority)
                 .distinctBy { LiveIdentity.source(it.channel) }.take(40)

@@ -31,12 +31,12 @@ import kotlinx.coroutines.withContext
     val current=remember(event,team,revision,live){links.linked(event,team,live,quality)}
     val first=remember{FocusRequester()}
     LaunchedEffect(event,live){
-        options=withContext(Dispatchers.Default){SportsChannelMatching.candidates(event,live,event.broadcasts.orEmpty(),emptyList(),Epg::forChannel)}
+        options=withContext(Dispatchers.Default){SportsChannelMatching.candidates(event,live,event.broadcasts.orEmpty(),emptyList(),Epg.eventGuide(event,live))}
         try {
             options=withContext(Dispatchers.IO){
                 val listings=SportsMetadata.broadcasters(ctx,event)
                 val rights=SportsMetadata.rights(ctx,event)
-                SportsChannelMatching.candidates(event,live,listings,rights,Epg::forChannel)
+                SportsChannelMatching.candidates(event,live,listings,rights,Epg.eventGuide(event,live))
             }
         } catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
         catch(_:Exception){} finally {loading=false}
