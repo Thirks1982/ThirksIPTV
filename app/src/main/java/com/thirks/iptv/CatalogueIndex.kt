@@ -215,6 +215,10 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
             owner.manifests.keys.toList().filter { it !in urls }.forEach { owner.manifests.remove(it) }
             owner.pages.keys.toList().filter { it.addonUrl !in urls || Stremio.isHidden(it) }.forEach { owner.pages.remove(it) }
         }
+        // Count actual independent children, not the parent waiting for them.
+        suspend fun admitted(block: suspend () -> Unit) {
+            if (force) block() else WorkloadCoordinator.ordinary(block)
+        }
         if(force) Stremio.clearCatalogues()
         launch {
             val types=if(login!=null) listOf("movie","series") else if(playlist.isNotBlank()) listOf("playlist") else emptyList()
@@ -222,10 +226,14 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
                 val token="iptv|$login|$playlist|$type"
                 try {
                     if(force || due(token)) {
-                        withContext(Dispatchers.IO) {
-                            if(login!=null) Store.refreshVod(login,type) { ensureActive() }
-                            else if(Store.state.playlistUrl==playlist) Store.importPlaylist(playlist)
-                            stamp(token)
+                        admitted {
+                            val job = currentCoroutineContext()
+                            requestIO {
+                                if(login!=null) Store.refreshVod(login,type) { job.ensureActive() }
+                                else if(Store.state.playlistUrl==playlist) Store.importPlaylist(playlist)
+                                job.ensureActive()
+                                stamp(token)
+                            }
                         }
                         revision++
                     }
@@ -235,7 +243,7 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
             }
         }
         boundedForEach(urls.indices.toList(), DeviceMemory.budget.workers) { index ->
-            homeRow(Refresh.Catalogue, Unit) { refreshAddon(urls[index], force, index) }
+            admitted { homeRow(Refresh.Catalogue, Unit) { refreshAddon(urls[index], force, index) } }
         }
     }
 

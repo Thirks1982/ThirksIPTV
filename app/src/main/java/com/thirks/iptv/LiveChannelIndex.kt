@@ -43,7 +43,9 @@ internal class LiveChannelIndex(
     val grouped = visible.distinctBy { it.group to key(it) }
     val byGroup = grouped.groupBy { it.group }
     val groups = order.filter(byGroup::containsKey)
-    val sports = visible.filter(SportsChannelMatching::likelySportsGuide)
+    val bySource = buildMap {
+        for (channel in visible) if (channel.url.isNotBlank()) putIfAbsent(identities.source(channel),channel)
+    }
     fun resolve(old: Channel): Channel? {
         val id = identities.source(old)
         val options = variants[key(old)] ?: return null

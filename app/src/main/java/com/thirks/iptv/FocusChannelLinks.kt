@@ -32,8 +32,13 @@ internal class FocusChannelLinks(context:Context) {
     fun linked(event:SportEvent,team:String?,live:List<Channel>,quality:LiveQuality):Channel? {
         val saved=keys(event,team).firstNotNullOfOrNull{prefs.getString(it,null)} ?: return null
         val fields=saved.split('\n',limit=3)
-        val candidates=live.filter{it.type=="live" && it.url.isNotBlank() && quality.key(it)==fields[0]}
-        val original=live.firstOrNull{it.type=="live" && it.url.isNotBlank() && LiveIdentity.source(it)==fields.getOrNull(1)}
+        val index = quality.index.takeIf { it.visible === live }
+        val candidates = if (index != null) index.variants[fields[0]].orEmpty().filter { it.url.isNotBlank() }
+            else live.filter { it.type=="live" && it.url.isNotBlank() && quality.key(it)==fields[0] }
+        val original = fields.getOrNull(1)?.let { id ->
+            if (index != null) index.bySource[id]
+            else live.firstOrNull { it.type=="live" && it.url.isNotBlank() && LiveIdentity.source(it)==id }
+        }
         if (fields.getOrNull(2)=="exact" && original!=null) return original
         val variants=if(candidates.isNotEmpty())candidates else original?.let{quality.variants(it,live)}.orEmpty()
         return variants.firstOrNull()?.let{quality.preferred(it,variants)}

@@ -27,13 +27,18 @@ object StreamStats {
         override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) { dropped += droppedFrames }
     }
     private val metadata = VideoFrameMetadataListener { _, _, _, _ -> frames.incrementAndGet() }
-    fun attach(player: ExoPlayer) {
+    fun measure(player: ExoPlayer) {
+        frames.set(0)
+        lastTick = 0
+        measured = 0f
         player.setVideoFrameMetadataListener(metadata)
+    }
+    fun stopMeasuring(player: ExoPlayer) = player.clearVideoFrameMetadataListener(metadata)
+    fun attach(player: ExoPlayer) {
         player.addAnalyticsListener(analytics)
     }
     fun detach(player: ExoPlayer) {
         player.removeAnalyticsListener(analytics)
-        player.clearVideoFrameMetadataListener(metadata)
     }
     fun droppedFrames(): Int = dropped
     fun reset() { dropped = 0; measured = 0f; frames.set(0); lastTick = 0L; videoDecoder = ""; audioDecoder = "" }
@@ -46,6 +51,16 @@ object StreamStats {
     }
 
     /** Call about once a second while playing. */
+    internal fun qualityDescription(player: ExoPlayer, badges: List<String>): String {
+        val video = player.videoFormat ?: return ""
+        if (video.height <= 0 || video.width <= 0) return ""
+        val audio = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+            .flatMap { group -> (0 until group.length).mapNotNull { group.getTrackFormat(it).sampleMimeType } }.distinct()
+        return (badges + listOfNotNull("${video.width}×${video.height}",
+            video.frameRate.takeIf { it > 0 }?.let { "$it fps" },
+            video.bitrate.takeIf { it > 0 }?.let { "%.1f Mbps".format(it / 1e6) }) + audio).joinToString(" · ")
+    }
+
     fun describe(player: ExoPlayer): String {
         val now = System.currentTimeMillis()
         if (lastTick != 0L && now > lastTick) measured = frames.getAndSet(0) * 1000f / (now - lastTick) else frames.set(0)

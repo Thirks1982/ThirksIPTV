@@ -13,10 +13,11 @@ class PlaybackSwitchTest {
         val gate=MediaHandoff { now }
         var ticket=gate.retire()
         assertFalse(gate.localTransfer(provider))
-        repeat(25) { i ->
+        repeat(30) { i ->
             val source=item(i,if(i==0) "movie" else "live")
             gate.opening(ticket,source,provider)
             assertTrue(gate.acquire(ticket))
+            assertFalse(gate.drained())
             assertEquals(source,gate.outcome(true))
             assertNull(gate.outcome(true))
             val old=ticket
@@ -25,6 +26,9 @@ class PlaybackSwitchTest {
             now+=1000
             assertFalse(gate.localTransfer(provider))
             gate.released()
+            assertTrue(gate.drained())
+            assertTrue(gate.awaitRelease(ticket,cooldown=false))
+            assertFalse(gate.awaitRelease(old,cooldown=false))
             assertFalse(gate.clear())
             now+=750
             assertTrue(gate.awaitRelease(ticket))

@@ -64,8 +64,9 @@ internal class MediaHandoff(private val clock:()->Long={System.nanoTime()/1_000_
     }
     @Synchronized fun cooling() { releasedAt=clock() }
     @Synchronized fun clear()=pending==0 && (releasedAt?.let { clock()-it>=750 } ?: true)
-    suspend fun awaitRelease(ticket:Long):Boolean = withTimeoutOrNull(22000L) {
-        while(current(ticket) && !clear()) delay(50)
+    @Synchronized fun drained() = pending == 0
+    suspend fun awaitRelease(ticket:Long, cooldown:Boolean = true):Boolean = withTimeoutOrNull(22000L) {
+        while(current(ticket) && !(if (cooldown) clear() else drained())) delay(50)
         current(ticket)
     } ?: false
 

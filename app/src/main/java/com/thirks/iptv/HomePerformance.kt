@@ -304,9 +304,9 @@ internal fun RefreshAfterStartup(startup:HomeStartup,catalogueIndex:CatalogueInd
             delay(1800)
         }
         if(request!=handledRequest) catalogueIndex.refresh(true)
-        else WorkloadCoordinator.ordinary { catalogueIndex.refresh(false) }
+        else catalogueIndex.refresh(false)
         handledRequest=request
-        while(true) { delay(30*60_000L); WorkloadCoordinator.ordinary { catalogueIndex.refresh(false) } }
+        while(true) { delay(30*60_000L); catalogueIndex.refresh(false) }
     }
     LaunchedEffect(catalogueIndex.revision,CloudSync.applied,playing) {
         if(!playing && (catalogueIndex.revision>0 || CloudSync.applied>0)) {
@@ -314,7 +314,7 @@ internal fun RefreshAfterStartup(startup:HomeStartup,catalogueIndex:CatalogueInd
             invalidate()
         }
     }
-    LaunchedEffect(tab) {
-        if(refreshAllowed && tab in listOf("Movies","Series") && !catalogueIndex.running) WorkloadCoordinator.ordinary { catalogueIndex.refresh(false) }
+    LaunchedEffect(tab,refreshAllowed) {
+        if(refreshAllowed && tab in listOf("Movies","Series") && !catalogueIndex.running) catalogueIndex.refresh(false)
     }
 }

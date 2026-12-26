@@ -10,6 +10,9 @@ Follow ROADMAP.md phases 1–9; sync implemented, initial startup tuning shipped
 
 ## Performance optimisation
 
+- [x] v0.24.0 candidate implements the phased performance changes. See [measurements](docs/PERFORMANCE.md).
+- [ ] Complete the [v0.24.0 device checks](TEST_PLAN.md#v0240-performance-candidate) before production release.
+
 ### Milestone 0A — Fire TV Home stability and unexpected termination diagnostics
 
 Highest priority within this phase. Include in the next planned performance test APK. Keep diagnostics device-local. Defer artwork resolution and cache increases until the Cube Gen 3 memory and stability checks pass.

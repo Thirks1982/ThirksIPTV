@@ -7,9 +7,14 @@ import android.util.Log
 /** Only fixed metric names and numbers leave the process. Enabled for an explicit ADB run. */
 internal object Perf {
     private const val TAG = "ThirksPerf"
-    @Volatile var enabled = false
-        private set
-    fun begin() { enabled = Log.isLoggable(TAG, Log.DEBUG) }
+    val enabled get() = Log.isLoggable(TAG, Log.DEBUG)
+    fun input(event: android.view.KeyEvent) {
+        if (event.action != android.view.KeyEvent.ACTION_DOWN || !enabled) return
+        val sent = event.eventTime
+        android.view.Choreographer.getInstance().postFrameCallback {
+            mark("input_frame_ms", SystemClock.uptimeMillis() - sent)
+        }
+    }
     fun mark(metric: String, value: Long = 1) {
         if (!enabled) return
         Trace.beginSection("Thirks.$metric")

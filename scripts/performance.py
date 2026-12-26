@@ -9,6 +9,9 @@ from pathlib import Path
 
 PKG = 'com.thirks.iptv'
 TAG = 'ThirksPerf'
+MARKERS = set('frame_ms resume_ms catalogue_ms home_ms request art_hit art_miss art_eviction '
+              'play_frame_ms rebuffer trim refresh_ms search_filter_ms input_frame_ms image_hit '
+              'image_load image_kb'.split())
 
 
 def shell(*args):
@@ -49,16 +52,16 @@ def sample():
                    [('java_kb', 'Java Heap'), ('native_kb', 'Native Heap'), ('graphics_kb', 'Graphics')]})
 
 
-def events(since):
+def events(since, until=math.inf):
     data = shell('logcat', '-d', '-v', 'epoch', '-b', 'main', '-b', 'events',
                  TAG + ':D', 'am_anr:I', 'am_crash:I', 'am_proc_died:I', "'*:S'")
     result = {}
     for line in data.splitlines():
-        if (number(r'^\s*([\d.]+)', line) or 0) < since:
+        if not since <= (number(r'^\s*([\d.]+)', line) or 0) < until:
             continue
         marker = re.search(r'ThirksPerf\s*:\s*([a-z_]+)=(\d+)$', line)
         event = re.search(r'am_(crash|anr|proc_died)\s*:', line)
-        if marker:
+        if marker and marker[1] in MARKERS:
             result.setdefault(marker[1], []).append(int(marker[2]))
         elif event and PKG in line:
             result.setdefault('os_' + event[1], []).append(1)
@@ -86,6 +89,9 @@ def report(data):
         print(key, '|', len(values), '|', summary(values))
     for key, values in data['events'].items():
         print(key, '|', len(values), '|', summary(values))
+    frames = data['events'].get('input_frame_ms', [])
+    if frames:
+        print('\nEstimated key to frame callback p95 (ms)', sorted(frames)[math.ceil(.95*len(frames))-1])
     print()
 
 
@@ -106,11 +112,16 @@ def capture(args):
     target = Path(args.output or args.mode + '.json')
     def save():
         data['samples'].append(sample())
-        data['events'] = events(start)
+        nonlocal cursor
+        # Commit complete seconds only, so rolling buffers cannot erase earlier samples.
+        until = int(shell('date', '+%s'))
+        for name, values in events(cursor, until).items():
+            data['events'].setdefault(name, []).extend(values)
+        cursor = until
         target.write_text(json.dumps(data, indent=2))
     try:
         shell('setprop', prop, 'DEBUG')
-        start = int(shell('date', '+%s')) + 1
+        cursor = int(shell('date', '+%s')) + 1
         time.sleep(1)
         if args.mode in ('baseline', 'optimised'):
             for _ in range(args.count):
@@ -121,7 +132,7 @@ def capture(args):
                         shell('input', 'keyevent', '3')
                         time.sleep(2)
                     since = int(shell('date', '+%s'))
-                    result = shell('am', 'start', '-W', '-n', PKG + '/.MainActivity')
+                    result = shell('am', 'start', '-W', '--activity-single-top', '-n', PKG + '/.MainActivity')
                     if 'Status: ok' not in result:
                         raise SystemExit('Activity launch failed')
                     time.sleep(args.settle)
@@ -140,6 +151,9 @@ def capture(args):
             while time.monotonic() < end:
                 time.sleep(min(30, max(0, end - time.monotonic())))
                 save()
+        for name, values in events(cursor).items():
+            data['events'].setdefault(name, []).extend(values)
+        target.write_text(json.dumps(data, indent=2))
     finally:
         shell('setprop', prop, old or "''")
     report(data)

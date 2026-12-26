@@ -87,3 +87,15 @@ Use the same provider, network, warmed cache and device for each comparison. Kee
 4. Compare large live/movie/series counts and groups. Interrupt refresh, switch account and retry. Verify cached rows survive failure. Check M3U comma titles, logos, groups and existing Xtream catch-up.
 5. Browse the guide while refreshing plain and gzip XMLTV. Interrupt after several batches and restart. Verify old guide and timestamp survive, then retry and verify replacement. Confirm failed short EPG retries immediately and valid empty replies cache for ten minutes.
 6. Check single-connection handoff, live HLS, VOD and resume. Verify TVmaze/TMDB rows, Not interested and the manual Google AI Settings connection check.
+
+## v0.24.0 performance candidate
+
+Use [the measurement guide](docs/PERFORMANCE.md) on the Cube Gen 3 with the same catalogue, Add ons, settings and network. Capture v0.23.73 before upgrading. Repeat on a low-memory Fire TV and mobile where available. Record failures and missing measurements separately.
+
+- [ ] Verify certificate and increasing version code. Upgrade without uninstalling. Confirm settings, profiles, hidden groups, manual channel links, preferred variants, artwork, favourites, history and resume positions survive restart.
+- [ ] Run 10 cold launches and 10 warm resumes per build. Compare median, p90 and range. Confirm cached Home is focusable and verify offline, empty provider, recovery and hidden rows. Target roughly 1.5 seconds to usable cached Home and 500 ms for surviving warm resumes.
+- [ ] Sweep Home and browse Movies, TV shows, Live, Guide and Sports Centre while refreshing. Search rapidly, back out, restore focus and switch accounts. Check no stale results, synchronous guide queries, EPG-triggered regrouping, ANRs or layout regressions. Target input p95 below 100 ms where measurable.
+- [ ] Check now, next, historical catch-up, short guide, guide replacement and DST boundaries. Check Football Focus, alert timing, spoiler preferences and quotas. Verify disabled alerts stay idle.
+- [ ] Smoke-test Live and VOD for 60 seconds each. Switch known-working channels 30 times and inspect provider connection counts. Test retries, VPN loss and consent, split routing, probes, TextureView startup handoff, SurfaceView, native playback and audio switches.
+- [ ] Run idle Home for two hours and playback for four hours. Review memory, process changes, pressure events, jank, rebuffering and device-local termination reports. Check pause, stop, replacement, forced process loss, progress resets and cloud conflict handling across devices.
+- [ ] Check mobile rotation, PiP, touch, accessibility and foldable resizing. Check gradients, accent, artwork detail, transparency and high-contrast focus on TV.

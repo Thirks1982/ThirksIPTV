@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
     private var playbackKeyLong=false
     private var backCloseLong=false
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        Perf.input(event)
         val back = event.keyCode==android.view.KeyEvent.KEYCODE_BACK
         if (back && isTelevision(this)) {
             val up = event.action==android.view.KeyEvent.ACTION_UP
@@ -175,7 +176,6 @@ class MainActivity : ComponentActivity() {
         CrashDiagnostics.event("Stop"); MovieProbe.foreground.value=false; MovieProbe.stop(); stopPlayback?.invoke(); CloudSync.exit(); VpnGuard.stop(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        Perf.begin()
         CrashDiagnostics.install(this)
         CrashDiagnostics.screen="Startup"
         Terminations.lifecycle(Life.Created)
@@ -504,7 +504,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var playerDiagnostics by remember(playing) { mutableStateOf(false) }
     var diagnostics by remember(playing) { mutableStateOf(false) }
     val clockRevision = remember { mutableIntStateOf(0) }
-    DisposableEffect(player) {
+    DisposableEffect(player,liveQuality) {
         val listener = object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 if (events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_VIDEO_SIZE_CHANGED,
@@ -557,6 +557,9 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var locations by remember { mutableStateOf(false) }
     var directAllowed by remember { mutableStateOf(false) }
     val mediaHandoff = remember { MediaHandoff() }
+    val okUpstream = remember(okClient,streamAgent) {
+        androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(okClient).setUserAgent(streamAgent.trim().ifBlank { null })
+    }
     var focusDrain by remember { mutableStateOf(false) }
     fun holdForVpn(wait:VpnWait) {
         mediaHandoff.retire(focusDrain)
@@ -585,14 +588,16 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         playbackForbidden = false
         playbackError = ""; timedOut = false; providerReport=""; providerCheckId++
         pendingPrepare = null
-        val url = try { StreamUrl.resolve(c, Store.state.xtream, focusPlayback?.format ?: liveFormat) } catch (_: Exception) {
-            playbackError = "Invalid stream address. Refresh the catalogue and retry."; return
-        }
         val ticket = mediaHandoff.retire(focusDrain)
         startingOnTexture = false
         native.stop()
         player.stop()
         player.clearMediaItems()
+        liveQuality.finish()
+        val url = try { StreamUrl.resolve(c, Store.state.xtream, focusPlayback?.format ?: liveFormat) } catch (_: Exception) {
+            playbackError = "Invalid stream address. Refresh the catalogue and retry."
+            return
+        }
 
         fun prepare() {
             try {
@@ -611,7 +616,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 http.setUserAgent(streamAgent.trim().ifBlank { null })
                 requestDiagnostic = "Format: " + (if(url.substringBefore('?').endsWith(".m3u8",true)) "HLS" else if(url.substringBefore('?').endsWith(".ts",true)) "MPEG-TS" else "Auto/other") + " | User-Agent: " + if(streamAgent.isBlank()) "Default" else "Custom"
                 requestDiagnostic += " | Client: $networkClient"
-                val upstream: androidx.media3.datasource.DataSource.Factory = if(networkClient=="okhttp") androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(okClient).setUserAgent(streamAgent.trim().ifBlank { null }) else http
+                val upstream: androidx.media3.datasource.DataSource.Factory = if(networkClient=="okhttp") okUpstream else http
                 val item=MediaItem.fromUri(url)
                 val sourceFactory=DefaultMediaSourceFactory(ctx).setDataSourceFactory(mediaHandoff.track(if(cacheEnabled && c.type!="live") PlayerMemory.cachedFactory(ctx,upstream) else upstream, ticket))
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(audioLanguage.ifBlank { null }).setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,silentTest).build()
@@ -621,23 +626,25 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 if (startingOnTexture) {
                     surfaceGeneration++
                     pendingPrepare = {
-                        if (needsVpn && !VpnGuard.ready()) holdForVpn(VpnWait(c,position,autoplay))
-                        else player.prepare()
+                        if (mediaHandoff.current(ticket) && playing == c) {
+                            if (needsVpn && !VpnGuard.ready()) holdForVpn(VpnWait(c,position,autoplay))
+                            else player.prepare()
+                        }
                     }
                 } else player.prepare()
             } catch (e: Exception) { CrashDiagnostics.record("Playback setup", e); liveQuality.finish(failed = true); playbackError = "Playback setup failed (${e.javaClass.simpleName})." }
         }
-        if (!focusDrain) {
+        val cooldown = focusDrain
+        if (!cooldown && mediaHandoff.drained()) {
             prepare()
         } else {
-            liveQuality.finish()
             playbackState = Player.STATE_BUFFERING
             wantsPlay = autoplay
             scope.launch {
-                val released = mediaHandoff.awaitRelease(ticket)
+                val released = mediaHandoff.awaitRelease(ticket,cooldown)
                 if (!mediaHandoff.current(ticket) || playing != c) return@launch
                 when {
-                    !released -> playbackError = "Previous stream did not close in time. Retry or return to the main game."
+                    !released -> playbackError = "Previous stream did not close in time. Retry or return to the previous channel."
                     needsVpn && !VpnGuard.ready() -> holdForVpn(VpnWait(c, position, autoplay))
                     else -> {
                         focusDrain = false
@@ -753,10 +760,20 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             }
         }
     }
+    DisposableEffect(player, playerDiagnostics || diagnostics) {
+        val enabled = playerDiagnostics || diagnostics
+        if (enabled) StreamStats.measure(player)
+        onDispose { if (enabled) StreamStats.stopMeasuring(player) }
+    }
     LaunchedEffect(player, playing, engine, playerDiagnostics, diagnostics) {
         streamInfo = ""
         if (playing == null || nativeActive) avBadges = emptyList()
         var savedFormat=""
+        var lastTracks: androidx.media3.common.Tracks? = null
+        var lastVideo: androidx.media3.common.Format? = null
+        var lastAudio: androidx.media3.common.Format? = null
+        var lastBadges = emptyList<String>()
+        var qualityDescription = ""
         while (playing != null) {
             if (playerDiagnostics || diagnostics) {
                 streamInfo = try { StreamStats.describe(player) } catch (e: Exception) { CrashDiagnostics.record("Stream statistics", e); "Stream statistics unavailable"; }
@@ -775,19 +792,22 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             val video=player.videoFormat
             if (title?.type == "live" && nativeActive) {
                 val observed = native.observation()
-                if (observed != null) liveQuality.rendered()
+                if (observed != null) { Perf.frame(); liveQuality.rendered() }
                 liveQuality.sample(observed != null && wantsPlay && playbackState == Player.STATE_READY,
                     wantsPlay && playbackState == Player.STATE_BUFFERING, native.detectedHeight(),
                     observed?.description.orEmpty(), null)
             } else if (title?.type == "live") {
-                val audio = player.currentTracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
-                    .flatMap { group -> (0 until group.length).mapNotNull { group.getTrackFormat(it).sampleMimeType } }.distinct()
-                val details = avBadges + listOfNotNull(video?.height?.takeIf { it > 0 }?.let { "${video.width}×$it" },
-                    video?.frameRate?.takeIf { it > 0 }?.let { "$it fps" },
-                    video?.bitrate?.takeIf { it > 0 }?.let { "%.1f Mbps".format(it / 1e6) }) + audio
+                val tracks = player.currentTracks
+                if (video !== lastVideo || player.audioFormat !== lastAudio || tracks !== lastTracks || lastBadges != avBadges) {
+                    lastTracks = tracks
+                    lastVideo = video
+                    lastAudio = player.audioFormat
+                    if (player.playbackState == Player.STATE_READY) avBadges = StreamStats.badges(player)
+                    lastBadges = avBadges
+                    qualityDescription = StreamStats.qualityDescription(player, avBadges)
+                }
                 liveQuality.sample(player.isPlaying, wantsPlay && playbackState == Player.STATE_BUFFERING,
-                    video?.height ?: 0, details.takeIf { video != null && video.height > 0 && video.width > 0 }
-                        ?.joinToString(" · ").orEmpty(), StreamStats.droppedFrames())
+                    video?.height ?: 0, qualityDescription, StreamStats.droppedFrames())
             }
 
             if(title!=null && title.type=="movie" && video!=null && video.width>0 && video.height>0 && avBadges.isNotEmpty()) {
@@ -934,29 +954,30 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         if (c.type == "live" && homeRow(Refresh.Guide, false) { requestIO { Epg.now(c) == null && Epg.fetchShort(c) } }) tick++
     }
     fun work(block: () -> Unit) { if(!busy) scope.launch { busy=true; status="Working..."; try { withContext(Dispatchers.IO) { block() }; status=Store.status; tick++ } catch(e: Exception) { status="Request failed. Check your source and connection." } finally { tick++; busy=false } } }
+    var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }  // youtube id, title
     val foreground = MovieProbe.foreground.value
-    SideEffect {
-        WorkloadCoordinator.screen(foreground, startup.firstFrame && !startup.loadingCatalogue &&
-            (tab != "Home" || HomeDiagnostics.homeInteractive),
-            playing != null, full && playing != null)
-    }
-    val guideVisible = startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && !full &&
+    val interactive = startup.firstFrame && !startup.loadingCatalogue &&
+        (tab != "Home" || HomeDiagnostics.homeInteractive)
+    val hasPlayback = playing != null || trailerKey != null
+    val fullscreen = (full && playing != null) || trailerKey != null
+    SideEffect { WorkloadCoordinator.screen(foreground,interactive,hasPlayback,fullscreen) }
+    val guideVisible = interactive && foreground && !hasPlayback && !full &&
         (tab in setOf("Live TV", "Sports Centre", "Catch-up") || tab == "Home" && homeGuideVisible)
     LaunchedEffect(guideVisible) {
         if (!guideVisible) return@LaunchedEffect
         while (true) {
             delay(2000)
             WorkloadCoordinator.ordinary {
-            if (!busy && Store.client() != null && Epg.claimAutomaticRefresh()) {
-                val fromHome = tab == "Home"
-                withContext(Dispatchers.IO) {
-                    refreshing(Refresh.Guide) { homeRow(Refresh.Guide, Unit) {
-                        if (fromHome) HomeDiagnostics.track { Store.refreshEpg(onlyIfStale = true) }
-                        else Store.refreshEpg(onlyIfStale = true)
-                    } }
+                if (!busy && Store.client() != null && Epg.claimAutomaticRefresh()) {
+                    val fromHome = tab == "Home"
+                    requestIO {
+                        refreshing(Refresh.Guide) { homeRow(Refresh.Guide, Unit) {
+                            if (fromHome) HomeDiagnostics.track { Store.refreshEpg(onlyIfStale = true) }
+                            else Store.refreshEpg(onlyIfStale = true)
+                        } }
+                    }
+                    tick++
                 }
-                tick++
-            }
             }
             delay(15 * 60_000L)
         }
@@ -967,7 +988,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     val seriesState=catalogues.getValue("Series")
     PrepareCatalogue(movieState,catalogueIndex,visibleMovies,movieCatalogue)
     PrepareCatalogue(seriesState,catalogueIndex,visibleSeries)
-    RefreshAfterStartup(startup,catalogueIndex,tab,playing!=null) { tick++ }
+    RefreshAfterStartup(startup,catalogueIndex,tab,hasPlayback) { tick++ }
     fun libraryGroup(c:Channel):TitleGroup? {
         val id=watchTitleKey(c)
         return movieState.byId[id] ?: seriesState.byId[id]
@@ -999,7 +1020,6 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     var stremioOpen by remember { mutableStateOf<Channel?>(null) }   // a Stremio title opened from the Home watchlist
     var playbackMenu by remember(playing) { mutableStateOf(false) }
     var closeAppPrompt by remember { mutableStateOf(false) }
-    var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }  // youtube id, title
     val youtube = rememberYouTube(startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && trailerKey==null && !full)
     SideEffect { youtube.stop = { if (playing != null) stopPlayback() } }
     val releases = rememberReleases(startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && trailerKey==null && !full, tab=="Settings")
@@ -1160,7 +1180,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     }
     fun returnToFocusMain() {
         val main = footballFocus.main ?: return
-        val channel = main.channel?.let { saved -> liveIndex.visible.firstOrNull { liveQuality.sameSource(saved, it) } }
+        val channel = main.channel?.let { saved -> liveIndex.bySource[liveIndex.identities.source(saved)] }
         val failedMain = channel != null && playing?.let { liveQuality.sameSource(it, channel) } == true &&
             (timedOut || playbackError.isNotBlank()) && vpnWait == null
         if (channel == null || failedMain) focusWatch = main.event to true
