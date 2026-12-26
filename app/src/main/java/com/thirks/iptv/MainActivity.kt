@@ -132,15 +132,20 @@ class MainActivity : ComponentActivity() {
     override fun onTrimMemory(level:Int) {
         super.onTrimMemory(level)
         Terminations.trim(level)
-        if(level>=TRIM_MEMORY_RUNNING_LOW) trimCaches(level)
+        if(level>=TRIM_MEMORY_RUNNING_MODERATE) trimCaches(level)
     }
     override fun onLowMemory() { super.onLowMemory(); Terminations.trim(null); trimCaches(TRIM_MEMORY_COMPLETE) }
     private fun trimCaches(level:Int) {
         CrashDiagnostics.event("Trim $level")
+        WorkloadCoordinator.trim(level)
+        Perf.mark("trim", level.toLong())
+        trimHomeArtwork()
+        if(pressure(level) < Pressure.Low) return
+        Ratings.trimArtwork()
+        if(pressure(level) < Pressure.Critical) return
         imageLoader?.memoryCache?.clear()
         trimHomeCache()
         Epg.trimCache()
-        Ratings.trimArtwork()
         Stremio.clearIndexCaches()
         TitleStreams.clear()
     }
@@ -895,12 +900,18 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     fun step(d: Int) { val c = playing ?: return; if (c.type != "live") return; val l = liveRows(); val i = l.indexOfFirst { liveQuality.key(it) == liveQuality.key(c) }; if (i >= 0) play(l[(i + d + l.size) % l.size]) }
     LaunchedEffect(playing?.streamId) { val c = playing; if (c != null && c.type == "live" && Epg.now(c) == null) { if (withContext(Dispatchers.IO) { Epg.fetchShort(c) }) tick++ } }
     fun work(block: () -> Unit) { if(!busy) scope.launch { busy=true; status="Working..."; try { withContext(Dispatchers.IO) { block() }; status=Store.status; tick++ } catch(e: Exception) { status="Request failed. Check your source and connection." } finally { tick++; busy=false } } }
+    val foreground = MovieProbe.foreground.value
+    SideEffect {
+        WorkloadCoordinator.screen(foreground, startup.firstFrame && !startup.loadingCatalogue,
+            playing != null, full && playing != null)
+    }
     val guideVisible = startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && !full &&
         (tab in setOf("Live TV", "Sports Centre", "Catch-up") || tab == "Home" && homeGuideVisible)
     LaunchedEffect(guideVisible) {
         if (!guideVisible) return@LaunchedEffect
         while (true) {
             delay(2000)
+            WorkloadCoordinator.ordinary {
             if (!busy && Store.client() != null && Epg.claimAutomaticRefresh()) {
                 val fromHome = tab == "Home"
                 withContext(Dispatchers.IO) {
@@ -910,6 +921,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     } }
                 }
                 tick++
+            }
             }
             delay(15 * 60_000L)
         }
@@ -937,9 +949,11 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         Terminations.changed()
         CrashDiagnostics.playback=if(playing==null) "Idle" else engine
         CrashDiagnostics.event(CrashDiagnostics.screen)
-        while(isActive) {
-            delay(5000)
-            if(MovieProbe.foreground.value) Terminations.changed()
+    }
+    LaunchedEffect(foreground) {
+        if (foreground) while (isActive) {
+            delay(30000)
+            Terminations.changed()
         }
     }
     var returnHomeFromCatalogue by remember { mutableStateOf(false) }

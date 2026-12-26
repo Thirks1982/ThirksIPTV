@@ -21,16 +21,12 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val homeSportWork=Semaphore(2)
 private suspend fun <T> sportRead(fallback:T,read:()->T):T {
-    while(HomeDiagnostics.navigating()) delay(350)
-    return homeSportWork.withPermit {
+    return WorkloadCoordinator.ordinary {
         try { withContext(Dispatchers.IO) { refreshing(Refresh.Sports) { HomeDiagnostics.track(read) } } }
         catch(e:CancellationException) { throw e }
         catch(e:Exception) { Terminations.failed(Refresh.Sports); fallback }

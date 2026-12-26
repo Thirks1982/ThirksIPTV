@@ -47,6 +47,9 @@ internal fun retainReports(newest: String, old: String) =
 
 // One process session across Activity recreation. Only closed categories and numeric
 // measurements cross the persistence boundary. Never copy OS descriptions or traces.
+internal fun journalDue(previous: String?, next: String, elapsed: Long) =
+    previous != next || elapsed !in 0L until 25000L
+
 internal object Terminations {
     val launched = System.currentTimeMillis()
     val reports = MutableStateFlow("")
@@ -118,9 +121,14 @@ internal object Terminations {
         }
         reports.value = history
         val memory = ArrayDeque<String>()
+        var lastDetail: String? = null
+        var writtenAt = 0L
         for (signal in dirty) {
             val now = System.currentTimeMillis()
             val (state, detail) = snapshot()
+            if (!journalDue(lastDetail, detail, now - writtenAt)) continue
+            lastDetail = detail
+            writtenAt = now
             if (memory.size == 3) memory.removeFirst()
             memory.addLast("$now ${DeviceMemory.describe().substringAfter("Java MiB")}")
             val body = "$environment\nSession $launched · PID ${Process.myPid()} · saved $now\n$detail\nJava MiB / native\n${memory.joinToString("\n")}"

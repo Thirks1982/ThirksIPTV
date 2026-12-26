@@ -26,7 +26,6 @@ internal object HomeDiagnostics {
     @Volatile private var contentMs: Long? = null
     @Volatile private var heapMiB = 0L
 
-    @Volatile private var lastInput:Long?=null
     private var firstFrameMs:Long?=null
     @Volatile private var catalogueMs:Long?=null
     var previousStage:String?=null
@@ -77,8 +76,8 @@ internal object HomeDiagnostics {
     @Volatile private var history=""
     @Volatile private var activityStart=0L
     fun sportsReady()=catalogueMs!=null && SystemClock.elapsedRealtime()-activityStart >= (catalogueMs ?: 0L)+3000 && !navigating()
-    fun interacted() { lastInput=SystemClock.elapsedRealtime() }
-    fun navigating()=lastInput?.let { SystemClock.elapsedRealtime()-it < 1000 } == true
+    fun interacted() = WorkloadCoordinator.input()
+    fun navigating() = WorkloadCoordinator.navigating()
     private var hitsBefore=0
     private var requestsBefore=0
     fun begin(start:Long,settings:Boolean) {
@@ -215,9 +214,8 @@ internal fun rememberHomeArt(key: String?, active: Boolean, fetch: () -> Ratings
         }
         if (cached?.fresh(System.currentTimeMillis()) == true) return@LaunchedEffect
         delay(600)
-        while(Store.loadingCatalogue || HomeDiagnostics.navigating()) delay(350)
         val refreshed = homeRow(Refresh.Artwork, cached) {
-            withContext(Dispatchers.IO) { HomeArtworkCache.refresh(context, cacheKey, fetch) }
+            WorkloadCoordinator.ordinary { withContext(Dispatchers.IO) { HomeArtworkCache.refresh(context, cacheKey, fetch) } }
         }
         if (refreshed != null) artwork = refreshed.art
     }
@@ -294,11 +292,11 @@ internal fun RefreshAfterStartup(startup:HomeStartup,catalogueIndex:CatalogueInd
         val request=catalogueIndex.request
         if(request==handledRequest) {
             delay(1800)
-            while(HomeDiagnostics.navigating()) delay(400)
         }
-        catalogueIndex.refresh(request!=handledRequest)
+        if(request!=handledRequest) catalogueIndex.refresh(true)
+        else WorkloadCoordinator.ordinary { catalogueIndex.refresh(false) }
         handledRequest=request
-        while(true) { delay(30*60_000L); catalogueIndex.refresh(false) }
+        while(true) { delay(30*60_000L); WorkloadCoordinator.ordinary { catalogueIndex.refresh(false) } }
     }
     LaunchedEffect(catalogueIndex.revision,CloudSync.applied,playing) {
         if(!playing && (catalogueIndex.revision>0 || CloudSync.applied>0)) {
@@ -307,6 +305,6 @@ internal fun RefreshAfterStartup(startup:HomeStartup,catalogueIndex:CatalogueInd
         }
     }
     LaunchedEffect(tab) {
-        if(refreshAllowed && tab in listOf("Movies","Series") && !catalogueIndex.running) catalogueIndex.refresh(false)
+        if(refreshAllowed && tab in listOf("Movies","Series") && !catalogueIndex.running) WorkloadCoordinator.ordinary { catalogueIndex.refresh(false) }
     }
 }

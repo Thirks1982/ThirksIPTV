@@ -191,11 +191,12 @@ internal fun rememberReleases(allowed: Boolean, settingsOpen: Boolean): ReleaseS
         if (!state.ready || !allowed) return@LaunchedEffect
         if (state.manual.isEmpty()) {
             delay(7000)
-            while (CloudSync.checkingServices() || HomeDiagnostics.navigating()) delay(500)
+            while (CloudSync.checkingServices()) delay(500)
         }
         while (isActive) {
             state.clock = System.currentTimeMillis()
-            refreshing(Refresh.Releases) { state.refresh() }
+            if (state.manual.isEmpty()) WorkloadCoordinator.ordinary { refreshing(Refresh.Releases) { state.refresh() } }
+            else refreshing(Refresh.Releases) { state.refresh() }
             delay(60000)
         }
     }

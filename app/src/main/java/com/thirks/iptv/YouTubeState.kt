@@ -273,8 +273,9 @@ internal fun rememberYouTube(allowed: Boolean): YouTubeState {
         if (!state.ready || !allowed || !state.enabled || state.playing) return@LaunchedEffect
         if (state.action == null) delay(15000)
         while (isActive) {
-            while (CloudSync.checkingServices() || HomeDiagnostics.navigating()) delay(500)
-            refreshing(Refresh.YouTube) { state.update() }
+            while (CloudSync.checkingServices()) delay(500)
+            if (state.action == null) WorkloadCoordinator.ordinary { refreshing(Refresh.YouTube) { state.update() } }
+            else refreshing(Refresh.YouTube) { state.update() }
             delay(60000)
         }
     }
