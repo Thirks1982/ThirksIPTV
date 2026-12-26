@@ -34,6 +34,7 @@ internal object HomeDiagnostics {
     private val services=java.util.concurrent.ConcurrentHashMap<String,AtomicInteger>()
     private var window=true
     fun routed(host:String) {
+        Perf.mark("request")
         if(!window) return
         val service=when {
             host.endsWith(".espn.com") -> "ESPN"
@@ -96,9 +97,9 @@ internal object HomeDiagnostics {
         catalogueMs=null
         resumeMs=null
     }
-    fun firstFrame() { Terminations.completed(Stage.FirstFrame); firstFrameMs=SystemClock.elapsedRealtime()-activityStart }
-    fun resumed(start:Long) { resumeMs=SystemClock.elapsedRealtime()-start }
-    fun catalogueReady(start:Long) { Terminations.completed(Stage.Catalogue); catalogueMs=SystemClock.elapsedRealtime()-start }
+    fun firstFrame() { Terminations.completed(Stage.FirstFrame); firstFrameMs=SystemClock.elapsedRealtime()-activityStart; Perf.mark("frame_ms",firstFrameMs!!) }
+    fun resumed(start:Long) { resumeMs=SystemClock.elapsedRealtime()-start; Perf.mark("resume_ms",resumeMs!!) }
+    fun catalogueReady(start:Long) { Terminations.completed(Stage.Catalogue); catalogueMs=SystemClock.elapsedRealtime()-start; Perf.mark("catalogue_ms",catalogueMs!!) }
 
     fun request() { if (tracking.get() == true) requests.incrementAndGet() }
     fun hit() { hits.incrementAndGet() }
@@ -115,6 +116,7 @@ internal object HomeDiagnostics {
         if(recorded || activityStart==0L) return
         recorded=true
         val elapsed=SystemClock.elapsedRealtime()-activityStart
+        Perf.mark("home_ms",elapsed)
         val hitsAtLoad=hits.get()-hitsBefore
         val requestsAtLoad=requests.get()-requestsBefore
         val application=ctx.applicationContext
@@ -151,7 +153,7 @@ private object HomeArtworkCache {
     private val gson = Gson()
     private val refresh = Mutex()
     private val memory = object : LinkedHashMap<String, Entry>(32, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > 48
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = (size > 48).also { if(it) Perf.mark("art_eviction") }
     }
     @Synchronized fun trim() { memory.clear() }
     @Synchronized fun peek(key: String) = memory[key]
@@ -206,6 +208,7 @@ internal fun rememberHomeArt(key: String?, active: Boolean, fetch: () -> Ratings
     LaunchedEffect(cacheKey, active) {
         if (cacheKey == null || !active) return@LaunchedEffect
         val cached = withContext(Dispatchers.IO) { HomeArtworkCache.read(context, cacheKey) }
+        Perf.mark(if (cached == null) "art_miss" else "art_hit")
         cached?.let {
             HomeDiagnostics.hit()
             artwork = it.art

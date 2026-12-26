@@ -264,6 +264,7 @@ object Store {
         var expected=state
         val login=expected.xtream?.takeIf { it.host.isNotBlank() }
             ?: run { status="Failed: add Xtream login first"; return@withLock }
+        val started=System.nanoTime()
         val c=XtreamClient(login)
         val errors=mutableListOf<String>()
         fun fetch(type:String,load:()->List<Channel>) {
@@ -283,6 +284,7 @@ object Store {
         fetch("live",c::live); fetch("movie",c::movies); fetch("series",c::series)
         if(state!==expected) return@withLock
         runCatching { Epg.load(c,expected) }.onFailure { errors.add("guide") }
+        Perf.mark("refresh_ms",(System.nanoTime()-started)/1000000)
         if(state===expected) status = listOf("live", "movie", "series").joinToString(", ") { t -> "$t: ${expected.channels.count { it.type == t }}" } + if (errors.isEmpty()) "" else "; failed: ${errors.joinToString()} (previous data retained)"
     }
     internal fun refreshVod(account:Xtream,type:String,active:()->Unit = {}) {
