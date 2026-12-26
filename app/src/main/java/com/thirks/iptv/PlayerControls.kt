@@ -234,3 +234,5 @@ fun SeekBar(player: PlaybackTransport, seekable: Boolean, live: Boolean, focusRe
         }
     }
 }
+
+internal fun nextMinuteDelay(now: Long) = 60000L - now % 60000L

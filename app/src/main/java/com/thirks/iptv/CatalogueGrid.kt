@@ -50,7 +50,7 @@ internal fun ColumnScope.CatalogueGrid(
 ) {
     val scope=rememberCoroutineScope()
     val context=androidx.compose.ui.platform.LocalContext.current
-    val urls=remember { Addons.saved() }
+    val urls=remember(index.revision) { Addons.saved() }
     val enabled=state.source!=CatalogueSource.IPTV
     val term=query.trim()
     val searching=term.isNotEmpty()
@@ -61,7 +61,7 @@ internal fun ColumnScope.CatalogueGrid(
         if(!enabled || !searching) return@LaunchedEffect
         delay(350)
         state.grid.scrollToItem(0)
-        val requests=kotlinx.coroutines.sync.Semaphore(4)
+        val requests=kotlinx.coroutines.sync.Semaphore(2)
         coroutineScope {
             urls.forEach { url -> launch {
                 try {
@@ -90,18 +90,29 @@ internal fun ColumnScope.CatalogueGrid(
     val loaded=remember(cats,snapshot) { cats.filter { snapshot[it]?.titles?.isNotEmpty()==true } }
     val matchesFromAddons=results.toMap()
     val base=state.knownGroups
-    LaunchedEffect(term,base,matchesFromAddons) {
+    var enriched by remember(state) { mutableIntStateOf(0) }
+    // Resolve only matching listings during search. Reconcile the full browse
+    // snapshot once when leaving search, including navigation away from the grid.
+    DisposableEffect(state, searching) {
+        onDispose {
+            if (searching && enriched > 0) {
+                state.mappingRevision++
+                enriched = 0
+            }
+        }
+    }
+    LaunchedEffect(term,SnapshotKey(base),SnapshotKey(matchesFromAddons)) {
         if(term.isBlank()) return@LaunchedEffect
         delay(500)
         val candidates=withContext(Dispatchers.Default) {
             base.asSequence().flatMap { it.listings.asSequence() }.filter { it.identity.title.contains(term,true) }.toList()+
                 matchesFromAddons.flatMap { (cat,titles) -> titles.map { Listing(stremioChannel(it),cat,it) } }
         }
-        if(index.enrich(candidates,term)) state.mappingRevision++
+        if(index.enrich(candidates,term)) enriched++
     }
-    val groups by produceState(base,base,matchesFromAddons,term) {
+    val groups by produceState(base,SnapshotKey(base),SnapshotKey(matchesFromAddons),term,enriched) {
         value=base
-        if(matchesFromAddons.isEmpty()) return@produceState
+        if(term.isBlank() || matchesFromAddons.isEmpty() && enriched==0) return@produceState
         value=withContext(Dispatchers.Default) {
             val remote=Stremio.sorted(matchesFromAddons.keys.toList()).flatMap { cat ->
                 matchesFromAddons[cat].orEmpty().map { index.resolve(Listing(stremioChannel(it),cat,it)) }
@@ -113,34 +124,45 @@ internal fun ColumnScope.CatalogueGrid(
                 it.identity.nameKey in titles || it.identity.imdb in imdb || it.identity.tmdb in tmdb ||
                     it.identity.title.contains(term,true)
             } }
-            groupTitles((affected.flatMap { it.listings }+remote).distinctBy {
+            groupTitles((affected.flatMap { it.listings }.map(index::resolve)+remote).distinctBy {
                 Triple(it.catalog,Library.id(it.channel),it.channel.url to it.channel.group)
             })
         }
     }
     val source=state.source
-    val categories by produceState(emptyList<String>(),provider,source) {
+    val categories by produceState(emptyList<String>(),SnapshotKey(provider),source) {
         value=if(source==CatalogueSource.ADDONS) emptyList() else withContext(Dispatchers.Default) {
             val present=provider.mapTo(HashSet()) { it.group }
             Store.allGroups(kind).filter { it in present }
         }
     }
-    val recent=remember(category,Library.progressRevision.intValue) {
-        if(category=="history") Library.recent().map(::watchTitleKey) else emptyList()
+    val recent=remember(category,Library.historyRevision.intValue,CloudSync.applied) {
+        if(category=="history") firstPositions(Library.recent().map(::watchTitleKey)) else emptyMap()
     }
-    val visible by produceState(emptyList<Pair<TitleGroup,Listing>>(),groups,source,selected,category,query,favourites,watch,recent,loaded,provider,categories) {
-        if(query.isNotBlank()) delay(180)
+    val providerUrls by produceState<Set<String>?>(null, SnapshotKey(provider), kind) {
+        value = if (kind == "movie") withContext(Dispatchers.Default) { provider.mapTo(HashSet()) { it.url } } else null
+    }
+    val localReady by produceState("", term) {
+        if (term.isNotEmpty()) delay(180)
+        value = term
+    }
+    val visible by produceState(GridRows(emptyList()),SnapshotKey(groups),source,selected,category,term,localReady,
+            favourites,watch,recent,loaded,SnapshotKey(providerUrls),categories,SnapshotKey(matchesFromAddons)) {
+        if (localReady != term || kind=="movie" && providerUrls==null) return@produceState
+        val started = System.nanoTime()
+        val allowed = providerUrls
         value=withContext(Dispatchers.Default) {
             val watched=watch.mapTo(HashSet(),::watchTitleKey)
-            val allowed=if(kind=="movie") provider.mapTo(HashSet()) { it.url } else null
+            val catalogueOrder=firstPositions(loaded)
             val order=if(source==CatalogueSource.ADDONS || selected!=null) {
                 val positions=HashMap<StCat,Map<String,Int>>()
                 loaded.forEach { cat -> positions[cat]=snapshot[cat]!!.titles.mapIndexed { index,m -> m.id to index }.toMap() }
                 positions
             } else emptyMap()
-            val matches=groups.mapNotNull { group ->
+            val matches=groups.mapIndexedNotNull { i, group ->
+                if(i%256==0) ensureActive()
                 val candidates=if(category=="history" && group.listings.size>1)
-                    group.listings.sortedBy { recent.indexOf(Library.id(it.channel)).let { n -> if(n<0) Int.MAX_VALUE else n } }
+                    group.listings.sortedBy { recent[Library.id(it.channel)] ?: Int.MAX_VALUE }
                     else group.listings
                 val row=candidates.firstOrNull { item ->
                     val c=item.channel
@@ -156,9 +178,9 @@ internal fun ColumnScope.CatalogueGrid(
                 }
                 row?.let { group to it }
             }
-            when(category) {
+            GridRows(when(category) {
                 "new" -> matches.sortedByDescending { it.second.channel.addedAt }
-                "history" -> matches.sortedBy { recent.indexOf(Library.id(it.second.channel)) }
+                "history" -> matches.sortedBy { recent[Library.id(it.second.channel)] ?: -1 }
                 else -> if(searching) matches.sortedBy { (_,row) ->
                     val title=row.identity.title
                     when {
@@ -168,11 +190,12 @@ internal fun ColumnScope.CatalogueGrid(
                         else -> 3
                     }
                 } else if(order.isEmpty()) matches else matches.sortedWith(compareBy(
-                    { loaded.indexOf(it.second.catalog) },
+                    { it.second.catalog?.let(catalogueOrder::get) ?: -1 },
                     { order[it.second.catalog]?.get(it.second.channel.streamId) }
                 ))
-            }
+            })
         }
+        if (searching) Perf.mark("search_filter_ms", (System.nanoTime()-started)/1000000)
     }
     fun select(group:String?,cat:StCat?=null) {
         state.returnFocusId=null
@@ -245,7 +268,8 @@ internal fun ColumnScope.CatalogueGrid(
     val posterWidth=if(compactTv) CompactTvLayout.cataloguePosterWidth else Theme.posterWidth.dp
     LazyVerticalGrid(columns=GridCells.Adaptive(posterWidth),state=state.grid,modifier=Modifier.weight(1f),
         contentPadding=PaddingValues(vertical=if(compactTv) 2.dp else 6.dp)) {
-        itemsIndexed(visible) { position,(group,row) ->
+        val displayed = visible
+        itemsIndexed(displayed, key={ i, _ -> displayed.keys[i] }, contentType={ _, _ -> "poster" }) { position,(group,row) ->
             val card=remember(group,row) { group.card(row) }
             MediaCard(card.copy(name=row.channel.name),true,onFocused={ focus(card) },displayName=card.name,
                 modifier=if(position==restoreIndex) Modifier.focusRequester(restoreFocus) else Modifier,
@@ -305,7 +329,7 @@ private val groupingLock=kotlinx.coroutines.sync.Mutex()
     val pages=state.pages.toMap()
     val manifests=state.manifests.toMap()
     val version=state.mappingRevision
-    LaunchedEffect(provider,pages,manifests,version) {
+    LaunchedEffect(SnapshotKey(provider),SnapshotKey(pages),SnapshotKey(manifests),version) {
         if(state.knownGroups.isNotEmpty()) delay(250)
         val groups=withContext(Dispatchers.Default) {
             groupingLock.lock()
@@ -329,7 +353,7 @@ private val groupingLock=kotlinx.coroutines.sync.Mutex()
     }
     val groups=state.knownGroups
     val groupsLoaded=state.groupsLoaded
-    LaunchedEffect(groups,visible,groupsLoaded) {
+    LaunchedEffect(SnapshotKey(groups),SnapshotKey(visible),groupsLoaded) {
         if (!groupsLoaded) return@LaunchedEffect
         val (ids,home)=withContext(Dispatchers.Default) {
             val allowed=if(visible===provider) null else visible.mapTo(HashSet()) { it.url }
@@ -347,5 +371,22 @@ private val groupingLock=kotlinx.coroutines.sync.Mutex()
         }
         state.byId=ids
         state.homeRows=home
+    }
+}
+
+internal fun <T> firstPositions(values: List<T>): Map<T, Int> = buildMap {
+    values.forEachIndexed { index, key -> if (key !in this) put(key, index) }
+}
+
+internal class GridRows(rows: List<Pair<TitleGroup, Listing>>) : List<Pair<TitleGroup, Listing>> by rows {
+    val keys = occurrenceKeys(rows.map { Library.id(it.second.channel) })
+}
+
+internal fun occurrenceKeys(ids: List<String>): List<String> {
+    val counts = HashMap<String, Int>()
+    return ids.map { id ->
+        val n = counts[id] ?: 0
+        counts[id] = n + 1
+        "$n:$id"
     }
 }
