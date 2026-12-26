@@ -184,7 +184,7 @@ private object HomeArtworkCache {
             if (artwork != Ratings.CinematicArt()) {
                 val prefs = prefs(context)
                 val serialized = gson.toJson(entry)
-                if (serialized.length <= 8192) {
+                if (serialized.length <= 8192 && prefs.getString(key,null) != serialized) {
                     val all = prefs.all
                     val edit = prefs.edit()
                     if (key !in all && all.size >= 128) {

@@ -15,6 +15,7 @@ import java.text.DateFormat
 import java.util.Date
 
 private class SyncJournal(ctx:Context) {
+    private val gson = Gson()
     private val file=AtomicFile(File(ctx.noBackupFilesDir,"sync-base-v1"))
     private val alias="thirks.sync.base.v1"
     // Only Dropbox ciphertext goes on disk. Its digest lives in the
@@ -36,10 +37,10 @@ private class SyncJournal(ctx:Context) {
     fun read():SyncBase? {
         if(!file.baseFile.exists() && !File(file.baseFile.path+".bak").exists()) return null
         val json=PassphraseCipher.open(deviceKey(alias,false),file.readFully())
-        return Gson().fromJson(json,SyncBase::class.java)
+        return gson.fromJson(json,SyncBase::class.java)
     }
     fun write(base:SyncBase) {
-        val bytes=PassphraseCipher.seal(deviceKey(alias,true),Gson().toJson(base))
+        val bytes=PassphraseCipher.seal(deviceKey(alias,true),gson.toJson(base))
         val stream=file.startWrite()
         try {
             stream.write(bytes)
@@ -115,7 +116,7 @@ internal object CloudSync {
         generation++
         mark(true)
         if(auto && part in LibrarySyncJob.parts) LibrarySyncJob.queue(app)
-        schedule(12000)
+        if (!playing) schedule(12000)
     }
     private fun mark(value:Boolean) {
         if(pending==value) return

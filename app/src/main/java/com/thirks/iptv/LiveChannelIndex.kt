@@ -11,7 +11,7 @@ internal class SnapshotKey(private val value: Any?) {
     override fun hashCode() = System.identityHashCode(value)
 }
 
-internal class LiveIdentities(val catalogue: List<Channel>) {
+internal class LiveIdentities(catalogue: List<Channel>, val version: Any = Any()) {
     val live = catalogue.filter { it.type == "live" }
     private val sources = live.associateWith(LiveIdentity::source)
     fun source(c: Channel) = sources[c] ?: LiveIdentity.source(c)
@@ -61,20 +61,20 @@ internal fun rememberLiveChannels(quality: LiveQuality): LiveChannelIndex {
     val login = state.xtream
     val playlist = state.playlistUrl
     val account = remember(login, playlist, quality) { Any() }
-    val source = SnapshotKey(catalogue)
+    val source = Store.liveSources.key(catalogue)
     val revision = quality.mergeRevision
     val visibility = Store.liveVisibility.intValue
     val profile = state.profiles.find { it.name == state.active }
     var result by remember(account, source, revision, visibility, profile) { mutableStateOf(LiveChannelIndex.Empty) }
     LaunchedEffect(account, source, revision, visibility, profile) {
         val next = withContext(Dispatchers.Default) {
-            val identities = quality.index.identities.takeIf { it.catalogue === catalogue } ?: LiveIdentities(catalogue)
+            val identities = quality.index.identities.takeIf { it.version === source } ?: LiveIdentities(catalogue, source)
             ensureActive()
             LiveChannelIndex(identities, Store.visible("live"), Store.allGroups("live"),
                 quality.enabled, quality.manualKeys())
         }
         val current = Store.state
-        if (current.channels === catalogue && current.xtream == login && current.playlistUrl == playlist &&
+        if (Store.liveSources.key(current.channels) === source && current.xtream == login && current.playlistUrl == playlist &&
             current.profiles.find { it.name == current.active } == profile &&
             visibility == Store.liveVisibility.intValue && revision == quality.mergeRevision) {
             quality.publish(next)

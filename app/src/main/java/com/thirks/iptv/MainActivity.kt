@@ -70,6 +70,7 @@ private data class BufferChange(
 
 class MainActivity : ComponentActivity() {
     var stopPlayback: (() -> Unit)? = null
+    internal var checkpoint: (() -> Unit)? = null
     var playbackRemote: ((Int, Boolean) -> Boolean)? = null
     private var playbackKeyDown=false
     private var playbackKeyLong=false
@@ -141,6 +142,7 @@ class MainActivity : ComponentActivity() {
         Perf.mark("trim", level.toLong())
         trimHomeArtwork()
         if(pressure(level) < Pressure.Low) return
+        Library.trimParsed()
         Ratings.trimArtwork()
         if(pressure(level) < Pressure.Critical) return
         imageLoader?.memoryCache?.clear()
@@ -158,7 +160,7 @@ class MainActivity : ComponentActivity() {
         HomeDiagnostics.interacted()
     }
     override fun onResume() { super.onResume(); Terminations.lifecycle(Life.Resumed) }
-    override fun onPause() { Terminations.lifecycle(Life.Paused); super.onPause() }
+    override fun onPause() { checkpoint?.invoke(); Terminations.lifecycle(Life.Paused); super.onPause() }
     override fun onStart() { super.onStart()
         Terminations.lifecycle(Life.Started)
         if(startedOnce) {
@@ -810,6 +812,14 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         resetLiveNav()
     }
     fun stopPlayback() { playerChannels=false; mediaHandoff.retire(focusDrain); focusPlayback=null; startingOnTexture=false; pendingPrepare=null; liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); okClient.dispatcher.cancelAll(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; engine=preferredEngine; fallbackReason=null; full=false; playbackForbidden=false; playbackError=""; timedOut=false; resetLiveNav() }
+    val latestSave by rememberUpdatedState(newValue = { savePosNow() })
+    DisposableEffect(owner) {
+        owner?.checkpoint = { latestSave() }
+        onDispose { owner?.checkpoint = null }
+    }
+    LaunchedEffect(playing, wantsPlay) {
+        if (!wantsPlay && playing != null) savePosNow()
+    }
     val latestStop by rememberUpdatedState(newValue = { stopPlayback() })
     DisposableEffect(player, owner) {
         StreamStats.attach(player)
@@ -997,7 +1007,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     LaunchedEffect(playbackState) {
         if (playbackState==Player.STATE_ENDED) playing?.takeIf { it.type=="movie" }?.let { Library.setWatched(it,true) }
     }
-    LaunchedEffect(player,playing,engine) { val c = playing; if (c != null && c.type != "live") { while (true) { delay(5000); if (transport.isPlaying) savePosNow() } } }
+    LaunchedEffect(player,playing,engine) { val c = playing; if (c != null && c.type != "live") { while (true) { delay(15000); if (transport.isPlaying) savePosNow() } } }
     SideEffect {
         owner?.playbackRemote = { phase, back ->
             when {

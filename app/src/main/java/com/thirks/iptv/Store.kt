@@ -122,13 +122,26 @@ object Store {
         return if(legacy.exists()) parse(legacy.readBytes()) ?: State() else State()
     }
 
-    private fun writeCatalogue(rows:List<Channel>) {
+    private fun writeCatalogue(rows:List<Channel>, old:List<Channel>? = null) {
         val d=catalogue ?: return
+        val patch = if (old == null) CataloguePatch(0,0,rows.size) else cataloguePatch(old, rows)
+        if (old != null && patch.unchanged) return
         d.beginTransaction()
         try {
-            d.execSQL("DELETE FROM catalogue")
-            d.compileStatement("INSERT INTO catalogue(ordinal,type,group_name,name,stream_id,payload) VALUES(?,?,?,?,?,?)").use { stmt ->
-                rows.forEachIndexed { i,c ->
+            if (old == null) d.execSQL("DELETE FROM catalogue")
+            else if (patch.delta != 0) {
+                d.execSQL("DELETE FROM catalogue WHERE ordinal>=? AND ordinal<?", arrayOf<Any>(patch.first,patch.oldEnd))
+                if (patch.oldEnd < old.size) {
+                    // Park the suffix in the unused negative ordinal range so both
+                    // shifts are collision-free, even on Android 9 SQLite.
+                    d.execSQL("UPDATE catalogue SET ordinal=-ordinal-1 WHERE ordinal>=?", arrayOf<Any>(patch.oldEnd))
+                    d.execSQL("UPDATE catalogue SET ordinal=-ordinal-1+? WHERE ordinal<0", arrayOf<Any>(patch.delta))
+                }
+            }
+            d.compileStatement("INSERT OR REPLACE INTO catalogue(ordinal,type,group_name,name,stream_id,payload) VALUES(?,?,?,?,?,?)").use { stmt ->
+                for (i in patch.first until patch.newEnd) {
+                    val c = rows[i]
+                    if (patch.delta == 0 && old != null && old[i] == c) continue
                     stmt.clearBindings()
                     stmt.bindLong(1,i.toLong());stmt.bindString(2,c.type);stmt.bindString(3,c.group)
                     stmt.bindString(4,c.name);stmt.bindString(5,c.streamId);stmt.bindString(6,gson.toJson(c))
@@ -197,7 +210,7 @@ object Store {
         val changed=catalogue!=null && old!==rows
         // Never use a partial catalogue as a replacement or rollback snapshot.
         check(!changed || preview==null) { "Catalogue is still loading" }
-        if(changed) { writeCatalogue(rows); visibleCache.clear() }
+        if(changed) { writeCatalogue(rows,old); visibleCache.clear() }
         try {
             val bytes = settingsJson(state,catalogue!=null).toByteArray(Charsets.UTF_8)
             val out = atomic.startWrite()
@@ -205,7 +218,7 @@ object Store {
             if(catalogue!=null) persistedChannels=rows
             CloudSync.changed(Part.ACCOUNT)
         } catch(e:Exception) {
-            if(changed && old!=null) runCatching{writeCatalogue(old)}
+            if(changed && old!=null) runCatching{writeCatalogue(old,rows)}
             throw e
         }
     }
@@ -255,13 +268,16 @@ object Store {
 
     fun importPlaylist(url: String) {
         refresh({ M3u.parse(playlistText(url)).also { check(it.isNotEmpty()) { "No playlist entries" } } }) { previous,rows ->
-            replace(previous.copy(playlistUrl=url,channels=rows))
+            if(previous.playlistUrl != url || previous.channels != rows) replace(previous.copy(playlistUrl=url,channels=rows))
         }
     }
 
     private fun updateType(previous:State,type:String,items:List<Channel>) {
         check(items.isNotEmpty() || previous.channels.none { it.type==type })
-        replace(previous.copy(channels=previous.channels.filter { it.type!=type }+items))
+        val rows = replaceType(previous.channels,type,items)
+        if (rows === previous.channels) return
+        if (type != "live") liveSources.preserve(previous.channels,rows)
+        replace(previous.copy(channels=rows))
     }
 
     /** Pulls live, movies, series and EPG from the Xtream account (run off the main thread). */
@@ -308,6 +324,7 @@ object Store {
         Epg.load(c,before,onlyIfStale)
         if (!onlyIfStale && state===before) status=Epg.status
     }
+    internal val liveSources = LiveSources()
     internal val liveVisibility = androidx.compose.runtime.mutableIntStateOf(0)
     private val keys=GroupKeys()
     private fun key(type:String)=keys.key(state,type)
