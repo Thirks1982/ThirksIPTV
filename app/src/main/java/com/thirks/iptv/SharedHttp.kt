@@ -16,11 +16,25 @@ internal object SharedHttp {
     @Volatile var connectivity: ConnectivityManager? = null
     private var active: Network? = null
     private var normal: OkHttpClient? = null
+    private data class Options(val connect: Int, val read: Int, val redirects: Boolean)
+    private val configured = object : LinkedHashMap<Options, OkHttpClient>(8, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Options, OkHttpClient>?) = size > 12
+    }
+
+    @Synchronized fun configured(connect: Int, read: Int, redirects: Boolean): OkHttpClient {
+        val parent = client()
+        return configured.getOrPut(Options(connect, read, redirects)) {
+            parent.forExchange(connect, read, redirects)
+        }
+    }
+
 
     // Never lend a pooled default socket from before a VPN/network switch.
     @Synchronized fun client(): OkHttpClient {
         val current = connectivity?.activeNetwork
         normal?.takeIf { current == active }?.let { return it }
+        normal?.connectionPool?.evictAll()
+        configured.clear()
         active = current
         return base.newBuilder().connectionPool(ConnectionPool()).build().also { normal = it }
     }
@@ -34,6 +48,12 @@ internal object SharedHttp {
         return HttpExchange(url, builder.build()).apply { redirects = false }
     }
 }
+
+private fun OkHttpClient.forExchange(connect: Int, read: Int, redirects: Boolean) = newBuilder()
+    .connectTimeout(connect.toLong(), TimeUnit.MILLISECONDS)
+    .readTimeout(read.toLong(), TimeUnit.MILLISECONDS)
+    .writeTimeout(read.toLong(), TimeUnit.MILLISECONDS)
+    .followRedirects(redirects).followSslRedirects(false).build()
 
 /** One synchronous call. The caller owns the response until close, including error paths. */
 internal class HttpExchange(private val target: URL, private val route: OkHttpClient? = null) : Closeable {
@@ -50,13 +70,11 @@ internal class HttpExchange(private val target: URL, private val route: OkHttpCl
 
     private fun execute(): Response {
         response?.let { return it }
-        val client = (route ?: SharedHttp.client()).newBuilder()
-            .connectTimeout(connectTimeout.toLong(), TimeUnit.MILLISECONDS)
-            .readTimeout(readTimeout.toLong(), TimeUnit.MILLISECONDS)
-            .writeTimeout(readTimeout.toLong(), TimeUnit.MILLISECONDS)
-            .followRedirects(redirects).followSslRedirects(false).build()
+        val client = route?.forExchange(connectTimeout, readTimeout, redirects)
+            ?: SharedHttp.configured(connectTimeout, readTimeout, redirects)
         val pending = client.newCall(request.build())
         call = pending
+        RequestOwner.local.get()?.attach(pending)
         if (Thread.currentThread().isInterrupted) pending.cancel()
         return pending.execute().also { response = it }
     }

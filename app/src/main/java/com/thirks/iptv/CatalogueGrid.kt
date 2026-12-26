@@ -65,7 +65,7 @@ internal fun ColumnScope.CatalogueGrid(
         coroutineScope {
             urls.forEach { url -> launch {
                 try {
-                    val manifest=requests.withPermit { runInterruptible(Dispatchers.IO) { Stremio.load(url) } }
+                    val manifest=requests.withPermit { requestIO { Stremio.load(url) } }
                     val searchable=Stremio.searchCatalogues(Stremio.cats(manifest)).filter {
                         it.type==kind && !Stremio.isHidden(it)
                     }

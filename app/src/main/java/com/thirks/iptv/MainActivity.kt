@@ -405,6 +405,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     val http = remember { DefaultHttpDataSource.Factory().setConnectTimeoutMs(8000).setReadTimeoutMs(20000).setAllowCrossProtocolRedirects(true) }
     var networkClient by remember { mutableStateOf(cachePrefs.getString("network_client","standard") ?: "standard") }
     val redirectTrace = remember { java.util.concurrent.ConcurrentLinkedQueue<String>() }
+    // This dispatcher belongs exclusively to Media3. Never derive it from SharedHttp.
     val okClient = remember {
         okhttp3.OkHttpClient.Builder().connectTimeout(8,java.util.concurrent.TimeUnit.SECONDS).readTimeout(20,java.util.concurrent.TimeUnit.SECONDS)
             .addNetworkInterceptor { chain ->

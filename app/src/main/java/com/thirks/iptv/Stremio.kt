@@ -4,6 +4,7 @@ import android.content.Context
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -182,8 +183,14 @@ object Stremio {
     internal fun searchCatalogues(cats:List<StCat>) =
         cats.filter { it.search }.distinctBy { Triple(it.addonUrl,it.type,it.id) }
 
-    internal suspend fun searchPage(c:StCat,q:String):List<StMeta> =
-        kotlinx.coroutines.runInterruptible(Dispatchers.IO) { catalog(c,q) }.filter { it.type==c.type }
+    private data class Search(val source: StCat, val query: String, val network: android.net.Network?)
+    private val searches = SharedReads<Search, List<StMeta>>(2)
+    internal suspend fun searchPage(c:StCat,q:String):List<StMeta> = withContext(Dispatchers.IO) {
+        val network = SharedHttp.connectivity?.activeNetwork
+        searches.get(Search(c, q, network)) {
+            requestIO { catalog(c,q).filter { it.type == c.type } }
+        }
+    }
 
     suspend fun search(cats: List<StCat>, q: String): List<StMeta> = coroutineScope {
         searchCatalogues(cats).map { c -> async {

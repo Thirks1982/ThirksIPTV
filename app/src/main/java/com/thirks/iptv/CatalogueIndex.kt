@@ -36,7 +36,7 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
     private val directory=File(ctx.noBackupFilesDir,"catalogue-index")
     private val times=ctx.getSharedPreferences("catalogue_times",0)
     private val gson=Gson()
-    private val slots=Semaphore(DeviceMemory.budget.workers)
+    private val slots=Semaphore(minOf(2, DeviceMemory.budget.workers))
     private var maintenance=false
     private val ttl=6*3600000L
     var running by mutableStateOf(false)
@@ -83,7 +83,7 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
             val id=row.identity.tmdb ?: continue
             val key=mappingKey(row.identity.type,id)
             if(mappings.contains(key) || !due("lookup$key")) continue
-            val imdb=Ratings.externalImdb(id,row.identity.type=="series")
+            val imdb=requestIO { Ratings.externalImdb(id,row.identity.type=="series") }
             stamp("lookup$key")
             if(imdb!=null) {
                 mappings.edit().putString(key,imdb).apply()
@@ -104,7 +104,7 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
         }
     }
     suspend fun hasMore(cat:StCat,page:CataloguePage):Boolean? = slots.withPermit {
-        val next=runInterruptible(Dispatchers.IO) { page.next(cat) { Stremio.catalog(cat,skip=it) } }
+        val next=requestIO { page.next(cat) { Stremio.catalog(cat,skip=it) } }
         if(next.failed) null else next.titles.size>page.titles.size
     }
 
@@ -115,7 +115,7 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
         try {
             val previous=owner.pages[cat]
             val old=previous ?: CataloguePage()
-            val next=slots.withPermit { withContext(Dispatchers.IO) {
+            val next=slots.withPermit { requestIO {
                 val start=if(reset) CataloguePage() else old
                 val fresh=start.next(cat) { Stremio.catalog(cat,skip=it) }
                 check(!fresh.failed && !(reset && fresh.titles.isEmpty() && old.titles.isNotEmpty()))
@@ -257,7 +257,7 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
         }
         try {
             if(force || cached==null || due(url)) {
-                val cats=slots.withPermit { withContext(Dispatchers.IO) {
+                val cats=slots.withPermit { requestIO {
                     Stremio.cats(Stremio.load(url,true)).distinct().also { save(url,it.toTypedArray()); stamp(url) }
                 } }
                 install(url,cats)

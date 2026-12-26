@@ -76,21 +76,23 @@ internal object MetadataRoutes {
     private fun path():Path? = runCatching {
         val epoch=generation.get()
         val ctx=app ?: return null
-        if(!VpnGuard.ready() || VpnGuard.switching) return null
+        if(VpnGuard.switching) return null
+        val verifiedNetwork = VpnGuard.verifiedNetwork() ?: return null
         val cm=ctx.getSystemService(ConnectivityManager::class.java) ?: return null
         val vpn=cm.activeNetwork ?: return null
-        if(cm.getNetworkCapabilities(vpn)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN)!=true) return null
+        if(vpn != verifiedNetwork) return null
         // API 23+ exposes physical networks via ConnectivityManager. Prefer
         // one validated Wi-Fi or Ethernet path when several networks exist.
-        val candidates=cm.allNetworks.filter { net ->
-            val caps=cm.getNetworkCapabilities(net) ?: return@filter false
+        val capabilities = cm.allNetworks.associateWith { cm.getNetworkCapabilities(it) }
+        val candidates=capabilities.keys.filter { net ->
+            val caps=capabilities[net] ?: return@filter false
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
                 !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
         }
         val physical=candidates.singleOrNull() ?: candidates.filter { net ->
-            val caps=cm.getNetworkCapabilities(net)
+            val caps=capabilities[net]
             caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true ||
                 caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)==true
         }.singleOrNull() ?: return null
