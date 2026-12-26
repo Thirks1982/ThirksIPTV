@@ -7,12 +7,18 @@ on:
       - '**.zip'
       - '**.md'
   workflow_dispatch:
+    inputs:
+      candidate:
+        type: boolean
+        description: Sign the pinned v0.24.0 candidate as an Actions artifact only
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: github.event.inputs.candidate != 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -113,3 +119,93 @@ jobs:
           VERSION: ${{ steps.publish.outputs.version }}
           VERSION_CODE: ${{ steps.publish.outputs.code }}
         run: bash scripts/report.sh "$BUILD_STATUS" "$APK_URL" "$BASE_COMMIT" "$VERSION" "$VERSION_CODE" >> "$GITHUB_STEP_SUMMARY"
+
+  candidate:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.candidate
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 145ce9a91590e128022d9adc4e09ddbf89b81832
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK
+        run: |
+          export ANDROID_HOME="$HOME/android-sdk"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -fL --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/android-tools.zip
+          unzip -q /tmp/android-tools.zip -d /tmp/android-tools
+          mv /tmp/android-tools/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDK" --licenses > /dev/null
+          "$SDK" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Assemble pinned source
+        run: bash scripts/release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-input
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  sign-candidate:
+    needs: candidate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.candidate
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-input
+          path: app/build/outputs/apk/debug
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Locate Android signing tools
+        run: |
+          if [ ! -x "$ANDROID_HOME/build-tools/34.0.0/apksigner" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;34.0.0"
+          fi
+      - name: Sign APK
+        if: github.ref == 'refs/heads/main'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          umask 077
+          KEYSTORE="$RUNNER_TEMP/thirksiptv.jks"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+          SIGNER="$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          mkdir -p release
+          "$SIGNER" sign \
+            --ks "$KEYSTORE" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD \
+            --key-pass env:KEYSTORE_PASSWORD \
+            --out release/ThirksIPTV.apk \
+            app/build/outputs/apk/debug/app-debug.apk
+          "$SIGNER" verify --verbose release/ThirksIPTV.apk
+
+      - name: Upload signed APK
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ThirksIPTV-0.24.0
+          path: release/ThirksIPTV.apk
