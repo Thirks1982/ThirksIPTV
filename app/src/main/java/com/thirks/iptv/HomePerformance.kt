@@ -242,7 +242,13 @@ internal fun homeImageRequest(context: Context, url: String, fade: Int = 0, back
             "${prefix}w$backdropWidth/${it.removePrefix(prefix).substringAfter('/')}"
         } else it
     }
-    return ImageRequest.Builder(context).data(data).precision(Precision.INEXACT).crossfade(fade)
+    return ImageRequest.Builder(context).data(data).precision(Precision.INEXACT).crossfade(fade).apply {
+        if (Perf.enabled) listener(onSuccess = { _, result ->
+            Perf.mark(if (result.dataSource == coil.decode.DataSource.MEMORY_CACHE) "image_hit" else "image_load")
+            val bitmap = (result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+            if (bitmap != null) Perf.mark("image_kb", bitmap.allocationByteCount / 1024L)
+        })
+    }
 }
 
 internal class HomeStartup {

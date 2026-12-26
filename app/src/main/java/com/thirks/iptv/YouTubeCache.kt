@@ -94,7 +94,7 @@ internal class VideoArtwork(private val ctx: Context) {
         var bytes = files().values.sumOf { it.length() }
         for ((id,art) in targets) {
             currentCoroutineContext().ensureActive()
-            if (bytes >= budget.artMiB * 1024L * 1024) break
+            if (bytes >= budget.artMiB * 1024L * 1024 || !WorkloadCoordinator.canPrefetch()) break
             val file = File(dir,id)
             if (file.exists()) continue
             try {

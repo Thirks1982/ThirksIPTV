@@ -24,6 +24,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.graphics.asImageBitmap
 import coil.imageLoader
 import coil.request.SuccessResult
 import kotlinx.coroutines.*
@@ -57,9 +60,15 @@ internal object EventImages {
     fun known(e: SportEvent): SportEvent? = matches[identity(e)]
         ?.takeIf { freshSports(System.currentTimeMillis(),it.first,3600000L) }?.second
 
-    fun memory(ctx: Context, urls: List<String>, portrait: Boolean = false): Drawable? {
+    private fun cacheKey(url: String, portrait: Boolean, small: Boolean) = when {
+        portrait -> "fighter:$url"
+        small -> "sport-tile:$url"
+        else -> "sport:$url"
+    }
+
+    fun memory(ctx: Context, urls: List<String>, portrait: Boolean = false, small: Boolean = false): Drawable? {
         for (url in urls) {
-            val key = if (portrait) "fighter:$url" else "sport:$url"
+            val key = cacheKey(url,portrait,small)
             val bitmap = ctx.imageLoader.memoryCache?.get(MemoryCache.Key(key))?.bitmap ?: continue
             if (bitmap.width >= (if (portrait) 48 else 240) && bitmap.height >= (if (portrait) 48 else 100)) return BitmapDrawable(ctx.resources,bitmap)
         }
@@ -88,12 +97,14 @@ internal object EventImages {
         }
     }
 
-    suspend fun image(ctx: Context, url: String, portrait: Boolean = false): Drawable? =
+    suspend fun image(ctx: Context, url: String, portrait: Boolean = false, small: Boolean = false): Drawable? =
         downloads[(url.hashCode() and Int.MAX_VALUE)%downloads.size].withLock {
             if (freshSports(System.currentTimeMillis(),misses[url] ?: 0,900000L)) return null
+            memory(ctx,listOf(url),portrait,small)?.let { return it }
             val request=homeImageRequest(ctx,url).diskCacheKey(url)
-                .memoryCacheKey(if (portrait) "fighter:$url" else "sport:$url")
-                .size(if (portrait) 480 else 1280, if (portrait) 480 else 1000).build()
+                .memoryCacheKey(cacheKey(url,portrait,small))
+                .size(if (portrait) 480 else if (small) 640 else 1280,
+                    if (portrait) 480 else if (small) 500 else 1000).build()
             val result=ctx.imageLoader.execute(request) as? SuccessResult
             val image=result?.drawable?.takeIf { it.intrinsicWidth >= (if (portrait) 48 else 240) && it.intrinsicHeight >= (if (portrait) 48 else 100) }
             if (image==null) misses[url]=System.currentTimeMillis()
@@ -115,31 +126,34 @@ internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolea
     val safe = !hideScores || (event.phase=="pre" && event.start>System.currentTimeMillis())
     val existing=remember(event,shape,policy,composedFootball,landscapeOnly) { if (composedFootball) emptyList() else artChoices(event,shape,policy,landscapeOnly) }
     // Read Coil synchronously only for memory hits. Disk and provider work stay off the UI thread.
+    var pixels by remember { mutableStateOf(IntSize.Zero) }
+    val small = !wideHero && pixels.width in 1..640 && pixels.height in 1..500
     val sources=listOf(SportField.Thumb,SportField.Banner,SportField.Poster).map { policy.allows(it,DB) }
-    var loaded by remember(event.id,event.start,event.title,event.leagueSlug,event.home,event.away,event.venue,shape,safe,sources,existing,landscapeOnly) {
+    var loaded by remember(event.id,event.start,event.title,event.leagueSlug,event.home,event.away,event.venue,shape,safe,sources,existing,landscapeOnly,small) {
         val cached=if (safe && !composedFootball) EventImages.known(event)?.let { artChoices(it,shape,policy,landscapeOnly) }.orEmpty() else emptyList()
-        mutableStateOf(if (safe) EventImages.memory(ctx,cached+existing) else null)
+        mutableStateOf(if (safe) EventImages.memory(ctx,cached+existing,small=small) else null)
     }
-    var club by remember(event.id,event.homeId,event.home,policy,shape) { mutableStateOf<Drawable?>(null) }
-    LaunchedEffect(event,active,shape,safe,policy,landscapeOnly) {
+    var club by remember(event.id,event.homeId,event.home,policy,shape,small) { mutableStateOf<Drawable?>(null) }
+    LaunchedEffect(event,active,shape,safe,policy,landscapeOnly,small,pixels==IntSize.Zero) {
+        if (pixels == IntSize.Zero) return@LaunchedEffect
         if (!active || !safe || listOf(SportField.Thumb,SportField.Banner,SportField.Poster).none { policy.allows(it,DB) }) return@LaunchedEffect
         if (loaded!=null) return@LaunchedEffect
         val extra=if (!composedFootball && existing.isEmpty() && !event.id.startsWith("tsdb:") && SportIdentity.validTime(event.start)) EventImages.resolve(ctx,event) else null
         val choices=if (composedFootball) emptyList() else artChoices(extra ?: event,shape,policy,landscapeOnly) + existing
         for (url in choices.distinct()) {
-            val image=EventImages.image(ctx,url) ?: continue
+            val image=EventImages.image(ctx,url,small=small) ?: continue
             loaded=image
             return@LaunchedEffect
         }
         if (event.kind=="football" && policy.allows(SportField.Team,DB) && policy.allows(SportField.Banner,DB)) {
             val urls=withContext(Dispatchers.IO) { SportsMetadata.cachedClubArt(ctx,event,shape) }
             for (url in urls) {
-                club=EventImages.image(ctx,url) ?: continue
+                club=EventImages.image(ctx,url,small=small) ?: continue
                 break
             }
         }
     }
-    Box(modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xff171c26)),contentAlignment=Alignment.Center) {
+    Box(modifier.onSizeChanged { pixels = it }.clip(RoundedCornerShape(10.dp)).background(Color(0xff171c26)),contentAlignment=Alignment.Center) {
         val art=loaded
         if (event.kind=="boxing" && boxingBannerBouts(event).isNotEmpty() || event.kind in setOf("ufc","boxing") && art==null) {
             CombatArtwork(event,heroTime,active,art)
@@ -150,9 +164,15 @@ internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolea
         ),contentAlignment=Alignment.Center) {
             if (art!=null) {
                 val ratio=art.intrinsicWidth.toFloat()/art.intrinsicHeight.coerceAtLeast(1)
-                if (ratio<1f) AsyncImage(art,null,Modifier.matchParentSize(),alpha=.22f,contentScale=ContentScale.Crop)
-                AsyncImage(art,null,Modifier.fillMaxSize(),contentScale=
-                    if ((shape==SportShape.Landscape || landscapeOnly) && ratio in 1.5f..2.6f && caption==null) ContentScale.Crop else ContentScale.Fit)
+                val scale = if ((shape==SportShape.Landscape || landscapeOnly) && ratio in 1.5f..2.6f && caption==null) ContentScale.Crop else ContentScale.Fit
+                if (art is BitmapDrawable) {
+                    val painter = remember(art) { androidx.compose.ui.graphics.painter.BitmapPainter(art.bitmap.asImageBitmap()) }
+                    if (ratio<1f) androidx.compose.foundation.Image(painter,null,Modifier.matchParentSize(),alpha=.22f,contentScale=ContentScale.Crop)
+                    androidx.compose.foundation.Image(painter,null,Modifier.fillMaxSize(),contentScale=scale)
+                } else {
+                    if (ratio<1f) AsyncImage(art,null,Modifier.matchParentSize(),alpha=.22f,contentScale=ContentScale.Crop)
+                    AsyncImage(art,null,Modifier.fillMaxSize(),contentScale=scale)
+                }
             } else {
                 Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(
                     clubColour(event.homeColour,Color(0xff215478)),clubColour(event.awayColour,Color(0xff583a65))

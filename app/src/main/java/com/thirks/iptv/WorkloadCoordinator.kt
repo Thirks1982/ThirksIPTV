@@ -55,6 +55,13 @@ internal object WorkloadCoordinator {
     fun trim(level: Int) = state.update {
         it.copy(constraint = pressure(level), constrainedUntil = now() + 30000)
     }
+    fun canPrefetch(): Boolean {
+        val time = now()
+        val current = state.value
+        return current.foreground && current.ready && !current.playing && !current.fullscreen &&
+            time >= current.constrainedUntil && time - current.input >= 1000
+    }
+
     suspend fun <T> ordinary(block: suspend () -> T): T {
         val queued = now()
         while (true) {

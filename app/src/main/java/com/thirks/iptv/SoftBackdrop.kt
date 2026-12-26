@@ -29,31 +29,47 @@ private object BackdropBlur : Transformation {
         val source = Bitmap.createScaledBitmap(input, width, height, true)
         val pixels = IntArray(width * height)
         source.getPixels(pixels, 0, width, 0, 0, width, height)
-        val blurred = IntArray(pixels.size)
-        for (y in 0 until height) {
-            for (x in 0 until width) {
-                var alpha = 0
-                var red = 0
-                var green = 0
-                var blue = 0
-                var count = 0
-                for (dy in maxOf(y - 2, 0)..minOf(y + 2, height - 1)) {
-                    for (dx in maxOf(x - 2, 0)..minOf(x + 2, width - 1)) {
-                        val pixel = pixels[dy * width + dx]
-                        val a = pixel ushr 24
-                        alpha += a
-                        red += ((pixel ushr 16) and 255) * a
-                        green += ((pixel ushr 8) and 255) * a
-                        blue += (pixel and 255) * a
-                        count++
-                    }
-                }
-                blurred[y * width + x] = if (alpha == 0) 0 else {
-                    ((alpha / count) shl 24) or ((red / alpha) shl 16) or
-                        ((green / alpha) shl 8) or (blue / alpha)
-                }
-            }
-        }
+        val blurred = blurPixels(pixels,width,height)
         return Bitmap.createBitmap(blurred, width, height, Bitmap.Config.ARGB_8888)
     }
+}
+
+/** Rolling vertical sums then a horizontal window. Keep premultiplied sums exact
+ * until the final divide so transparent edges match the original 5x5 kernel. */
+internal fun blurPixels(pixels: IntArray, width: Int, height: Int): IntArray {
+    val columns = IntArray(width * 4)
+    val output = IntArray(pixels.size)
+    fun accumulate(y: Int, sign: Int) {
+        if (y !in 0 until height) return
+        for (x in 0 until width) {
+            val pixel = pixels[y * width + x]
+            val a = (pixel ushr 24) * sign
+            val i = x * 4
+            columns[i] += a
+            columns[i + 1] += (pixel ushr 16 and 255) * a
+            columns[i + 2] += (pixel ushr 8 and 255) * a
+            columns[i + 3] += (pixel and 255) * a
+        }
+    }
+    accumulate(0,1)
+    accumulate(1,1)
+    val sum = IntArray(4)
+    for (y in 0 until height) {
+        accumulate(y - 3,-1)
+        accumulate(y + 2,1)
+        sum.fill(0)
+        val rows = minOf(y + 3,height) - maxOf(y - 2,0)
+        for (x in -2 until width) {
+            for (i in 0..3) {
+                if (x >= 3) sum[i] -= columns[(x-3)*4+i]
+                if (x + 2 < width) sum[i] += columns[(x+2)*4+i]
+            }
+            val a = sum[0]
+            if (x < 0 || a == 0) continue
+            val count = rows * (minOf(x+3,width) - maxOf(x-2,0))
+            output[y*width+x] = ((a/count) shl 24) or ((sum[1]/a) shl 16) or
+                ((sum[2]/a) shl 8) or (sum[3]/a)
+        }
+    }
+    return output
 }
