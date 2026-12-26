@@ -36,6 +36,7 @@ object Store {
         state=if(raw==null) State() else recoverState(ctx.filesDir,raw) {
             status="Saved damaged settings. Check restored settings and provider."
         }
+        val needsMigration = state.xtream != null || state.channels.isNotEmpty()
         accountUnavailable=false
         try {
             state=state.copy(xtream=account.load(state.xtream))
@@ -69,7 +70,12 @@ object Store {
             }
             persistedChannels=state.channels
             if(!accountUnavailable) {
-                try { save() } catch(e:IllegalStateException) {
+                // Always run provider verification/migration. A clean SQLite launch
+                // does not need a settings rewrite or a new account sync event.
+                try {
+                    if(!migrated || raw == null || needsMigration) save()
+                    else account.save(state.xtream)
+                } catch(e:IllegalStateException) {
                     status="Could not save provider settings. Existing files retained."
                 }
             }
@@ -134,21 +140,21 @@ object Store {
         } finally {d.endTransaction()}
     }
     private fun readPreview(db:android.database.sqlite.SQLiteDatabase,ordinals:List<Int>):List<Channel> {
-        val rows=mutableListOf<Pair<Long,Channel>>()
+        val rows=mutableMapOf<Long,Channel>()
         if(ordinals.isNotEmpty()) {
             val args=ordinals.map { it.toString() }.toTypedArray()
             val placeholders=args.joinToString(",") { "?" }
             db.rawQuery("SELECT ordinal,payload FROM catalogue WHERE ordinal IN ($placeholders)",args).use { c ->
-                while(c.moveToNext()) rows.add(c.getLong(0) to gson.fromJson(c.getString(1),Channel::class.java))
+                while(c.moveToNext()) rows.getOrPut(c.getLong(0)) { gson.fromJson(c.getString(1),Channel::class.java) }
             }
         }
         val fallback=(192-rows.size)/3
         for(type in listOf("movie","series","live")) {
             db.rawQuery("SELECT ordinal,payload FROM catalogue WHERE type=? LIMIT $fallback",arrayOf(type)).use { c ->
-                while(c.moveToNext()) rows.add(c.getLong(0) to gson.fromJson(c.getString(1),Channel::class.java))
+                while(c.moveToNext()) rows.getOrPut(c.getLong(0)) { gson.fromJson(c.getString(1),Channel::class.java) }
             }
         }
-        return rows.distinctBy { it.first }.sortedBy { it.first }.map { it.second }
+        return rows.toSortedMap().values.toList()
     }
 
     // Serialise with provider refresh, without blocking settings during the read.

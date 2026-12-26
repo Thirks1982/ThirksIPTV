@@ -34,12 +34,16 @@ internal object HomePreview {
         LaunchedEffect(ready,featured,rows,slots) {
             if(!ready || Store.loadingCatalogue) return@LaunchedEffect
             delay(1200)
-            while(HomeDiagnostics.navigating()) delay(300)
             val source=Store.state.channels
             val cards=featured.take(8)+slots.flatMap { rows[it].orEmpty().take(10) }
-            val ids=withContext(Dispatchers.Default) { locate(source,cards) }
-            if(source===Store.state.channels && ids.isNotEmpty())
-                prefs(app).edit().putString("rows",ids.joinToString(",")).apply()
+            WorkloadCoordinator.ordinary {
+                withContext(Dispatchers.Default) {
+                    val encoded=locate(source,cards).joinToString(",")
+                    val storage=prefs(app)
+                    if(source===Store.state.channels && encoded.isNotEmpty() && storage.getString("rows",null)!=encoded)
+                        storage.edit().putString("rows",encoded).apply()
+                }
+            }
         }
     }
 }

@@ -511,7 +511,7 @@ private object HomeCache {
     val start = remember { android.os.SystemClock.elapsedRealtime() }
     val tmdbKey = Ratings.tmdbKey
     val metadataKey = remember(tmdbKey, needMovieTrending, needShowTrending) { streamKey(tmdbKey) + ":$needMovieTrending:$needShowTrending" }
-    val cachedContent = remember(libraryMovies, series, metadataKey, watched, catalogueLoading) {
+    val cachedContent = remember(SnapshotKey(libraryMovies), SnapshotKey(series), metadataKey, watched, catalogueLoading) {
         mutableStateOf(HomeCache.find(libraryMovies, series, metadataKey, watched))
     }
     LaunchedEffect(cachedContent, active) {
@@ -535,12 +535,12 @@ private object HomeCache {
             else HomeDiagnostics.hit()
             value?.let { HomeCache.store(libraryMovies, series, metadataKey, watched, it) }
             if (active && !catalogueLoading && (libraryMovies.isNotEmpty() || series.isNotEmpty())) {
-                val refreshed = withContext(Dispatchers.IO) {
+                val refreshed = WorkloadCoordinator.ordinary { withContext(Dispatchers.IO) {
                     refreshing(Refresh.Trending) { HomeDiagnostics.track {
                         (if (libraryMovies.isEmpty() || !needMovieTrending) cached.first else homeRow(Refresh.Trending, cached.first) { Ratings.trending(false) }) to
                             (if (series.isEmpty() || !needShowTrending) cached.second else homeRow(Refresh.Trending, cached.second) { Ratings.trending(true) })
                     } }
-                }
+                } }
                 if (refreshed != cached) {
                     while(HomeDiagnostics.navigating()) kotlinx.coroutines.delay(250)
                     value = match(refreshed.first, refreshed.second).also {
@@ -600,7 +600,7 @@ private object HomeCache {
     }
     val carouselLoading = catalogueLoading || if (mode == HomeCarousel.Featured) catalogueTitles.value == null else snapshot == null
     var held by remember(cachedFeaturedState) { mutableStateOf(true) }
-    LaunchedEffect(cachedFeaturedState,candidates,carouselLoading) {
+    LaunchedEffect(cachedFeaturedState,SnapshotKey(candidates),carouselLoading) {
         if(!showFeatured) return@LaunchedEffect
         val restored=withContext(Dispatchers.Default) {
             homeRow(Refresh.Catalogue, emptyList()) { FeaturedLineup.restore(context,mode,sourceId,candidates,watched) }

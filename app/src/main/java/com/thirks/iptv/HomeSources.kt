@@ -1,6 +1,8 @@
 package com.thirks.iptv
 
 import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import com.google.gson.Gson
 
 internal data class HomePin(val id:String,val kind:String,val label:String)
@@ -100,5 +102,22 @@ internal object FeaturedLineup {
             if(found.size==wanted.size)break
         }
         return entries.mapNotNull{entry->found[entry.key]?.let{Triple(it,entry.label,entry.art)}}
+    }
+}
+
+@Composable
+internal fun rememberHomeSources(
+    movies: List<Channel>, shows: List<Channel>, live: List<Channel>,
+    movieState: CatalogueState, seriesState: CatalogueState
+): HomeSources {
+    // SnapshotStateMap.toMap() shares immutable storage until the next mutation.
+    val moviePages = movieState.pages.toMap()
+    val seriesPages = seriesState.pages.toMap()
+    val movieCats = movieState.manifests.toMap()
+    val seriesCats = seriesState.manifests.toMap()
+    return remember(SnapshotKey(movies), SnapshotKey(shows), SnapshotKey(live),
+        SnapshotKey(moviePages), SnapshotKey(seriesPages), SnapshotKey(movieCats), SnapshotKey(seriesCats)) {
+        val cats = (movieCats.values.flatten() + seriesCats.values.flatten()).distinct()
+        HomeSources(movies, shows, live, cats.associateWith { seriesPages[it] ?: moviePages[it] ?: CataloguePage() })
     }
 }

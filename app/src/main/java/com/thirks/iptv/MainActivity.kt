@@ -199,20 +199,25 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(attempt) {
             val started=android.os.SystemClock.elapsedRealtime()
             try {
-                withContext(Dispatchers.IO) { recovery.begin() }
-                configureArtwork()
-                Addons.init(this@MainActivity)
-                Stremio.initHiding(this@MainActivity)
-                Stremio.ensureDefault(this@MainActivity)
-                Ratings.init(this@MainActivity)
-                Theme.init(this@MainActivity)
-
                 withContext(Dispatchers.IO) {
+                    recovery.begin()
+                    val app = applicationContext
+                    // Trigger independent preference reads while loading the local catalogue.
+                    listOf("theme", "storage_limits", "home_football", "live_quality", "library",
+                        "favourites", "cloud_sync", "addons", "ratings", "video_cache").forEach {
+                        app.getSharedPreferences(it, 0)
+                    }
+                    Addons.init(app)
+                    Stremio.initHiding(app)
+                    Stremio.ensureDefault(app)
+                    Ratings.init(app)
                     recovery.stage("Reading local library")
-                    Store.init(applicationContext)
-                    MovieQuality.init(applicationContext)
+                    Store.init(app)
+                    MovieQuality.init(app)
                     recovery.stage("Composing Home")
                 }
+                configureArtwork()
+                Theme.init(this@MainActivity)
                 CrashDiagnostics.event("Local cache ready")
                 Terminations.completed(Stage.Library)
                 startupMs=android.os.SystemClock.elapsedRealtime()-started
@@ -386,7 +391,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     val qualityRules = MovieQuality.rules
     val visibleMovies=remember(tick) { Store.visible("movie") }
     val visibleSeries=remember(tick) { Store.visible("series") }
-    val movieCatalogue by produceState(emptyList<Channel>(), tick, qualityRules, MovieQuality.revision, showAllQuality) {
+    val movieCatalogue by produceState(emptyList<Channel>(), SnapshotKey(visibleMovies), qualityRules, MovieQuality.revision, showAllQuality) {
         val source=visibleMovies
         value=if(showAllQuality) source else withContext(Dispatchers.Default) { MovieQuality.filter(source,qualityRules) }
     }
@@ -901,7 +906,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     fun work(block: () -> Unit) { if(!busy) scope.launch { busy=true; status="Working..."; try { withContext(Dispatchers.IO) { block() }; status=Store.status; tick++ } catch(e: Exception) { status="Request failed. Check your source and connection." } finally { tick++; busy=false } } }
     val foreground = MovieProbe.foreground.value
     SideEffect {
-        WorkloadCoordinator.screen(foreground, startup.firstFrame && !startup.loadingCatalogue,
+        WorkloadCoordinator.screen(foreground, startup.firstFrame && !startup.loadingCatalogue &&
+            (tab != "Home" || HomeDiagnostics.homeInteractive),
             playing != null, full && playing != null)
     }
     val guideVisible = startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && !full &&
@@ -2128,12 +2134,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
 
             @Composable fun ColumnScope.HomePane() {
                 val visibleLive=liveIndex.visible
-                val pages=movieState.pages.toMap()+seriesState.pages.toMap()
-                val loadedCats=(movieState.manifests.values.flatten()+seriesState.manifests.values.flatten()).distinct()
-                val availablePages=remember(pages,loadedCats) { loadedCats.associateWith { pages[it] ?: CataloguePage() } }
-                val homeSources=remember(movieCatalogue,visibleSeries,visibleLive,availablePages) {
-                    HomeSources(movieCatalogue,visibleSeries,visibleLive,availablePages)
-                }
+                val homeSources=rememberHomeSources(movieCatalogue,visibleSeries,visibleLive,movieState,seriesState)
                 val releaseRows = rememberReleaseRows(releases, movieState, seriesState, watch, history)
                 HomeScreen(Store.state.channels.size, remember(liveIndex,history,SnapshotKey(movieState.byId),SnapshotKey(seriesState.byId)){
                     history.filter { !Store.hideChannelPlaceholders() || !Store.isChannelPlaceholder(it) }

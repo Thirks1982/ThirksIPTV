@@ -72,6 +72,8 @@ internal object HomeDiagnostics {
     }
     private var resumeMs:Long?=null
     private var firstScreen="Home"
+    var homeInteractive by mutableStateOf(false)
+        private set
     private var recorded=false
     @Volatile private var history=""
     @Volatile private var activityStart=0L
@@ -89,6 +91,7 @@ internal object HomeDiagnostics {
         contentMs=null
         heapMiB=0
         activityStart=start
+        homeInteractive=false
         recorded=settings
         history=""
         firstScreen=if(settings) "Settings" else "Home"
@@ -109,6 +112,7 @@ internal object HomeDiagnostics {
         return try { block() } finally { tracking.set(previous) }
     }
     fun rendered(start: Long,ctx:Context) {
+        homeInteractive=true
         Terminations.homeRendered()
         contentMs = SystemClock.elapsedRealtime() - start
         heapMiB = DeviceMemory.sample() / 1048576
@@ -255,7 +259,7 @@ internal fun rememberHomeStartup(invalidate:()->Unit):HomeStartup {
         withFrameNanos { }
         startup.firstFrame=true
         HomeDiagnostics.firstFrame()
-        CloudSync.start(ctx.applicationContext)
+        withContext(Dispatchers.IO) { CloudSync.start(ctx.applicationContext) }
         if(startup.loadingCatalogue) {
             try {
                 withContext(Dispatchers.IO) {
