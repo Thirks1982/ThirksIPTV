@@ -26,7 +26,14 @@ internal object LiveIdentity {
     } ?: 0
     fun source(c: Channel): String {
         val address = "${c.url}|${c.streamId}|${c.sourceVariant.orEmpty()}"
-        return MessageDigest.getInstance("SHA-256").digest(address.toByteArray()).joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+        val bytes = MessageDigest.getInstance("SHA-256").digest(address.toByteArray())
+        val digits = "0123456789abcdef"
+        return buildString(64) {
+            for (byte in bytes) {
+                append(digits[(byte.toInt() and 255) ushr 4])
+                append(digits[byte.toInt() and 15])
+            }
+        }
     }
     private val region = Regex("(?i)^(UK|GB|US|USA|CA|AU|NZ|IE|IN|DE|FR|ES|IT|PT|BR|AR|MX|NL|BE|SE|NO|DK|FI|PL|TR|GR|ZA|INT|INTL|INTERNATIONAL)(?=$|[\\s|:_\\-])")
     private val language = Regex("""(?i)^(ENGLISH|FRENCH|SPANISH|GERMAN|ITALIAN|PORTUGUESE|ARABIC|HINDI|TURKISH)(?=$|[\s|:_-])""")
@@ -133,41 +140,36 @@ internal object LiveIdentity {
 internal class LiveQuality(context: Context) {
     private val prefs = context.getSharedPreferences("live_quality", Context.MODE_PRIVATE)
     private val gson = Gson()
-    private val sources = java.util.WeakHashMap<Channel, String>()
-    private fun source(c: Channel) = sources.getOrPut(c) { LiveIdentity.source(c) }
-    private var catalogue: List<Channel>? = null
-    private var automaticKeys = emptyMap<Channel, String>()
-    private var legacyTargets = emptyMap<String, String>()
-    private var legacyAliases = emptyMap<String, List<String>>()
-    private fun refreshCatalogue() {
-        val rows = Store.state.channels
-        if (catalogue === rows) return
-        catalogue = rows
-        val live = rows.filter { it.type == "live" }
-        automaticKeys = LiveIdentity.automaticKeys(live)
-        val aliases = live.groupBy(LiveIdentity::legacyKey)
-        legacyTargets = aliases.mapNotNull { (old, members) ->
-            members.mapNotNull(automaticKeys::get).distinct().singleOrNull()?.let { old to it }
-        }.toMap()
-        legacyAliases = legacyTargets.entries.groupBy({ it.value }, { it.key })
-        invalidate()
+    @Volatile var index = LiveChannelIndex.Empty
+        private set
+    var mergeRevision by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+    var favouriteRevision by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+    var preferenceRevision by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+    private var pending = false
+    private fun source(c: Channel) = index.identities.source(c)
+    private val legacyAliases get() = index.identities.aliases
+    fun manualKeys() = prefs.all.entries.mapNotNull { (k, v) ->
+        if (k.startsWith("merge:") && v is String) k.removePrefix("merge:") to v else null
+    }.toMap()
+    fun publish(next: LiveChannelIndex) {
+        index = next
+        pending = false
     }
-
-    private var indexedRows: List<Channel>? = null
-    private var index = emptyMap<String, List<Channel>>()
-    private fun invalidate() { indexedRows = null; index = emptyMap() }
+    private fun invalidate() { pending = true; mergeRevision++ }
     var enabled: Boolean
         get() = prefs.getBoolean("merge", true)
         set(value) { prefs.edit().putBoolean("merge", value).apply(); invalidate() }
 
     fun key(c: Channel): String {
+        if (!pending) return index.key(c)
+        // A merge and a favourite edit can occur in the same input callback.
         val id = source(c)
         if (!enabled) return "source:$id"
-        refreshCatalogue()
-        val manual = prefs.getString("merge:$id", null)
-        if (manual != null) return legacyTargets[manual] ?: manual
-        return automaticKeys[c] ?: automaticKeys.entries.firstOrNull { source(it.key) == id }?.value
-            ?: LiveIdentity.automaticKeys(listOf(c)).getValue(c)
+        val manual = prefs.getString("merge:$id", null) ?: return index.identities.key(c, id)
+        return index.identities.legacy[manual] ?: manual
     }
     fun merge(channel: Channel, into: Channel) {
         prefs.edit().putString("merge:${source(channel)}", key(into)).apply()
@@ -183,14 +185,12 @@ internal class LiveQuality(context: Context) {
         invalidate()
     }
     fun variants(c: Channel, rows: List<Channel>): List<Channel> {
-        refreshCatalogue()
-        if (indexedRows !== rows) {
-            index = rows.groupBy(::key).mapValues { (_, members) -> members.distinctBy(::source) }
-            indexedRows = rows
-        }
-        return index[key(c)].orEmpty()
+        val snapshot = index
+        return if (snapshot.visible === rows) snapshot.variants[snapshot.key(c)].orEmpty()
+            else emptyList()
     }
     fun manualPreference(c: Channel, options: List<Channel>): Channel? {
+        preferenceRevision
         val identity = key(c)
         val preferred = prefs.getString("preferred:$identity", null)
         val previous = if (preferred == null) legacyAliases[identity].orEmpty()
@@ -231,10 +231,12 @@ internal class LiveQuality(context: Context) {
     }
 
     fun prefer(c: Channel) {
+        preferenceRevision++
         prefs.edit().putString("preferred:${key(c)}", source(c)).apply()
     }
 
     fun useAutomatic(c: Channel) {
+        preferenceRevision++
         // An explicit choice also supersedes any preference stored under a legacy key.
         prefs.edit().putString("preferred:${key(c)}", "automatic").apply()
     }
@@ -247,6 +249,7 @@ internal class LiveQuality(context: Context) {
         return if (previous.isEmpty()) legacy else previous.any { prefs.getBoolean(it, false) }
     }
     fun setFavourite(c: Channel, selected: Boolean) {
+        favouriteRevision++
         prefs.edit().putBoolean("favourite:${key(c)}", selected).apply()
     }
 
@@ -278,12 +281,18 @@ internal class LiveQuality(context: Context) {
             attempt?.format?.takeIf(String::isNotBlank) == cached.format
     }
     private val results = androidx.compose.runtime.mutableStateMapOf<String, Result>()
+    private val readResults = object : LinkedHashMap<String, Result?>(64, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Result?>?) = size > 256
+    }
     private fun storedResult(id: String): Result? = runCatching {
         gson.fromJson(prefs.getString("result:$id", null), Result::class.java)
     }.getOrNull()
     fun result(c: Channel): Result? {
         val id = source(c)
-        return results[id] ?: storedResult(id)
+        return results[id] ?: synchronized(readResults) {
+            if (readResults.containsKey(id)) readResults[id]
+            else storedResult(id).also { readResults[id] = it }
+        }
     }
 
     fun start(c: Channel) {

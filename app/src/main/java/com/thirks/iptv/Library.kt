@@ -67,6 +67,7 @@ object Library {
         edit.apply()
     }
 
+    internal val historyRevision = androidx.compose.runtime.mutableIntStateOf(0)
     val progressRevision = androidx.compose.runtime.mutableIntStateOf(0)
     fun hideFromContinue(c: Channel, hidden: Boolean = true) {
         val rows = storedProgress()
@@ -79,12 +80,14 @@ object Library {
 
     fun hideRecentLive(key: String) {
         p.edit().putStringSet("hiddenRecentLive", hiddenRecentLive() + key).apply()
+        historyRevision.intValue++
     }
 
     fun showRecentLive(key: String): Boolean {
         val hidden = hiddenRecentLive()
         if (key !in hidden) return false
         p.edit().putStringSet("hiddenRecentLive", hidden - key).apply()
+        historyRevision.intValue++
         return true
     }
 
@@ -98,6 +101,7 @@ object Library {
         }.getOrDefault(emptyList())
         val recent=listOf(entry)+previous
         p.edit().putString("recent", gson.toJson(if(CloudSync.retaining(Part.HISTORY)) recent else recent.take(20))).apply()
+        historyRevision.intValue++
     }
     fun watch(): List<Channel> = if (::p.isInitialized) read("watch") else emptyList()
     fun inWatch(w: List<Channel>, c: Channel) = w.any { id(it) == id(c) }

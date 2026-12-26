@@ -302,17 +302,18 @@ object Store {
         Epg.load(c,before,onlyIfStale)
         if (!onlyIfStale && state===before) status=Epg.status
     }
+    internal val liveVisibility = androidx.compose.runtime.mutableIntStateOf(0)
     private val keys=GroupKeys()
     private fun key(type:String)=keys.key(state,type)
     fun groupOrder(type: String): List<String> = groups.getString(key(type) + ":order", "").orEmpty().split('\u0001').filter { it.isNotEmpty() }
-    fun setGroupOrder(type: String, order: List<String>) { groups.edit().putString(key(type) + ":order", order.joinToString("\u0001")).apply() }
+    fun setGroupOrder(type: String, order: List<String>) { groups.edit().putString(key(type) + ":order", order.joinToString("\u0001")).apply(); if(type=="live") liveVisibility.intValue++ }
     /** Groups in your saved order, otherwise alphabetical. */
     fun allGroups(type: String): List<String> {
         val idx = groupOrder(type).withIndex().associate { it.value to it.index }
         return state.channels.filter { it.type == type }.map { it.group }.distinct().sortedWith(compareBy<String> { idx[it] ?: Int.MAX_VALUE }.thenBy { it })
     }
     fun hidden(type: String): Set<String> = groups.getStringSet(key(type), emptySet()).orEmpty().toSet()
-    fun setHidden(type: String, value: Set<String>) { groups.edit().putStringSet(key(type), value).apply() }
+    fun setHidden(type: String, value: Set<String>) { groups.edit().putStringSet(key(type), value).apply(); if(type=="live") liveVisibility.intValue++ }
     /** Provider separators usually start or end with repeated hashes. Do not match single # or internal hashes. */
     fun isChannelPlaceholder(c:Channel):Boolean {
         if(c.type!="live") return false
@@ -323,6 +324,7 @@ object Store {
     fun setHideChannelPlaceholders(value:Boolean) {
         groups.edit().putBoolean("hide_channel_placeholders",value).apply()
         visibleCache.remove("live")
+        liveVisibility.intValue++
     }
     private data class VisibleEntry(val source:List<Channel>,val hidden:Set<String>,val order:List<String>,val profile:Profile?,val hidePlaceholders:Boolean,val rows:List<Channel>)
     private val visibleCache=java.util.concurrent.ConcurrentHashMap<String,VisibleEntry>()

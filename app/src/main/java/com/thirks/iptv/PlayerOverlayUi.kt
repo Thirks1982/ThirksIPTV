@@ -117,26 +117,24 @@ internal fun PlaybackRailAction(
 
 /** Channel browsing alongside the current mini-player surface. */
 @Composable internal fun PlayerChannelPicker(
-    channels: List<Channel>, playing: Channel, quality: LiveQuality, favourite: (Channel) -> Boolean,
+    index: LiveChannelIndex, playing: Channel, quality: LiveQuality, favourites: List<Channel>,
     currentProgramme: (Channel) -> String?, select: (Channel) -> Unit, close: () -> Unit,
     modifier: Modifier = Modifier,
     guide: @Composable (List<Channel>, @Composable () -> Unit) -> Unit
 ) {
     var mode by remember { mutableStateOf("Groups") }
     var group by remember { mutableStateOf<String?>(null) }
-    val groups = remember(channels) { channels.map { it.group }.distinct() }
+    val groups = remember(index) { index.byGroup.keys.toList() }
     var epgGroup by remember { mutableStateOf(playing.group.takeIf { it in groups } ?: groups.firstOrNull()) }
     var epgGroupsOpen by remember { mutableStateOf(false) }
-    val epgChannels = remember(channels,epgGroup) { channels.filter { it.group==epgGroup } }
+    val epgChannels = epgGroup?.let { index.byGroup[it] }.orEmpty()
     val epgGroupFocus = remember { FocusRequester() }
     val backToGuideFocus = remember { FocusRequester() }
     var restoreGuideFocus by remember { mutableStateOf(false) }
-    val rows = remember(channels,mode,group,favourite) {
-        when (mode) {
-            "Favourites" -> channels.filter(favourite).distinctBy(quality::key)
-            "Groups" -> channels.filter { it.group==group }.distinctBy(quality::key)
-            else -> emptyList()
-        }
+    val rows = when (mode) {
+        "Favourites" -> favourites
+        "Groups" -> group?.let { index.byGroup[it] }.orEmpty()
+        else -> emptyList()
     }
     val state = rememberLazyListState()
     val focus = remember { FocusRequester() }

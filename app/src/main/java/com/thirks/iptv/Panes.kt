@@ -74,7 +74,7 @@ private val blue: Color get() = Theme.accent
  * Phones step through these one at a time. Big screens show all three side by side.
  * Programmes that already aired play from the provider's archive when the channel has one, so no separate catch-up screen is needed.
  */
-@Composable internal fun LiveBrowser(channels: List<Channel>, isFavourite: (Channel) -> Boolean, revision: Int, wide: Boolean,
+@Composable internal fun LiveBrowser(index: LiveChannelIndex, favourites: List<Channel>, isFavourite: (Channel) -> Boolean, wide: Boolean,
                             grp: String?, setGrp: (String?) -> Unit, chan: Channel?, setChan: (Channel?) -> Unit,
                             onOpen: (Channel) -> Unit, onCatchUp: (Channel, Prog) -> Unit,
                             onFav: (Channel) -> Unit, onChannelSelect: (Channel) -> Unit, onChannelActions: (Channel) -> Unit, onClosePreview: () -> Unit, previewPlaying: Boolean, onTogglePreview: () -> Unit, preview: @Composable (Modifier) -> Unit, channelKey: (Channel) -> String, programmes: (Channel) -> List<Prog>,
@@ -86,12 +86,24 @@ private val blue: Color get() = Theme.accent
     var q by rememberSaveable { mutableStateOf("") }
     val hm = remember { SimpleDateFormat("HH:mm", Locale.UK) }
     val dm = remember { SimpleDateFormat("EEE HH:mm", Locale.UK) }
-    val groups = remember(channels) { val present = channels.map { it.group }.toSet(); Store.allGroups("live").filter { it in present } }
-    val counts = remember(channels) { channels.groupingBy { it.group }.eachCount() }
+    val channels = index.grouped
+    val groups = index.groups
+    val counts = remember(index) { index.byGroup.mapValues { it.value.size } }
     val effective = if (wide) (grp ?: "*") else grp
-    val list = remember(channels, effective, q, revision) {
-        if (q.isNotBlank()) channels.filter { it.name.contains(q, true) || LiveIdentity.displayName(it).contains(q, true) }.distinctBy(channelKey)
-        else when (effective) { null -> emptyList(); "*" -> channels.distinctBy(channelKey); "★" -> channels.filter { isFavourite(it) }.distinctBy(channelKey); else -> channels.filter { it.group == effective } }
+    val list = if (q.isBlank()) when (effective) {
+        null -> emptyList()
+        "*" -> index.rows
+        "★" -> favourites
+        else -> index.byGroup[effective].orEmpty()
+    } else key(index) {
+        val results by produceState(emptyList<Channel>(), q) {
+            val term = q
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                channels.filter { it.name.contains(term, true) || LiveIdentity.displayName(it).contains(term, true) }
+                    .distinctBy(index::key)
+            }
+        }
+        results
     }
     fun nowFor(c: Channel) = System.currentTimeMillis().let { now -> programmes(c).firstOrNull { it.start <= now && now < it.stop } }
     val title = when (effective) { "*" -> "All channels"; "★" -> "Favourites"; null -> ""; else -> (effective ?: "").ifBlank { "Uncategorised" } }
