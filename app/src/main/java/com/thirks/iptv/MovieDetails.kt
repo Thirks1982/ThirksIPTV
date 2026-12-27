@@ -103,7 +103,12 @@ fun MovieDetailsScreen(
             }
             if(trailerId.isNotBlank()) DetailCommand({onTrailer(trailerId)}){Text("▶ Trailer")}
         }
-        DetailArtworkPanel(cleanPosterTitle(movie.name),poster,backdrop,if(tv) (104*Theme.tvScale).dp else 104.dp,metadata=meta) {
+        val artKey="title|"+movie.type+"|"+movie.name+"|"+movie.releaseYear
+        val chosen=selectedArtwork(artKey)
+        AiAction(AiTask.MOVIE,artKey,selected=chosen) {
+            movieLookup(movie.name,year,false)
+        }
+        DetailArtworkPanel(cleanPosterTitle(movie.name),poster,backdrop,if(tv) (104*Theme.tvScale).dp else 104.dp,metadata=meta,chosen=chosen.value) {
             val scores=listOfNotNull(rating?.imdb?.takeIf{it.isNotBlank()}?.let{"IMDb ${detailsScore(it)}"+rating?.imdbVotes?.takeIf{v->v.isNotBlank()}?.let{v->" ($v)"}.orEmpty()},rating?.tmdb?.takeIf{it.isNotBlank() && it!="0.0"}?.let{"TMDB ${detailsScore(it)}"})
             if(scores.isNotEmpty())Text(scores.joinToString(" · "),style=MaterialTheme.typography.labelSmall,color=Theme.accent)
             if(movie.type=="movie") {

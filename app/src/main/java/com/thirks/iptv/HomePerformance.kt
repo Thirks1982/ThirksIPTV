@@ -76,6 +76,7 @@ internal object HomeDiagnostics {
     @Volatile private var history=""
     @Volatile private var activityStart=0L
     fun sportsReady()=catalogueMs!=null && SystemClock.elapsedRealtime()-activityStart >= (catalogueMs ?: 0L)+3000 && !navigating()
+    fun aiQuiet()=SystemClock.elapsedRealtime()-(lastInput ?: activityStart)>60000
     fun interacted() { lastInput=SystemClock.elapsedRealtime() }
     fun navigating()=lastInput?.let { SystemClock.elapsedRealtime()-it < 1000 } == true
     private var hitsBefore=0

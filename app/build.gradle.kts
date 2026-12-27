@@ -13,7 +13,7 @@ android {
         val run = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
         val attempt = System.getenv("GITHUB_RUN_ATTEMPT")?.toIntOrNull() ?: 1
         versionCode = if (run != null) 100000 + run * 1000 + attempt else 102
-        versionName = "0.23.73"
+        versionName = "0.24.1"
     }
     buildFeatures { compose = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
@@ -21,6 +21,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
+    implementation("org.jsoup:jsoup:1.18.3")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     implementation("com.wireguard.android:tunnel:1.0.20250531")
     implementation("com.google.zxing:core:3.5.3")

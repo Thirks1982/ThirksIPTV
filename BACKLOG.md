@@ -2,6 +2,8 @@
 
 ## Google AI test branch
 
+- [ ] AI.2 candidate 0.24.1. Validate artwork choices and permissions, missing venues and UK event-specific evidence, cache expiry, hidden rows, idle windows, focus, playback cancellation and signed in-place upgrade. Later roadmap numbering below is historical.
+
 - [x] Owner accepted Home stability and refresh flicker fixes through ea91e49.
 - [ ] AI.1 code under review. Verify three-device ledger races, budget, lease expiry, real billing, settings, activity export and Fire TV before enabling automatic paid generation.
 

@@ -42,14 +42,15 @@ private fun amount(text:String)=text.toBigDecimalOrNull()?.movePointRight(6)?.lo
         }
     }
     val now=System.currentTimeMillis()
-    val spent=book.spent(now)
+    val spent=remember(book) { book.spent(now) }
     val month=monthAi(now)
     val day=Instant.ofEpochMilli(now).atZone(ZoneOffset.UTC).dayOfMonth
     val forecast=spent*month.lengthOfMonth()/day
+    val balance=remember(book) { book.balance() }
     Text("Budget and usage · shared across all devices · estimates only")
     Text("UTC $month · ${pounds(spent)} of £0.50 · reserved ${pounds(book.held())} · projected ${pounds(forecast)}")
     if(spent+book.held()>=AI_WARNING) Text(if(spent+book.held()>=AI_LIMIT) "Budget reached" else "Warning · £0.40 reached")
-    Text("Estimated credit ${pounds(book.balance())} · "+if(forecast>0) "%.1f months".format(book.balance().coerceAtLeast(0).toDouble()/forecast) else "lifespan unknown")
+    Text("Estimated credit ${pounds(balance)} · "+if(forecast>0) "%.1f months".format(balance.coerceAtLeast(0).toDouble()/forecast) else "lifespan unknown")
     Text("Check actual charges in Google AI Studio. No purchases or automatic top-ups. Automatic paid requests locked pending three-device tests.")
     Text("Shared cache · ${book.cache.values.count { it.expires>now }} fresh · $status")
     SettingsButton(enabled=enabled && !busy,onClick={ sync() }) { Text("Sync AI data now") }
@@ -73,7 +74,9 @@ private fun amount(text:String)=text.toBigDecimalOrNull()?.movePointRight(6)?.lo
                         val next=AiSlot(days,hour.toInt())
                         sync { it.slots[task]=next }
                     }) { Text("Save schedule") }
-                    val usage=book.ledger.values.filter { it.task==task && monthAi(it.time)==month }
+                    val usage=remember(book,task) { book.ledger.values.filter { it.task==task && monthAi(it.time)==month } }
+                    val last=remember(log,task) { log.firstOrNull { it.task==task && it.status in setOf("Verified","Free source","Shared cache") } }
+                    Text("Last success · "+(last?.let { Date(it.time).toString() } ?: "none in local log"))
                     Text("Next slot · "+(slot.next(now)?.let { Date(it) } ?: "manual")+" · "+pounds(usage.sumOf { it.cost }))
                 }
             }
@@ -133,8 +136,18 @@ private fun amount(text:String)=text.toBigDecimalOrNull()?.movePointRight(6)?.lo
     var search by remember { mutableStateOf("") }
     var page by remember(search) { mutableIntStateOf(0) }
     ProviderField(search,{ search=it },"Filter by task, status, device or model")
-    val rows=remember(log,search) { log.filter { it.toString().contains(search,true) || it.task.label.contains(search,true) } }
+    val rows by produceState(emptyList<AiActivity>(),log,search) {
+        value=withContext(Dispatchers.Default) {
+            log.filter { entry ->
+                val detail=listOf(entry.task.label,entry.device,entry.reason,entry.status,entry.model?.id,
+                    if(entry.manual) "manual" else "automatic",entry.citation,Date(entry.time)).joinToString(" ")
+                detail.contains(search,true)
+            }
+        }
+    }
     Text("${rows.size} entries · known estimates ${pounds(rows.sumOf { it.cost ?: 0 })} · ${rows.count { it.cost==null }} unknown")
+    val totals=remember(rows) { rows.mapNotNull { it.usage } }
+    Text("Reported tokens · in ${totals.sumOf { it.input }} · out ${totals.sumOf { it.output }} · thinking ${totals.sumOf { it.thinking ?: 0 }} · queries ${totals.sumOf { it.queries ?: 0 }}")
     rows.drop(page*8).take(8).forEach { row ->
         Text("${Date(row.time)} · ${row.task.label} · ${row.status} · ${pounds(row.cost)}")
         Text("${row.reason} · ${if(row.manual) "manual" else "automatic"} · ${row.device} · ${row.model?.id ?: "local"} · ${row.duration} ms")

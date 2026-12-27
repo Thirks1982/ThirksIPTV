@@ -152,8 +152,8 @@ class MainActivity : ComponentActivity() {
         super.onUserInteraction()
         HomeDiagnostics.interacted()
     }
-    override fun onResume() { super.onResume(); Terminations.lifecycle(Life.Resumed) }
-    override fun onPause() { Terminations.lifecycle(Life.Paused); super.onPause() }
+    override fun onResume() { super.onResume(); Terminations.lifecycle(Life.Resumed); AiIdle.start(applicationContext) }
+    override fun onPause() { AiIdle.stop(); Terminations.lifecycle(Life.Paused); super.onPause() }
     override fun onStart() { super.onStart()
         Terminations.lifecycle(Life.Started)
         if(startedOnce) {
@@ -2235,7 +2235,12 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         seriesTrailer.takeIf{ youtubeKey.matches(it) }?.let{k->DetailCommand({trailerKey=k to s.name}){Text("▶ Trailer")}}
                     }
                     val meta=listOf(detailsYear(seriesInfo["releaseDate"].orEmpty()),detailsScore(seriesRating?.imdb.orEmpty()).takeIf{it.isNotBlank()}?.let{"IMDb $it"}.orEmpty(),detailsScore(seriesRating?.tmdb.orEmpty()).takeIf{it.isNotBlank()}?.let{"TMDB $it"}.orEmpty()).filter{it.isNotBlank()}.joinToString(" · ")
-                    DetailArtworkPanel(cleanPosterTitle(s.name),poster,backdrop,80.dp,metadata=meta) {
+                    val artKey="title|"+s.type+"|"+s.name+"|"+s.releaseYear
+                    val chosen=selectedArtwork(artKey)
+                    AiAction(AiTask.TV,artKey,selected=chosen) {
+                        movieLookup(s.name,detailsYear(seriesInfo["releaseDate"].orEmpty().ifBlank { s.releaseYear.orEmpty() }),true)
+                    }
+                    DetailArtworkPanel(cleanPosterTitle(s.name),poster,backdrop,80.dp,metadata=meta,chosen=chosen.value) {
                         DetailActions {
                             resumeEpisode?.takeIf{it.seriesId==s.seriesId}?.let { ep -> DetailCommand({play(ep);full=true}){Text("Resume "+ep.name+" · "+fmtTime(Library.resumeFrom(ep)))} }
                             DetailCommand({streamingDialog=true}){Text("Where to watch")}

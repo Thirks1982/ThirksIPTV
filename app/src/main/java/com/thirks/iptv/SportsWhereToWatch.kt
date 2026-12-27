@@ -185,6 +185,12 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
                 } else if (!loading) item {
                     Text(if (event.phase=="post") "Past event · historical listings" else "No matching IPTV channel found.")
                 }
+                if(!loading && event.kind in listOf("boxing","ufc","football")) {
+                    if(listings.isEmpty() && confirmed.isEmpty() && recommended?.evidence !in setOf(ChannelEvidence.Guide,ChannelEvidence.Broadcaster))
+                        item("lookup-channel") {
+                            AiAction(AiTask.CHANNEL,event.id,event) { eventLookup(ctx,event,AiTask.CHANNEL) }
+                        }
+                }
                 if (progress.isNotEmpty()) item {
                     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                     Text(progress.joinToString(" · ") { (name,state) -> "$name: $state" },

@@ -127,6 +127,7 @@ internal object CloudSync {
     @Synchronized fun playback(active:Boolean) {
         val stopped=playing && !active
         playing=active
+        if(active) AiEngine.stopForPlayback()
         if(stopped) schedule(2000)
     }
     @Synchronized fun foreground() { schedule(3000) }

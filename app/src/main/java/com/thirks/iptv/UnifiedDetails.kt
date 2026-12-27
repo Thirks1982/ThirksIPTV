@@ -262,7 +262,12 @@ internal fun UnifiedDetails(
                 }
                 if(trailer.isNotBlank()) DetailCommand({ video(trailer,title.name) }) { Text("▶ Trailer") }
             }
-            DetailArtworkPanel(title.name,title.logo.ifBlank { metas.firstOrNull()?.poster.orEmpty() },backdrop,if(tv) (80*Theme.tvScale).dp else 96.dp,metadata=meta) {
+            val artKey="title|"+title.type+"|"+title.name+"|"+title.releaseYear
+            val chosen=selectedArtwork(artKey)
+            AiAction(if(details.series) AiTask.TV else AiTask.MOVIE,artKey,selected=chosen) {
+                movieLookup(title.name,year,details.series)
+            }
+            DetailArtworkPanel(title.name,title.logo.ifBlank { metas.firstOrNull()?.poster.orEmpty() },backdrop,if(tv) (80*Theme.tvScale).dp else 96.dp,metadata=meta,chosen=chosen.value) {
                 val sources=listOfNotNull("IPTV".takeIf { details.iptv.isNotEmpty() },"Add ons".takeIf { !details.discoveryOnly && details.addons.isNotEmpty() })
                 if(sources.isNotEmpty()) Text(sources.joinToString(" · "),style=MaterialTheme.typography.labelSmall,color=Theme.accent)
                 DetailSynopsis(synopsis)

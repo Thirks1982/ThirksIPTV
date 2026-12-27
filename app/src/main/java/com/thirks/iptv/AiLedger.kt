@@ -25,6 +25,9 @@ internal data class AiMeter(val input:Int,val output:Int,val thinking:Int?,val q
             rates.fx*(1+rates.tax/100)*rates.safety).toLong()
     }
 }
+internal fun AiModel.reservation(rates:AiRates)=requireNotNull(
+    AiMeter(4096,2048,0,if(this==AiModel.SEARCH) 8 else 0).cost(this,rates)
+)
 internal data class AiRates(val fx:Double=0.79,val tax:Double=20.0,val safety:Double=1.2)
 internal data class AiSlot(val days:String="",val hour:Int=3) {
     fun next(after:Long):Long? {
@@ -70,7 +73,7 @@ internal class AiBook {
         if(fresh(key,now)!=null) throw AiBlocked("Shared result available")
         // Expiry ends ownership, never the financial hold. Even a timed-out POST may have run.
         if(holds.isNotEmpty()) throw AiBlocked(if(holds.values.any { it.end>now }) "Lease busy" else "Uncertain usage · reconcile first")
-        val amount=AiMeter(4096,2048,0,if(model==AiModel.SEARCH) 8 else 0).cost(model,rates)!!
+        val amount=model.reservation(rates)
         if(balance()<amount) throw AiBlocked("Insufficient estimated credit")
         if(spent(now)+amount>AI_LIMIT && !(manual && override)) throw AiBlocked("Monthly budget")
         val hold=AiHold(UUID.randomUUID().toString(),key,device,task,model,now,amount,manual)

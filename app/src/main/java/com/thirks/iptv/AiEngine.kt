@@ -27,6 +27,12 @@ internal class AiLocal(ctx:Context) {
     fun enabled(task:AiTask)=prefs.getBoolean(task.name,false)
     fun book()=prefs.getString("snapshot",null)?.let { aiJson.fromJson(it,AiBook::class.java) } ?: AiBook()
     fun save(book:AiBook) { check(prefs.edit().putString("snapshot",aiJson.toJson(book)).commit()) }
+    fun freeBook()=prefs.getString("free",null)?.let { aiJson.fromJson(it,AiBook::class.java) } ?: AiBook()
+    fun rememberFree(key:String,entry:AiCached) {
+        val free=freeBook()
+        free.put(key,entry,System.currentTimeMillis())
+        prefs.edit().putString("free",aiJson.toJson(free)).apply()
+    }
     fun log()=aiJson.fromJson(prefs.getString("log","[]"),Array<AiActivity>::class.java).toList()
     fun append(entry:AiActivity)=synchronized(lock) {
         prefs.edit().putString("log",aiJson.toJson(listOf(entry)+log().take(149))).commit()
@@ -143,8 +149,16 @@ internal object AiRest {
 internal data class AiLookup(val task:AiTask,val key:String,val prompt:String,val model:AiModel,
     val free:suspend ()->AiCached?,val validate:suspend (AiReply)->AiCached?)
 internal data class AiOutcome(val status:String,val result:AiCached?=null)
+internal suspend fun resolveLocal(enabled:Boolean,lookup:AiLookup,local:AiCached?):AiOutcome? {
+    if(!enabled) throw AiBlocked("Skipped · disabled")
+    if(local!=null) return AiOutcome("Local cache",local)
+    return lookup.free()?.let { AiOutcome("Free source",it) }
+}
+
 internal object AiEngine {
     val lock=Mutex()
+    @Volatile private var active:Job?=null
+    fun stopForPlayback() { active?.cancel() }
     private val pending=mutableSetOf<String>()
     suspend fun resolve(ctx:Context,q:AiLookup,manual:Boolean=true,override:Boolean=false)=withContext(Dispatchers.IO) {
         val local=AiLocal(ctx)
@@ -156,6 +170,7 @@ internal object AiEngine {
         val owner=synchronized(pending) { pending.add(q.key) }
         try {
             outcome=lock.withLock {
+                active=currentCoroutineContext().job
                 val credentials=aiKey(ctx)
                 fun allowed() {
                     if(!credentials.enabled || !local.enabled(q.task)) throw AiBlocked("Skipped · disabled")
@@ -163,13 +178,20 @@ internal object AiEngine {
                 }
                 allowed()
                 if(!owner) throw AiBlocked("Skipped · duplicate")
-                local.book().fresh(q.key,System.currentTimeMillis())?.let { return@withLock AiOutcome("Local cache",it) }
-                q.free()?.let { return@withLock AiOutcome("Free source",it) }
+                val now=System.currentTimeMillis()
+                val cached=local.freeBook().fresh(q.key,now) ?: local.book().fresh(q.key,now)
+                resolveLocal(credentials.enabled && local.enabled(q.task),q,cached)?.let {
+                    if(cached==null && it.result!=null) local.rememberFree(q.key,it.result)
+                    return@withLock it
+                }
+                ensureActive()
                 allowed()
                 val remote=AiRemote(ctx)
                 val book=remote.update()
                 book.fresh(q.key,System.currentTimeMillis())?.let { return@withLock AiOutcome("Shared cache",it) }
                 if(!manual && !AUTOMATIC_PAID_ACCEPTED) throw AiBlocked("Skipped · automatic lock")
+                // Avoid a Google request at all when the current snapshot already blocks payment.
+                book.reserve(q.key,local.device,q.task,q.model,System.currentTimeMillis(),manual,override)
                 val key=credentials.read()
                 AiRest.available(key,q.model)
                 ensureActive()
@@ -212,7 +234,10 @@ internal object AiEngine {
         finally {
             if(owner) synchronized(pending) { pending.remove(q.key) }
             local.append(AiActivity(start,q.task,local.device,manual,if(override) "Override" else if(q.task.artwork) "Find artwork" else "Missing facts",
-                outcome.status,System.currentTimeMillis()-start,model,meter,cost,outcome.result?.source))
+                outcome.status,System.currentTimeMillis()-start,model,meter,cost,outcome.result?.source?.takeIf {
+                    it in listOf(DB,ESPN,SOCCER,UFCAL,BOXER,"Schedule") || publicAiUrl(it) ||
+                        it.matches(Regex("https://www[.]themoviedb[.]org/(tv|movie)/[0-9]+"))
+                }))
         }
         outcome
     }
