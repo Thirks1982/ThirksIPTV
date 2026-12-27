@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
@@ -365,7 +366,7 @@ internal fun homeCardKeys(cards:List<Channel>):List<String> {
     val keys=remember(list) { homeCardKeys(list) }
     LazyRow(state = homeRowState(), contentPadding = PaddingValues(horizontal = if(compact) 2.dp else 4.dp),
         horizontalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 8.dp)) {
-        itemsIndexed(list,key={ i,_ -> keys[i] }) { i,c ->
+        itemsIndexed(list,key={ i,_ -> keys[i] }, contentType = { _,_ -> if (poster) "poster" else "live" }) { i,c ->
             Box(Modifier.width(if(compact && poster) homeTvPosterWidth else if(compact && !poster) homeTvLandscapeWidth else (width * LocalHomeSize.current.scale).dp)) {
                 MediaCard(c, poster, onFocused = focus, home = true, modifier = homeFocus(keys[i]),compactCatalogue=compact) { action(c) }
             }
@@ -373,8 +374,25 @@ internal fun homeCardKeys(cards:List<Channel>):List<String> {
     }
 }
 
+@Composable private fun HomeRowPlaceholder(poster: Boolean) {
+    val compact = compactHomeTv()
+    val width = if (compact) {
+        if (poster) homeTvPosterWidth else homeTvLandscapeWidth
+    } else ((if (poster) 146 else 170) * LocalHomeSize.current.scale).dp
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        repeat(2) {
+            Column(Modifier.width(width).padding(3.dp).clip(RoundedCornerShape(12.dp))
+                .background(homeGlass).padding(6.dp)) {
+                Box(Modifier.fillMaxWidth().then(if (poster) Modifier.aspectRatio(2f / 3f) else Modifier.height(48.dp))
+                    .clip(RoundedCornerShape(10.dp)).background(Theme.panel))
+                Text(" ", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+                Text(" ", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
 @Composable private fun ContinueRow(list: List<WatchProgress>, series:List<Channel>, wide:Boolean, active:Boolean, action: (Channel) -> Unit, focus: (Channel) -> Unit) {
-    val ctx=androidx.compose.ui.platform.LocalContext.current
     val compact=compactHomeTv()
     val parents=remember(list,series) { val ids=list.mapNotNull{it.item.seriesId.takeIf{v->v.isNotBlank()}}.toSet();series.filter{it.seriesId in ids}.associateBy{it.seriesId} }
     LazyRow(state = homeRowState(), contentPadding = PaddingValues(if(compact) 2.dp else 4.dp), horizontalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 12.dp)) {
@@ -404,9 +422,8 @@ internal fun homeCardKeys(cards:List<Channel>):List<String> {
                     })
                 }.backdrop
                 val url = art.ifBlank { w.item.logo.ifBlank { parent?.logo.orEmpty() } }
-                val image = remember(ctx, url) { homeImageRequest(ctx, url, 180, backdropWidth = 780).build() }
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(homeGlass)) {
-                    AsyncImage(image, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                    HomeCardArtwork(url, Modifier.matchParentSize(), ContentScale.Crop, backdropWidth = 780)
                     Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
                         listOf(Color.Transparent, Color(0x42191920), Color(0xF0191920)))))
                     Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(if(compact) 6.dp else 12.dp),
@@ -451,17 +468,21 @@ private object HomeCache {
         watchedMovies=watched
         cached=content
     }
-    fun build(movies:List<Channel>,trending:List<Pair<Channel,Ratings.TrendingTitle>>,series:List<Pair<Channel,Ratings.TrendingTitle>>,prepared:List<Channel>?=null):HomeContent {
-        val added=prepared ?: movies.asSequence().filter { it.addedAt>0 }.sortedByDescending { it.addedAt }.distinctBy { Ratings.clean(it.name) }.take(30).toList()
-        val fresh=added.take(4).map { Triple(it,"RECENTLY ADDED","") }
-        val trend=trending.take(4).map { Triple(it.first,"TRENDING THIS WEEK",it.second.backdrop) }
-        val featured=(trend+fresh).distinctBy { Ratings.clean(it.first.name) }.ifEmpty { movies.asSequence().filter { it.logo.startsWith("http") }.take(4).map { Triple(it,"FEATURED MOVIE","") }.toList() }
-        return HomeContent(trending,series,added,featured,movies.take(30))
+    fun build(movies:List<Channel>,trending:List<Pair<Channel,Ratings.TrendingTitle>>,series:List<Pair<Channel,Ratings.TrendingTitle>>,
+        prepared:List<Channel>?=null, needAdded:Boolean, needAutomatic:Boolean, needMovies:Boolean):HomeContent {
+        val added = if (needAdded) prepared ?: movies.asSequence().filter { it.addedAt>0 }.sortedByDescending { it.addedAt }.distinctBy { Ratings.clean(it.name) }.take(30).toList()
+            else emptyList()
+        val featured = if (needAutomatic) {
+            val fresh=added.take(4).map { Triple(it,"RECENTLY ADDED","") }
+            val trend=trending.take(4).map { Triple(it.first,"TRENDING THIS WEEK",it.second.backdrop) }
+            (trend+fresh).distinctBy { Ratings.clean(it.first.name) }.ifEmpty { movies.asSequence().filter { it.logo.startsWith("http") }.take(4).map { Triple(it,"FEATURED MOVIE","") }.toList() }
+        } else emptyList()
+        return HomeContent(trending,series,added,featured,if (needMovies) movies.take(30) else emptyList())
     }
 }
 @Composable internal fun HomeScreen(count: Int, recent: List<Channel>, cont: List<WatchProgress>, watch: List<Channel>, live: List<Channel>, libraryMovies: List<Channel>, series: List<Channel>,
                            onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit, wide:Boolean=false, onHomeArt: (List<String>) -> Unit, onFixturePlay: (SportEvent,Channel) -> Unit, active: Boolean, navigationFocused: Boolean, catalogueLoading: Boolean,
-    navigation: HomeNavigation, liveQuality: LiveQuality, playing: Channel?, guideRevision: Int, releaseRows: Map<HomeRow,List<ReleaseCard>>,
+    navigation: HomeNavigation, liveQuality: LiveQuality, playing: Channel?, guideRevision: Int, releaseRowsFor: @Composable (HomeLayout) -> Map<HomeRow,List<ReleaseCard>>,
     openRelease: (ReleaseCard) -> Unit, hideRelease: (Release) -> Unit,
     guideSources: (Channel) -> List<Channel>, onGuideVisible: (Boolean) -> Unit,
     homeSources:HomeSources, favouriteLive:List<Channel>, onPinOpen:(HomePin)->Unit, openMyTeams: () -> Unit
@@ -479,6 +500,7 @@ private object HomeCache {
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
+    val releaseRows = releaseRowsFor(layout)
     val showFeatured = layout.visible(HomeRow.Featured)
     val showFeaturedSport = layout.visible(HomeRow.Sport)
     val showSports = showFeaturedSport || layout.visible(HomeRow.Teams) || layout.visible(HomeRow.Ufc)
@@ -493,13 +515,23 @@ private object HomeCache {
     val needMovieTrending = layout.visible(HomeRow.TrendingMovies) ||
         showFeatured && layout.carousel in listOf(HomeCarousel.Automatic, HomeCarousel.Trending)
     val needShowTrending = layout.visible(HomeRow.TrendingShows)
+    val needAutomatic = showFeatured && layout.carousel == HomeCarousel.Automatic
+    val needAdded = layout.visible(HomeRow.AddedMovies) || needAutomatic ||
+        showFeatured && layout.carousel == HomeCarousel.Recent
+    val needMovies = layout.visible(HomeRow.Movies)
     val watched = Library.watchedMovies
-    val unfinished = remember(cont, watched) { cont.filterNot { hideWatchedHomeMovie(it.item, watched) } }
-    val homeWatchlist = remember(watch, watched) { watch.filterNot { hideWatchedHomeMovie(it, watched) } }
+    // Intentional identity/eligibility changes invalidate old actions as well as artwork.
+    val homeScope = remember(Store.state.xtream, Store.state.playlistUrl, Store.state.active,
+        Store.hidden("movie"), Store.hidden("series"), Store.hidden("live"), MovieQuality.rules,
+        Addons.saved(), context.getSharedPreferences("stremio_hidden_cats", 0).getStringSet("hidden", emptySet()).orEmpty().toSet(), watched) { Any() }
+    val unfinished = remember(cont, watched, layout.visible(HomeRow.Continue)) { if (layout.visible(HomeRow.Continue)) cont.filterNot { hideWatchedHomeMovie(it.item, watched) } else emptyList() }
+    val homeWatchlist = remember(watch, watched, layout.visible(HomeRow.Watchlist)) { if (layout.visible(HomeRow.Watchlist)) watch.filterNot { hideWatchedHomeMovie(it, watched) } else emptyList() }
     val start = remember { android.os.SystemClock.elapsedRealtime() }
     val tmdbKey = Ratings.tmdbKey
-    val metadataKey = remember(tmdbKey, needMovieTrending, needShowTrending) { streamKey(tmdbKey) + ":$needMovieTrending:$needShowTrending" }
-    val cachedContent = remember(libraryMovies, series, metadataKey, watched, catalogueLoading) {
+    val metadataKey = remember(tmdbKey, needMovieTrending, needShowTrending, needAdded, needAutomatic, needMovies) {
+        streamKey(tmdbKey) + ":$needMovieTrending:$needShowTrending:$needAdded:$needAutomatic:$needMovies"
+    }
+    val cachedContent = remember(HomeInputKey(libraryMovies), HomeInputKey(series), metadataKey, homeScope, catalogueLoading) {
         mutableStateOf(HomeCache.find(libraryMovies, series, metadataKey, watched))
     }
     LaunchedEffect(cachedContent, active) {
@@ -508,11 +540,13 @@ private object HomeCache {
             suspend fun match(movieHits: List<Ratings.TrendingTitle>, seriesHits: List<Ratings.TrendingTitle>): HomeContent {
                 val added = value?.added
                 return withContext(Dispatchers.Default) {
-                    val movies = eligible ?: if (watched.isEmpty()) libraryMovies
+                    val movies = eligible ?: if (!needMovies && !needAdded && !needMovieTrending) emptyList()
+                        else if (watched.isEmpty()) libraryMovies
                         else libraryMovies.filterNot { hideWatchedHomeMovie(it, watched) }
                     eligible = movies
                     HomeCache.build(movies, homeRow(Refresh.Trending, emptyList()) { Ratings.matchTrending(movies, movieHits) },
-                        homeRow(Refresh.Trending, emptyList()) { Ratings.matchTrending(series, seriesHits) }, added)
+                        homeRow(Refresh.Trending, emptyList()) { Ratings.matchTrending(series, seriesHits) }, added,
+                        needAdded, needAutomatic, needMovies)
                 }
             }
             val cached = withContext(Dispatchers.IO) {
@@ -540,12 +574,19 @@ private object HomeCache {
     }
     // Keep the displayed cards mounted while the same source is being matched.
     // A source, profile, quality or visibility change invalidates the fallback.
-    val lastContent=remember(Store.state.xtream,Store.state.playlistUrl,Store.state.active,
-        Store.hidden("movie"),Store.hidden("series"),MovieQuality.rules,watched,metadataKey) {
+    val lastContent=remember(homeScope,metadataKey) {
         mutableStateOf<HomeContent?>(null)
     }
-    val snapshot = cachedContent.value ?: lastContent.value
-    cachedContent.value?.let { ready -> SideEffect { lastContent.value=ready } }
+    val preparedContent = cachedContent.value?.let { next ->
+        val old = lastContent.value
+        if (catalogueLoading && old != null) next.copy(
+            movies = next.movies.ifEmpty { old.movies }, series = next.series.ifEmpty { old.series },
+            added = next.added.ifEmpty { old.added }, featured = next.featured.ifEmpty { old.featured },
+            movieCards = next.movieCards.ifEmpty { old.movieCards })
+        else next
+    }
+    val snapshot = preparedContent ?: lastContent.value
+    preparedContent?.let { ready -> SideEffect { lastContent.value=ready } }
     var measured by remember { mutableStateOf(false) }
     val hasContent = snapshot?.featured?.isNotEmpty() == true || series.isNotEmpty() ||
         recent.isNotEmpty() || unfinished.isNotEmpty() || watch.isNotEmpty()
@@ -561,12 +602,18 @@ private object HomeCache {
     val added=content.added
     val mode = layout.carousel
     val sourceId = layout.carouselCatalogue.takeIf { mode == HomeCarousel.Featured }.orEmpty()
-    val catalogueTitles = remember(showFeatured, mode, sourceId, watched, homeSources) {
+    val catalogueTitles = remember(showFeatured, mode, sourceId, homeScope) {
         mutableStateOf<List<Channel>?>(null)
     }
-    LaunchedEffect(catalogueTitles, homeSources) {
+    LaunchedEffect(catalogueTitles, HomeInputKey(homeSources.catalogues), HomeInputKey(homeSources.movies), catalogueLoading) {
         if (showFeatured && mode == HomeCarousel.Featured) {
-            catalogueTitles.value = withContext(Dispatchers.Default) { homeRow(Refresh.Catalogue, emptyList()) { homeSources.featuredMovies(sourceId, watched) } }
+            val update = withContext(Dispatchers.Default) {
+                homeRow(Refresh.Catalogue, HomeRowUpdate<Channel>(HomeRowStatus.Failed)) {
+                    homeSources.featuredUpdate(sourceId, watched, catalogueLoading)
+                }
+            }
+            ensureActive()
+            update.items?.let { catalogueTitles.value = it }
         }
     }
     val currentFeatured = remember(mode, content, catalogueTitles.value) {
@@ -582,7 +629,7 @@ private object HomeCache {
         }
     }
     val candidates=if(mode==HomeCarousel.Featured) catalogueTitles.value.orEmpty() else homeSources.movies
-    val cachedFeaturedState=remember(showFeatured,mode,sourceId,watched,metadataKey,
+    val cachedFeaturedState=remember(showFeatured,mode,sourceId,homeScope,metadataKey,
         Store.state.active,Store.state.xtream,Store.state.playlistUrl,Store.hidden("movie"),MovieQuality.rules) {
         mutableStateOf(emptyList<Triple<Channel,String,String>>())
     }
@@ -594,7 +641,7 @@ private object HomeCache {
             homeRow(Refresh.Catalogue, emptyList()) { FeaturedLineup.restore(context,mode,sourceId,candidates,watched) }
         }
         if(restored.isNotEmpty()) HomeDiagnostics.hit()
-        cachedFeaturedState.value=restored
+        if (restored.isNotEmpty()) cachedFeaturedState.value=restored
         if(!carouselLoading) {
             kotlinx.coroutines.delay(1200)
             while(HomeDiagnostics.navigating()) kotlinx.coroutines.delay(300)
@@ -759,16 +806,31 @@ private object HomeCache {
     val carouselChoices by produceState(emptyList<HomePin>(), customise, homeSources) {
         if (customise) value = withContext(Dispatchers.Default) { homeSources.carouselChoices() }
     }
-    val pinCardsState=remember(layout.pins,layout.hiddenPins,homeSources,watched){mutableStateOf(emptyMap<String,List<Channel>>())}
-    LaunchedEffect(pinCardsState) {
-        val pins = layout.pins.filterNot { it.id in layout.hiddenPins }
-        pinCardsState.value = withContext(Dispatchers.Default) {
-            pins.associate { pin ->
-                pin.id to homeRow(Refresh.Catalogue, emptyList()) { homeSources.cards(pin, watched) }
+    val visiblePins = remember(layout.pins, layout.hiddenPins) {
+        layout.pins.filterNot { it.id in layout.hiddenPins }
+    }
+    val visiblePinIds = remember(visiblePins) { visiblePins.mapTo(hashSetOf()) { it.id } }
+    val pinCardsState = remember(homeScope) { mutableStateOf(HomeRows<Channel>()) }
+    val pinInputs = remember(visiblePins, homeSources) { visiblePins.map(homeSources::pinInputKey) }
+    LaunchedEffect(pinCardsState, visiblePins, pinInputs, catalogueLoading) {
+        val started = pinCardsState.value.begin(visiblePinIds)
+        pinCardsState.value = started
+        if (visiblePins.isEmpty()) return@LaunchedEffect
+        val updates = withContext(Dispatchers.Default) {
+            visiblePins.associate { pin ->
+                ensureActive()
+                pin.id to homeRow(Refresh.Catalogue, HomeRowUpdate<Channel>(HomeRowStatus.Failed)) {
+                    homeSources.pinUpdate(pin, watched, catalogueLoading)
+                }
             }
         }
+        ensureActive()
+        pinCardsState.value = pinCardsState.value.complete(started.generation, updates)
     }
-    val pinCards=pinCardsState.value
+    val pinRows = pinCardsState.value.rows
+    val pinCards = remember(pinRows, visiblePinIds) {
+        pinRows.filterKeys { it in visiblePinIds }.mapValues { it.value.items }
+    }
     if (customise) CustomiseHome(layout,pinChoices,carouselChoices, { customise = false }) {
         if (layout.carousel != it.carousel || layout.carouselCatalogue != it.carouselCatalogue) {
             navigation.featuredItem = null
@@ -777,26 +839,35 @@ private object HomeCache {
         layout = it
         customise = false
     }
-    val recentMovies = remember(recent) { recent.filter(::isHomeMovie) }
-    val recentSeries = remember(recent, recentMovies) { recent.filter { it.type!="live" && it !in recentMovies } }
-    val recentLive = remember(recent) { recent.filter { it.type=="live" } }
-    val movieCards = if(snapshot==null && watched.isEmpty()) libraryMovies.take(30) else content.movieCards
-    val seriesCards = remember(series) { series.take(30) }
+    val recentMovies = remember(recent, layout.visible(HomeRow.RecentMovies)) {
+        if (layout.visible(HomeRow.RecentMovies)) recent.filter(::isHomeMovie) else emptyList()
+    }
+    val recentSeries = remember(recent, layout.visible(HomeRow.RecentShows)) {
+        if (layout.visible(HomeRow.RecentShows)) recent.filter { it.type != "live" && !isHomeMovie(it) } else emptyList()
+    }
+    val recentLive = remember(recent, layout.visible(HomeRow.RecentLive)) {
+        if (layout.visible(HomeRow.RecentLive)) recent.filter { it.type == "live" } else emptyList()
+    }
+    val movieCards = if(needMovies && snapshot==null && watched.isEmpty()) libraryMovies.take(30) else content.movieCards
+    val showSeries = layout.visible(HomeRow.Shows)
+    val seriesCards = remember(HomeInputKey(series), showSeries) { if (showSeries) series.take(30) else emptyList() }
     val addedCards = remember(added) { added.take(20) }
     val trendingMovieCards = remember(trendingMovies) { trendingMovies.map { it.first } }
     val trendingSeriesCards = remember(trendingSeries) { trendingSeries.map { it.first } }
-    val addedShows = remember(series, layout.visible(HomeRow.AddedShows)) {
+    val addedShows = remember(homeScope, layout.visible(HomeRow.AddedShows)) {
         mutableStateOf(emptyList<Channel>())
     }
-    LaunchedEffect(addedShows) {
+    LaunchedEffect(addedShows, HomeInputKey(series), catalogueLoading) {
         if (layout.visible(HomeRow.AddedShows)) {
-            addedShows.value = withContext(Dispatchers.Default) {
+            val prepared = withContext(Dispatchers.Default) {
                 series.asSequence().filter { it.addedAt > 0 }.sortedByDescending { it.addedAt }
                     .distinctBy { Ratings.clean(it.name) }.take(20).toList()
             }
+            ensureActive()
+            if (prepared.isNotEmpty() || !catalogueLoading) addedShows.value = prepared
         }
     }
-    val videoRows = rememberVideoRows()
+    val videoRows = rememberVideoRows(layout)
     val rowsWithContent = remember(videoRows.keys, releaseRows.keys, unfinished.isNotEmpty(), recentLive.isNotEmpty(), favouriteLive.isNotEmpty(), homeWatchlist.isNotEmpty(),
         trendingMovieCards.isNotEmpty(), trendingSeriesCards.isNotEmpty(), addedCards.isNotEmpty(),
         addedShows.value.isNotEmpty(), recentMovies.isNotEmpty(), recentSeries.isNotEmpty(),
@@ -821,14 +892,20 @@ private object HomeCache {
         }.toSet()
     }
     val displaySlots = remember(layout, rowsWithContent) { layout.displaySlots(rowsWithContent) }
-    HomePreview.RememberRows(active && !catalogueLoading && cachedContent.value!=null,
-        if(showFeatured) currentFeatured.map { it.first } else emptyList(),
+    val previewFeatured = remember(showFeatured, featuredList) {
+        if (showFeatured) featuredList.map { it.first } else emptyList()
+    }
+    val previewRows = remember(pinCards, movieCards, seriesCards, addedCards, addedShows.value,
+        trendingMovieCards, trendingSeriesCards, favouriteLive, recentLive) {
         pinCards + mapOf(
             HomeRow.Movies.name to movieCards, HomeRow.Shows.name to seriesCards,
             HomeRow.AddedMovies.name to addedCards, HomeRow.AddedShows.name to addedShows.value,
             HomeRow.TrendingMovies.name to trendingMovieCards, HomeRow.TrendingShows.name to trendingSeriesCards,
             HomeRow.FavouriteLive.name to favouriteLive, HomeRow.RecentLive.name to recentLive
-        ),displaySlots)
+        )
+    }
+    HomePreview.RememberRows(active && !catalogueLoading && cachedContent.value!=null,
+        previewFeatured, previewRows, displaySlots)
     val rowKeys by rememberUpdatedState(
         displaySlots + (if (count == 0) listOf("connect") else emptyList()) + "customise"
     )
@@ -852,7 +929,7 @@ private object HomeCache {
         contentPadding = PaddingValues(start = if(compact) 6.dp else if (wide) 16.dp else 4.dp,
             end = if(compact) 6.dp else if (wide) 16.dp else 4.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(if(compact) 7.dp else if (wide) 18.dp else 16.dp)) {
-        for (slot in displaySlots) item(slot, contentType = "home-row") {
+        for (slot in displaySlots) item(slot, contentType = HomeRow.entries.firstOrNull { it.name == slot }?.name ?: "pin") {
             val section=HomeRow.entries.firstOrNull{it.name==slot}
             HomeRowScope(navigation, slot, layout.sizeFor(slot)) {
                 when (section) {
@@ -864,7 +941,12 @@ private object HomeCache {
                                 Text(pin.label,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
                                 if(cards.isNotEmpty()) HomeCommand(onClick={onPinOpen(pin)},modifier=homeFocus("view-all")){Text("View all")}
                             }
-                            if(cards.isEmpty()) Text("No items available",color=homeMuted,style=MaterialTheme.typography.bodySmall)
+                            val status = pinRows[slot]?.status ?: HomeRowStatus.InitialLoading
+                            if (cards.isEmpty() && status in setOf(HomeRowStatus.InitialLoading, HomeRowStatus.Refreshing)) {
+                                HomeRowPlaceholder(pin.kind != "live")
+                            } else if(cards.isEmpty()) Text(
+                                if (status == HomeRowStatus.Failed) "Unable to load items" else "No items available",
+                                color=homeMuted,style=MaterialTheme.typography.bodySmall)
                             else if(pin.kind=="live") CardRow(cards,false,170,onPlay,focusRow)
                             else CardRow(cards,true,146,onOpen,focusRow)
                         }

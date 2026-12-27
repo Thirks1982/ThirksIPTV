@@ -305,10 +305,9 @@ fun cleanPosterTitle(name: String): String {
         if(poster) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f/3f).clip(RoundedCornerShape(10.dp)).background(navy), contentAlignment=Alignment.Center) {
                 Text(c.name.take(2).uppercase(), color=muted, style=MaterialTheme.typography.headlineMedium)
-                if (c.logo.startsWith("https://") || c.logo.startsWith("http://")) {
-                    val context = LocalContext.current
-                    val image = if (home) remember(context, c.logo) { homeImageRequest(context, c.logo).build() } else c.logo
-                    AsyncImage(model = image, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                if (home) key(Library.id(c)) { HomeCardArtwork(c.logo, Modifier.fillMaxSize(), ContentScale.Fit) }
+                else if (c.logo.startsWith("https://") || c.logo.startsWith("http://")) {
+                    AsyncImage(model = c.logo, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 }
             }
         } else {
@@ -2114,14 +2113,9 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
 
             @Composable fun ColumnScope.HomePane() {
                 val visibleLive=remember(tick){Store.visible("live")}
-                val pages=movieState.pages.toMap()+seriesState.pages.toMap()
-                val loadedCats=(movieState.manifests.values.flatten()+seriesState.manifests.values.flatten()).distinct()
-                val availablePages=remember(pages,loadedCats) { loadedCats.associateWith { pages[it] ?: CataloguePage() } }
-                val homeSources=remember(movieCatalogue,visibleSeries,visibleLive,availablePages) {
-                    HomeSources(movieCatalogue,visibleSeries,visibleLive,availablePages)
-                }
+                val homeSources=rememberHomeSources(movieCatalogue,visibleSeries,visibleLive,movieState,seriesState)
                 val favouriteChannels=remember(tick,fav,visibleLive){liveRows(visibleLive.filter(::isLiveFavourite))}
-                val releaseRows = rememberReleaseRows(releases, movieState, seriesState, watch, remember(tick,playing){Library.recent()})
+                val releaseHistory = remember(tick,playing){Library.recent()}
                 HomeScreen(Store.state.channels.size, remember(tick,playing,movieState.byId,seriesState.byId){
                     Library.recent().filter { !Store.hideChannelPlaceholders() || !Store.isChannelPlaceholder(it) }
                         .mapNotNull { c ->
@@ -2169,7 +2163,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 { select(it) },wide=wide,onHomeArt={ homeArt.value=it },onFixturePlay=::playHomeMatch,
                     active=startup.firstFrame && homeActive && playing==null, navigationFocused=wide && headerFocused,
                     catalogueLoading=startup.loadingCatalogue || movieState.homeRows==null || seriesState.homeRows==null,
-                    navigation=homeNavigation, liveQuality=liveQuality, playing=playing, guideRevision=tick, releaseRows=releaseRows, hideRelease=releases::hide,
+                    navigation=homeNavigation, liveQuality=liveQuality, playing=playing, guideRevision=tick, releaseRowsFor={ layout -> rememberReleaseRows(releases, movieState, seriesState, watch, releaseHistory, layout) }, hideRelease=releases::hide,
                     openRelease={ card ->
                         // Keep the precise match. A second lookup by provider ID alone
                         // could select a different group after a conflict or a refresh.

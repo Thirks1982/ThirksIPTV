@@ -1,6 +1,8 @@
 package com.thirks.iptv
 
 import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import com.google.gson.Gson
 
 internal data class HomePin(val id:String,val kind:String,val label:String)
@@ -32,7 +34,7 @@ internal fun hideWatchedHomeMovie(channel: Channel, watched: Set<String>): Boole
 
 internal class HomeSources(
     val movies:List<Channel>,val shows:List<Channel>,val live:List<Channel>,
-    val catalogues:Map<StCat,CataloguePage>
+    val catalogues:Map<StCat,CataloguePage?>
 ) {
     private fun groups(kind:String,rows:List<Channel>)=rows.asSequence().map{it.group}.distinct()
         .map{homeGroupPin(kind,it)}.toList()
@@ -42,19 +44,41 @@ internal class HomeSources(
         (catalogues.keys.filter { it.type == "movie" }.map(::homeCataloguePin) + groups("movie", movies))
             .distinctBy { it.id }.sortedBy { it.label.lowercase() }
 
-    fun featuredMovies(source: String, watched: Set<String>): List<Channel> {
-        val movieCatalogues = catalogues.keys.filter { it.type == "movie" }
-        if (source.isNotEmpty()) {
-            movieCatalogues.firstOrNull { homeCataloguePin(it).id == source }?.let {
-                return cards(homeCataloguePin(it), watched)
-            }
-            val pin = HomePin(source, "movie", "")
-            return cards(pin, watched)
+    // An absent page is still loading, even if its manifest is already installed.
+    fun pinUpdate(pin: HomePin, watched: Set<String>, catalogueLoading: Boolean): HomeRowUpdate<Channel> {
+        if (pin.kind == "addon") {
+            val cat = catalogue(pin) ?: return HomeRowUpdate(HomeRowStatus.InitialLoading)
+            val page = catalogues[cat] ?: return HomeRowUpdate(HomeRowStatus.InitialLoading)
+            val items = cards(pin, watched)
+            if (page.failed) return HomeRowUpdate(HomeRowStatus.Failed, items.takeIf { it.isNotEmpty() })
+            return HomeRowUpdate.ready(items)
         }
-        val featured = movieCatalogues.sortedBy { if (it.addonUrl == Stremio.CINEMETA) 0 else 1 }
+        val items = cards(pin, watched)
+        return if (items.isEmpty() && catalogueLoading) HomeRowUpdate(HomeRowStatus.InitialLoading)
+        else HomeRowUpdate.ready(items)
+    }
+
+    fun featuredMovies(source: String, watched: Set<String>): List<Channel> =
+        featuredUpdate(source, watched, false).items.orEmpty()
+
+    fun featuredUpdate(source: String, watched: Set<String>, catalogueLoading: Boolean): HomeRowUpdate<Channel> {
+        val movieCatalogues = catalogues.keys.filter { it.type == "movie" }
+        val cat = if (source.isNotEmpty()) movieCatalogues.firstOrNull { homeCataloguePin(it).id == source }
+        else movieCatalogues.sortedBy { if (it.addonUrl == Stremio.CINEMETA) 0 else 1 }
             .firstOrNull { it.name.contains("featured", ignoreCase = true) ||
                 it.addonUrl == Stremio.CINEMETA && it.id == "top" }
-        return featured?.let { cards(homeCataloguePin(it), watched) }.orEmpty()
+        if (cat != null) return pinUpdate(homeCataloguePin(cat), watched, catalogueLoading)
+        val groupPin = HomePin(source, "movie", "")
+        return if (source.isNotEmpty() && group(groupPin) != null) pinUpdate(groupPin, watched, catalogueLoading)
+        else HomeRowUpdate(if (catalogueLoading) HomeRowStatus.InitialLoading else HomeRowStatus.Failed)
+    }
+
+    fun pinInputKey(pin: HomePin): Any = when (pin.kind) {
+        "addon" -> HomeInputKey(catalogues)
+        "movie" -> HomeInputKey(movies)
+        "series" -> HomeInputKey(shows)
+        "live" -> HomeInputKey(live)
+        else -> pin.kind
     }
 
     fun catalogue(pin:HomePin)=catalogues.keys.firstOrNull { homeCataloguePin(it).id==pin.id }
@@ -100,5 +124,24 @@ internal object FeaturedLineup {
             if(found.size==wanted.size)break
         }
         return entries.mapNotNull{entry->found[entry.key]?.let{Triple(it,entry.label,entry.art)}}
+    }
+}
+
+@Composable
+internal fun rememberHomeSources(
+    movies: List<Channel>, shows: List<Channel>, live: List<Channel>,
+    movieState: CatalogueState, seriesState: CatalogueState
+): HomeSources {
+    // SnapshotStateMap.toMap() shares immutable storage until the next mutation.
+    val moviePages = movieState.pages.toMap()
+    val seriesPages = seriesState.pages.toMap()
+    val movieCats = movieState.manifests.toMap()
+    val seriesCats = seriesState.manifests.toMap()
+    val catalogues = remember(HomeInputKey(moviePages), HomeInputKey(seriesPages), HomeInputKey(movieCats), HomeInputKey(seriesCats)) {
+        val cats = (movieCats.values.flatten() + seriesCats.values.flatten()).distinct()
+        cats.associateWith { seriesPages[it] ?: moviePages[it] }
+    }
+    return remember(HomeInputKey(movies), HomeInputKey(shows), HomeInputKey(live), HomeInputKey(catalogues)) {
+        HomeSources(movies, shows, live, catalogues)
     }
 }
