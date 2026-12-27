@@ -46,7 +46,7 @@ fun installedVersion(ctx: Context):String = runCatching {
 }
 
 /** Keep foreground posters readable and preserve the same background treatment across details. */
-@Composable fun DetailArtworkPanel(title:String,poster:String,backdrop:String,posterWidth:Dp,metadata:String="",content:@Composable ColumnScope.()->Unit) {
+@Composable fun DetailArtworkPanel(title:String,poster:String,backdrop:String,posterWidth:Dp,metadata:String="",chosen:String?=null,content:@Composable ColumnScope.()->Unit) {
     val ctx=LocalContext.current
     val art=backdrop.takeIf{it.startsWith("http")} ?: poster.takeIf{it.startsWith("http")}.orEmpty()
     val tv=isTelevision(ctx)
@@ -59,8 +59,8 @@ fun installedVersion(ctx: Context):String = runCatching {
             Box(Modifier.width(posterWidth).aspectRatio(2f/3f).clip(RoundedCornerShape(10.dp)).background(Theme.panel),contentAlignment=Alignment.Center) {
                 var loaded by remember(poster,backdrop){mutableStateOf(false)}
                 if(!loaded) Text(title.take(2).uppercase(),color=Theme.accent,style=MaterialTheme.typography.titleLarge)
-                val image=poster.takeIf{it.startsWith("http")} ?: backdrop.takeIf{it.startsWith("http")}.orEmpty()
-                if(image.isNotBlank()) AsyncImage(model=ImageRequest.Builder(ctx).data(image).crossfade(180).build(),contentDescription=title+" artwork",modifier=Modifier.fillMaxSize(),contentScale=if(poster.startsWith("http")) ContentScale.Fit else ContentScale.Crop,onSuccess={loaded=true},onError={loaded=false})
+                val image=chosen ?: poster.takeIf{it.startsWith("http")} ?: backdrop.takeIf{it.startsWith("http")}.orEmpty()
+                if(image.isNotBlank()) AsyncImage(model=ImageRequest.Builder(ctx).data(image).crossfade(180).build(),contentDescription=title+" artwork",modifier=Modifier.fillMaxSize(),contentScale=if(chosen!=null || poster.startsWith("http")) ContentScale.Fit else ContentScale.Crop,onSuccess={loaded=true},onError={loaded=false})
             }
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(if(tv) 3.dp else 5.dp)) {
                 val titleStyle=if(tv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall

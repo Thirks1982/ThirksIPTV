@@ -1,0 +1,244 @@
+package com.thirks.iptv
+
+import android.content.Context
+import com.google.gson.*
+import java.util.UUID
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okio.BufferedSink
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+internal val aiJson=Gson()
+internal fun aiKey(ctx:Context)=LocalApiKey(ctx,"gemini_local","thirks.gemini.key.v1")
+internal fun aiPrefs(ctx:Context)=ctx.getSharedPreferences("ai_options_v1",0)
+internal data class AiActivity(val time:Long,val task:AiTask,val device:String,val manual:Boolean,
+    val reason:String,val status:String,val duration:Long,val model:AiModel?,val usage:AiMeter?,
+    val cost:Long?,val citation:String?)
+internal class AiLocal(ctx:Context) {
+    private val prefs=aiPrefs(ctx)
+    val device=prefs.getString("device",null) ?: UUID.randomUUID().toString().take(8).also {
+        check(prefs.edit().putString("device",it).commit())
+    }
+    fun enabled(task:AiTask)=prefs.getBoolean(task.name,false)
+    fun book()=prefs.getString("snapshot",null)?.let { aiJson.fromJson(it,AiBook::class.java) } ?: AiBook()
+    fun save(book:AiBook) { check(prefs.edit().putString("snapshot",aiJson.toJson(book)).commit()) }
+    fun freeBook()=prefs.getString("free",null)?.let { aiJson.fromJson(it,AiBook::class.java) } ?: AiBook()
+    fun rememberFree(key:String,entry:AiCached) {
+        val free=freeBook()
+        free.put(key,entry,System.currentTimeMillis())
+        prefs.edit().putString("free",aiJson.toJson(free)).apply()
+    }
+    fun log()=aiJson.fromJson(prefs.getString("log","[]"),Array<AiActivity>::class.java).toList()
+    fun append(entry:AiActivity)=synchronized(lock) {
+        prefs.edit().putString("log",aiJson.toJson(listOf(entry)+log().take(149))).commit()
+    }
+    fun clear()=synchronized(lock) { prefs.edit().remove("log").commit() }
+    companion object { private val lock=Any() }
+}
+
+internal interface AiStorage {
+    fun read():Pair<String,AiBook>
+    fun write(revision:String?,book:AiBook)
+}
+
+internal fun transactAi(storage:AiStorage,last:AiBook,create:Boolean=false,change:((AiBook)->Unit)?=null):AiBook {
+    val (rev,book)=if(create) null to AiBook() else storage.read()
+    require(last.ledger.all { book.ledger[it.key]==it.value })
+    require(last.holds.all { book.holds[it.key]==it.value || it.key in book.ledger })
+    require(book.ledger.all { it.key==it.value.id } && book.cache.size<=128)
+    if(change!=null || create) {
+        change?.invoke(book)
+        storage.write(rev,book)
+    }
+    return book
+}
+
+internal class AiRemote(ctx:Context):AiStorage {
+    private val dropbox=Dropbox(ctx)
+    private val pass=requireNotNull(DevicePassphrase(ctx).read())
+    private val local=AiLocal(ctx)
+    private var previous:Snapshot?=null
+    override fun read():Pair<String,AiBook> {
+        val revision=dropbox.aiMetadata()
+        previous=revision
+        val entry=Backup.open(dropbox.download(revision),pass).entries.single()
+        require(entry.store=="ai" && entry.key=="v1")
+        return revision.rev to aiJson.fromJson(entry.values.single(),AiBook::class.java)
+    }
+    override fun write(revision:String?,book:AiBook) {
+        val archive=Archive(listOf(Entry(Part.UI,"ai","v1",listOf(aiJson.toJson(book)))))
+        val bytes=Backup.seal(archive,pass)
+        check(!CloudSync.playing && previous?.rev==revision)
+        dropbox.writeAi(bytes,previous)
+    }
+    fun update(create:Boolean=false,change:((AiBook)->Unit)?=null):AiBook {
+        check(!CloudSync.playing && dropbox.linked)
+        return transactAi(this,local.book(),create,change).also(local::save)
+    }
+}
+
+internal data class AiReply(val meter:AiMeter?,val result:JsonObject?,val sources:List<String>,val suggestions:String?)
+internal object AiRest {
+    fun parse(body:String,model:AiModel):AiReply {
+        val root=JsonParser.parseString(body).asJsonObject
+        val candidate=root.getAsJsonArray("candidates")?.singleOrNull()?.asJsonObject
+        val grounding=candidate?.getAsJsonObject("groundingMetadata")
+        val meter=runCatching {
+            val u=root.getAsJsonObject("usageMetadata")
+            fun count(name:String)=u.get(name)?.toString()?.toIntOrNull()?.takeIf { it in 0..1000000 }
+            val input=requireNotNull(count("promptTokenCount"))
+            val output=requireNotNull(count("candidatesTokenCount"))
+            val total=count("totalTokenCount")
+            val thoughts=count("thoughtsTokenCount") ?: if(total==input+output) 0 else null
+            val queries=if(model==AiModel.LIGHT) 0 else grounding?.getAsJsonArray("webSearchQueries")?.size()
+            AiMeter(input,output,thoughts,queries)
+        }.getOrNull()
+        val sources=grounding?.getAsJsonArray("groundingChunks")?.mapNotNull {
+            it.asJsonObject.getAsJsonObject("web")?.get("uri")?.asString
+        }.orEmpty()
+        val result=runCatching {
+            require(candidate?.get("finishReason")?.asString=="STOP")
+            val text=candidate!!.getAsJsonObject("content").getAsJsonArray("parts")
+                .filter { it.asJsonObject["thought"]?.asBoolean!=true }.single().asJsonObject["text"].asString
+            JsonParser.parseString(text.trim().removePrefix("```json").removeSuffix("```")).asJsonObject
+        }.getOrNull()
+        return AiReply(meter,result,sources,grounding?.getAsJsonObject("searchEntryPoint")?.get("renderedContent")?.asString)
+    }
+    private suspend fun send(req:Request):String=suspendCancellableCoroutine { continuation ->
+        val call=SharedHttp.client().newBuilder().followRedirects(false).retryOnConnectionFailure(false)
+            .callTimeout(35,TimeUnit.SECONDS).build().newCall(req)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object:Callback {
+            override fun onFailure(call:Call,e:java.io.IOException)=continuation.resumeWithException(e)
+            override fun onResponse(call:Call,response:Response) {
+                val data=runCatching { response.use {
+                    if(it.code!=200) throw AiBlocked("Google HTTP "+it.code)
+                    it.body!!.byteStream().limited(512*1024).toString(Charsets.UTF_8)
+                } }
+                continuation.resumeWith(data)
+            }
+        })
+    }
+    private fun request(key:String,model:AiModel,suffix:String="")=requireNotNull(GeminiApi.request(true,key))
+        .newBuilder().url("https://generativelanguage.googleapis.com/v1beta/models/"+model.id+suffix)
+    suspend fun available(key:String,model:AiModel) {
+        val info=JsonParser.parseString(send(request(key,model).build())).asJsonObject
+        require(info["name"].asString=="models/"+model.id &&
+            info.getAsJsonArray("supportedGenerationMethods").any { it.asString=="generateContent" })
+    }
+    suspend fun generate(key:String,model:AiModel,prompt:String):AiReply {
+        require(prompt.toByteArray().size<=3500)
+        val data=mutableMapOf<String,Any>("contents" to listOf(mapOf("parts" to listOf(mapOf("text" to prompt)))),
+            "generationConfig" to mapOf("maxOutputTokens" to 2048,"responseMimeType" to "application/json",
+                "thinkingConfig" to mapOf("thinkingLevel" to "LOW")))
+        if(model==AiModel.SEARCH) data["tools"]=listOf(mapOf("google_search" to emptyMap<String,String>()))
+        val body=object:RequestBody() {
+            override fun contentType()="application/json".toMediaType()
+            override fun isOneShot()=true
+            override fun writeTo(sink:BufferedSink) { sink.writeUtf8(aiJson.toJson(data)) }
+        }
+        return parse(send(request(key,model,":generateContent").post(body).build()),model)
+    }
+}
+
+internal data class AiLookup(val task:AiTask,val key:String,val prompt:String,val model:AiModel,
+    val free:suspend ()->AiCached?,val validate:suspend (AiReply)->AiCached?)
+internal data class AiOutcome(val status:String,val result:AiCached?=null)
+internal suspend fun resolveLocal(enabled:Boolean,lookup:AiLookup,local:AiCached?):AiOutcome? {
+    if(!enabled) throw AiBlocked("Skipped · disabled")
+    if(local!=null) return AiOutcome("Local cache",local)
+    return lookup.free()?.let { AiOutcome("Free source",it) }
+}
+
+internal object AiEngine {
+    val lock=Mutex()
+    @Volatile private var active:Job?=null
+    fun stopForPlayback() { active?.cancel() }
+    private val pending=mutableSetOf<String>()
+    suspend fun resolve(ctx:Context,q:AiLookup,manual:Boolean=true,override:Boolean=false)=withContext(Dispatchers.IO) {
+        val local=AiLocal(ctx)
+        val start=System.currentTimeMillis()
+        var model:AiModel?=null
+        var meter:AiMeter?=null
+        var cost:Long?=0
+        var outcome=AiOutcome("Cancelled")
+        val owner=synchronized(pending) { pending.add(q.key) }
+        try {
+            outcome=lock.withLock {
+                active=currentCoroutineContext().job
+                val credentials=aiKey(ctx)
+                fun allowed() {
+                    if(!credentials.enabled || !local.enabled(q.task)) throw AiBlocked("Skipped · disabled")
+                    if(CloudSync.playing) throw AiBlocked("Skipped · playback")
+                }
+                allowed()
+                if(!owner) throw AiBlocked("Skipped · duplicate")
+                val now=System.currentTimeMillis()
+                val cached=local.freeBook().fresh(q.key,now) ?: local.book().fresh(q.key,now)
+                resolveLocal(credentials.enabled && local.enabled(q.task),q,cached)?.let {
+                    if(cached==null && it.result!=null) local.rememberFree(q.key,it.result)
+                    return@withLock it
+                }
+                ensureActive()
+                allowed()
+                val remote=AiRemote(ctx)
+                val book=remote.update()
+                book.fresh(q.key,System.currentTimeMillis())?.let { return@withLock AiOutcome("Shared cache",it) }
+                if(!manual && !AUTOMATIC_PAID_ACCEPTED) throw AiBlocked("Skipped · automatic lock")
+                // Avoid a Google request at all when the current snapshot already blocks payment.
+                book.reserve(q.key,local.device,q.task,q.model,System.currentTimeMillis(),manual,override)
+                val key=credentials.read()
+                AiRest.available(key,q.model)
+                ensureActive()
+                allowed()
+                lateinit var hold:AiHold
+                val reserved=remote.update { current ->
+                    hold=current.reserve(q.key,local.device,q.task,q.model,System.currentTimeMillis(),manual,override)
+                }
+                var validated:AiCached?=null
+                try {
+                    ensureActive()
+                    allowed()
+                    require(credentials.read()==key && System.currentTimeMillis() in hold.start until hold.end-40000)
+                    model=q.model
+                    cost=null
+                    val reply=AiRest.generate(key,q.model,q.prompt)
+                    meter=reply.meter
+                    cost=meter?.cost(q.model,reserved.rates)
+                    allowed()
+                    validated=q.validate(reply)
+                } finally {
+                    if(cost!=null) remote.update { current ->
+                        check(current.rates==reserved.rates && current.holds[hold.id]==hold)
+                        val now=System.currentTimeMillis()
+                        current.settle(hold,meter ?: AiMeter(0,0,0,0),now)
+                        validated?.takeIf { now<hold.end && it.expires>now }?.let { current.put(q.key,it,now) }
+                    }
+                }
+                AiOutcome(when {
+                    cost==null -> "Unknown usage · reconcile"
+                    validated==null -> "Rejected · insufficient evidence"
+                    validated.value==null -> "No result"
+                    else -> "Verified"
+                },validated)
+            }
+        } catch(e:CancellationException) { throw e }
+        catch(e:AiBlocked) { outcome=AiOutcome(e.reason) }
+        catch(e:SyncConflict) { outcome=AiOutcome("Dropbox conflict · stopped") }
+        catch(e:Exception) { outcome=AiOutcome("Failed · check connection and shared ledger") }
+        finally {
+            if(owner) synchronized(pending) { pending.remove(q.key) }
+            local.append(AiActivity(start,q.task,local.device,manual,if(override) "Override" else if(q.task.artwork) "Find artwork" else "Missing facts",
+                outcome.status,System.currentTimeMillis()-start,model,meter,cost,outcome.result?.source?.takeIf {
+                    it in listOf(DB,ESPN,SOCCER,UFCAL,BOXER,"Schedule") || publicAiUrl(it) ||
+                        it.matches(Regex("https://www[.]themoviedb[.]org/(tv|movie)/[0-9]+"))
+                }))
+        }
+        outcome
+    }
+}

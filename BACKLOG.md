@@ -1,5 +1,12 @@
 # ThirksIPTV — Active backlog
 
+## Google AI test branch
+
+- [ ] AI.2 candidate 0.24.1. Validate artwork choices and permissions, missing venues and UK event-specific evidence, cache expiry, hidden rows, idle windows, focus, playback cancellation and signed in-place upgrade. Later roadmap numbering below is historical.
+
+- [x] Owner accepted Home stability and refresh flicker fixes through ea91e49.
+- [ ] AI.1 code under review. Verify three-device ledger races, budget, lease expiry, real billing, settings, activity export and Fire TV before enabling automatic paid generation.
+
 Consolidated 21 December 2026. Read only relevant sections. [DECISIONS.md](DECISIONS.md) governs approved defaults; [DESIGN.md](DESIGN.md) governs approved UI. Historical implementation claims and individual release notes are preserved verbatim in [archive](docs/archive/BACKLOG-through-2026-12-21.md). Do not read archive routinely. Audit current code before implementing any item; unchecked means outstanding or unverified, not necessarily missing. No new feature approval is implied by consolidation.
 
 ## Cross-device product direction

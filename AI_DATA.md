@@ -1,6 +1,26 @@
 # Gemini AI enrichment — research handover (23 December 2026)
 
+## AI.1 feature branch · acceptance pending
+
+This section supersedes the research defaults below. Master and six local feature switches start off. Enable with the device-only encrypted key. Link the same Dropbox and save the same passphrase on each device. Create the separate encrypted document once in Advanced, then sync on the other devices. Enter actual opening credit once (default zero). Manual only by default. Schedules use local weekday numbers and hour. Automatic paid execution is compile-time locked.
+
+The ledger uses UTC calendar months, integer millionths of GBP, warning £0.40 and shared cap £0.50. Check estimated credit, projection and activity against AI Studio. Corrections and top-ups only record amounts. No automatic purchases. Default 0.79 GBP/USD, 20% tax, 1.2 safety factor. Estimates reserve 4096 input and 2048 generated tokens plus eight Search queries. Search can exceed the estimate. Cost is unknown if usage cannot be reconciled. Check actual billing before confirming an expired hold, including a confirmed zero. Activity retains 150 entries on this device. Clearing it leaves the append-only ledger intact.
+
+REST v1beta generateContent with per-model capability preflight. Google @google/genai 3.12.0 documents generateContent and lists the selected models. LiteLLM pricing snapshot suggests USD 0.75/3.75 per million input/output for gemini-3.7-flash, 0.30/2.50 for gemini-3.5-flash-lite, USD 0.014 per query before allowances. Official pricing pages were blocked here. Confirm model and tool compatibility, attribution, rates, terms and account quota before production.
+
+The Dropbox rev update must succeed and verify before a paid POST. Conflicts abort. One three-minute lease globally. Unknown or interrupted spend blocks new work even after expiry. No exactly-once guarantee. Never recreate a lost ledger as a recovery shortcut. Restore the current revision and reconcile first. Shared cache limited to 128 entries. Test simultaneous devices, offline, crash after reservation, key removal, budget override, log clearing, VPN and playback on Android 9 Fire TV and mobile.
+
 Owner-approved direction: optional shared AI, existing providers first; prioritise UFC/boxing artwork. Technical feasibility tested, not production acceptance. Prioritise cross-device sync and startup performance before AI; wider 4K/Settings refinement parked. No keys or raw response signatures in repository.
+
+## AI.2 test candidate · 0.24.1
+
+This milestone includes event broadcasters and missing venues, previously listed as AI.3 below. No release discovery, catalogue grouping, search, recommendations, scores or diagnostic changes. Use Google AI settings to opt into each category. Under Features and schedules, enter the days using Monday = 1 through Sunday = 7 and select a local hour. Empty days mean manual only. Devices learn changes when syncing. In the foreground, check due work every two minutes after startup, catalogue readiness and a quiet minute. Work is serial, up to two items per pass. Hidden rows do not independently seed the queue. Only free providers and shared cache reads can run automatically. No OS background job.
+
+Use **Find better artwork** on combat, movie or TV details. Movie and TV lookups need an exact title/year and a configured TMDB key. A lightweight ID suggestion alone is insufficient. Check title, year, type and poster paths with TMDB. Combat checks existing sources, matched TheSportsDB and permitted official pages. Search requires a matching grounded citation, independent page verification and explicit figure-level CC0 for new web art. Existing TheSportsDB images are limited to configured in-app use. A local Dark Glass card uses permitted profile images when available. No YouTube or Getty fallback. HTTPS allowlist, MIME, bounded decode and aspect checks precede owner selection. Choices are device-local, limited to 24 cache files for up to seven days and displayed on details only. A clearing of Android cache can discard them.
+
+**Find missing information** is available for unresolved venue or event TV information. Free event listings take priority, UK first. Grounded results require a public source on the allowlist with matching title, ISO date and fields in a short listing. Multi-language pages, JS-only sites, ambiguous names, redirects and non-ISO dates may yield no result. No generic rights inference or automatic playback. Negative entries last one day, TMDB references seven days, other facts up to one day. Provider responses, search HTML, image bytes, key and activity stay out of Dropbox. Independently validated references and facts, timestamps, schedules, rates, ledger and holds use the shared document.
+
+Before sign-off, test the same Dropbox account on all three devices, exact model access and pricing, Search suggestion presentation and attribution, provider retention and image permissions, real-world event coverage and Fire TV remote focus. Verify one request survives a simultaneous revision race. Kill the app after reservation, confirm no automatic retry, reconcile billing and clear activity without changing the ledger. Check Home and playback with VPN on and off. Do not enable scheduled paid work based only on unit tests.
 
 ## 0.23.65 connection check
 

@@ -1733,6 +1733,9 @@ private fun ScoreboardIncidentSummary(rows: List<ScoreboardIncident>, modifier: 
                     DetailCommand(onClick={ if (onTeam!=null) onTeam(current.away) else loadInfo(SportField.Team,false) },enabled=!loadingInfo){Text(current.away)}
                     DetailCommand(onClick=close){Text("Close")}
                 }
+                if(!busy && current.kind=="football" && current.venue.isNullOrBlank()) {
+                    AiAction(AiTask.VENUE,current.id,current) { eventLookup(ctx,current,AiTask.VENUE) }
+                }
                 if (loadingInfo || info.isNotBlank()) Text(if(loadingInfo) "Loading…" else info,maxLines=2)
                 if (quota.isNotEmpty()) Text(quota,color=Color(0xffffd477))
                 if (enhancedAt>0) Text("API-Football · " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(enhancedAt)),style=MaterialTheme.typography.labelSmall)

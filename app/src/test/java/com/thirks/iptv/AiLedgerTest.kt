@@ -1,0 +1,72 @@
+package com.thirks.iptv
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class AiLedgerTest {
+    private val book=AiBook().apply { record(AiReceipt("credit",1,0,credit=1000000)) }
+    private fun reserve(now:Long=10,manual:Boolean=true,override:Boolean=false)=
+        book.reserve("test","A",AiTask.BOXING,AiModel.SEARCH,now,manual,override)
+    @Test fun expiryAndUnknownNeverReleaseFunds() {
+        val hold=reserve()
+        book.settle(hold,null,11)
+        assertThrows(AiBlocked::class.java) { reserve(12) }
+        assertThrows(AiBlocked::class.java) { reserve(hold.end+1) }
+        assertEquals(1000000-hold.estimate,book.balance())
+        book.settle(hold,null,hold.end,1400)
+        assertEquals(1400L,book.spent(hold.end))
+    }
+    @Test fun confirmationIsManualOnly() {
+        book.record(AiReceipt("expense",5,499999))
+        assertThrows(AiBlocked::class.java) { reserve() }
+        assertThrows(AiBlocked::class.java) { reserve(manual=false,override=true) }
+        assertNotNull(reserve(override=true))
+    }
+    @Test fun settlementIsIdempotentAcrossRestore() {
+        val h=reserve()
+        val copy=aiJson.fromJson(aiJson.toJson(book),AiBook::class.java)
+        val usage=AiMeter(100,200,300,2)
+        repeat(2) { copy.settle(h,usage,11) }
+        assertEquals(2,copy.ledger.size)
+        assertEquals(usage.cost(h.model,copy.rates),copy.spent(11))
+        assertThrows(IllegalArgumentException::class.java) { copy.record(AiReceipt(h.id,11,0)) }
+    }
+    @Test fun cacheIncludesNegativeResults() {
+        repeat(129) { book.put(it.toString(),AiCached(1,100,null,null),1) }
+        assertNull(book.fresh("0",2))
+        assertNotNull(book.fresh("1",99))
+        assertNull(book.fresh("1",100))
+    }
+    @Test fun malformedOutputStillCounts() {
+        val response="""{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"bad"}]},"groundingMetadata":{"webSearchQueries":["a","b"]}}],"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":5,"thoughtsTokenCount":6}}"""
+        val parsed=AiRest.parse(response,AiModel.SEARCH)
+        assertNull(parsed.result)
+        assertEquals(AiMeter(4,5,6,2),parsed.meter)
+        assertNull(AiRest.parse("{}",AiModel.SEARCH).meter)
+        assertNull(AiMeter(1,2,null,null).cost(AiModel.SEARCH,AiRates()))
+    }
+    @Test fun simultaneousDevicesOnlyOneCanCommit() {
+        val storage=object:AiStorage {
+            var revision=1
+            var state=book
+            override fun read()=revision.toString() to aiJson.fromJson(aiJson.toJson(state),AiBook::class.java)
+            override fun write(revision:String?,book:AiBook) {
+                if(this.revision.toString()!=revision) throw SyncConflict()
+                this.revision++
+                state=book
+            }
+        }
+        assertThrows(SyncConflict::class.java) {
+            transactAi(storage,AiBook()) { a ->
+                a.reserve("key","A",AiTask.UFC,AiModel.SEARCH,1,true,false)
+                transactAi(storage,AiBook()) { b ->
+                    b.reserve("key","B",AiTask.UFC,AiModel.SEARCH,1,true,false)
+                }
+            }
+        }
+        assertEquals("B",storage.state.holds.values.single().device)
+        assertThrows(AiBlocked::class.java) {
+            transactAi(storage,AiBook()) { it.reserve("other","C",AiTask.UFC,AiModel.SEARCH,2,true,false) }
+        }
+    }
+}

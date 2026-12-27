@@ -98,6 +98,13 @@ internal fun UfcFightDetails(entry: SportEvent, find: () -> Unit, close: () -> U
             }
         }
     }
+    val artKey="event|"+event.id+"|"+event.start
+    val choice=selectedArtwork(artKey)
+    @Composable fun artwork(modifier:Modifier) {
+        val local=choice.value
+        if(local!=null) coil.compose.AsyncImage(local,event.title,modifier,contentScale=ContentScale.Fit)
+        else SportImage(event,SportShape.Landscape,hideScores=ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false),active=true,modifier=modifier)
+    }
     val browser = androidx.compose.ui.platform.LocalUriHandler.current
     val hideScores = ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false)
     var tab by androidx.compose.runtime.saveable.rememberSaveable(event.id) { mutableStateOf("Overview") }
@@ -113,13 +120,13 @@ internal fun UfcFightDetails(entry: SportEvent, find: () -> Unit, close: () -> U
                     DetailCommand(onClick = find) { Text("Where to watch") }
                 }
                 if(tv) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    SportImage(event,SportShape.Landscape,hideScores,true,Modifier.width(sportsDp(tv,220,210)).height(sportsDp(tv,190,100)))
+                    artwork(Modifier.width(sportsDp(tv,220,210)).height(sportsDp(tv,190,100)))
                     Column(Modifier.weight(1f)) {
                         Text(event.title,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
                         Text(listOfNotNull(event.liveStatus.takeIf { it.isNotBlank() },event.venue,event.league.takeIf { it!=event.title }).joinToString(" · "),style=MaterialTheme.typography.labelMedium)
                     }
                 } else {
-                    SportImage(event,SportShape.Landscape,hideScores,true,Modifier.fillMaxWidth().height(190.dp))
+                    artwork(Modifier.fillMaxWidth().height(190.dp))
                     Text(event.title,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
                     Text(listOfNotNull(event.liveStatus.takeIf { it.isNotBlank() },event.venue,event.league.takeIf { it!=event.title }).joinToString(" · "),style=MaterialTheme.typography.labelMedium)
                 }
@@ -129,6 +136,13 @@ internal fun UfcFightDetails(entry: SportEvent, find: () -> Unit, close: () -> U
                     }
                 }
                 LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(sportsDp(tv,8,4))) {
+                    item("artwork-lookup") {
+                        val task=if(event.kind=="boxing") AiTask.BOXING else AiTask.UFC
+                        AiAction(task,artKey,event,choice) { eventLookup(ctx,event,task) }
+                    }
+                    if(event.venue.isNullOrBlank()) item("venue-lookup") {
+                        AiAction(AiTask.VENUE,artKey,event) { eventLookup(ctx,event,AiTask.VENUE) }
+                    }
                     event.sourceUrl?.let { url -> item("event-source") {
                         DetailCommand(onClick={ browser.openUri(url) }) { Text("Data from Boxerbook") }
                     } }

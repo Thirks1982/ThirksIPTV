@@ -1,0 +1,55 @@
+package com.thirks.iptv
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class AiEvidenceTest {
+    private val title="Blue v Red"
+    private val date="2027-02-12"
+    private fun channel(text:String)=verifiedFact(AiTask.CHANNEL,title,date,text,"TNT Sports 1","UK","main card","TV")
+    @Test fun exactEvidenceRequired() {
+        val proof="$title $date UK main card TV TNT Sports 1"
+        assertNotNull(channel(proof))
+        assertNull(channel(proof.replace(title,"Blue v Green")))
+        assertNull(channel(proof.replace(date,"2027-03-12")))
+        assertNull(channel(proof.replace("UK","Australia")))
+        assertNull(channel(proof.replace("main card","prelims")))
+        assertNull(channel(proof.replace("TV","streaming")))
+        assertNull(channel("$proof rights"))
+        assertNull(channel("$proof not confirmed"))
+        assertNull(channel("Generic UK rights TV TNT Sports 1"))
+    }
+    @Test fun provenanceAndShape() {
+        assertTrue(publicAiUrl("https://www.ufc.com/event/fight"))
+        for(url in listOf("http://www.ufc.com/event","https://www.ufc.com.evil.test/event","https://www.ufc.com/event?key=test",
+            "https://example@www.ufc.com/event","https://127.0.0.1/art","https://i.ytimg.com/vi/example.jpg")) assertFalse(publicAiUrl(url))
+        assertTrue(validAiShape(1280,720,false))
+        assertTrue(validAiShape(500,750,true))
+        assertFalse(validAiShape(250,375,true))
+        assertFalse(validAiShape(720,1280,false))
+        assertFalse(validAiShape(10000,6000,false))
+        assertFalse(safeAiText("https://private.example/test"))
+    }
+    @Test fun hiddenSectionsAndPriority() {
+        val fight=SportEvent("1","Blue","Red",title,"Test","boxing",100)
+        val team=fight.copy(id="2",kind="football",start=200)
+        val rows=listOf(fight,team)
+        val hidden=HomeLayout(hidden=setOf(HomeRow.Sport,HomeRow.Teams,HomeRow.Ufc))
+        assertTrue(scheduledEvents(rows,emptyList(),hidden,AiTask.BOXING,0).isEmpty())
+        assertTrue(scheduledEvents(rows,emptyList(),HomeLayout(featuredFightsEnabled=false),AiTask.BOXING,0).isEmpty())
+        assertEquals(team,scheduledEvents(rows,listOf("Blue"),HomeLayout(),AiTask.CHANNEL,0).first())
+        assertTrue(scheduledEvents(listOf(fight.copy(banner="present")),emptyList(),HomeLayout(),AiTask.BOXING,0).isEmpty())
+    }
+    @Test fun freeSourceAndDisabledFeatureGates()=kotlinx.coroutines.runBlocking {
+        var attempts=0
+        val item=AiCached(1,100,"test","Schedule")
+        val lookup=AiLookup(AiTask.VENUE,"abc","unused",AiModel.SEARCH,{ attempts++; item },{ error("unexpected generation") })
+        try { resolveLocal(false,lookup,null); fail() } catch(expected:AiBlocked) { }
+        assertEquals(0,attempts)
+        assertEquals("Local cache",resolveLocal(true,lookup,item)?.status)
+        assertEquals(0,attempts)
+        assertEquals("Free source",resolveLocal(true,lookup,null)?.status)
+        assertEquals(1,attempts)
+        assertNull(resolveLocal(true,lookup.copy(free={ null }),null))
+    }
+}

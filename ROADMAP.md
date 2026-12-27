@@ -1,5 +1,9 @@
 # Approved development roadmap
 
+## Current Google AI test branch
+
+Owner accepted the Home stability and loading fixes on main through ea91e49. AI.1 infrastructure and the 0.24.1 AI.2 details actions for combat, movie and TV artwork, broadcaster listings and missing venues are under review. Keep paid automation locked until three-device coordination, billing and owner acceptance. See AI_DATA.md for current defaults and limits.
+
 ## Current roadmap — 0.23.67 (3b3ae90), 23 December 2026
 
 This sequence supersedes historical priorities below. Follow AGENTS.md and DECISIONS.md; feature branches for app work, owner acceptance before advancing. External review findings require source verification; shipped is not device acceptance.

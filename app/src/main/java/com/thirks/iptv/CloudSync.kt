@@ -69,7 +69,8 @@ internal object CloudSync {
     private var enabled by mutableStateOf(Part.values().toSet())
     var applied by mutableIntStateOf(0)
         private set
-    private var playing=false
+    @Volatile internal var playing=false
+        private set
     private var generation=0L
     private var retry=15000L
     private val listeners=mutableListOf<SharedPreferences.OnSharedPreferenceChangeListener>()
@@ -126,6 +127,7 @@ internal object CloudSync {
     @Synchronized fun playback(active:Boolean) {
         val stopped=playing && !active
         playing=active
+        if(active) AiEngine.stopForPlayback()
         if(stopped) schedule(2000)
     }
     @Synchronized fun foreground() { schedule(3000) }

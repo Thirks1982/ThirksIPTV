@@ -181,7 +181,7 @@ internal class Dropbox(ctx:Context):BackupStorage {
                 }
                 401 -> return null
                 400 -> throw CloudFailure(REJECTED)
-                409 -> if(arg?.contains(SYNC_PATH)==true) throw SyncConflict() else throw CloudFailure("Backup changed or unavailable. Refresh and retry.")
+                409 -> if(arg?.contains(SYNC_PATH)==true || arg?.contains(AI_PATH)==true) throw SyncConflict() else throw CloudFailure("Backup changed or unavailable. Refresh and retry.")
                 507 -> throw CloudFailure("Dropbox is full. Upload paused.")
                 else -> throw CloudFailure("Dropbox unavailable. Refresh before retrying.")
             }
@@ -189,6 +189,7 @@ internal class Dropbox(ctx:Context):BackupStorage {
     }
     private fun rpc(path:String,args:Any?)=post(API+"2/"+path,json.toJson(args).toByteArray(),"application/json")
     private fun snapshot(obj:JsonObject)=Snapshot(obj["path_lower"].asString,obj["rev"].asString,obj["size"].asLong,obj["server_modified"].asString)
+    fun aiMetadata()=snapshot(parse(rpc("files/get_metadata",mapOf("path" to AI_PATH)))).also { check(it.path==AI_PATH) }
     fun syncMetadata():Snapshot {
         val metadata=parse(rpc("files/get_metadata",mapOf("path" to SYNC_PATH)))
         check(metadata["path_lower"].asString==SYNC_PATH)
@@ -217,11 +218,13 @@ internal class Dropbox(ctx:Context):BackupStorage {
         return Inventory(files.sortedByDescending { it.date },allocation["used"]?.asLong ?: space["used"].asLong,
             allocation["allocated"]?.asLong ?: 0,bytes,sync)
     }
-    fun writeSync(bytes:ByteArray,previous:Snapshot?):Snapshot {
+    fun writeSync(bytes:ByteArray,previous:Snapshot?)=writeDocument(bytes,previous,SYNC_PATH)
+    fun writeAi(bytes:ByteArray,previous:Snapshot?)=writeDocument(bytes,previous,AI_PATH)
+    private fun writeDocument(bytes:ByteArray,previous:Snapshot?,path:String):Snapshot {
         val mode:Any=if(previous==null) "add" else mapOf(".tag" to "update","update" to previous.rev)
-        val arg=json.toJson(mapOf("path" to SYNC_PATH,"mode" to mode,"strict_conflict" to true,"autorename" to false))
+        val arg=json.toJson(mapOf("path" to path,"mode" to mode,"strict_conflict" to true,"autorename" to false))
         val result=snapshot(parse(post(CONTENT+"upload",bytes,"application/octet-stream",arg)))
-        check(result.path==SYNC_PATH && download(result).contentEquals(bytes))
+        check(result.path==path && download(result).contentEquals(bytes))
         return result
     }
     override fun upload(bytes:ByteArray):Snapshot {
