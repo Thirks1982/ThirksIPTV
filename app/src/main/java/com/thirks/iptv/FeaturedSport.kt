@@ -116,28 +116,46 @@ internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolea
     val existing=remember(event,shape,policy,composedFootball,landscapeOnly) { if (composedFootball) emptyList() else artChoices(event,shape,policy,landscapeOnly) }
     // Read Coil synchronously only for memory hits. Disk and provider work stay off the UI thread.
     val sources=listOf(SportField.Thumb,SportField.Banner,SportField.Poster).map { policy.allows(it,DB) }
-    var loaded by remember(event.id,event.start,event.title,event.leagueSlug,event.home,event.away,event.venue,shape,safe,sources,existing,landscapeOnly) {
-        val cached=if (safe && !composedFootball) EventImages.known(event)?.let { artChoices(it,shape,policy,landscapeOnly) }.orEmpty() else emptyList()
-        mutableStateOf(if (safe) EventImages.memory(ctx,cached+existing) else null)
+    // Artwork belongs to the fixture, not its changing score, metadata or measured size.
+    // Policy and spoiler changes deliberately invalidate it immediately.
+    val artIdentity = listOf(event.id, event.kind, event.home, event.away)
+    var loaded by remember(artIdentity, shape, safe, sources, composedFootball, landscapeOnly) {
+        val cached = if (safe && !composedFootball) EventImages.known(event)?.let {
+            artChoices(it, shape, policy, landscapeOnly)
+        }.orEmpty() else emptyList()
+        mutableStateOf(if (safe) EventImages.memory(ctx, cached + existing) else null)
     }
-    var club by remember(event.id,event.homeId,event.home,policy,shape) { mutableStateOf<Drawable?>(null) }
-    LaunchedEffect(event,active,shape,safe,policy,landscapeOnly) {
-        if (!active || !safe || listOf(SportField.Thumb,SportField.Banner,SportField.Poster).none { policy.allows(it,DB) }) return@LaunchedEffect
-        if (loaded!=null) return@LaunchedEffect
-        val extra=if (!composedFootball && existing.isEmpty() && !event.id.startsWith("tsdb:") && SportIdentity.validTime(event.start)) EventImages.resolve(ctx,event) else null
-        val choices=if (composedFootball) emptyList() else artChoices(extra ?: event,shape,policy,landscapeOnly) + existing
+    var completed by remember(artIdentity, shape, safe, sources, composedFootball, landscapeOnly) {
+        mutableStateOf<List<String>?>(null)
+    }
+    var club by remember(artIdentity, event.homeId, policy, shape, safe) { mutableStateOf<Drawable?>(null) }
+    LaunchedEffect(artIdentity, existing, active, shape, safe, policy, composedFootball, landscapeOnly) {
+        if (!active || !safe || sources.none { it }) return@LaunchedEffect
+        val request = existing
+        if (completed == request) return@LaunchedEffect
+        val extra = if (!composedFootball && existing.isEmpty() && !event.id.startsWith("tsdb:") &&
+            SportIdentity.validTime(event.start)) EventImages.resolve(ctx, event) else null
+        val choices = if (composedFootball) emptyList() else artChoices(extra ?: event, shape, policy, landscapeOnly) + existing
         for (url in choices.distinct()) {
-            val image=EventImages.image(ctx,url) ?: continue
-            loaded=image
+            val image = EventImages.image(ctx, url) ?: continue
+            ensureActive()
+            loaded = image
+            completed = request
             return@LaunchedEffect
         }
-        if (event.kind=="football" && policy.allows(SportField.Team,DB) && policy.allows(SportField.Banner,DB)) {
-            val urls=withContext(Dispatchers.IO) { SportsMetadata.cachedClubArt(ctx,event,shape) }
+        // A failed replacement never clears an already decoded frame.
+        if (loaded == null && event.kind == "football" && policy.allows(SportField.Team, DB) && policy.allows(SportField.Banner, DB)) {
+            val urls = withContext(Dispatchers.IO) { SportsMetadata.cachedClubArt(ctx, event, shape) }
             for (url in urls) {
-                club=EventImages.image(ctx,url) ?: continue
+                val image = EventImages.image(ctx, url) ?: continue
+                ensureActive()
+                club = image
                 break
             }
         }
+        ensureActive()
+        // Failed attempts are governed by EventImages' existing negative cache; allow retry when re-entered.
+        if (loaded == null && club != null) completed = request
     }
     Box(modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xff171c26)),contentAlignment=Alignment.Center) {
         val art=loaded
