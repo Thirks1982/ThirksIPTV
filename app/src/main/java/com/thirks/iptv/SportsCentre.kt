@@ -312,6 +312,9 @@ internal fun SportsCentre(live: List<Channel>, startInMyTeams: Boolean, onFootba
 
         }
 
+        if(section in setOf(SportsSection.Ufc,SportsSection.Boxing) && combatTab in setOf("Overview","Upcoming events")) {
+            key(section) { UpcomingArtScan(if(section==SportsSection.Ufc) AiTask.UFC else AiTask.BOXING,fixtures) }
+        }
         LazyVerticalGrid(
             columns = GridCells.Adaptive(sportsDp(tv,260,208)),
             state = scrollPositions[section.ordinal],

@@ -148,7 +148,7 @@ internal object AiRest {
 
 internal data class AiLookup(val task:AiTask,val key:String,val prompt:String,val model:AiModel,
     val free:suspend ()->AiCached?,val validate:suspend (AiReply)->AiCached?)
-internal data class AiOutcome(val status:String,val result:AiCached?=null)
+internal data class AiOutcome(val status:String,val result:AiCached?=null,val billing:String="")
 internal suspend fun resolveLocal(enabled:Boolean,lookup:AiLookup,local:AiCached?):AiOutcome? {
     if(!enabled) throw AiBlocked("Skipped · disabled")
     if(local!=null) return AiOutcome("Local cache",local)
@@ -160,7 +160,7 @@ internal object AiEngine {
     @Volatile private var active:Job?=null
     fun stopForPlayback() { active?.cancel() }
     private val pending=mutableSetOf<String>()
-    suspend fun resolve(ctx:Context,q:AiLookup,manual:Boolean=true,override:Boolean=false)=withContext(Dispatchers.IO) {
+    suspend fun resolve(ctx:Context,q:AiLookup,manual:Boolean=true,override:Boolean=false,freeOnly:Boolean=false,stage:(String)->Unit={})=withContext(Dispatchers.IO) {
         val local=AiLocal(ctx)
         val start=System.currentTimeMillis()
         var model:AiModel?=null
@@ -180,12 +180,15 @@ internal object AiEngine {
                 if(!owner) throw AiBlocked("Skipped · duplicate")
                 val now=System.currentTimeMillis()
                 val cached=local.freeBook().fresh(q.key,now) ?: local.book().fresh(q.key,now)
+                stage("Checking local cache and free sources")
                 resolveLocal(credentials.enabled && local.enabled(q.task),q,cached)?.let {
                     if(cached==null && it.result!=null) local.rememberFree(q.key,it.result)
                     return@withLock it
                 }
                 ensureActive()
                 allowed()
+                if(freeOnly) return@withLock AiOutcome("No free artwork found")
+                stage("Checking shared Dropbox cache")
                 val remote=AiRemote(ctx)
                 val book=remote.update()
                 book.fresh(q.key,System.currentTimeMillis())?.let { return@withLock AiOutcome("Shared cache",it) }
@@ -193,10 +196,12 @@ internal object AiEngine {
                 // Avoid a Google request at all when the current snapshot already blocks payment.
                 book.reserve(q.key,local.device,q.task,q.model,System.currentTimeMillis(),manual,override)
                 val key=credentials.read()
+                stage("Checking Google model access")
                 AiRest.available(key,q.model)
                 ensureActive()
                 allowed()
                 lateinit var hold:AiHold
+                stage("Reserving shared credit")
                 val reserved=remote.update { current ->
                     hold=current.reserve(q.key,local.device,q.task,q.model,System.currentTimeMillis(),manual,override)
                 }
@@ -207,10 +212,12 @@ internal object AiEngine {
                     require(credentials.read()==key && System.currentTimeMillis() in hold.start until hold.end-40000)
                     model=q.model
                     cost=null
+                    stage("Requesting Google AI artwork or information")
                     val reply=AiRest.generate(key,q.model,q.prompt)
                     meter=reply.meter
                     cost=meter?.cost(q.model,reserved.rates)
                     allowed()
+                    stage("Checking sources and evidence")
                     validated=q.validate(reply)
                 } finally {
                     if(cost!=null) remote.update { current ->
@@ -239,6 +246,10 @@ internal object AiEngine {
                         it.matches(Regex("https://www[.]themoviedb[.]org/(tv|movie)/[0-9]+"))
                 }))
         }
-        outcome
+        outcome.copy(billing=when {
+            model==null -> "No generation request · £0"
+            cost==null -> "Google request attempted · cost unknown. Check billing before retrying."
+            else -> "Google usage estimate "+pounds(cost)
+        })
     }
 }

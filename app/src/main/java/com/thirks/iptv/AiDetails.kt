@@ -20,11 +20,12 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.*
 import java.io.File
 
+private var artworkRevision by mutableIntStateOf(0)
 private fun chosenFile(ctx:Context,key:String)=File(ctx.cacheDir,"ai-selected/"+aiDigest(key))
 @Composable internal fun selectedArtwork(key:String):MutableState<String?> {
     val ctx=LocalContext.current.applicationContext
     val state=remember(key) { mutableStateOf<String?>(null) }
-    LaunchedEffect(key) {
+    LaunchedEffect(key,artworkRevision) {
         if(!aiKey(ctx).enabled) return@LaunchedEffect
         val file=withContext(Dispatchers.IO) {
             chosenFile(ctx,key).takeIf { it.isFile && System.currentTimeMillis()-it.lastModified() in 0..7*DAY_MS }
@@ -43,6 +44,7 @@ private fun saveChoice(ctx:Context,key:String,bytes:ByteArray):String {
         check(temp.renameTo(path))
         dir.listFiles()?.filter { it!=path }?.sortedByDescending { it.lastModified() }?.drop(23)?.forEach { it.delete() }
     } finally { temp.delete() }
+    artworkRevision++
     return path.toURI().toString()
 }
 
@@ -93,15 +95,27 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
     var job by remember(identity,task) { mutableStateOf<Job?>(null) }
     var choices by remember(identity,task) { mutableStateOf(emptyList<AiPicture>()) }
     var busy by remember(identity,task) { mutableStateOf(false) }
+    var stage by remember(identity,task) { mutableStateOf("") }
     fun close() { job?.cancel(); open=false; choices=emptyList() }
     fun run(override:Boolean) {
         busy=true
         result=null
+        stage="Checking lookup details"
         job=scope.launch {
             try {
                 val (answer,pictures)=withContext(Dispatchers.IO) {
-                    val query=build()
-                    val response=AiEngine.resolve(ctx,query,override=override)
+                    val started=System.currentTimeMillis()
+                    val query=try { build() }
+                    catch(e:CancellationException) { throw e }
+                    catch(e:Exception) {
+                        val reason=(e as? AiBlocked)?.reason ?: "Could not prepare lookup"
+                        val local=AiLocal(ctx)
+                        local.append(AiActivity(started,task,local.device,true,"Manual lookup",reason,
+                            System.currentTimeMillis()-started,null,null,0,null))
+                        return@withContext AiOutcome(reason,billing="Stopped before Google · £0") to emptyList<AiPicture>()
+                    }
+                    val response=AiEngine.resolve(ctx,query,override=override) { stage=it }
+                    stage="Preparing results"
                     val candidates=mutableListOf<AiPicture>()
                     if(task.artwork && !CloudSync.playing && aiKey(ctx).enabled && AiLocal(ctx).enabled(task)) {
                         response.result?.value?.split('|')?.take(3)?.forEach { url ->
@@ -114,7 +128,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                 result=answer
                 choices=pictures
             } catch(e:CancellationException) { throw e }
-            catch(e:Exception) { result=AiOutcome("Unavailable · check public title, date, source and TMDB configuration") }
+            catch(e:Exception) { result=AiOutcome("Could not display results · check Google AI activity before retrying") }
             finally { busy=false }
         }
     }
@@ -131,9 +145,13 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("Checks free sources first. An unresolved lookup sends the public title and date to Google and may use shared credit.")
             Text("Estimated reservation "+pounds(estimate)+" · "+model.id+". Actual charges can differ.")
-            if(busy) Text("Checking…")
+            if(busy) {
+                androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(stage+"…")
+            }
             result?.let { response ->
                 Text(response.status)
+                if(response.billing.isNotBlank()) Text(response.billing)
                 if(response.status=="Monthly budget") Text("This request would exceed £0.50 this month. Confirm only to override the monthly limit for this request.")
                 if(!task.artwork) response.result?.value?.let { Text(it) }
                 response.result?.source?.let { Text(it) }
@@ -159,8 +177,74 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
         }
     },confirmButton={
         val override=result?.status=="Monthly budget"
-        if(!busy && (result==null || override)) DetailCommand(onClick={ run(override) }) {
-            Text(if(override) "Confirm one paid override" else "Check now")
+        if(!busy && (result==null || override || result?.billing=="Stopped before Google · £0")) DetailCommand(onClick={ run(override) }) {
+            Text(if(override) "Confirm one paid override" else if(result!=null) "Retry" else "Check now")
         }
     },dismissButton={ DetailCommand(onClick={ close() }) { Text(if(busy) "Cancel" else "Close") } })
+}
+
+internal fun combatKey(event:SportEvent)="event|"+event.id+"|"+event.start
+internal fun hasCombatPortraits(e:SportEvent)=!e.homeBadge.isNullOrBlank() || !e.awayBadge.isNullOrBlank() ||
+    e.fights.orEmpty().any { !it.firstImage.isNullOrBlank() || !it.secondImage.isNullOrBlank() }
+
+internal suspend fun fillBlankCard(ctx:Context,event:SportEvent,answer:AiOutcome) {
+    if(hasCombatPortraits(event) || !event.poster.isNullOrBlank()) return
+    val url=answer.result?.value ?: return
+    val key=combatKey(event)
+    if(chosenFile(ctx,key).exists()) return
+    val bytes=verifiedPicture(url,false) ?: return
+    currentCoroutineContext().ensureActive()
+    if(!chosenFile(ctx,key).exists()) saveChoice(ctx,key,bytes)
+}
+internal fun upcomingArt(rows:List<SportEvent>,task:AiTask,now:Long)=rows.filter {
+    it.kind==task.name.lowercase() && it.start>=now && it.phase!="post" &&
+        listOf(it.banner,it.thumbnail).all { url -> url.isNullOrBlank() }
+}.distinctBy { aiEventKey(it,task) }.sortedWith(compareBy<SportEvent> { hasCombatPortraits(it) }.thenBy { it.start })
+
+@Composable internal fun UpcomingArtScan(task:AiTask,rows:List<SportEvent>) {
+    val ctx=LocalContext.current.applicationContext
+    if(!aiKey(ctx).enabled || !aiPrefs(ctx).getBoolean(task.name,false)) return
+    val scope=rememberCoroutineScope()
+    var job by remember { mutableStateOf<Job?>(null) }
+    var status by remember { mutableStateOf("") }
+    Column {
+        DetailCommand(onClick={
+            if(job!=null) job?.cancel() else job=scope.launch {
+                try {
+                    status="Checking upcoming events…"
+                    withContext(Dispatchers.IO) {
+                        val targets=upcomingArt(rows,task,System.currentTimeMillis())
+                        var found=0
+                        var failed=0
+                        val local=AiLocal(ctx)
+                        for((index,e) in targets.withIndex()) {
+                            ensureActive()
+                            if(CloudSync.playing || !local.enabled(task) || !aiKey(ctx).enabled) {
+                                status="Stopped · playback or feature disabled"
+                                return@withContext
+                            }
+                            status="Checking ${index+1} of ${targets.size} · $found found"
+                            val lookup=try { eventLookup(ctx,e,task) } catch(error:AiBlocked) {
+                                local.append(AiActivity(System.currentTimeMillis(),task,local.device,true,"Upcoming artwork",
+                                    error.reason,0,null,null,0,null))
+                                failed++
+                                continue
+                            }
+                            val answer=AiEngine.resolve(ctx,lookup,freeOnly=true)
+                            if(answer.result?.value!=null) {
+                                found++
+                                fillBlankCard(ctx,e,answer)
+                            }
+                            else if(answer.status.startsWith("Failed")) failed++
+                            if(index%2==1) delay(1000)
+                        }
+                        status="Checked ${targets.size} · $found found · $failed failed · £0. Open details to review artwork."
+                    }
+                } catch(e:CancellationException) { status="Scan stopped"; throw e }
+                catch(e:Exception) { status="Scan stopped · check Google AI activity" }
+                finally { job=null }
+            }
+        }) { Text(if(job==null) "Check upcoming artwork · free" else "Cancel artwork scan") }
+        if(status.isNotEmpty()) Text(status)
+    }
 }

@@ -66,7 +66,14 @@ internal fun aiResult(value:String?,source:String?,ttl:Long=DAY_MS):AiCached {
     return AiCached(now,now+ttl,value,source)
 }
 internal fun aiDate(e:SportEvent)=Instant.ofEpochMilli(e.start).atZone(ZoneOffset.UTC).toLocalDate().toString()
-internal fun aiEventTitle(e:SportEvent)=if(e.kind=="football") "${e.home} v ${e.away}" else e.title
+internal fun aiEventTitle(e:SportEvent)=if(e.kind=="football") "${e.home} v ${e.away}" else combatText(e.title)
+private fun combatText(text:String)=text.replace(Regex("""(?i)\bvs[.](?=\s)"""),"vs").replace('—','–').replace(' ',' ').trim()
+
+internal fun checkEventInput(e:SportEvent) {
+    if(e.kind !in listOf("boxing","ufc","football")) throw AiBlocked("Unsupported sport")
+    if(e.start<=0) throw AiBlocked("Missing event date")
+    if(!safeAiText(aiEventTitle(e))) throw AiBlocked("Event title contains unsupported or private text")
+}
 internal fun aiEventKey(e:SportEvent,task:AiTask)=aiDigest("$task|${e.kind}|${aiEventTitle(e).lowercase()}|${aiDate(e)}")
 
 internal fun verifiedFact(task:AiTask,title:String,date:String,text:String,value:String,
@@ -125,7 +132,7 @@ private suspend fun verifyPage(e:SportEvent,task:AiTask,source:String,answer:com
     if(task.artwork) {
         // Only explicit image-specific public-domain grants, never page-wide copyright assumptions.
         val image=page.select("figure").firstOrNull {
-            it.text().contains(aiEventTitle(e),true) && it.text().contains(aiDate(e)) &&
+            combatText(it.text()).contains(aiEventTitle(e),true) && it.text().contains(aiDate(e)) &&
                 it.select("a[rel=license]").any { a -> a.absUrl("href")=="https://creativecommons.org/publicdomain/zero/1.0/" }
         }?.select("img")?.singleOrNull()?.absUrl("src") ?: return null
         if(verifiedPicture(image,false)==null) return null
@@ -133,7 +140,7 @@ private suspend fun verifyPage(e:SportEvent,task:AiTask,source:String,answer:com
     }
     if(task==AiTask.CHANNEL && (e.kind=="football")!=(answer.field("segment")=="match")) return null
     val fact=page.select("p,li,tr").firstNotNullOfOrNull { node ->
-        verifiedFact(task,aiEventTitle(e),aiDate(e),node.text(),answer.field("value"),answer.field("territory"),
+        verifiedFact(task,aiEventTitle(e),aiDate(e),combatText(node.text()),answer.field("value"),answer.field("territory"),
             answer.field("segment"),answer.field("mode"))
     } ?: return null
     return aiResult(fact,source,minOf(DAY_MS, (e.start-System.currentTimeMillis()).coerceAtLeast(60000)))
@@ -174,7 +181,7 @@ internal suspend fun freeEvent(ctx:Context,e:SportEvent,task:AiTask):AiCached? {
 }
 internal fun eventLookup(ctx:Context,e:SportEvent,task:AiTask):AiLookup {
     val title=aiEventTitle(e)
-    require(safeAiText(title) && SportIdentity.validTime(e.start) && e.kind in listOf("boxing","ufc","football"))
+    checkEventInput(e)
     val target=when(task) {
         AiTask.CHANNEL -> "event-specific broadcaster, UK first then Ireland, USA, Canada or Australia. Include territory, segment (main card, prelims, early prelims or match), mode (TV or streaming) and value (service). Never use generic rights."
         AiTask.VENUE -> "verified venue in value"
@@ -189,9 +196,10 @@ internal fun movieLookup(name:String,year:String,series:Boolean):AiLookup {
     val task=if(series) AiTask.TV else AiTask.MOVIE
     val title=Ratings.clean(name).first
     val kind=if(series) "tv" else "movie"
-    require(safeAiText(title) && year.matches(Regex("(19|20)[0-9]{2}")))
+    if(!safeAiText(title)) throw AiBlocked("Unsupported movie or TV title")
+    if(!year.matches(Regex("(19|20)[0-9]{2}"))) throw AiBlocked("Missing release year")
     val key=Ratings.tmdbKey
-    require(key.isNotBlank())
+    if(key.isBlank()) throw AiBlocked("Configure a TMDB key for poster lookup")
     suspend fun posters(id:Int):AiCached? {
         require(id>0)
         val details=Ratings.tmdbDetails("$kind/$id","images",key)

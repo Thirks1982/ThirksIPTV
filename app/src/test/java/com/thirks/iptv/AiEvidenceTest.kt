@@ -52,4 +52,18 @@ class AiEvidenceTest {
         assertEquals(1,attempts)
         assertNull(resolveLocal(true,lookup.copy(free={ null }),null))
     }
+    @Test fun combatLookupAcceptsMidnightAndCommonVersusPunctuation() {
+        val card=SportEvent("1","Rodríguez","Garcia","UFC Fight Night: Rodríguez vs. Garcia","UFC","ufc",DAY_MS)
+        checkEventInput(card)
+        assertEquals("UFC Fight Night: Rodríguez vs Garcia",aiEventTitle(card))
+        assertThrows(AiBlocked::class.java) { checkEventInput(card.copy(start=0)) }
+        assertThrows(AiBlocked::class.java) { checkEventInput(card.copy(title="https://private.example")) }
+    }
+    @Test fun scanCoversFullUpcomingListWithoutReplacingExistingBanners() {
+        val cards=(1..15).map { SportEvent("$it","A","B","Fight $it","UFC","ufc",it*DAY_MS) }
+        val rows=cards+cards.first()+cards.first().copy(title="Already covered",banner="existing")
+        assertEquals(cards,upcomingArt(rows,AiTask.UFC,1))
+        assertEquals(cards.last(),upcomingArt(listOf(cards.first().copy(homeBadge="portrait"),cards.last()),AiTask.UFC,1).first())
+        assertTrue(upcomingArt(rows,AiTask.BOXING,1).isEmpty())
+    }
 }
