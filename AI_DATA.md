@@ -1,5 +1,9 @@
 # Gemini AI enrichment — research handover (23 December 2026)
 
+## 0.24.2 combat artwork follow-up
+
+Sports Centre UFC and Boxing offer Check upcoming artwork for the current upcoming list. This manual scan uses local, previously synced and free sources only. It skips existing banners and thumbnails, keeps fighter-only cards eligible, and caches candidates for owner review via Find better artwork. Scheduled checks continue through the 30-day queue in idle pairs. Paid automation stays locked. Manual checks show progress and generation estimates. Preflight failures are recorded locally with zero cost.
+
 ## AI.1 feature branch · acceptance pending
 
 This section supersedes the research defaults below. Master and six local feature switches start off. Enable with the device-only encrypted key. Link the same Dropbox and save the same passphrase on each device. Create the separate encrypted document once in Advanced, then sync on the other devices. Enter actual opening credit once (default zero). Manual only by default. Schedules use local weekday numbers and hour. Automatic paid execution is compile-time locked.

@@ -17,7 +17,7 @@ internal fun scheduledEvents(events:List<SportEvent>,teams:List<String>,layout:H
             else -> false
         } && when(task) {
             AiTask.BOXING,AiTask.UFC -> e.kind==task.name.lowercase() &&
-                listOf(e.thumbnail,e.banner,e.eventArtwork,e.poster).all { it.isNullOrBlank() }
+                listOf(e.thumbnail,e.banner).all { it.isNullOrBlank() }
             AiTask.CHANNEL -> e.broadcasts.isNullOrEmpty()
             AiTask.VENUE -> e.venue.isNullOrBlank()
             else -> false
@@ -61,6 +61,8 @@ internal object AiIdle {
         val layout=HomeLayout.load(ctx)
         val free=local.freeBook()
         fun resolved(key:String)=free.fresh(key,now)!=null || book.fresh(key,now)!=null
+        val combat=task==AiTask.UFC || task==AiTask.BOXING
+        val scanned=if(combat) prefs.getStringSet("scanned_$task",emptySet()).orEmpty().toMutableSet() else mutableSetOf()
         val lookups=if(task==AiTask.MOVIE || task==AiTask.TV) {
             val tv=task==AiTask.TV
             if(!layout.visible(if(tv) HomeRow.Shows else HomeRow.Movies)) emptyList()
@@ -70,7 +72,7 @@ internal object AiIdle {
                 }.filterNot { resolved(it.key) }.take(2).toList()
         } else {
             val boxing=if(layout.visible(HomeRow.Sport) && layout.featuredFightsEnabled) readHomeBoxingCache(ctx) else emptyList()
-            scheduledEvents(Sports.cachedCentre(ctx)+boxing,Sports.myTeams,layout,task,now) { resolved(aiEventKey(it,task)) }.mapNotNull {
+            scheduledEvents(Sports.cachedCentre(ctx)+boxing,Sports.myTeams,layout,task,now) { aiEventKey(it,task) in scanned || resolved(aiEventKey(it,task)) }.mapNotNull {
                 runCatching { eventLookup(ctx,it,task) }.getOrNull()
             }
         }
@@ -78,7 +80,12 @@ internal object AiIdle {
             currentCoroutineContext().ensureActive()
             if(!quiet()) return
             AiEngine.resolve(ctx,q,manual=false)
+            if(combat) {
+                scanned.add(q.key)
+                prefs.edit().putStringSet("scanned_$task",scanned.toSet()).apply()
+            }
         }
-        prefs.edit().putLong("last_$task",now).apply()
+        if(!combat || lookups.size<2)
+            prefs.edit().remove("scanned_$task").putLong("last_$task",now).apply()
     }
 }
