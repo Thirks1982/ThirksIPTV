@@ -321,10 +321,9 @@ fun cleanPosterTitle(name: String): String {
         if(poster) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f/3f).clip(RoundedCornerShape(10.dp)).background(navy), contentAlignment=Alignment.Center) {
                 Text(c.name.take(2).uppercase(), color=muted, style=MaterialTheme.typography.headlineMedium)
-                if (c.logo.startsWith("https://") || c.logo.startsWith("http://")) {
-                    val context = LocalContext.current
-                    val image = if (home) remember(context, c.logo) { homeImageRequest(context, c.logo).build() } else c.logo
-                    AsyncImage(model = image, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                if (home) key(Library.id(c)) { HomeCardArtwork(c.logo, Modifier.fillMaxSize(), ContentScale.Fit) }
+                else if (c.logo.startsWith("https://") || c.logo.startsWith("http://")) {
+                    AsyncImage(model = c.logo, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 }
             }
         } else {
@@ -2184,7 +2183,6 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             @Composable fun ColumnScope.HomePane() {
                 val visibleLive=liveIndex.visible
                 val homeSources=rememberHomeSources(movieCatalogue,visibleSeries,visibleLive,movieState,seriesState)
-                val releaseRows = rememberReleaseRows(releases, movieState, seriesState, watch, history)
                 HomeScreen(Store.state.channels.size, remember(liveIndex,history,SnapshotKey(movieState.byId),SnapshotKey(seriesState.byId)){
                     history.filter { !Store.hideChannelPlaceholders() || !Store.isChannelPlaceholder(it) }
                         .mapNotNull { if(it.type == "live") liveIndex.resolve(it) else it }
@@ -2227,7 +2225,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 { select(it) },wide=wide,onHomeArt={ homeArt.value=it },onFixturePlay=::playHomeMatch,
                     active=startup.firstFrame && homeActive && playing==null, navigationFocused=wide && headerFocused,
                     catalogueLoading=startup.loadingCatalogue || movieState.homeRows==null || seriesState.homeRows==null,
-                    navigation=homeNavigation, liveQuality=liveQuality, playing=playing, guideRevision=tick, releaseRows=releaseRows, hideRelease=releases::hide,
+                    navigation=homeNavigation, liveQuality=liveQuality, playing=playing, guideRevision=tick, releaseRowsFor={ layout -> rememberReleaseRows(releases, movieState, seriesState, watch, history, layout) }, hideRelease=releases::hide,
                     openRelease={ card ->
                         // Keep the precise match. A second lookup by provider ID alone
                         // could select a different group after a conflict or a refresh.

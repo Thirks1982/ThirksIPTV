@@ -24,11 +24,11 @@ private val tv = Regex("""(?i)\b(season|series|episode|limited series|s\d+)\b"""
 private val trailer = Regex("""(?i)\b(trailer|teaser)\b""")
 private val seasonNumber = Regex("""(?i)\b(?:season |series |s)0*(\d+)\b""")
 
-internal fun videoRows(videos: List<YouTubeVideo>, options: VideoOptions): Map<HomeRow,List<YouTubeVideo>> {
+internal fun videoRows(videos: List<YouTubeVideo>, options: VideoOptions, visible: Set<HomeRow> = HomeRow.entries.toSet()): Map<HomeRow,List<YouTubeVideo>> {
     val groups = options.channels.filter { it.enabled }.associate { it.id to it.group }
     val rows = mutableMapOf<HomeRow,MutableList<YouTubeVideo>>()
     for (v in videos.sortedByDescending { it.published }) {
-        fun add(row: HomeRow) { rows.getOrPut(row) { mutableListOf() }.add(v) }
+        fun add(row: HomeRow) { if (row in visible) rows.getOrPut(row) { mutableListOf() }.add(v) }
         when (groups[v.channel]) {
             VideoGroup.Football -> {
                 add(HomeRow.TeamVideos)
@@ -59,15 +59,19 @@ internal fun matchesVideo(title: String, terms: List<String>, season: Int?, any:
 }
 
 @Composable
-internal fun rememberVideoRows(): Map<HomeRow,List<YouTubeVideo>> {
+internal fun rememberVideoRows(layout: HomeLayout): Map<HomeRow,List<YouTubeVideo>> {
     val state = LocalYouTube.current ?: return emptyMap()
-    if (!state.enabled || !state.ready || state.videos.isEmpty()) return emptyMap()
+    val visible = remember(layout.hidden) { setOf(HomeRow.TeamVideos, HomeRow.FootballVideos,
+        HomeRow.FightVideos, HomeRow.FightPreviews, HomeRow.MovieTrailers, HomeRow.TvTrailers).filter(layout::visible).toSet() }
+    if (!state.enabled || !state.ready || visible.isEmpty()) return emptyMap()
     val videos = state.videos
     val options = state.options
-    val result by produceState<Map<HomeRow,List<YouTubeVideo>>>(emptyMap(),videos,options) {
-        value = withContext(Dispatchers.Default) { videoRows(videos,options) }
+    // An options change is intentional; a new video snapshot is an ordinary refresh.
+    var result by remember(state, options) { mutableStateOf(emptyMap<HomeRow,List<YouTubeVideo>>()) }
+    LaunchedEffect(videos, options, visible) {
+        result = withContext(Dispatchers.Default) { videoRows(videos, options, visible) }
     }
-    return result
+    return remember(result, visible) { result.filterKeys { it in visible } }
 }
 
 // Filtering stays local. Only the separate external search action shares the query with YouTube.

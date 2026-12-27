@@ -34,7 +34,7 @@ internal fun hideWatchedHomeMovie(channel: Channel, watched: Set<String>): Boole
 
 internal class HomeSources(
     val movies:List<Channel>,val shows:List<Channel>,val live:List<Channel>,
-    val catalogues:Map<StCat,CataloguePage>
+    val catalogues:Map<StCat,CataloguePage?>
 ) {
     private fun groups(kind:String,rows:List<Channel>)=rows.asSequence().map{it.group}.distinct()
         .map{homeGroupPin(kind,it)}.toList()
@@ -44,19 +44,41 @@ internal class HomeSources(
         (catalogues.keys.filter { it.type == "movie" }.map(::homeCataloguePin) + groups("movie", movies))
             .distinctBy { it.id }.sortedBy { it.label.lowercase() }
 
-    fun featuredMovies(source: String, watched: Set<String>): List<Channel> {
-        val movieCatalogues = catalogues.keys.filter { it.type == "movie" }
-        if (source.isNotEmpty()) {
-            movieCatalogues.firstOrNull { homeCataloguePin(it).id == source }?.let {
-                return cards(homeCataloguePin(it), watched)
-            }
-            val pin = HomePin(source, "movie", "")
-            return cards(pin, watched)
+    // An absent page is still loading, even if its manifest is already installed.
+    fun pinUpdate(pin: HomePin, watched: Set<String>, catalogueLoading: Boolean): HomeRowUpdate<Channel> {
+        if (pin.kind == "addon") {
+            val cat = catalogue(pin) ?: return HomeRowUpdate(HomeRowStatus.InitialLoading)
+            val page = catalogues[cat] ?: return HomeRowUpdate(HomeRowStatus.InitialLoading)
+            val items = cards(pin, watched)
+            if (page.failed) return HomeRowUpdate(HomeRowStatus.Failed, items.takeIf { it.isNotEmpty() })
+            return HomeRowUpdate.ready(items)
         }
-        val featured = movieCatalogues.sortedBy { if (it.addonUrl == Stremio.CINEMETA) 0 else 1 }
+        val items = cards(pin, watched)
+        return if (items.isEmpty() && catalogueLoading) HomeRowUpdate(HomeRowStatus.InitialLoading)
+        else HomeRowUpdate.ready(items)
+    }
+
+    fun featuredMovies(source: String, watched: Set<String>): List<Channel> =
+        featuredUpdate(source, watched, false).items.orEmpty()
+
+    fun featuredUpdate(source: String, watched: Set<String>, catalogueLoading: Boolean): HomeRowUpdate<Channel> {
+        val movieCatalogues = catalogues.keys.filter { it.type == "movie" }
+        val cat = if (source.isNotEmpty()) movieCatalogues.firstOrNull { homeCataloguePin(it).id == source }
+        else movieCatalogues.sortedBy { if (it.addonUrl == Stremio.CINEMETA) 0 else 1 }
             .firstOrNull { it.name.contains("featured", ignoreCase = true) ||
                 it.addonUrl == Stremio.CINEMETA && it.id == "top" }
-        return featured?.let { cards(homeCataloguePin(it), watched) }.orEmpty()
+        if (cat != null) return pinUpdate(homeCataloguePin(cat), watched, catalogueLoading)
+        val groupPin = HomePin(source, "movie", "")
+        return if (source.isNotEmpty() && group(groupPin) != null) pinUpdate(groupPin, watched, catalogueLoading)
+        else HomeRowUpdate(if (catalogueLoading) HomeRowStatus.InitialLoading else HomeRowStatus.Failed)
+    }
+
+    fun pinInputKey(pin: HomePin): Any = when (pin.kind) {
+        "addon" -> SnapshotKey(catalogues)
+        "movie" -> SnapshotKey(movies)
+        "series" -> SnapshotKey(shows)
+        "live" -> SnapshotKey(live)
+        else -> pin.kind
     }
 
     fun catalogue(pin:HomePin)=catalogues.keys.firstOrNull { homeCataloguePin(it).id==pin.id }
@@ -115,9 +137,11 @@ internal fun rememberHomeSources(
     val seriesPages = seriesState.pages.toMap()
     val movieCats = movieState.manifests.toMap()
     val seriesCats = seriesState.manifests.toMap()
-    return remember(SnapshotKey(movies), SnapshotKey(shows), SnapshotKey(live),
-        SnapshotKey(moviePages), SnapshotKey(seriesPages), SnapshotKey(movieCats), SnapshotKey(seriesCats)) {
+    val catalogues = remember(SnapshotKey(moviePages), SnapshotKey(seriesPages), SnapshotKey(movieCats), SnapshotKey(seriesCats)) {
         val cats = (movieCats.values.flatten() + seriesCats.values.flatten()).distinct()
-        HomeSources(movies, shows, live, cats.associateWith { seriesPages[it] ?: moviePages[it] ?: CataloguePage() })
+        cats.associateWith { seriesPages[it] ?: moviePages[it] }
+    }
+    return remember(SnapshotKey(movies), SnapshotKey(shows), SnapshotKey(live), SnapshotKey(catalogues)) {
+        HomeSources(movies, shows, live, catalogues)
     }
 }

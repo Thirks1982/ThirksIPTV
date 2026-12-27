@@ -22,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -59,6 +60,25 @@ internal fun HomeProgress(progress: () -> Float, modifier: Modifier = Modifier) 
     )
 }
 
+/** Keep the last decoded artwork for this keyed card during a URL upgrade or failed load. */
+@Composable
+internal fun HomeCardArtwork(url: String, modifier: Modifier, scale: ContentScale, backdropWidth: Int? = null) {
+    val context = LocalContext.current
+    var successful by remember { mutableStateOf("") }
+    var previous by remember { mutableStateOf<MemoryCache.Key?>(null) }
+    var retained by remember { mutableStateOf<Painter?>(null) }
+    var failed by remember(url) { mutableStateOf(false) }
+    val candidate = url.takeIf { it.startsWith("http") && !failed } ?: successful
+    if (candidate.isEmpty()) return
+    val image = remember(context, candidate, backdropWidth) {
+        homeImageRequest(context, candidate, backdropWidth = backdropWidth)
+            .placeholderMemoryCacheKey(previous).build()
+    }
+    AsyncImage(image, null, modifier, contentScale = scale, placeholder = retained, error = retained,
+        onSuccess = { successful = candidate; previous = it.result.memoryCacheKey; retained = it.painter },
+        onError = { if (candidate == url && successful != candidate) failed = true })
+}
+
 @Composable
 internal fun BoxScope.HomeHeroArtwork(urls: List<String>, wide: Boolean, active: Boolean) {
     val context = LocalContext.current
@@ -68,7 +88,7 @@ internal fun BoxScope.HomeHeroArtwork(urls: List<String>, wide: Boolean, active:
     val url = urls.getOrNull(index)
     if (url != null) {
         val image = remember(context, url, wide) {
-            homeImageRequest(context, url, 280, backdropWidth = if (wide) null else 780)
+            homeImageRequest(context, url, backdropWidth = if (wide) null else 780)
                 .apply { if (wide) size(1280, 720) }
                 .placeholderMemoryCacheKey(previous)
                 .build()
