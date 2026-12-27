@@ -1,0 +1,88 @@
+package com.thirks.iptv
+
+import java.time.*
+import java.util.UUID
+import kotlin.math.ceil
+
+internal const val AI_PATH="/thirks-ai-v1.tip"
+internal const val AI_LIMIT=500000L // integer millionths of a pound
+internal const val AI_WARNING=400000L
+internal const val AUTOMATIC_PAID_ACCEPTED=false
+
+internal enum class AiTask(val label:String,val artwork:Boolean=false) {
+    BOXING("Boxing artwork",true), UFC("UFC artwork",true), MOVIE("Movie artwork",true),
+    TV("TV artwork",true), CHANNEL("Event broadcasters"), VENUE("Sports metadata · venue")
+}
+internal enum class AiModel(val id:String,val input:Double,val output:Double) {
+    SEARCH("gemini-3.7-flash",0.75,3.75), LIGHT("gemini-3.5-flash-lite",0.30,2.50)
+}
+internal data class AiMeter(val input:Int,val output:Int,val thinking:Int?,val queries:Int?) {
+    fun cost(model:AiModel,rates:AiRates):Long? {
+        if(thinking==null || queries==null) return null
+        require(listOf(input,output,thinking,queries).all { it in 0..1000000 })
+        require(rates.fx in 0.1..5.0 && rates.tax in 0.0..100.0 && rates.safety in 1.0..5.0)
+        return ceil((input*model.input+(output+thinking)*model.output+queries*14000.0)*
+            rates.fx*(1+rates.tax/100)*rates.safety).toLong()
+    }
+}
+internal data class AiRates(val fx:Double=0.79,val tax:Double=20.0,val safety:Double=1.2)
+internal data class AiSlot(val days:String="",val hour:Int=3) {
+    fun next(after:Long):Long? {
+        val start=Instant.ofEpochMilli(after).atZone(ZoneId.systemDefault())
+        return (0L..7L).map { start.toLocalDate().plusDays(it).atTime(hour,0).atZone(start.zone) }
+            .firstOrNull { it.isAfter(start) && it.dayOfWeek.value.toString() in days }?.toInstant()?.toEpochMilli()
+    }
+}
+internal data class AiCached(val time:Long,val expires:Long,val value:String?,val source:String?)
+internal data class AiHold(val id:String,val key:String,val device:String,val task:AiTask,
+    val model:AiModel,val start:Long,val estimate:Long,val manual:Boolean) {
+    val end get()=start+180000
+}
+internal data class AiReceipt(val id:String,val time:Long,val cost:Long,val meter:AiMeter?=null,
+    val credit:Long=0,val task:AiTask?=null,val device:String="")
+internal class AiBlocked(val reason:String):Exception()
+internal fun monthAi(now:Long)=YearMonth.from(Instant.ofEpochMilli(now).atZone(ZoneOffset.UTC))
+
+internal class AiBook {
+    val ledger=linkedMapOf<String,AiReceipt>()
+    val holds=linkedMapOf<String,AiHold>()
+    val cache=linkedMapOf<String,AiCached>()
+    val slots=linkedMapOf<AiTask,AiSlot>()
+    var rates=AiRates()
+    fun spent(now:Long)=ledger.values.filter { monthAi(it.time)==monthAi(now) }.sumOf { it.cost }
+    fun held()=holds.values.sumOf { it.estimate }
+    fun balance()=ledger.values.sumOf { it.credit-it.cost }-held()
+    fun record(event:AiReceipt) {
+        val old=ledger[event.id]
+        require(old==null || old==event)
+        if(old==null) ledger[event.id]=event
+    }
+    fun put(key:String,result:AiCached,now:Long) {
+        require(result.expires>now && result.time<=now && result.expires-result.time<=30*DAY_MS)
+        cache.entries.removeAll { it.value.expires<=now }
+        cache.remove(key)
+        cache[key]=result
+        while(cache.size>128) cache.remove(cache.keys.first())
+    }
+    fun fresh(key:String,now:Long)=cache[key]?.takeIf { now in it.time until it.expires }
+    fun reserve(key:String,device:String,task:AiTask,model:AiModel,now:Long,manual:Boolean,override:Boolean):AiHold {
+        if(!manual && !AUTOMATIC_PAID_ACCEPTED) throw AiBlocked("Automatic paid requests locked")
+        if(fresh(key,now)!=null) throw AiBlocked("Shared result available")
+        // Expiry ends ownership, never the financial hold. Even a timed-out POST may have run.
+        if(holds.isNotEmpty()) throw AiBlocked(if(holds.values.any { it.end>now }) "Lease busy" else "Uncertain usage · reconcile first")
+        val amount=AiMeter(4096,2048,0,if(model==AiModel.SEARCH) 8 else 0).cost(model,rates)!!
+        if(balance()<amount) throw AiBlocked("Insufficient estimated credit")
+        if(spent(now)+amount>AI_LIMIT && !(manual && override)) throw AiBlocked("Monthly budget")
+        val hold=AiHold(UUID.randomUUID().toString(),key,device,task,model,now,amount,manual)
+        holds[hold.id]=hold
+        return hold
+    }
+    fun settle(hold:AiHold,meter:AiMeter?,now:Long,correction:Long?=null) {
+        if(ledger.containsKey(hold.id)) return
+        require(holds[hold.id]==hold)
+        if(correction!=null) require(now>=hold.end && correction>=0)
+        val amount=correction ?: meter?.cost(hold.model,rates) ?: return
+        record(AiReceipt(hold.id,hold.start,amount,meter,task=hold.task,device=hold.device))
+        holds.remove(hold.id)
+    }
+}

@@ -9,7 +9,7 @@ import kotlinx.coroutines.*
 @Composable
 internal fun GeminiSettings() {
     val ctx=LocalContext.current.applicationContext
-    val store=remember(ctx) { LocalApiKey(ctx,"gemini_local","thirks.gemini.key.v1") }
+    val store=remember(ctx) { aiKey(ctx) }
     val scope=rememberCoroutineScope()
     var saved by remember { mutableStateOf(store.saved) }
     var enabled by remember { mutableStateOf(store.enabled) }
@@ -63,4 +63,5 @@ internal fun GeminiSettings() {
         }) { Text("Remove key") } }
     )
     if(note.isNotEmpty()) Text(note)
+    AiControls(ctx,enabled)
 }

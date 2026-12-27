@@ -1,5 +1,15 @@
 # Gemini AI enrichment — research handover (23 December 2026)
 
+## AI.1 feature branch · acceptance pending
+
+This section supersedes the research defaults below. Master and six local feature switches start off. Enable with the device-only encrypted key. Link the same Dropbox and save the same passphrase on each device. Create the separate encrypted document once in Advanced, then sync on the other devices. Enter actual opening credit once (default zero). Manual only by default. Schedules use local weekday numbers and hour. Automatic paid execution is compile-time locked.
+
+The ledger uses UTC calendar months, integer millionths of GBP, warning £0.40 and shared cap £0.50. Check estimated credit, projection and activity against AI Studio. Corrections and top-ups only record amounts. No automatic purchases. Default 0.79 GBP/USD, 20% tax, 1.2 safety factor. Estimates reserve 4096 input and 2048 generated tokens plus eight Search queries. Search can exceed the estimate. Cost is unknown if usage cannot be reconciled. Check actual billing before confirming an expired hold, including a confirmed zero. Activity retains 150 entries on this device. Clearing it leaves the append-only ledger intact.
+
+REST v1beta generateContent with per-model capability preflight. Google @google/genai 3.12.0 documents generateContent and lists the selected models. LiteLLM pricing snapshot suggests USD 0.75/3.75 per million input/output for gemini-3.7-flash, 0.30/2.50 for gemini-3.5-flash-lite, USD 0.014 per query before allowances. Official pricing pages were blocked here. Confirm model and tool compatibility, attribution, rates, terms and account quota before production.
+
+The Dropbox rev update must succeed and verify before a paid POST. Conflicts abort. One three-minute lease globally. Unknown or interrupted spend blocks new work even after expiry. No exactly-once guarantee. Never recreate a lost ledger as a recovery shortcut. Restore the current revision and reconcile first. Shared cache limited to 128 entries. Test simultaneous devices, offline, crash after reservation, key removal, budget override, log clearing, VPN and playback on Android 9 Fire TV and mobile.
+
 Owner-approved direction: optional shared AI, existing providers first; prioritise UFC/boxing artwork. Technical feasibility tested, not production acceptance. Prioritise cross-device sync and startup performance before AI; wider 4K/Settings refinement parked. No keys or raw response signatures in repository.
 
 ## 0.23.65 connection check

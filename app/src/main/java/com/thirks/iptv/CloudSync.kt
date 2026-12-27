@@ -69,7 +69,8 @@ internal object CloudSync {
     private var enabled by mutableStateOf(Part.values().toSet())
     var applied by mutableIntStateOf(0)
         private set
-    private var playing=false
+    @Volatile internal var playing=false
+        private set
     private var generation=0L
     private var retry=15000L
     private val listeners=mutableListOf<SharedPreferences.OnSharedPreferenceChangeListener>()
