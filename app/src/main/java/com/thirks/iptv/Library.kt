@@ -89,9 +89,15 @@ object Library {
         return true
     }
 
-    fun addRecent(c: Channel) {
+    private var lastHistory:Channel?=null
+    private var lastHistoryAt=0L
+    @Synchronized fun addRecent(c: Channel) {
         if (!::p.isInitialized || c.url.isBlank()) return
         if (c.type != "live") hideFromContinue(c, false)
+        val elapsed=android.os.SystemClock.elapsedRealtime()
+        if(c==lastHistory && elapsed-lastHistoryAt<2000 && recent().firstOrNull()==c) return
+        lastHistory=c
+        lastHistoryAt=elapsed
         val entry=gson.toJsonTree(c).asJsonObject.apply { addProperty("recentAt",System.currentTimeMillis()) }
         val previous=runCatching {
             com.google.gson.JsonParser.parseString(p.getString("recent","[]")).asJsonArray
@@ -116,6 +122,7 @@ object Library {
     @Synchronized fun savePos(c: Channel, pos: Long, dur: Long) {
         if (!::p.isInitialized || c.type == "live" || c.url.isBlank() || dur <= 0) return
         val rows = storedProgress()
+        if(rows.firstOrNull()?.let { it.item==c && it.pos==pos && it.dur==dur }==true) return
         val hidden = rows.any { id(it.item) == id(c) && it.hidden }
         val rest = rows.filter { id(it.item) != id(c) }
         val done = pos >= dur

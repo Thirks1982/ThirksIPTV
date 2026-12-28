@@ -835,11 +835,16 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         resetLiveNav()
     }
     fun stopPlayback() { playerChannels=false; mediaHandoff.retire(focusDrain); focusPlayback=null; startingOnTexture=false; pendingPrepare=null; liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); okClient.dispatcher.cancelAll(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; engine=preferredEngine; fallbackReason=null; full=false; playbackForbidden=false; playbackError=""; timedOut=false; resetLiveNav() }
+    val latestSave by rememberUpdatedState(newValue={ savePosNow() })
+    LaunchedEffect(wantsPlay,playbackState) {
+        if(!wantsPlay || playbackState==Player.STATE_ENDED) latestSave()
+    }
     val latestStop by rememberUpdatedState(newValue = { stopPlayback() })
     DisposableEffect(player, owner) {
         StreamStats.attach(player)
         owner?.stopPlayback = { latestStop() }
         onDispose {
+            latestSave()
             mediaHandoff.retire(focusDrain)
             liveQuality.finish()
             pendingPrepare = null
@@ -1008,7 +1013,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     LaunchedEffect(playbackState) {
         if (playbackState==Player.STATE_ENDED) playing?.takeIf { it.type=="movie" }?.let { Library.setWatched(it,true) }
     }
-    LaunchedEffect(player,playing,engine) { val c = playing; if (c != null && c.type != "live") { while (true) { delay(5000); if (transport.isPlaying) savePosNow() } } }
+    LaunchedEffect(player,playing,engine) { val c = playing; if (c != null && c.type != "live") { while (true) { delay(15000); if (transport.isPlaying) savePosNow() } } }
     SideEffect {
         owner?.playbackRemote = { phase, back ->
             when {

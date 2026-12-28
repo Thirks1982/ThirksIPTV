@@ -15,6 +15,8 @@ object Store {
         private set
     private lateinit var groups: android.content.SharedPreferences
     private var catalogue: android.database.sqlite.SQLiteDatabase? = null
+    private var savedSettings:ByteArray?=null
+    private var savedAccount:Xtream?=null
     private var persistedChannels: List<Channel>? = null
     @Volatile private var preview:List<Channel>?=null
     val loadingCatalogue get()=preview!=null
@@ -33,6 +35,7 @@ object Store {
             if(file.exists() || File(ctx.filesDir,"state.json.bak").exists()) throw e
             null
         }
+        savedSettings=raw
         state=if(raw==null) State() else recoverState(ctx.filesDir,raw) {
             status="Saved damaged settings. Check restored settings and provider."
         }
@@ -116,13 +119,14 @@ object Store {
         return if(legacy.exists()) parse(legacy.readBytes()) ?: State() else State()
     }
 
-    private fun writeCatalogue(rows:List<Channel>) {
+    private fun writeCatalogue(rows:List<Channel>,previous:List<Channel>?=null) {
         val d=catalogue ?: return
         d.beginTransaction()
         try {
-            d.execSQL("DELETE FROM catalogue")
-            d.compileStatement("INSERT INTO catalogue(ordinal,type,group_name,name,stream_id,payload) VALUES(?,?,?,?,?,?)").use { stmt ->
+            d.execSQL("DELETE FROM catalogue WHERE ordinal>=?",arrayOf<Any>(rows.size))
+            d.compileStatement("INSERT OR REPLACE INTO catalogue(ordinal,type,group_name,name,stream_id,payload) VALUES(?,?,?,?,?,?)").use { stmt ->
                 rows.forEachIndexed { i,c ->
+                    if(!catalogueChanged(previous,i,c)) return@forEachIndexed
                     stmt.clearBindings()
                     stmt.bindLong(1,i.toLong());stmt.bindString(2,c.type);stmt.bindString(3,c.group)
                     stmt.bindString(4,c.name);stmt.bindString(5,c.streamId);stmt.bindString(6,gson.toJson(c))
@@ -191,15 +195,20 @@ object Store {
         val changed=catalogue!=null && old!==rows
         // Never use a partial catalogue as a replacement or rollback snapshot.
         check(!changed || preview==null) { "Catalogue is still loading" }
-        if(changed) { writeCatalogue(rows); visibleCache.clear() }
+        if(changed) { writeCatalogue(rows,old); visibleCache.clear() }
         try {
             val bytes = settingsJson(state,catalogue!=null).toByteArray(Charsets.UTF_8)
-            val out = atomic.startWrite()
-            try { out.write(bytes); atomic.finishWrite(out) } catch (e: Exception) { atomic.failWrite(out); throw e }
+            val dirty=!bytes.contentEquals(savedSettings)
+            if(dirty || !file.exists()) {
+                val out = atomic.startWrite()
+                try { out.write(bytes); atomic.finishWrite(out) } catch (e: Exception) { atomic.failWrite(out); throw e }
+                savedSettings=bytes
+            }
             if(catalogue!=null) persistedChannels=rows
-            CloudSync.changed(Part.ACCOUNT)
+            if(dirty || savedAccount!=state.xtream) CloudSync.changed(Part.ACCOUNT)
+            savedAccount=state.xtream
         } catch(e:Exception) {
-            if(changed && old!=null) runCatching{writeCatalogue(old)}
+            if(changed && old!=null) runCatching{writeCatalogue(old,rows)}
             throw e
         }
     }
@@ -356,3 +365,5 @@ internal class GroupKeys {
         return values.getOrPut(type) { "$digest:$type" }
     }
 }
+
+internal fun catalogueChanged(previous:List<Channel>?,index:Int,row:Channel)=previous?.getOrNull(index)!=row

@@ -103,7 +103,8 @@ internal object CloudSync {
             if(android.os.Build.VERSION.SDK_INT>=24) runCatching {
                 (app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager)
                     .registerDefaultNetworkCallback(object:ConnectivityManager.NetworkCallback() {
-                        override fun onAvailable(network:Network) { retryPending() }
+                        override fun onAvailable(network:Network) { SharedHttp.invalidate(); retryPending() }
+                        override fun onLost(network:Network) { SharedHttp.invalidate() }
                     })
             }
         }
@@ -166,7 +167,7 @@ internal object CloudSync {
         timer?.cancel()
         timer=scope.launch {
             delay(wait)
-            if(!manual) WorkloadCoordinator.awaitIdle()
+            if(!manual && wait>0) WorkloadCoordinator.awaitIdle()
             val token=synchronized(this@CloudSync) {
                 if(!isActive || running || playing || (!manual && !auto)) return@launch
                 timer=null
