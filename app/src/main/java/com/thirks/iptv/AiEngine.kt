@@ -18,7 +18,7 @@ internal fun aiKey(ctx:Context)=LocalApiKey(ctx,"gemini_local","thirks.gemini.ke
 internal fun aiPrefs(ctx:Context)=ctx.getSharedPreferences("ai_options_v1",0)
 internal data class AiActivity(val time:Long,val task:AiTask,val device:String,val manual:Boolean,
     val reason:String,val status:String,val duration:Long,val model:AiModel?,val usage:AiMeter?,
-    val cost:Long?,val citation:String?)
+    val cost:Long?,val citation:String?,val exchange:AiExchange?=null)
 internal class AiLocal(ctx:Context) {
     private val prefs=aiPrefs(ctx)
     val device=prefs.getString("device",null) ?: UUID.randomUUID().toString().take(8).also {
@@ -111,7 +111,7 @@ internal class AiRemote(ctx:Context):AiStorage {
     }
 }
 
-internal data class AiReply(val meter:AiMeter?,val result:JsonObject?,val sources:List<String>,val suggestions:String?)
+internal data class AiReply(val meter:AiMeter?,val result:JsonObject?,val sources:List<String>,val suggestions:String?,val finish:String?=null)
 internal object AiRest {
     fun parse(body:String,model:AiModel):AiReply {
         val root=JsonParser.parseString(body).asJsonObject
@@ -136,7 +136,8 @@ internal object AiRest {
                 .filter { it.asJsonObject["thought"]?.asBoolean!=true }.single().asJsonObject["text"].asString
             JsonParser.parseString(text.trim().removePrefix("```json").removeSuffix("```")).asJsonObject
         }.getOrNull()
-        return AiReply(meter,result,sources,grounding?.getAsJsonObject("searchEntryPoint")?.get("renderedContent")?.asString)
+        return AiReply(meter,result,sources,grounding?.getAsJsonObject("searchEntryPoint")?.get("renderedContent")?.asString,
+            candidate?.field("finishReason")?.takeIf { it in setOf("STOP","MAX_TOKENS","SAFETY","RECITATION","OTHER","BLOCKLIST","PROHIBITED_CONTENT","MALFORMED_FUNCTION_CALL") })
     }
     private suspend fun send(req:Request):String=suspendCancellableCoroutine { continuation ->
         val call=SharedHttp.client().newBuilder().followRedirects(false).retryOnConnectionFailure(false)
@@ -165,7 +166,7 @@ internal object AiRest {
         require(prompt.toByteArray().size<=3500)
         val data=mutableMapOf<String,Any>("contents" to listOf(mapOf("parts" to listOf(mapOf("text" to prompt)))),
             "generationConfig" to mapOf("maxOutputTokens" to 2048,"responseMimeType" to "application/json",
-                "thinkingConfig" to mapOf("thinkingLevel" to "LOW")))
+                "thinkingConfig" to mapOf("thinkingLevel" to AI_THINKING)))
         if(model==AiModel.SEARCH) data["tools"]=listOf(mapOf("google_search" to emptyMap<String,String>()))
         val body=object:RequestBody() {
             override fun contentType()="application/json".toMediaType()
@@ -195,6 +196,7 @@ internal object AiEngine {
         val start=System.currentTimeMillis()
         var model:AiModel?=null
         var meter:AiMeter?=null
+        var exchange:AiExchange?=null
         var cost:Long?=0
         var outcome=AiOutcome("Cancelled")
         var step="Opening local AI data"
@@ -243,12 +245,14 @@ internal object AiEngine {
                     ensureActive()
                     allowed()
                     require(credentials.read()==key && System.currentTimeMillis() in hold.start until hold.end-40000)
+                    exchange=AiExchange(safePrompt(q.prompt),AI_THINKING,reserved.rates,hold.estimate)
                     model=q.model
                     cost=null
                     progress("Requesting Google AI artwork or information")
                     val reply=AiRest.generate(key,q.model,q.prompt)
                     meter=reply.meter
                     cost=meter?.cost(q.model,reserved.rates)
+                    exchange=exchange?.received(reply,q.model)
                     allowed()
                     progress("Checking sources and evidence")
                     validated=q.validate(reply)
@@ -277,7 +281,7 @@ internal object AiEngine {
                 outcome.status,System.currentTimeMillis()-start,model,meter,cost,outcome.result?.source?.takeIf {
                     it in listOf(DB,ESPN,SOCCER,UFCAL,BOXER,"Schedule") || publicAiUrl(it) ||
                         it.matches(Regex("https://www[.]themoviedb[.]org/(tv|movie)/[0-9]+"))
-                }))
+                },exchange))
         }
         outcome.copy(billing=when {
             model==null -> "No generation request · £0"

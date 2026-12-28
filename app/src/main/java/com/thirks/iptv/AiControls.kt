@@ -190,24 +190,29 @@ private fun amount(text:String)=text.toBigDecimalOrNull()?.movePointRight(6)?.lo
         value=withContext(Dispatchers.Default) {
             log.filter { entry ->
                 val detail=listOf(entry.task.label,entry.device,entry.reason,entry.status,entry.model?.id,
-                    if(entry.manual) "manual" else "automatic",entry.citation,Date(entry.time)).joinToString(" ")
+                    if(entry.manual) "manual" else "automatic",entry.citation,entry.exchange?.prompt,entry.exchange?.response,Date(entry.time)).joinToString(" ")
                 detail.contains(search,true)
             }
         }
     }
     Text("${rows.size} entries · known estimates ${pounds(rows.sumOf { it.cost ?: 0 })} · ${rows.count { it.cost==null }} unknown")
     val totals=remember(rows) { rows.mapNotNull { it.usage } }
+    if(totals.any { it.queries==null }) Text("Search total excludes unreported queries.")
     Text("Reported tokens · in ${totals.sumOf { it.input }} · out ${totals.sumOf { it.output }} · thinking ${totals.sumOf { it.thinking ?: 0 }} · queries ${totals.sumOf { it.queries ?: 0 }}")
-    rows.drop(page*8).take(8).forEach { row ->
+    var expanded by remember(search,page,log) { mutableStateOf<Int?>(null) }
+    rows.drop(page*8).take(8).forEachIndexed { index,row ->
         Text("${Date(row.time)} · ${row.task.label} · ${row.status} · ${pounds(row.cost)}")
         Text("${row.reason} · ${if(row.manual) "manual" else "automatic"} · ${row.device} · ${row.model?.id ?: "local"} · ${row.duration} ms")
         row.usage?.let { Text("In ${it.input} · out ${it.output} · thinking ${it.thinking ?: "?"} · queries ${it.queries ?: "?"}") }
-        row.citation?.let { Text(it) }
+        SettingsButton(onClick={ expanded=if(expanded==index) null else index }) {
+            Text(if(expanded==index) "Hide details" else "Request, response and costs")
+        }
+        if(expanded==index) RequestTable(row)
     }
     if(page>0) SettingsButton(onClick={ page-- }) { Text("Previous") }
     if(rows.size>(page+1)*8) SettingsButton(onClick={ page++ }) { Text("Next") }
     SettingsButton(onClick={
-        val intent=Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,aiJson.toJson(rows))
+        val intent=Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,aiJson.toJson(rows.map { it.copy(exchange=null) }))
         runCatching { ctx.startActivity(Intent.createChooser(intent,"Share sanitised log")) }
     }) { Text("Export filtered activity") }
     SettingsButton(onClick={ page=0; clear() }) { Text("Clear local activity · keep ledger") }
