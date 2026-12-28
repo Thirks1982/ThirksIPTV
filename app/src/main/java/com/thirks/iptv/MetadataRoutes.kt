@@ -59,6 +59,7 @@ internal object MetadataRoutes {
         if(verified!=null && !VpnGuard.ready()) invalidate()
     }
     fun invalidate() {
+        SharedHttp.invalidate()
         generation.incrementAndGet()
         verified=null
     }
@@ -124,7 +125,12 @@ internal object MetadataRoutes {
         if(ctx!=null && p!=null && url.protocol=="https" && url.userInfo==null &&
             (url.port==-1 || url.port==443) && url.host in services &&
             enabled(ctx,url.host) && valid() && verified===p) {
-            return bound(url,p.direct)
+            return SharedHttp.metadata(url,p.direct).apply {
+                connectTimeout=6000
+                readTimeout=8000
+                header("Cache-Control","no-cache")
+                header("User-Agent","ThirksIPTV/1.0 (Android)")
+            }
         }
         return HttpExchange(url)
     }

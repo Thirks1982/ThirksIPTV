@@ -27,13 +27,24 @@ object Ratings {
     val enabled: Boolean get() = tmdbKey.isNotBlank() || omdbKey.isNotBlank()
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
-    private fun get(url: String): JsonObject {
-        val c = MetadataRoutes.open(URL(url))
-        c.connectTimeout = 10000; c.readTimeout = 15000
+    // Share only immutable response text, for the exact URL (including API key) and route.
+    private val pending=java.util.concurrent.ConcurrentHashMap<Pair<String,okhttp3.OkHttpClient>,java.util.concurrent.FutureTask<String>>()
+    private fun get(url: String): JsonObject = MetadataRoutes.open(URL(url)).use { c ->
+        c.readTimeout=15000
+        val key=url to c.routeKey()
+        val request=java.util.concurrent.FutureTask {
+            check(c.status==200) { "HTTP ${c.status}" }
+            c.inputStream.bufferedReader().use { it.readText() }
+        }
+        val owner=pending.putIfAbsent(key,request)
         try {
-            check(c.status == 200) { "HTTP ${c.status}" }   // message never includes the link, so keys are not exposed
-            return JsonParser.parseString(c.inputStream.bufferedReader().use { it.readText() }).asJsonObject
-        } finally { c.close() }
+            if(owner==null) request.run()
+            JsonParser.parseString((owner ?: request).get()).asJsonObject
+        } catch(e:java.util.concurrent.ExecutionException) {
+            throw e.cause ?: e
+        } finally {
+            if(owner==null) pending.remove(key,request)
+        }
     }
     private fun JsonObject.s(k: String) = get(k)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
 

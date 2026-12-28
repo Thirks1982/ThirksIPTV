@@ -358,7 +358,7 @@ internal object VpnGuard {
     val indicator: Indicator
         get() = when {
             connecting || switching || VpnSession.busy -> Indicator.Checking
-            VpnSession.active!=null && fresh && ready() -> Indicator.Connected
+            VpnSession.active!=null && fresh && route!=null && !manualStop -> Indicator.Connected
             VpnSession.active!=null && lastHandshake>0 && route==null -> Indicator.Disconnected
             VpnSession.active!=null -> Indicator.Checking
             profile.isNotBlank() || launch || policies.values.any { it!="Optional" } -> Indicator.Disconnected
@@ -435,9 +435,8 @@ internal object VpnGuard {
         }
     }.getOrNull()
 
-    fun ready(): Boolean = VpnSession.active!=null && !VpnSession.busy &&
-        !manualStop && lastHandshake>0 && System.currentTimeMillis()-lastHandshake in 0L..180000L &&
-        route!=null && route==network()
+    fun ready(): Boolean = protectedRouteReady(VpnSession.active!=null,VpnSession.busy,manualStop,
+        lastHandshake,System.currentTimeMillis(),route,::network)
 
     internal fun verifiedNetwork(): android.net.Network? = route?.takeIf { ready() }
 
@@ -595,3 +594,9 @@ internal fun PlayerLocations(close:()->Unit, choose:(String)->Unit) {
             }
         }},confirmButton={TextButton(onClick=close){ Text("Cancel") }})
 }
+
+/** Only a live route query can authorize guarded playback. */
+internal inline fun <T:Any> protectedRouteReady(active:Boolean,busy:Boolean,stopped:Boolean,
+    handshake:Long,now:Long,verified:T?,current:()->T?) =
+    active && !busy && !stopped && handshake>0 && now-handshake in 0L..180000L &&
+        verified!=null && verified==current()
