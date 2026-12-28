@@ -122,7 +122,9 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
     var message by remember(identity,task) { mutableStateOf("") }
     fun close() { job?.cancel(); open=false; choices=emptyList(); preview=null; message="" }
     var frame by remember(preview) { mutableStateOf(PosterFrame()) }
-    fun run(override:Boolean,free:Boolean=false) {
+    var retryingMiss by remember(identity,task) { mutableStateOf(false) }
+    fun run(override:Boolean,free:Boolean=false,retryMiss:Boolean=false) {
+        retryingMiss=retryMiss
         busy=true
         result=null
         stage="Checking lookup details"
@@ -139,7 +141,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                             System.currentTimeMillis()-started,null,null,0,null))
                         return@withContext AiOutcome(reason,billing="Stopped before Google · £0") to emptyList<AiPicture>()
                     }
-                    val response=AiEngine.resolve(ctx,query,override=override,freeOnly=free) { stage=it }
+                    val response=AiEngine.resolve(ctx,query,override=override,freeOnly=free,retryMiss=retryMiss) { stage=it }
                     if(combat && response.result?.source!=null && response.result.value==null)
                         AiLocal(ctx).rememberFree(query.key,response.result)
                     stage="Preparing results"
@@ -300,10 +302,16 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                     Text("Check the fighters and date. Save only if you have permission to use this image.")
                 }
             }
-            if(aiEnabled && preview==null && combat && !review && result?.status=="No ready-made poster or banner found" && !busy) {
+            val checked=result
+            val cachedMiss=checked?.result?.let { it.value==null && it.source==null }==true
+            if(aiEnabled && preview==null && combat && !busy &&
+                (checked?.status=="No ready-made poster or banner found" || cachedMiss)) {
                 Text("Optional Google search for this event only. Sends public matchup, venue and date and may use shared credit.")
                 Text(model.id+" · "+estimate)
-                DetailCommand(onClick={ run(false) }) { Text("Search Google for event art") }
+                if(cachedMiss) Text("A recent check found no poster. Retrying may use shared credit.")
+                DetailCommand(onClick={ run(false,retryMiss=cachedMiss) }) {
+                    Text(if(cachedMiss) "Retry Google search for this event" else "Search Google for event art")
+                }
             }
             if(preview==null) choices.forEach { picture ->
                 if(combat) FlexibleFightImage(picture.data,picture.source,Modifier.fillMaxWidth(),320)
@@ -344,7 +352,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                 finally { busy=false }
             }
         }) { Text("I have permission · save poster") }
-        else if(aiEnabled && !busy && preview==null && (result==null || override || result?.billing=="Stopped before Google · £0")) DetailCommand(onClick={ run(override,combat && !override) }) {
+        else if(aiEnabled && !busy && preview==null && (result==null || override || result?.billing=="Stopped before Google · £0")) DetailCommand(onClick={ run(override,combat && !override,retryMiss=override && retryingMiss) }) {
             Text(if(override) "Confirm one paid override" else if(result!=null) "Retry" else if(combat) "Preview free artwork" else "Check now")
         }
     },dismissButton={ DetailCommand(onClick={ close() }) { Text(if(busy) "Cancel" else "Close") } })

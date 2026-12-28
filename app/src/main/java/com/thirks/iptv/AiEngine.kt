@@ -223,7 +223,7 @@ internal object AiEngine {
     @Volatile private var active:Job?=null
     fun stopForPlayback() { active?.cancel() }
     private val pending=mutableSetOf<String>()
-    suspend fun resolve(ctx:Context,q:AiLookup,manual:Boolean=true,override:Boolean=false,freeOnly:Boolean=false,stage:(String)->Unit={})=withContext(Dispatchers.IO) {
+    suspend fun resolve(ctx:Context,q:AiLookup,manual:Boolean=true,override:Boolean=false,freeOnly:Boolean=false,retryMiss:Boolean=false,stage:(String)->Unit={})=withContext(Dispatchers.IO) {
         val local=AiLocal(ctx)
         val start=System.currentTimeMillis()
         var model:AiModel?=null
@@ -245,7 +245,9 @@ internal object AiEngine {
                 allowed()
                 if(!owner) throw AiBlocked("Skipped · duplicate")
                 val now=System.currentTimeMillis()
-                val cached=local.freeBook().fresh(q.key,now) ?: local.book().fresh(q.key,now)
+                val retry=manual && !freeOnly && q.task.combatArt && q.groupKeys.isEmpty() && retryMiss
+                val cached=local.freeBook().fresh(q.key,now).forLookup(retry)
+                    ?: local.book().fresh(q.key,now).forLookup(retry)
                 progress("Checking local cache and free sources")
                 resolveLocal(credentials.enabled && local.enabled(q.task),q,cached)?.let {
                     if(cached==null && it.result!=null) local.rememberFree(q.key,it.result)
@@ -257,12 +259,12 @@ internal object AiEngine {
                 progress("Checking shared Dropbox cache")
                 val remote=AiRemote(ctx)
                 val book=remote.update()
-                book.fresh(q.key,System.currentTimeMillis())?.let { return@withLock AiOutcome("Shared cache",it) }
+                book.fresh(q.key,System.currentTimeMillis()).forLookup(retry)?.let { return@withLock AiOutcome("Shared cache",it) }
                 if(q.groupKeys.any { book.fresh(it,System.currentTimeMillis())!=null })
                     throw AiBlocked("New shared results · refresh free checks before searching")
                 if(!manual && !AUTOMATIC_PAID_ACCEPTED) throw AiBlocked("Skipped · automatic lock")
                 // Avoid a Google request at all when the current snapshot already blocks payment.
-                book.reserve(q.key,local.device,q.task,q.model,System.currentTimeMillis(),manual,override)
+                book.reserve(q.key,local.device,q.task,q.model,System.currentTimeMillis(),manual,override,retry)
                 progress("Reading encrypted Gemini key")
                 val key=credentials.read()
                 progress("Checking Google model access")
@@ -274,7 +276,7 @@ internal object AiEngine {
                 val reserved=remote.update { current ->
                     if(q.groupKeys.any { current.fresh(it,System.currentTimeMillis())!=null })
                         throw AiBlocked("Shared results changed · refresh free checks")
-                    hold=current.reserve(q.key,local.device,q.task,q.model,System.currentTimeMillis(),manual,override)
+                    hold=current.reserve(q.key,local.device,q.task,q.model,System.currentTimeMillis(),manual,override,retry)
                 }
                 lateinit var reply:AiReply
                 var validated:AiCached?=null
@@ -294,6 +296,7 @@ internal object AiEngine {
                     allowed()
                     progress("Checking sources and evidence")
                     validated=q.validate(reply)
+                    if(retry) validated?.let { local.rememberFree(q.key,it) }
                 } finally {
                     if(cost!=null) remote.update { current ->
                         check(current.rates==reserved.rates && current.holds[hold.id]==hold)

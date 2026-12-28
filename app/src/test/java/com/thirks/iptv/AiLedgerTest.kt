@@ -31,6 +31,22 @@ class AiLedgerTest {
         assertFalse(assertThrows(AiBlocked::class.java) { reserve(second.end,override=true) }.canOverride)
     }
 
+    @Test fun manualArtworkRetrySkipsOnlyNegativeEntries() {
+        val miss=AiCached(1,100,null,null)
+        assertSame(miss,miss.forLookup(false))
+        assertNull(miss.forLookup(true))
+        val found=miss.copy(source="https://www.ufc.com/event/card")
+        assertSame(found,found.forLookup(true))
+        book.put("test",miss,1)
+        assertThrows(AiBlocked::class.java) { reserve() }
+        val hold=book.reserve("test","A",AiTask.BOXING,AiModel.SEARCH,10,true,false,retryMiss=true)
+        assertTrue(book.held()>0)
+        assertThrows(AiBlocked::class.java) {
+            book.reserve("test","B",AiTask.BOXING,AiModel.SEARCH,11,true,true,retryMiss=true)
+        }
+        assertEquals(hold,book.holds[hold.id])
+    }
+
     @Test fun confirmationIsManualOnly() {
         book.record(AiReceipt("expense",5,499999))
         assertThrows(AiBlocked::class.java) { reserve() }

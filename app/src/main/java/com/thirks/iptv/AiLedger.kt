@@ -44,6 +44,8 @@ internal data class AiSlot(val days:String="",val hour:Int=3) {
             .firstOrNull { it.isAfter(start) && it.dayOfWeek.value.toString() in days }?.toInstant()?.toEpochMilli()
     }
 }
+internal fun AiCached?.forLookup(retryMiss:Boolean) = this?.takeUnless { retryMiss && it.value==null && it.source==null }
+
 internal data class AiCached(val time:Long,val expires:Long,val value:String?,val source:String?)
 internal data class AiHold(val id:String,val key:String,val device:String,val task:AiTask,
     val model:AiModel,val start:Long,val estimate:Long,val manual:Boolean) {
@@ -89,9 +91,9 @@ internal class AiBook {
         while(cache.size>128) cache.remove(cache.keys.first())
     }
     fun fresh(key:String,now:Long)=cache[key]?.takeIf { now in it.time until it.expires }
-    fun reserve(key:String,device:String,task:AiTask,model:AiModel,now:Long,manual:Boolean,override:Boolean):AiHold {
+    fun reserve(key:String,device:String,task:AiTask,model:AiModel,now:Long,manual:Boolean,override:Boolean,retryMiss:Boolean=false):AiHold {
         if(!manual && !AUTOMATIC_PAID_ACCEPTED) throw AiBlocked("Automatic paid requests locked")
-        if(fresh(key,now)!=null) throw AiBlocked("Shared result available")
+        if(fresh(key,now).forLookup(manual && task.combatArt && retryMiss)!=null) throw AiBlocked("Shared result available")
         // Expiry ends ownership, never the financial hold. Even a timed-out POST may have run.
         if(holds.values.any { it.end>now }) throw AiBlocked("Another request is still reserved · wait for the three-minute lease to expire")
         val amount=model.reservation(rates)

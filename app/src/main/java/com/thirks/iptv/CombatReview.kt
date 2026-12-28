@@ -71,7 +71,7 @@ import kotlinx.coroutines.sync.withLock
                         when {
                             answer.result?.value!=null -> "Free artwork available"
                             answer.result?.source!=null -> "Source ready for review"
-                            answer.result!=null -> "Recent search · no match"
+                            answer.result!=null -> "Recent search · no match · open this event to retry"
                             answer.status=="No ready-made poster or banner found" -> {
                                 pending+=e
                                 "No ready-made poster"
@@ -85,7 +85,7 @@ import kotlinx.coroutines.sync.withLock
             labels=reports
             estimate=AiModel.SEARCH.holdDescription(local.book().rates)
             unresolved=pending.distinctBy { aiEventKey(it,task) }
-            status="Checked ${events.size} · ${unresolved.size} unresolved · £0"
+            status="Checked ${events.size} · ${unresolved.size} ready for group search · £0"
         }
     }
     val batch=remember(unresolved) {
