@@ -144,7 +144,7 @@ class MainActivity : ComponentActivity() {
         Stremio.clearIndexCaches()
         TitleStreams.clear()
     }
-    internal val createdAt=android.os.SystemClock.elapsedRealtime()
+    internal val createdAt=android.os.Process.getStartElapsedRealtime()
     private var resumedAt by mutableLongStateOf(0L)
     private var startedOnce=false
 

@@ -109,6 +109,14 @@ internal object HomeDiagnostics {
         tracking.set(true)
         return try { block() } finally { tracking.set(previous) }
     }
+    fun marker(name:String,ms:Long) { android.util.Log.i("ThirksPerf","$name=$ms") }
+    fun interactive(cached:Boolean) {
+        if(recorded || activityStart==0L) return
+        val elapsed=SystemClock.elapsedRealtime()-activityStart
+        if(cached) marker("cached_home_usable",elapsed)
+        marker("home_interactive",elapsed)
+        marker("startup_complete",elapsed)
+    }
     fun rendered(start: Long,ctx:Context) {
         Terminations.homeRendered()
         contentMs = SystemClock.elapsedRealtime() - start

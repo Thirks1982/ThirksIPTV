@@ -592,7 +592,8 @@ private object HomeCache {
         recent.isNotEmpty() || unfinished.isNotEmpty() || watch.isNotEmpty()
     LaunchedEffect(hasContent || !catalogueLoading && snapshot != null) {
         if ((hasContent || !catalogueLoading && snapshot != null) && !measured) {
-            withFrameNanos { HomeDiagnostics.rendered(start,context) }
+            withFrameNanos { }
+            withFrameNanos { HomeDiagnostics.interactive(hasContent); HomeDiagnostics.rendered(start,context) }
             measured = true
         }
     }
