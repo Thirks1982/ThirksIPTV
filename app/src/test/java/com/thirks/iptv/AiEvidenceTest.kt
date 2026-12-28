@@ -4,6 +4,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AiEvidenceTest {
+    @Test fun localPagePreviewUsesOnlyTheMatchingEvent() {
+        val url="https://www.ufc.com/event/ufc-fight-night-january-16-2027"
+        val event=SportEvent("a","Rodriguez","Garcia","Rodriguez vs Garcia","UFC","ufc",1800057600000L)
+        val answer="""{"title":"UFC Rodriguez vs Garcia","date":"${aiDate(event)}"}"""
+        val row=AiActivity(1,AiTask.UFC,"test",true,"Find artwork","Source only",1,AiModel.SEARCH,null,null,url,
+            AiExchange("test","LOW",AiRates(),1,response=answer))
+        assertEquals(url,priorCombatPage(listOf(row),AiTask.UFC,event))
+        assertNull(priorCombatPage(listOf(row),AiTask.UFC,event.copy(start=event.start+DAY_MS)))
+        assertNull(priorCombatPage(listOf(row),AiTask.UFC,event.copy(away="Other")))
+        val html="""<meta property="og:image" content="/banner.jpg">
+            <meta name="twitter:image" content="https://private.example/key">
+            <img alt="event poster" src="https://dmxg5wxfqgb4u.cloudfront.net/art.jpg">
+            <img alt="poster" src="/poster.jpg?token=secret">"""
+        assertEquals(listOf("https://dmxg5wxfqgb4u.cloudfront.net/art.jpg","https://www.ufc.com/banner.jpg"),
+            pagePictures(org.jsoup.Jsoup.parse(html,url)))
+    }
     private val title="Blue v Red"
     private val date="2027-02-12"
     private fun channel(text:String)=verifiedFact(AiTask.CHANNEL,title,date,text,"TNT Sports 1","UK","main card","TV")

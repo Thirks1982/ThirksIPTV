@@ -21,6 +21,7 @@ import kotlinx.coroutines.*
 import java.io.File
 
 private var artworkRevision by mutableIntStateOf(0)
+private fun ownedFile(ctx:Context,key:String)=File(ctx.noBackupFilesDir,"combat-selected/"+aiDigest(key))
 private fun chosenFile(ctx:Context,key:String)=File(ctx.cacheDir,"ai-selected/"+aiDigest(key))
 @Composable internal fun selectedArtwork(key:String):MutableState<String?> {
     val ctx=LocalContext.current.applicationContext
@@ -28,14 +29,15 @@ private fun chosenFile(ctx:Context,key:String)=File(ctx.cacheDir,"ai-selected/"+
     LaunchedEffect(key,artworkRevision) {
         if(!aiKey(ctx).enabled) return@LaunchedEffect
         val file=withContext(Dispatchers.IO) {
+            ownedFile(ctx,key).takeIf { key.startsWith("event|") && it.isFile } ?:
             chosenFile(ctx,key).takeIf { it.isFile && System.currentTimeMillis()-it.lastModified() in 0..7*DAY_MS }
         }
-        state.value=file?.toURI()?.toString()
+        state.value=file?.let { it.toURI().toString()+"#"+artworkRevision }
     }
     return state
 }
-private fun saveChoice(ctx:Context,key:String,bytes:ByteArray):String {
-    val path=chosenFile(ctx,key)
+private fun saveChoice(ctx:Context,key:String,bytes:ByteArray,manual:Boolean=true):String {
+    val path=if(manual && key.startsWith("event|")) ownedFile(ctx,key) else chosenFile(ctx,key)
     val dir=requireNotNull(path.parentFile)
     dir.mkdirs()
     val temp=File.createTempFile("choice",".part",dir)
@@ -45,7 +47,7 @@ private fun saveChoice(ctx:Context,key:String,bytes:ByteArray):String {
         dir.listFiles()?.filter { it!=path }?.sortedByDescending { it.lastModified() }?.drop(23)?.forEach { it.delete() }
     } finally { temp.delete() }
     artworkRevision++
-    return path.toURI().toString()
+    return path.toURI().toString()+"#"+artworkRevision
 }
 
 private data class AiPicture(val data:ByteArray,val source:String)
@@ -153,6 +155,11 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
     val estimate by produceState<String>("",open,result,model) {
         if(open) value=withContext(Dispatchers.IO) { model.holdDescription(AiLocal(ctx).book().rates) }
     }
+    val previous by produceState<String?>(null,open,identity,task) {
+        value=if(open && combat && event!=null) withContext(Dispatchers.IO) {
+            priorCombatPage(AiLocal(ctx).log(),task,event)
+        } else null
+    }
     if(open) AlertDialog(onDismissRequest={ close() },title={ Text(task.label) },text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             if(combat) {
@@ -162,8 +169,8 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                     job=scope.launch {
                         try {
                             withContext(Dispatchers.IO) {
-                                val file=chosenFile(ctx,identity)
-                                check(!file.exists() || file.delete())
+                                for(file in listOf(chosenFile(ctx,identity),ownedFile(ctx,identity)))
+                                    check(!file.exists() || file.delete())
                             }
                             selected.value=null
                             artworkRevision++
@@ -190,6 +197,79 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                         DetailCommand(onClick={ runCatching { browser.openUri(source) } }) { Text("Open source") }
                     }
                     Text(source)
+                }
+            }
+            val page=result?.result?.takeIf { it.value==null }?.source?.takeIf { publicAiUrl(it) } ?: previous
+            if(combat) {
+                var preview by remember(page) { mutableStateOf<ByteArray?>(null) }
+                var message by remember(page) { mutableStateOf("") }
+                var confirm by remember(page) { mutableStateOf(false) }
+                val picker=androidx.activity.compose.rememberLauncherForActivityResult(
+                    androidx.activity.result.contract.ActivityResultContracts.GetContent()
+                ) { uri ->
+                    if(uri?.scheme=="content") {
+                        busy=true
+                        stage="Checking selected poster"
+                        confirm=false
+                        message=""
+                        job=scope.launch {
+                            try {
+                                preview=withContext(Dispatchers.IO) {
+                                    val bytes=requireNotNull(ctx.contentResolver.openInputStream(uri)).limited(4000000)
+                                    val bounds=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+                                    BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+                                    require(bounds.outMimeType in setOf("image/jpeg","image/png","image/webp"))
+                                    require(combatShape(bounds.outWidth,bounds.outHeight))
+                                    bounds.inJustDecodeBounds=false
+                                    bounds.inSampleSize=4
+                                    requireNotNull(BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)).recycle()
+                                    bytes
+                                }
+                            } catch(e:CancellationException) { throw e }
+                            catch(e:Exception) { preview=null; message="Choose a portrait poster or wide banner under 4 MB · JPEG, PNG or WebP" }
+                            finally { busy=false }
+                        }
+                    }
+                }
+                DetailCommand(enabled=!busy,onClick={
+                    try { picker.launch("image/*") }
+                    catch(e:android.content.ActivityNotFoundException) { message="No image picker installed on this device" }
+                }) { Text("Choose poster from device") }
+                if(page!=null && result?.result?.source!=page) Text("Previous event source · "+page)
+                if(page!=null && preview==null) DetailCommand(enabled=!busy,onClick={
+                    busy=true
+                    stage="Checking source page for an image"
+                    message=""
+                    job=scope.launch {
+                        try {
+                            preview=withContext(Dispatchers.IO) { previewCombatPage(page) }
+                            if(preview==null) message="No suitable preview available. The page may be unavailable or have no supported image."
+                        } catch(e:CancellationException) { throw e }
+                        catch(e:Exception) { message="Could not load source preview" }
+                        finally { busy=false }
+                    }
+                }) { Text("Preview source image · free") }
+                if(message.isNotEmpty()) Text(message)
+                preview?.let { bytes ->
+                    AsyncImage(model=bytes,contentDescription="Event image preview",contentScale=ContentScale.Fit,
+                        modifier=Modifier.fillMaxWidth().height(240.dp))
+                    Text("Preview · check the fighters, date and your permission to use this image.")
+                    if(!confirm) DetailCommand(enabled=!busy,onClick={ confirm=true }) { Text("Review for local use") }
+                    else {
+                        Text("Only confirm if this is the correct event and you have permission. Saved on this device only.")
+                        DetailCommand(enabled=!busy,onClick={
+                            busy=true
+                            job=scope.launch {
+                                try {
+                                    val saved=withContext(Dispatchers.IO) { saveChoice(ctx,identity,bytes) }
+                                    selected?.value=saved
+                                    close()
+                                } catch(e:CancellationException) { throw e }
+                                catch(e:Exception) { message="Could not save artwork" }
+                                finally { busy=false }
+                            }
+                        }) { Text("I have permission · use this image") }
+                    }
                 }
             }
             if(combat && result?.status=="No ready-made poster or banner found" && !busy) {
@@ -232,10 +312,10 @@ internal suspend fun fillBlankCard(ctx:Context,event:SportEvent,answer:AiOutcome
     if(hasCombatPortraits(event) || !event.poster.isNullOrBlank()) return
     val url=answer.result?.value ?: return
     val key=combatKey(event)
-    if(chosenFile(ctx,key).exists()) return
+    if(ownedFile(ctx,key).exists() || chosenFile(ctx,key).exists()) return
     val bytes=verifiedPicture(url,false,combat=true) ?: return
     currentCoroutineContext().ensureActive()
-    if(!chosenFile(ctx,key).exists()) saveChoice(ctx,key,bytes)
+    if(!chosenFile(ctx,key).exists()) saveChoice(ctx,key,bytes,manual=false)
 }
 internal fun upcomingArt(rows:List<SportEvent>,task:AiTask,now:Long)=rows.filter {
     it.kind==task.name.lowercase() && it.start>=now && it.phase!="post" &&

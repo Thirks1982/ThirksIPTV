@@ -104,6 +104,18 @@ internal object EventImages {
 @Composable
 internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolean, active: Boolean, modifier: Modifier,
                         heroTime: Long? = null, wideHero: Boolean = false, composedFight: Boolean = false, composedFootball: Boolean = false, landscapeOnly: Boolean = false, caption: (@Composable BoxScope.() -> Unit)? = null) {
+    if ((event.kind=="ufc" || event.kind=="boxing") &&
+        (!hideScores || (event.phase=="pre" && event.start>System.currentTimeMillis()))) {
+        val chosen=selectedArtwork(combatKey(event)).value
+        if(chosen!=null) {
+            Box(modifier) {
+                coil.compose.AsyncImage(chosen,event.title,Modifier.matchParentSize(),
+                    contentScale=androidx.compose.ui.layout.ContentScale.Fit)
+                caption?.invoke(this)
+            }
+            return
+        }
+    }
     if (composedFight) {
         Box(modifier.clip(RoundedCornerShape(10.dp))) {
             CombatArtwork(event,heroTime,active,null,featured=true)

@@ -104,3 +104,8 @@ The device keeps up to eight sanitised JSON responses (32,768 characters each) w
 Google citation matching is optional for UFC and boxing artwork only. Keep event title, date, approved HTTPS sources and independent image and licence verification. A source-only link is unverified and cannot replace artwork. Broadcasters and venue still require matching Google citations. Missing billing data remains unknown.
 
 The activity table can show original Gemini response JSON for the last four replies in this app process. Mask the configured key and common signed URL credentials. Treat remaining links as private. These bodies are memory only and excluded from export, sync and saved logs. Clearing the activity log drops the session copies. Saved summaries retain the 0.24.8 filters.
+
+### 0.24.10 source page previews
+Find better artwork can reuse a matching local activity source by task, title and date. Preview source image reads public poster or social image metadata on demand through metadata routing. No Gemini request or budget override. Review the event identity and independently confirm permission before saving to the existing device-only selection cache. No automatic adoption or sync of preview images. Test unavailable pages, unsupported image hosts and restore on phone and TV.
+
+Manual combat selections persist separately in app-private, non-backed-up storage (latest 24). The system image picker also accepts supported JPEG, PNG and WebP portrait posters or wide banners up to 4 MB on devices with a picker. Owner confirmation is required for local imports and source previews. The normal sports card and detail paths read the same event selection. Restore removes the local choice.

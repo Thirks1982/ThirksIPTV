@@ -261,3 +261,39 @@ internal fun movieLookup(name:String,year:String,series:Boolean):AiLookup {
             }
         })
 }
+
+// Reuse only a local result for this exact matchup and date, including 0.24.9 entries.
+internal fun priorCombatPage(rows:List<AiActivity>,task:AiTask,event:SportEvent):String? {
+    if(!task.combatArt) return null
+    val title=combatSearchTitle(event)
+    val date=aiDate(event)
+    return rows.firstNotNullOfOrNull { row ->
+        val url=row.citation ?: return@firstNotNullOfOrNull null
+        if(row.task!=task || !publicAiUrl(url)) return@firstNotNullOfOrNull null
+        val text=row.exchange?.response ?: return@firstNotNullOfOrNull null
+        val answer=runCatching { com.google.gson.JsonParser.parseString(text).asJsonObject }.getOrNull()
+        url.takeIf { answer?.field("title")==title && answer.field("date")==date }
+    }
+}
+
+internal fun pagePictures(page:org.jsoup.nodes.Document):List<String> {
+    val meta=page.select("meta[property=og:image],meta[property=og:image:secure_url],meta[name=twitter:image],meta[name=twitter:image:src]")
+        .map { it.absUrl("content") }
+    val posters=page.select("img[alt],img[class]").toList().filter {
+        Regex("poster|key.art|event.hero",RegexOption.IGNORE_CASE).containsMatchIn(it.attr("alt")+" "+it.className())
+    }.map { it.absUrl("src") }
+    return (posters+meta).filter { publicAiUrl(it,imageHosts) }.distinct().take(3)
+}
+
+internal suspend fun previewCombatPage(source:String):ByteArray? {
+    if(!publicAiUrl(source) || CloudSync.playing) return null
+    currentCoroutineContext().ensureActive()
+    val images=MetadataRoutes.open(URL(source)).use { c ->
+        c.redirects=false
+        c.readTimeout=8000
+        if(c.status!=200 || c.responseHeader("Content-Type")?.startsWith("text/html")!=true) return null
+        pagePictures(Jsoup.parse(String(c.inputStream.limited(1200000)),source))
+    }
+    for(url in images) verifiedPicture(url,false,combat=true)?.let { return it }
+    return null
+}
