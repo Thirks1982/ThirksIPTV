@@ -41,6 +41,11 @@ internal data class SportsChannelMatch(
 )
 
 internal object SportsChannelMatching {
+    private val btSport=Regex("""^bt sport ([1-4])$""")
+    private val streamingService=Regex("""(?i)\+|\b(?:dazn|netflix|prime video|paramount|peacock|tiktok|youtube|u-next|fight pass)\b""")
+    private val competitionPrefix=Regex("""^(?:(?:epl|efl|l1|l2|league one|league two|premier league|championship|ucl|uel|uk|gb)\s+)+""")
+    private val teamSuffix=Regex("""(?:\s+(?:uk|gb|hd|fhd|uhd|4k|1080p|720p|tv|channel|club tv))+$""")
+
     private val excluded = Regex("""(?i)\b(replays?|highlights|classics?|archive|review|recap|repeat|postponed|cancelled|canceled|encore)\b""")
     private val matchup = Regex("""(?i)\s(vs?\.?|at|versus)\s""")
     private val timeShift = Regex("""\+\s*\d""")
@@ -79,10 +84,10 @@ internal object SportsChannelMatching {
         "espn2" -> "espn 2"
         "nz sky sport" -> "sky sport"
         "itv", "itv 1", "itv1" -> "itv1"
-        else -> clean.replace(Regex("""^bt sport ([1-4])$"""), "tnt sports $1")
+        else -> clean.replace(btSport, "tnt sports $1")
     }
 
-    fun isStreamingService(name: String) = Regex("""(?i)\+|\b(?:dazn|netflix|prime video|paramount|peacock|tiktok|youtube|u-next|fight pass)\b""").containsMatchIn(name)
+    fun isStreamingService(name: String) = streamingService.containsMatchIn(name)
 
     fun isLinearService(name: String): Boolean =
         !blockedService.containsMatchIn(name) && linear.matches(serviceName(name))
@@ -128,7 +133,9 @@ internal object SportsChannelMatching {
         }
     }
 
-    private fun channelService(c: Channel) =
+    @Volatile internal var channels:Map<Channel,String> = emptyMap()
+    private fun channelService(c:Channel)=channels[c] ?: normaliseChannel(c)
+    internal fun normaliseChannel(c: Channel) =
         serviceName(regionalSuffix.replace(SportIdentity.canonical(LiveIdentity.displayName(c)),"")
             .replace(feedPrefix,"").replace(feedQualitySuffix,"")).replace(" ","")
 
@@ -199,8 +206,8 @@ internal object SportsChannelMatching {
     internal fun teamChannel(event:SportEvent,c:Channel):Boolean {
         if(event.kind!="football" || excluded.containsMatchIn(c.name+" "+c.group) || timeShift.containsMatchIn(c.name))return false
         val name=SportIdentity.canonical(LiveIdentity.displayName(c))
-            .replace(Regex("""^(?:(?:epl|efl|l1|l2|league one|league two|premier league|championship|ucl|uel|uk|gb)\s+)+"""),"")
-            .replace(Regex("""(?:\s+(?:uk|gb|hd|fhd|uhd|4k|1080p|720p|tv|channel|club tv))+$"""),"")
+            .replace(competitionPrefix,"")
+            .replace(teamSuffix,"")
             .trim()
         val club = when (name) {
             "mutv", "mu tv" -> "Manchester United"

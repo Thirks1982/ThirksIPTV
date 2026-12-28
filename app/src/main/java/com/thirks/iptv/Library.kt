@@ -50,6 +50,7 @@ object Library {
     }
     fun id(c: Channel) = if (c.type == "stremio") "stremio:${c.group}:${c.streamId}" else if (c.type == "series") "series:" + c.seriesId else c.type + ":" + c.streamId.ifBlank { c.name }
     private fun read(k: String): List<Channel> = runCatching { gson.fromJson(p.getString(k, "[]"), Array<Channel>::class.java).toList() }.getOrDefault(emptyList())
+    val historyRevision=androidx.compose.runtime.mutableIntStateOf(0)
     fun recent(): List<Channel> = if (::p.isInitialized) read("recent").take(20) else emptyList()
 
     // The reset markers contain only v1 record digests and event times. The
@@ -97,6 +98,7 @@ object Library {
                 .filter { id(gson.fromJson(it,Channel::class.java))!=id(c) }
         }.getOrDefault(emptyList())
         val recent=listOf(entry)+previous
+        historyRevision.intValue++
         p.edit().putString("recent", gson.toJson(if(CloudSync.retaining(Part.HISTORY)) recent else recent.take(20))).apply()
     }
     fun watch(): List<Channel> = if (::p.isInitialized) read("watch") else emptyList()

@@ -134,8 +134,14 @@ internal class LiveQuality(context: Context) {
     private val prefs = context.getSharedPreferences("live_quality", Context.MODE_PRIVATE)
     private val gson = Gson()
     private val sources = java.util.WeakHashMap<Channel, String>()
-    private fun source(c: Channel) = sources.getOrPut(c) { LiveIdentity.source(c) }
+    private var digests=emptyMap<Channel,String>()
+    private var bySource=emptyMap<String,Channel>()
+    private var visibleUrls=emptySet<String>()
+    private var preferences=emptyMap<String,Channel>()
+    private var broadcasters=emptyMap<Channel,String>()
+    private fun source(c: Channel) = digests[c] ?: sources.getOrPut(c) { LiveIdentity.source(c) }
     private var catalogue: List<Channel>? = null
+    private var sourceKeys=emptyMap<String,String>()
     private var automaticKeys = emptyMap<Channel, String>()
     private var legacyTargets = emptyMap<String, String>()
     private var legacyAliases = emptyMap<String, List<String>>()
@@ -144,7 +150,9 @@ internal class LiveQuality(context: Context) {
         if (catalogue === rows) return
         catalogue = rows
         val live = rows.filter { it.type == "live" }
+        digests=live.associateWith(LiveIdentity::source)
         automaticKeys = LiveIdentity.automaticKeys(live)
+        sourceKeys=automaticKeys.entries.associate { source(it.key) to it.value }
         val aliases = live.groupBy(LiveIdentity::legacyKey)
         legacyTargets = aliases.mapNotNull { (old, members) ->
             members.mapNotNull(automaticKeys::get).distinct().singleOrNull()?.let { old to it }
@@ -155,7 +163,57 @@ internal class LiveQuality(context: Context) {
 
     private var indexedRows: List<Channel>? = null
     private var index = emptyMap<String, List<Channel>>()
-    private fun invalidate() { indexedRows = null; index = emptyMap() }
+    var mergeRevision by androidx.compose.runtime.mutableIntStateOf(0)
+    var favouriteRevision by androidx.compose.runtime.mutableIntStateOf(0)
+    var qualityRevision by androidx.compose.runtime.mutableIntStateOf(0)
+
+    fun build(rows:List<Channel>,names:Set<String>):LiveChannelIndex {
+        refreshCatalogue()
+        val legacy=if(names.isEmpty()) emptySet() else automaticKeys.keys.filter { it.name in names }.map(::key).toSet()
+        if(rows.isEmpty()) { indexedRows=rows; index=emptyMap() } else variants(rows.first(),rows)
+        val merged=index.values.map { it.first() }
+        if(rows!==preparedRows) {
+            bySource=rows.asReversed().associateBy(::source)
+            visibleUrls=rows.mapTo(hashSetOf()) { it.url }
+            broadcasters=rows.associateWith(SportsChannelMatching::normaliseChannel)
+            preparedRows=rows
+        }
+        preferences=index.mapNotNull { (id,variants) ->
+            preference(id,variants)?.let { id to it }
+        }.toMap()
+        val recent=Library.recent().filter { !Store.hideChannelPlaceholders() || !Store.isChannelPlaceholder(it) }
+            .mapNotNull { c ->
+                if(c.type!="live") c else index[key(c)]?.let { options ->
+                    options.firstOrNull { sameSource(it,c) } ?: options.firstOrNull()
+                }
+            }
+        return LiveChannelIndex(rows,merged,rows.distinctBy { it.group to key(it) },
+            merged.filter { favourite(it,key(it) in legacy) },legacy,recent,index,
+            merged.mapIndexed { i,c -> key(c) to i }.toMap())
+    }
+
+    private var preparedRows:List<Channel>?=null
+    fun containsUrl(rows:List<Channel>,url:String)=if(preparedRows===rows) url in visibleUrls else rows.any { it.url==url }
+    fun linkedRows(rows:List<Channel>,id:String)=if(indexedRows===rows) index[id].orEmpty() else rows.filter { key(it)==id }
+    fun linkedSource(rows:List<Channel>,id:String?)=if(preparedRows===rows) bySource[id] else rows.firstOrNull { source(it)==id }
+
+    fun adopt(worker:LiveQuality,includePreferences:Boolean=true) {
+        preparedRows=worker.preparedRows
+        bySource=worker.bySource
+        digests=worker.digests
+        visibleUrls=worker.visibleUrls
+        broadcasters=worker.broadcasters
+        preferences=if(includePreferences) worker.preferences else emptyMap()
+        catalogue=worker.catalogue
+        sourceKeys=worker.sourceKeys
+        automaticKeys=worker.automaticKeys
+        legacyTargets=worker.legacyTargets
+        legacyAliases=worker.legacyAliases
+        indexedRows=worker.indexedRows
+        index=worker.index
+    }
+    fun publishBroadcasters() { SportsChannelMatching.channels=broadcasters }
+    private fun invalidate() { preferences=emptyMap(); mergeRevision++; indexedRows = null; index = emptyMap() }
     var enabled: Boolean
         get() = prefs.getBoolean("merge", true)
         set(value) { prefs.edit().putBoolean("merge", value).apply(); invalidate() }
@@ -166,7 +224,7 @@ internal class LiveQuality(context: Context) {
         refreshCatalogue()
         val manual = prefs.getString("merge:$id", null)
         if (manual != null) return legacyTargets[manual] ?: manual
-        return automaticKeys[c] ?: automaticKeys.entries.firstOrNull { source(it.key) == id }?.value
+        return automaticKeys[c] ?: sourceKeys[id]
             ?: LiveIdentity.automaticKeys(listOf(c)).getValue(c)
     }
     fun merge(channel: Channel, into: Channel) {
@@ -192,6 +250,10 @@ internal class LiveQuality(context: Context) {
     }
     fun manualPreference(c: Channel, options: List<Channel>): Channel? {
         val identity = key(c)
+        if(options===index[identity]) preferences[identity]?.let { return it }
+        return preference(identity,options)
+    }
+    private fun preference(identity:String,options:List<Channel>):Channel? {
         val preferred = prefs.getString("preferred:$identity", null)
         val previous = if (preferred == null) legacyAliases[identity].orEmpty()
             .mapNotNull { prefs.getString("preferred:$it", null) }.toSet() else emptySet()
@@ -231,11 +293,15 @@ internal class LiveQuality(context: Context) {
     }
 
     fun prefer(c: Channel) {
+        preferences=emptyMap()
+        qualityRevision++
         prefs.edit().putString("preferred:${key(c)}", source(c)).apply()
     }
 
     fun useAutomatic(c: Channel) {
         // An explicit choice also supersedes any preference stored under a legacy key.
+        preferences=emptyMap()
+        qualityRevision++
         prefs.edit().putString("preferred:${key(c)}", "automatic").apply()
     }
 
@@ -247,6 +313,7 @@ internal class LiveQuality(context: Context) {
         return if (previous.isEmpty()) legacy else previous.any { prefs.getBoolean(it, false) }
     }
     fun setFavourite(c: Channel, selected: Boolean) {
+        favouriteRevision++
         prefs.edit().putBoolean("favourite:${key(c)}", selected).apply()
     }
 
@@ -277,13 +344,19 @@ internal class LiveQuality(context: Context) {
         return isPlayingSource(c) && cached != null &&
             attempt?.format?.takeIf(String::isNotBlank) == cached.format
     }
+    private val missing=hashSetOf<String>()
     private val results = androidx.compose.runtime.mutableStateMapOf<String, Result>()
     private fun storedResult(id: String): Result? = runCatching {
         gson.fromJson(prefs.getString("result:$id", null), Result::class.java)
     }.getOrNull()
     fun result(c: Channel): Result? {
         val id = source(c)
-        return results[id] ?: storedResult(id)
+        results[id]?.let { return it }
+        if(id !in missing) {
+            storedResult(id)?.let { results[id]=it; return it }
+            missing.add(id)
+        }
+        return null
     }
 
     fun start(c: Channel) {
@@ -311,6 +384,7 @@ internal class LiveQuality(context: Context) {
         val result = Result(a.height.takeIf { it > 0 } ?: previous?.height ?: 0,
             a.format.ifBlank { previous?.format.orEmpty() }, a.startup, a.buffered, a.dropped, outcome, System.currentTimeMillis())
         prefs.edit().putString(key, gson.toJson(result)).apply()
+        qualityRevision++
         results[a.id] = result
     }
     fun finish(failed: Boolean = false) {
@@ -330,4 +404,19 @@ internal fun liveQualityLabel(c: Channel, result: LiveQuality.Result?, current: 
     if (verified != null) return "${if (current) "Verified" else "Last observed"} · $verified"
     val advertised = LiveIdentity.labels(c).joinToString(" · ")
     return if (advertised.isBlank()) "Quality unknown" else "Advertised · $advertised"
+}
+
+internal class LiveChannelIndex(
+    val visible:List<Channel>,
+    val merged:List<Channel>,
+    val grouped:List<Channel>,
+    val favourites:List<Channel>,
+    val legacy:Set<String>,
+    val recent:List<Channel>,
+    val variants:Map<String,List<Channel>>,
+    val positions:Map<String,Int>
+) {
+    companion object {
+        val Empty=LiveChannelIndex(emptyList(),emptyList(),emptyList(),emptyList(),emptySet(),emptyList(),emptyMap(),emptyMap())
+    }
 }
