@@ -167,7 +167,7 @@ internal object CloudSync {
         timer?.cancel()
         timer=scope.launch {
             delay(wait)
-            if(!manual && wait>0) WorkloadCoordinator.awaitIdle()
+            if(!manual && wait>0L) WorkloadCoordinator.awaitIdle()
             val token=synchronized(this@CloudSync) {
                 if(!isActive || running || playing || (!manual && !auto)) return@launch
                 timer=null

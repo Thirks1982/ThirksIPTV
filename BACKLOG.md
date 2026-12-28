@@ -18,6 +18,12 @@ Follow ROADMAP.md phases 1–9; sync and core networking implemented, Home stabi
 
 ## Performance optimisation
 
+### 0.24.17 device acceptance
+
+- [ ] Compare cold and warm Home on Cube Gen 3 with the same account, caches and custom layout. Check both startup switches, offline recovery, initial focus, touch, scrolling and the first remote press.
+- [ ] Verify reordered pins and hidden rows, source changes, merged favourites, Guide scrolling, alert timing and HD/HDR/Atmos during mini-player transfers.
+- [ ] Exercise VPN loss and reconnect, Dropbox conflict recovery, resume after stopping and signed upgrade with local and AI poster selections preserved. Compare memory and frame statistics under the same load.
+
 ### Milestone 0A — Fire TV Home stability and unexpected termination diagnostics
 
 Highest priority within this phase. Include in the next planned performance test APK. Keep diagnostics device-local. Defer artwork resolution and cache increases until the Cube Gen 3 memory and stability checks pass.

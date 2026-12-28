@@ -45,4 +45,44 @@ class ProgrammeTest {
         exchange.close()
         assertThrows(java.io.IOException::class.java) { exchange.status }
     }
+    @Test fun warmAndRecoveryBypass() {
+        assertTrue(showCinema(true,false))
+        assertFalse(showCinema(false,false))
+        assertFalse(showCinema(true,true))
+        assertFalse(showCinema(true,false,false))
+    }
+    @Test fun changedOrdinalAndIdentity() {
+        val a=Channel("Test HD","a",streamId="1")
+        val b=a.copy(name="Test SD",url="b",streamId="2")
+        val old=listOf(a,b)
+        assertFalse(catalogueChanged(old,0,a.copy()))
+        assertTrue(catalogueChanged(old,0,b))
+        assertTrue(catalogueChanged(old,2,b))
+        val keys=LiveIdentity.automaticKeys(old)
+        assertEquals(keys[a],keys[b])
+        assertNotEquals(LiveIdentity.source(a),LiveIdentity.source(b))
+    }
+    @Test fun automaticProbesRemainDisabled() { assertFalse(MovieProbe.enabled) }
+    @Test fun hiddenInputCannotMarkHomeCached() {
+        val rows=setOf(HomeRow.Movies,HomeRow.Sport,HomeRow.Featured)
+        val cards=mapOf("pin" to listOf(Channel("News","a")))
+        assertFalse(hasDisplayedCache(listOf("Sport","Featured"),false,cards,rows,emptySet()))
+        assertTrue(hasDisplayedCache(listOf("pin"),false,cards,rows,emptySet()))
+        assertTrue(hasDisplayedCache(listOf("Movies"),false,cards,rows,emptySet()))
+    }
+    @Test fun shortGuideBeforeDatabaseAndMergedFallback() {
+        val a=Channel("Sports","a",streamId="1")
+        val b=a.copy(tvgId="Other",streamId="2")
+        val rows=listOf(Prog(10,20,"Game",""))
+        assertEquals(rows,guideFallback(listOf(a,b),emptyMap()) { if(it=="2") rows else emptyList() })
+        assertEquals(rows,guideFallback(listOf(b),mapOf("other" to rows)) { error("Unexpected fallback") })
+    }
+    @Test fun staleOrChangedVpnCannotAuthorize() {
+        assertTrue(protectedRouteReady(true,false,false,10,20,1) { 1 })
+        assertFalse(protectedRouteReady(true,false,false,10,20,1) { 2 })
+        assertFalse(protectedRouteReady(true,false,false,10,20,1) { null })
+        assertFalse(protectedRouteReady(true,false,false,10,180011,1) { error("Expired") })
+        assertFalse(protectedRouteReady(true,true,false,10,20,1) { 1 })
+        assertFalse(protectedRouteReady(true,false,true,10,20,1) { 1 })
+    }
 }

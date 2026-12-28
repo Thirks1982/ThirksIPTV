@@ -1,5 +1,9 @@
 # Approved development roadmap
 
+## 0.24.17 — startup and playback integration
+
+The cold launch now presents local content while preparing Home. The release adds foreground work coordination, asynchronous Live snapshots, Guide batches, event-driven AV updates and incremental catalogue persistence. See [Cube checks](docs/FIRE_TV_HOME.md). Device acceptance and the 1,500 ms target remain open. Keep the existing memory and paid AI limits.
+
 ## Current status — 0.24.12
 
 Owner accepted the Home stability and loading fixes on main through ea91e49. AI.1 infrastructure and AI.2 details actions are implemented on main; owner reports local and AI poster selection failures. Prioritise end-to-end artwork selection, persistence and display regression verification before further artwork enhancements. Device acceptance remains open. Keep paid automation locked until three-device coordination, billing and owner acceptance. See AI_DATA.md for current defaults and limits.

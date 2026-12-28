@@ -2,6 +2,37 @@
 
 **Incident status.** The owner reports intermittent exits from Home on Cube Gen 3. No matching device log, stack or OS reason is available. The cause remains unknown.
 
+## 0.24.17 comparative checks
+
+Use the same populated library, layout and device settings on both builds. Avoid clearing app data. Enter commands separately. The force-stop launch retains disk caches. For a warm return, leave the activity with Home and check that the PID survives.
+
+### Android measurements
+
+```sh
+adb shell am start -S -W -n com.thirks.iptv/.MainActivity
+adb shell pidof com.thirks.iptv
+adb shell input keyevent KEYCODE_HOME
+adb shell am start -W -n com.thirks.iptv/.MainActivity
+adb shell pidof com.thirks.iptv
+adb shell dumpsys gfxinfo com.thirks.iptv reset
+adb shell dumpsys gfxinfo com.thirks.iptv framestats
+adb shell dumpsys meminfo com.thirks.iptv
+adb shell dumpsys media.codec
+adb shell dumpsys media.metrics
+```
+
+Reset frame statistics before the navigation sequence and collect them afterwards. Inspect codec and media metrics locally during playback. These are device-wide and availability varies by Fire OS version. Redact private metadata before sharing.
+
+### Application timings
+
+Start this in a separate terminal before launch.
+
+```sh
+adb logcat -v threadtime ThirksPerf:I '*:S'
+```
+
+Values are milliseconds. Cold launch uses process start. The Home frame checkpoints emit `home_interactive` and `startup_complete`, with `cached_home_usable` when content is available. Confirm the first remote action works. `startup_screen_duration` measures the presentation alone and `live_index_ms` measures each published build. Do not add them to the end-to-end duration. Check the local Home diagnostics for resumes. Android activity launch timing can end before Home accepts input.
+
 ## What the audit found
 
 - The existing default JVM handler delegates to Android after writing the exception. Guarded errors also appear in that history. Only the uncaught path marks a fatal JVM event. StartupRecovery covers an unfinished launch and clears at stop or after settling. HomeDiagnostics tracks timings and sampled heap peaks. Neither records how the process died.

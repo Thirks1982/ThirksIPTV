@@ -589,19 +589,6 @@ private object HomeCache {
     val snapshot = preparedContent ?: lastContent.value
     preparedContent?.let { ready -> SideEffect { lastContent.value=ready } }
     var measured by remember { mutableStateOf(false) }
-    val hasContent = snapshot?.featured?.isNotEmpty() == true || series.isNotEmpty() ||
-        recent.isNotEmpty() || unfinished.isNotEmpty() || watch.isNotEmpty()
-    val activity=context as? MainActivity
-    val usable=homeUsable(snapshot!=null,activity?.indexReady!=false,hasContent,catalogueLoading,count)
-    LaunchedEffect(usable) {
-        if (usable && !measured) {
-            withFrameNanos { }
-            activity?.homeReady=true
-            withFrameNanos { }
-            withFrameNanos { HomeDiagnostics.interactive(hasContent); HomeDiagnostics.rendered(start,context) }
-            measured = true
-        }
-    }
     val content = snapshot ?: HomeContent()
     val trendingMovies=content.movies
     val trendingSeries=content.series
@@ -655,8 +642,8 @@ private object HomeCache {
         }
     }
     val cachedFeatured = cachedFeaturedState.value
-    val featuredList = (if (held && cachedFeatured.isNotEmpty()) cachedFeatured else currentFeatured)
-        .distinctBy { Library.id(it.first) }
+    val featuredList = remember(held,cachedFeatured,currentFeatured) { (if (held && cachedFeatured.isNotEmpty()) cachedFeatured else currentFeatured)
+        .distinctBy { Library.id(it.first) } }
     LaunchedEffect(showFeatured,mode,sourceId,currentFeatured,carouselLoading,held) {
         if (showFeatured && !held && !carouselLoading && currentFeatured.isNotEmpty()) {
             kotlinx.coroutines.delay(500)
@@ -913,6 +900,19 @@ private object HomeCache {
             HomeRow.TrendingMovies.name to trendingMovieCards, HomeRow.TrendingShows.name to trendingSeriesCards,
             HomeRow.FavouriteLive.name to favouriteLive, HomeRow.RecentLive.name to recentLive
         )
+    }
+    val hasContent=hasDisplayedCache(displaySlots,previewFeatured.isNotEmpty(),previewRows,
+        rowsWithContent,releaseRows.keys+videoRows.keys)
+    val activity=context as? MainActivity
+    val usable=homeUsable(snapshot!=null,activity?.indexReady!=false,hasContent,catalogueLoading,count)
+    LaunchedEffect(usable) {
+        if (usable && !measured) {
+            withFrameNanos { }
+            activity?.homeReady=true
+            withFrameNanos { }
+            withFrameNanos { HomeDiagnostics.interactive(hasContent); HomeDiagnostics.rendered(start,context) }
+            measured = true
+        }
     }
     HomePreview.RememberRows(active && !catalogueLoading && cachedContent.value!=null,
         previewFeatured, previewRows, displaySlots)

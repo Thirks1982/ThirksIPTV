@@ -13,8 +13,8 @@ import androidx.media3.common.C
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import androidx.media3.common.Player
+
 import java.util.Locale
 
 private data class TrackChoice(val label: String, val selected: Boolean, val pick: () -> Unit)
@@ -22,7 +22,15 @@ private data class TrackChoice(val label: String, val selected: Boolean, val pic
 /** Subtitle and audio track chooser for whatever is playing. Uses the tracks the stream itself carries. */
 @Composable fun TrackPicker(player: ExoPlayer, onDismiss: () -> Unit) {
     var rev by remember { mutableStateOf(0) }
-    val scope = rememberCoroutineScope()
+    DisposableEffect(player) {
+        val watcher=object:Player.Listener {
+            override fun onEvents(player:Player,events:Player.Events) {
+                if(events.containsAny(Player.EVENT_TRACKS_CHANGED,Player.EVENT_TRACK_SELECTION_PARAMETERS_CHANGED)) rev++
+            }
+        }
+        player.addListener(watcher)
+        onDispose { player.removeListener(watcher) }
+    }
     fun label(g: Tracks.Group, i: Int): String {
         val f = g.getTrackFormat(i)
         val lang = f.language?.let { l -> Locale.forLanguageTag(l).displayLanguage.takeIf { it.isNotBlank() } ?: l }
@@ -33,10 +41,10 @@ private data class TrackChoice(val label: String, val selected: Boolean, val pic
         val b = player.trackSelectionParameters.buildUpon()
         if (g == null) b.setTrackTypeDisabled(type, true) else b.setTrackTypeDisabled(type, false).setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
         player.trackSelectionParameters = b.build()
-        scope.launch { delay(400); rev++ }
+
     }
-    val groups = remember(rev) { player.currentTracks.groups.toList() }
-    val textOff = remember(rev) { C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes }
+    val groups = remember(player,rev) { player.currentTracks.groups.toList() }
+    val textOff = remember(player,rev) { C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes }
     val text = groups.filter { it.type == C.TRACK_TYPE_TEXT && it.isSupported }
     val audio = groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.isSupported }
     val subs = listOf(TrackChoice("Off", textOff || text.none { it.isSelected }) { choose(null, 0, C.TRACK_TYPE_TEXT) }) +
