@@ -34,7 +34,7 @@ internal class BackupData(private val ctx:Context) {
         fields(Part.KEYS,"ratings",Kind.STRING,"tmdb","omdb","watchmode")
         fields(Part.KEYS,"football_data",Kind.STRING,"key","mmaKey")
         fields(Part.UI,"theme",Kind.STRING,"mode","clockSize","menuOrder","posterSize")
-        fields(Part.UI,"theme",Kind.FLAG,"hideRecordings","autoHideMenu","fadeHeader")
+        fields(Part.UI,"theme",Kind.FLAG,"hideRecordings","autoHideMenu","fadeHeader","cinematic","startupQuotes")
         fields(Part.UI,"home_football",Kind.STRING,"position","league","rows","default_size","pinned_rows","slot_order","carousel_source","carousel_catalogue")
         fields(Part.UI,"home_football",Kind.SET,"competitions","hidden_rows","row_sizes","hidden_pins")
         fields(Part.UI,"home_football",Kind.FLAG,"competition_selection_custom",HomeLayout.FEATURED_FIGHTS_ENABLED)

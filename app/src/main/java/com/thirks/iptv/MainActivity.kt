@@ -116,7 +116,7 @@ class MainActivity : ComponentActivity() {
     }
     private var startupMs by mutableStateOf(0L)
     // Coil disk caches must have a single owner across Activity recreation.
-    private companion object { var imageLoader:coil.ImageLoader?=null }
+    private companion object { var launched=false; var imageLoader:coil.ImageLoader?=null }
     private fun configureArtwork() {
         if(imageLoader!=null) return
         val diskMiB=getSharedPreferences("storage_limits",0).getInt("image_mb",250).coerceIn(100,1000)
@@ -148,7 +148,10 @@ class MainActivity : ComponentActivity() {
         Stremio.clearIndexCaches()
         TitleStreams.clear()
     }
-    internal val createdAt=android.os.Process.getStartElapsedRealtime()
+    private val cold=!launched
+    internal val createdAt=if(cold) android.os.Process.getStartElapsedRealtime() else android.os.SystemClock.elapsedRealtime()
+    internal var homeReady by mutableStateOf(false)
+    internal var indexReady by mutableStateOf(false)
     private var resumedAt by mutableLongStateOf(0L)
     private var startedOnce=false
 
@@ -174,6 +177,7 @@ class MainActivity : ComponentActivity() {
         CrashDiagnostics.event("Stop"); MovieProbe.foreground.value=false; MovieProbe.stop(); stopPlayback?.invoke(); CloudSync.exit(); VpnGuard.stop(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        launched=true
         CrashDiagnostics.install(this)
         CrashDiagnostics.screen="Startup"
         Terminations.lifecycle(Life.Created)
@@ -196,6 +200,19 @@ class MainActivity : ComponentActivity() {
         var failed by remember { mutableStateOf(false) }
         var attempt by remember { mutableIntStateOf(0) }
         var openSettings by remember { mutableStateOf(settings) }
+        val prefs=remember { getSharedPreferences("theme",0) }
+        val cinematic=remember { cold && !settings && prefs.getBoolean("cinematic",true) }
+        val quote=remember { if(cinematic && prefs.getBoolean("startupQuotes",true)) LaunchQuote.read(this) else null }
+        var expired by remember(attempt) { mutableStateOf(false) }
+        LaunchedEffect(attempt,ready) {
+            delay(if(ready) 6000L else 20000L)
+            if(ready) expired=true else failed=true
+        }
+        val overlay=cinematic && !homeReady && !expired && !failed && !openSettings
+        if(overlay) DisposableEffect(Unit) {
+            val start=android.os.SystemClock.elapsedRealtime()
+            onDispose { HomeDiagnostics.marker("startup_screen_duration",android.os.SystemClock.elapsedRealtime()-start) }
+        }
         LaunchedEffect(attempt) {
             val started=android.os.SystemClock.elapsedRealtime()
             try {
@@ -227,7 +244,7 @@ class MainActivity : ComponentActivity() {
         }
         if(failed) {
             StartupRecoveryScreen { openSettings=it; failed=false; attempt++ }
-        } else if(!ready) {
+        } else if(!ready && !overlay) {
             MaterialTheme(colorScheme=darkColorScheme(primary=Theme.accent,background=Theme.base,onBackground=Color.White)) {
                 Box(Modifier.fillMaxSize().glassBackdrop(),contentAlignment=Alignment.Center) {
                     Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -238,7 +255,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-        } else {
+        } else if(ready) {
             MaterialTheme(typography=(if(isTelevision(this)) Theme.tvTypography() else Typography()).withTypeface(Theme.typeface),colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Theme.accent, onSecondary=navy, secondaryContainer=if(Theme.midnight) Theme.midnightSelection else Theme.accent.copy(alpha=0.35f), onSecondaryContainer=Color.White, background=Theme.base, onBackground=Color.White, surface=Theme.panel, onSurface=Color.White, surfaceVariant=Theme.panel.copy(alpha=1f), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=Theme.base, contentColor=Color.White) {
                 App(startupMs,openSettings)
                 LaunchedEffect(resumedAt) {
@@ -251,6 +268,7 @@ class MainActivity : ComponentActivity() {
                 }
             } }
         }
+        if(overlay) Cinema(quote)
     }
 }
 @Composable private fun PlayerVpnShield() {
@@ -389,6 +407,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         if(sourceRows===Store.state.channels && liveVisible===Store.visible("live")) {
             liveQuality.adopt(worker)
             value=next
+            (ctx as? MainActivity)?.indexReady=true
             HomeDiagnostics.marker("live_index_ms",android.os.SystemClock.elapsedRealtime()-started)
         }
     }
@@ -1987,6 +2006,11 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                     Text("Adjusts TV text and channel/guide spacing. Phone layout is unchanged.",color=muted,style=MaterialTheme.typography.bodySmall)
                     Text("Poster size",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Small","Medium","Large").forEach { size -> SettingsChip(selected=Theme.posterSize==size,onClick={Theme.changePosterSize(size)},label={Text(size)}) } }
                     Text("TV clock size",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { Theme.clockSizes.forEach { size -> SettingsChip(selected=Theme.clockSize==size,onClick={Theme.changeClockSize(size)},label={Text(size)}) } }
+                    val cinemaPrefs=remember { ctx.getSharedPreferences("theme",0) }
+                    for((key,label) in listOf("cinematic" to "Cinematic startup screen","startupQuotes" to "Movie quotes on startup")) {
+                        var enabled by remember(key,CloudSync.applied) { mutableStateOf(cinemaPrefs.getBoolean(key,true)) }
+                        SettingsCheckRow(label,enabled) { enabled=it; cinemaPrefs.edit().putBoolean(key,it).apply() }
+                    }
                     SettingsCheckRow("Auto-hide TV menu", Theme.autoHideMenu, Theme::changeAutoHideMenu)
                     SettingsCheckRow("Fade inactive TV header", Theme.fadeHeader, Theme::changeFadeHeader)
                     SettingsCheckRow("Show Continue watching on Home", showContinue) { enabled ->

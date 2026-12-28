@@ -557,6 +557,7 @@ private object HomeCache {
             else HomeDiagnostics.hit()
             value?.let { HomeCache.store(libraryMovies, series, metadataKey, watched, it) }
             if (active && !catalogueLoading && (libraryMovies.isNotEmpty() || series.isNotEmpty())) {
+                WorkloadCoordinator.awaitIdle()
                 val refreshed = withContext(Dispatchers.IO) {
                     refreshing(Refresh.Trending) { HomeDiagnostics.track {
                         (if (libraryMovies.isEmpty() || !needMovieTrending) cached.first else homeRow(Refresh.Trending, cached.first) { Ratings.trending(false) }) to
@@ -590,8 +591,12 @@ private object HomeCache {
     var measured by remember { mutableStateOf(false) }
     val hasContent = snapshot?.featured?.isNotEmpty() == true || series.isNotEmpty() ||
         recent.isNotEmpty() || unfinished.isNotEmpty() || watch.isNotEmpty()
-    LaunchedEffect(hasContent || !catalogueLoading && snapshot != null) {
-        if ((hasContent || !catalogueLoading && snapshot != null) && !measured) {
+    val activity=context as? MainActivity
+    val usable=homeUsable(snapshot!=null,activity?.indexReady!=false,hasContent,catalogueLoading,count)
+    LaunchedEffect(usable) {
+        if (usable && !measured) {
+            withFrameNanos { }
+            activity?.homeReady=true
             withFrameNanos { }
             withFrameNanos { HomeDiagnostics.interactive(hasContent); HomeDiagnostics.rendered(start,context) }
             measured = true
@@ -807,8 +812,9 @@ private object HomeCache {
     val carouselChoices by produceState(emptyList<HomePin>(), customise, homeSources) {
         if (customise) value = withContext(Dispatchers.Default) { homeSources.carouselChoices() }
     }
-    val visiblePins = remember(layout.pins, layout.hiddenPins) {
-        layout.pins.filterNot { it.id in layout.hiddenPins }
+    val visiblePins = remember(layout) {
+        val pins=layout.pins.associateBy { it.id }
+        layout.displaySlots(emptySet()).mapNotNull(pins::get)
     }
     val visiblePinIds = remember(visiblePins) { visiblePins.mapTo(hashSetOf()) { it.id } }
     val pinCardsState = remember(homeScope) { mutableStateOf(HomeRows<Channel>()) }
@@ -817,16 +823,19 @@ private object HomeCache {
         val started = pinCardsState.value.begin(visiblePinIds)
         pinCardsState.value = started
         if (visiblePins.isEmpty()) return@LaunchedEffect
-        val updates = withContext(Dispatchers.Default) {
-            visiblePins.associate { pin ->
-                ensureActive()
-                pin.id to homeRow(Refresh.Catalogue, HomeRowUpdate<Channel>(HomeRowStatus.Failed)) {
+        val remaining=visiblePins.toMutableList()
+        while(remaining.isNotEmpty()) {
+            val visible=scroll.layoutInfo.visibleItemsInfo.map { it.key }
+            val pin=remaining.firstOrNull { it.id in visible } ?: remaining.first()
+            remaining.remove(pin)
+            val update=WorkloadCoordinator.interactive { withContext(Dispatchers.Default) {
+                homeRow(Refresh.Catalogue, HomeRowUpdate<Channel>(HomeRowStatus.Failed)) {
                     homeSources.pinUpdate(pin, watched, catalogueLoading)
                 }
-            }
+            } }
+            ensureActive()
+            pinCardsState.value=pinCardsState.value.complete(started.generation,mapOf(pin.id to update))
         }
-        ensureActive()
-        pinCardsState.value = pinCardsState.value.complete(started.generation, updates)
     }
     val pinRows = pinCardsState.value.rows
     val pinCards = remember(pinRows, visiblePinIds) {

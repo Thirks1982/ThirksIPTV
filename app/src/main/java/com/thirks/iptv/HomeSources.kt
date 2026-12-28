@@ -32,7 +32,7 @@ internal fun hideWatchedHomeMovie(channel: Channel, watched: Set<String>): Boole
     return year != null && key.endsWith("|") && key + year in watched
 }
 
-internal class HomeSources(
+internal data class HomeSources(
     val movies:List<Channel>,val shows:List<Channel>,val live:List<Channel>,
     val catalogues:Map<StCat,CataloguePage?>
 ) {

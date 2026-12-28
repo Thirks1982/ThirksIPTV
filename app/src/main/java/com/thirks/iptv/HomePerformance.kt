@@ -278,6 +278,7 @@ internal fun rememberHomeStartup(invalidate:()->Unit):HomeStartup {
                 invalidate()
             } catch(e:CancellationException) { throw e }
             catch(e:Exception) {
+                startup.loadingCatalogue=false
                 Store.status="Could not load the full catalogue. Restart to retry."
                 CrashDiagnostics.record("Catalogue startup",e)
             }

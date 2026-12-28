@@ -45,3 +45,15 @@ internal class HomeInputKey(private val value: Any?) {
     override fun equals(other: Any?): Boolean = other is HomeInputKey && value === other.value
     override fun hashCode(): Int = System.identityHashCode(value)
 }
+
+internal fun hasDisplayedCache(slots:List<String>,featured:Boolean,cards:Map<String,List<Channel>>,
+                               populated:Set<HomeRow>,external:Set<HomeRow>):Boolean =
+    slots.any { id ->
+        val row=HomeRow.entries.firstOrNull { it.name==id }
+        when(row) {
+            HomeRow.Featured -> featured
+            HomeRow.Sport,HomeRow.Teams,HomeRow.Ufc -> false
+            null -> !cards[id].isNullOrEmpty()
+            else -> row in populated || row in external
+        }
+    }

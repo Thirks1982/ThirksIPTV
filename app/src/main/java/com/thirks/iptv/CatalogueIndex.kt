@@ -166,7 +166,7 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
     suspend fun restoreHome(ctx:Context) {
         val urls=Addons.saved()
         val layout=HomeLayout.load(ctx)
-        val pins=layout.pins.filter { it.kind=="addon" && it.id !in layout.hiddenPins }.map { it.id }
+        val pins=layout.displaySlots(emptySet()).filter { id -> layout.pins.any { it.kind=="addon" && it.id==id } }
         val featured=layout.visible(HomeRow.Featured) && layout.carousel==HomeCarousel.Featured
         if(!featured && pins.isEmpty()) return
         for(url in urls) {
@@ -180,7 +180,7 @@ internal class CatalogueIndex(ctx:Context,private val states:Map<String,Catalogu
                 id in pins || featured && it.type=="movie" && (id==layout.carouselCatalogue ||
                     layout.carouselCatalogue.isEmpty() && (it.name.contains("featured",true) || url==Stremio.CINEMETA && it.id=="top"))
             }
-            for(cat in targets) {
+            for(cat in targets.sortedBy { if(featured && homeCataloguePin(it).id==layout.carouselCatalogue) -1 else pins.indexOf(homeCataloguePin(it).id) }) {
                 val page=withContext(Dispatchers.IO) {
                     cachedPage(cat)
                 } ?: continue
