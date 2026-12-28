@@ -78,9 +78,9 @@ private fun amount(text:String)=text.toBigDecimalOrNull()?.movePointRight(6)?.lo
     val forecast=spent*month.lengthOfMonth()/day
     val balance=remember(book) { book.balance() }
     Text("Budget and usage · shared across all devices · estimates only")
-    Text("UTC $month · ${pounds(spent)} of £0.50 · reserved ${pounds(book.held())} · projected ${pounds(forecast)}")
+    Text("Spent in $month UTC · ${pounds(spent)} of £0.50 · reserved ${pounds(book.held())} · projected ${pounds(forecast)}")
     if(spent+book.held()>=AI_WARNING) Text(if(spent+book.held()>=AI_LIMIT) "Budget reached" else "Warning · £0.40 reached")
-    Text("Estimated credit ${pounds(balance)} · "+if(forecast>0) "%.1f months".format(balance.coerceAtLeast(0).toDouble()/forecast) else "lifespan unknown")
+    Text("Estimated credit remaining ${pounds(balance)} · "+if(forecast>0) "%.1f months".format(balance.coerceAtLeast(0).toDouble()/forecast) else "lifespan unknown")
     Text("Estimates count every search as billable. Included searches may reduce actual charges. Check actual charges in Google AI Studio. No purchases or automatic top-ups. Automatic paid requests locked pending three-device tests.")
     Text("Shared cache · ${book.cache.values.count { it.expires>now }} fresh · $status")
     if(!initialized) {
@@ -93,7 +93,7 @@ private fun amount(text:String)=text.toBigDecimalOrNull()?.movePointRight(6)?.lo
     SettingsButton(enabled=enabled && !busy,onClick={ sync() }) { Text("Sync AI data now") }
     SettingsButton(enabled=enabled && !busy,onClick={ sync(checkModels=true) }) { Text("Check AI setup · no generation or charge") }
     if(readiness.isNotBlank()) Text(readiness)
-    if(initialized && balance<=0) Text("No available credit recorded. After syncing, use Budget adjustments → Record credit change for your verified opening balance once. This does not buy credit.")
+    if(initialized && balance<=0) Text("No available credit recorded. After syncing, use Budget adjustments to enter your verified remaining balance. This does not buy credit.")
     listOf("Features and schedules","Budget adjustments","Activity log","Advanced").forEach { name ->
         SettingsButton(onClick={ panel=if(panel==name) "" else name }) { Text(name) }
         if(panel==name) when(name) {
@@ -127,9 +127,10 @@ private fun amount(text:String)=text.toBigDecimalOrNull()?.movePointRight(6)?.lo
                 Text("Recorded available credit "+pounds(balance)+" · monthly limit £0.50")
                 Text(if(!initialized) "Sync AI data first to check for an existing balance."
                     else if(opening) "Enter your current Google prepaid balance in pounds, once for all devices. This does not purchase credit."
-                    else "Enter only the change in credit. Do not re-enter your full balance. Correct monthly spend only for billing differences.")
+                    else "Enter the remaining balance shown by Google, including any top-ups. Set balance records only the difference. Monthly spend corrections are separate signed changes.")
                 ProviderField(value,{ value=it.take(12) },"GBP")
                 fun adjust(spend:Boolean) {
+                    val expected=balance
                     val input=value
                     value=""
                     val id=UUID.randomUUID().toString()
@@ -139,11 +140,13 @@ private fun amount(text:String)=text.toBigDecimalOrNull()?.movePointRight(6)?.lo
                             b.openCredit(id,now,delta)
                             return@sync
                         }
-                        if(spend) require(b.spent(now)+delta>=0)
-                        b.record(AiReceipt(id,now,if(spend) delta else 0,credit=if(spend) 0 else delta))
+                        if(spend) {
+                            if(b.spent(now)+delta<0) throw AiBlocked("Monthly spend cannot be negative")
+                            b.record(AiReceipt(id,now,delta))
+                        } else b.setCredit(id,now,expected,delta)
                     }
                 }
-                SettingsButton(enabled=enabled && initialized && !busy && value.isNotBlank(),onClick={ adjust(false) }) { Text(if(opening) "Save opening balance" else "Record credit change") }
+                SettingsButton(enabled=enabled && initialized && !busy && value.isNotBlank(),onClick={ adjust(false) }) { Text(if(opening) "Save opening balance" else "Set exact remaining balance") }
                 SettingsButton(enabled=enabled && initialized && !opening && !busy && value.isNotBlank(),onClick={ adjust(true) }) { Text("Correct monthly spend") }
                 book.holds.values.forEach { hold ->
                     Text("${hold.device} · ${hold.task.label} · ${pounds(hold.estimate)} held until reconciled. Check billing first.")

@@ -63,9 +63,15 @@ internal class AiBook {
     fun spent(now:Long)=ledger.values.filter { monthAi(it.time)==monthAi(now) }.sumOf { it.cost }
     fun held()=holds.values.sumOf { it.estimate }
     fun balance()=ledger.values.sumOf { it.credit-it.cost }-held()
-    fun hasOpeningCredit()=ledger.values.any { it.credit!=0L }
+    fun setCredit(id:String,now:Long,expected:Long,target:Long) {
+        if(holds.isNotEmpty()) throw AiBlocked("Reconcile pending reservations before setting credit")
+        if(target<0) throw AiBlocked("Enter the current non-negative Google balance")
+        if(balance()==target) return
+        if(balance()!=expected) throw AiBlocked("Credit changed on another device · sync before setting the balance")
+        record(AiReceipt(id,now,0,credit=target-expected))
+    }
     fun openCredit(id:String,now:Long,amount:Long) {
-        if(hasOpeningCredit() || holds.isNotEmpty() || ledger.isNotEmpty())
+        if(holds.isNotEmpty() || ledger.isNotEmpty())
             throw AiBlocked("Ledger already in use · sync again before adjusting credit")
         if(amount<=0) throw AiBlocked("Enter the positive balance shown by Google in GBP")
         record(AiReceipt(id,now,0,credit=amount))

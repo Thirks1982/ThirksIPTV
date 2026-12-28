@@ -2,7 +2,7 @@
 
 ## 0.24.3 setup verification
 
-Check AI setup reads the shared ledger and checks both model endpoints without generation, reservation or credit changes. A successful model list alone does not verify shared budget access. Link Dropbox and save the backup passphrase on each device. Only initialise the document on first setup. Sync before entering opening credit once. An uncertain write needs confirmation by a fresh sync before another adjustment. Setup and lookup errors show the failing step without logging server payloads.
+Check AI setup reads the shared ledger and checks both model endpoints without generation, reservation or credit changes. A successful model list alone does not verify shared budget access. Link Dropbox and save the backup passphrase on each device. Only initialise the document on first setup. Sync before entering opening credit once. An uncertain write needs confirmation by a fresh sync before another adjustment. Set exact remaining balance appends only the difference and preserves monthly spend. Repeating an unchanged balance has no effect. Setup and lookup errors show the failing step without logging server payloads.
 
 ## 0.24.2 combat artwork follow-up
 

@@ -99,4 +99,16 @@ class AiLedgerTest {
         assertEquals(139643L,reserve().estimate)
         assertEquals(AiModel.LIGHT.reservation(book.rates),AiModel.LIGHT.reservation(book.rates,true))
     }
+    @Test fun repeatedExactBalanceIsSafeAndPreservesSpend() {
+        val b=AiBook()
+        b.openCredit("first",1,4830000)
+        b.record(AiReceipt("second",2,0,credit=4820000))
+        repeat(2) { b.setCredit("adjust$it",3,9650000,4820000) }
+        assertEquals(4820000L,b.balance())
+        assertEquals(3,b.ledger.size)
+        assertEquals(0L,b.spent(3))
+        assertThrows(AiBlocked::class.java) { b.setCredit("stale",4,9650000,4000000) }
+        b.reserve("fight","phone",AiTask.UFC,AiModel.SEARCH,5,true,false)
+        assertThrows(AiBlocked::class.java) { b.setCredit("held",6,b.balance(),4820000) }
+    }
 }
