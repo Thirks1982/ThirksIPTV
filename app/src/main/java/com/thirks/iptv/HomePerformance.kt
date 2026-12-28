@@ -160,7 +160,7 @@ private object HomeArtworkCache {
     }
 
     private val gson = Gson()
-    private val refresh = Mutex()
+    private val refresh = Array(8) { Mutex() }
     private val memory = object : LinkedHashMap<String, Entry>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > 48
     }
@@ -177,7 +177,7 @@ private object HomeArtworkCache {
     }?.let { keep(key, it) }
 
     suspend fun refresh(context: Context, key: String, fetch: () -> Ratings.CinematicArt): Entry? =
-        refresh.withLock {
+        refresh[key.hashCode() and 7].withLock {
             val old = read(context, key)
             if (old?.fresh(System.currentTimeMillis()) == true) return@withLock old
             val artwork = refreshing(Refresh.Artwork) { HomeDiagnostics.track(fetch) }

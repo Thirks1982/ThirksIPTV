@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.blur
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
@@ -2479,16 +2480,17 @@ private fun BoxScope.ScreenArtwork(
     val screenArt = if (showHomeArt) homeArt.getOrNull(artIndex).orEmpty() else detailArt
     if((tvLayout || showHomeArt) && screenArt.startsWith("http")) {
         val soft = tvLayout && !isDetail
-        val image=remember(ctx,screenArt,showHomeArt,soft) {
+        val gpu=soft && android.os.Build.VERSION.SDK_INT>=31 && androidx.compose.ui.platform.LocalView.current.isHardwareAccelerated
+        val image=remember(ctx,screenArt,showHomeArt,soft,gpu) {
             when {
-                soft -> softBackdropRequest(ctx, screenArt)
+                soft -> softBackdropRequest(ctx, screenArt,gpu)
                     .placeholderMemoryCacheKey(lastImage.takeIf { showHomeArt }).build()
                 showHomeArt -> homeImageRequest(ctx, screenArt, 260).size(1280, 720)
                     .placeholderMemoryCacheKey(lastImage).build()
                 else -> coil.request.ImageRequest.Builder(ctx).data(screenArt).crossfade(300).build()
             }
         }
-        AsyncImage(model=image,contentDescription=null,modifier=Modifier.matchParentSize(),
+        AsyncImage(model=image,contentDescription=null,modifier=Modifier.matchParentSize().then(if(gpu) Modifier.blur(12.dp) else Modifier),
             alpha=if(Theme.midnight && !isDetail) 0.55f else 1f,
             contentScale=ContentScale.Crop,alignment=if(showHomeArt) Alignment.CenterEnd else Alignment.TopCenter,
             onSuccess={ if(showHomeArt) lastImage=it.result.memoryCacheKey },
