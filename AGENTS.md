@@ -1,11 +1,15 @@
 # Codex development instructions
 
-## Default development workflow
+## Development and delivery workflow
 
-- Inspect the files relevant to the request. Consult DECISIONS.md and other project docs when the change touches their scope. Implement only the requested changes and preserve documented decisions and compatibility.
-- Run `bash scripts/environment.sh` when local tools need provisioning. Use `bash scripts/check.sh` for essential app compilation when CI will not already compile the same revision. Skip extended testing unless explicitly requested or essential for the change. The owner performs functional device testing.
-- Deliver approved app changes as signed in-place updates unless the owner requests local verification only. For an approved app release, update the version and use the existing **Build ThirksIPTV APK** workflow on main. The push already starts the signed release build. Use manual dispatch only when a new run is needed. Keep documentation-only changes out of builds.
-- Use the Actions summary or `bash scripts/report.sh STATUS` to report the version, build number, changed files, build status, and APK URL when available. State any testing gaps and stop after successful publication.
+- Owner authorises requested changes directly to main unless explicitly stated otherwise. Do not create feature branches or PRs or seek redundant merge approval. Preserve unrelated work; never force push.
+- Implement the full requested functionality without scope creep or arbitrary extra approval stages. Inspect relevant source and applicable decisions only.
+- Establish bug root cause before editing. Verify the affected end-to-end workflow, including callbacks, persistence, state updates and displayed results; compilation alone is not functional verification. Add focused regression tests. Distinguish automated evidence from physical-device acceptance.
+- Reuse existing infrastructure and cached dependencies. Provision with `bash scripts/environment.sh` only when needed. Run necessary local checks using `bash scripts/check.sh` once after completing the change; repeat only for a specific failure or necessary validation. Prefer cached or mocked API data; avoid unnecessary paid requests.
+- If repeated attempts fail, stop and report the specific blocker rather than continuing speculative fixes. Report unavailable checks explicitly.
+- Update only relevant documentation. Do not mark owner acceptance without confirmation.
+- For app submissions increment the version once, commit and push tested changes directly to main. GitHub Actions handles signed in-place APK publication. Do not assemble local APKs unnecessarily, dispatch duplicate builds or build for documentation-only changes.
+- Confirm successful push, version, commit SHA, local test results, remaining verification gaps and Actions link. Stop immediately after submission; the owner monitors CI and tests the APK. Do not poll CI or wait for publication.
 
 ## Project constraints
 
@@ -17,7 +21,7 @@
 
 ## Approved visual design supplement
 
-Read [DESIGN.md](DESIGN.md) before UI or related feature work. It records the subsequent owner-approved design and interaction requirements. Existing decision defaults and phase order remain authoritative; conceptual artwork is not implementation evidence.
+Read applicable sections of [DESIGN.md](DESIGN.md) before UI or related feature work. It records the subsequent owner-approved design and interaction requirements. Existing decision defaults and phase order remain authoritative; conceptual artwork is not implementation evidence.
 
 ## Context budget and historical records
 
