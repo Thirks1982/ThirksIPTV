@@ -77,11 +77,12 @@ internal object HomeDiagnostics {
     @Volatile private var activityStart=0L
     fun sportsReady()=catalogueMs!=null && SystemClock.elapsedRealtime()-activityStart >= (catalogueMs ?: 0L)+3000 && !navigating()
     fun aiQuiet()=SystemClock.elapsedRealtime()-(lastInput ?: activityStart)>60000
-    fun interacted() { lastInput=SystemClock.elapsedRealtime() }
+    fun interacted() { WorkloadCoordinator.touch(); lastInput=SystemClock.elapsedRealtime() }
     fun navigating()=lastInput?.let { SystemClock.elapsedRealtime()-it < 1000 } == true
     private var hitsBefore=0
     private var requestsBefore=0
     fun begin(start:Long,settings:Boolean) {
+        WorkloadCoordinator.ready=settings
         startupPeak=DeviceMemory.sample()/1048576
         services.clear()
         window=true
@@ -111,6 +112,7 @@ internal object HomeDiagnostics {
     }
     fun marker(name:String,ms:Long) { android.util.Log.i("ThirksPerf","$name=$ms") }
     fun interactive(cached:Boolean) {
+        WorkloadCoordinator.touch(); WorkloadCoordinator.ready=true
         if(recorded || activityStart==0L) return
         val elapsed=SystemClock.elapsedRealtime()-activityStart
         if(cached) marker("cached_home_usable",elapsed)
@@ -223,7 +225,7 @@ internal fun rememberHomeArt(key: String?, active: Boolean, fetch: () -> Ratings
         delay(600)
         while(Store.loadingCatalogue || HomeDiagnostics.navigating()) delay(350)
         val refreshed = homeRow(Refresh.Artwork, cached) {
-            withContext(Dispatchers.IO) { HomeArtworkCache.refresh(context, cacheKey, fetch) }
+            WorkloadCoordinator.deferred { withContext(Dispatchers.IO) { HomeArtworkCache.refresh(context, cacheKey, fetch) } }
         }
         if (refreshed != null) artwork = refreshed.art
     }
@@ -302,9 +304,9 @@ internal fun RefreshAfterStartup(startup:HomeStartup,catalogueIndex:CatalogueInd
             delay(1800)
             while(HomeDiagnostics.navigating()) delay(400)
         }
-        catalogueIndex.refresh(request!=handledRequest)
+        if(request!=handledRequest) catalogueIndex.refresh(true) else WorkloadCoordinator.deferred { catalogueIndex.refresh(false) }
         handledRequest=request
-        while(true) { delay(30*60_000L); catalogueIndex.refresh(false) }
+        while(true) { delay(30*60_000L); WorkloadCoordinator.deferred { catalogueIndex.refresh(false) } }
     }
     LaunchedEffect(catalogueIndex.revision,CloudSync.applied,playing) {
         if(!playing && (catalogueIndex.revision>0 || CloudSync.applied>0)) {

@@ -48,7 +48,7 @@ internal object AiIdle {
             }
         }
     }
-    private fun quiet()=!CloudSync.playing && HomeDiagnostics.sportsReady() && HomeDiagnostics.aiQuiet()
+    private fun quiet()=WorkloadCoordinator.mode()==WorkMode.IdleForeground && !CloudSync.playing && HomeDiagnostics.sportsReady() && HomeDiagnostics.aiQuiet()
     private suspend fun checkDue(ctx:Context) {
         val prefs=aiPrefs(ctx)
         val local=AiLocal(ctx)

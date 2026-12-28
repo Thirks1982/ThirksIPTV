@@ -1013,6 +1013,7 @@ private object HomeCache {
                                 // Crossing a row on a D-pad press need not start a sports refresh.
                                 kotlinx.coroutines.delay(1200)
                                 while(!HomeDiagnostics.sportsReady() || scroll.isScrollInProgress) kotlinx.coroutines.delay(350)
+                                WorkloadCoordinator.awaitIdle()
                                 sportsActive = true
                             }
                         }

@@ -195,7 +195,8 @@ internal fun rememberReleases(allowed: Boolean, settingsOpen: Boolean): ReleaseS
         }
         while (isActive) {
             state.clock = System.currentTimeMillis()
-            refreshing(Refresh.Releases) { state.refresh() }
+            if(state.manual.isEmpty()) WorkloadCoordinator.deferred { refreshing(Refresh.Releases) { state.refresh() } }
+            else refreshing(Refresh.Releases) { state.refresh() }
             delay(60000)
         }
     }

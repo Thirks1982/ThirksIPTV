@@ -185,7 +185,7 @@ private object AppUpdates {
     LaunchedEffect(Unit) {
         delay(2000)
         try {
-            val next=AppUpdates.check()
+            val next=WorkloadCoordinator.deferred { AppUpdates.check() }
             if(next!=null && next.code>AppUpdates.installedCode(ctx)) pending=next
         } catch(e:CancellationException) { throw e } catch(_:Exception) { /* Manual checks remain available. */ }
     }

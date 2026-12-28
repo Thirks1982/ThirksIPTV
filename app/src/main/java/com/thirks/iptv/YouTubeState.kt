@@ -274,7 +274,8 @@ internal fun rememberYouTube(allowed: Boolean): YouTubeState {
         if (state.action == null) delay(15000)
         while (isActive) {
             while (CloudSync.checkingServices() || HomeDiagnostics.navigating()) delay(500)
-            refreshing(Refresh.YouTube) { state.update() }
+            if(state.action==null) WorkloadCoordinator.deferred { refreshing(Refresh.YouTube) { state.update() } }
+            else refreshing(Refresh.YouTube) { state.update() }
             delay(60000)
         }
     }

@@ -137,7 +137,11 @@ class MainActivity : ComponentActivity() {
     override fun onLowMemory() { super.onLowMemory(); Terminations.trim(null); trimCaches(TRIM_MEMORY_COMPLETE) }
     private fun trimCaches(level:Int) {
         CrashDiagnostics.event("Trim $level")
-        imageLoader?.memoryCache?.clear()
+        imageLoader?.memoryCache?.let { cache ->
+            val target=(cache.maxSize*trimFraction(level)).toInt()
+            for(key in cache.keys.toList()) { if(cache.size<=target) break; cache.remove(key) }
+        }
+        if(level<15) return
         trimHomeCache()
         Epg.trimCache()
         Ratings.trimArtwork()
@@ -155,6 +159,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() { super.onResume(); Terminations.lifecycle(Life.Resumed); AiIdle.start(applicationContext) }
     override fun onPause() { AiIdle.stop(); Terminations.lifecycle(Life.Paused); super.onPause() }
     override fun onStart() { super.onStart()
+        WorkloadCoordinator.foreground=true; WorkloadCoordinator.touch()
         Terminations.lifecycle(Life.Started)
         if(startedOnce) {
             resumedAt=android.os.SystemClock.elapsedRealtime()
@@ -163,6 +168,7 @@ class MainActivity : ComponentActivity() {
         startedOnce=true
         CrashDiagnostics.event("Start"); VpnGuard.start(this); MovieProbe.foreground.value=true }
     override fun onStop() {
+        WorkloadCoordinator.foreground=false
         Terminations.lifecycle(if(isFinishing) Life.Finished else Life.Stopped)
         if(!isChangingConfigurations) StartupRecovery(this).complete()
         CrashDiagnostics.event("Stop"); MovieProbe.foreground.value=false; MovieProbe.stop(); stopPlayback?.invoke(); CloudSync.exit(); VpnGuard.stop(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
@@ -926,6 +932,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
     val catalogue=catalogues[tab] ?: otherCatalogue
     val embedded=catalogue.detail
     LaunchedEffect(tab,embedded,full,playing,engine) {
+        WorkloadCoordinator.playing=playing!=null; WorkloadCoordinator.full=full
+        if(tab!="Home") WorkloadCoordinator.ready=true
         CrashDiagnostics.screen=when {
             full -> "Player"
             embedded!=null -> "Title details"
@@ -934,10 +942,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         Terminations.changed()
         CrashDiagnostics.playback=if(playing==null) "Idle" else engine
         CrashDiagnostics.event(CrashDiagnostics.screen)
-        while(isActive) {
-            delay(5000)
-            if(MovieProbe.foreground.value) Terminations.changed()
-        }
+
     }
     var returnHomeFromCatalogue by remember { mutableStateOf(false) }
     var movieDetails by remember { mutableStateOf<Channel?>(null) }

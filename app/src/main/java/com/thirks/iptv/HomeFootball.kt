@@ -27,21 +27,21 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val homeSportWork=Semaphore(2)
 private suspend fun <T> sportRead(fallback:T,read:()->T):T {
     while(HomeDiagnostics.navigating()) delay(350)
-    return homeSportWork.withPermit {
+    return WorkloadCoordinator.deferred {
         try { withContext(Dispatchers.IO) { refreshing(Refresh.Sports) { HomeDiagnostics.track(read) } } }
         catch(e:CancellationException) { throw e }
         catch(e:Exception) { Terminations.failed(Refresh.Sports); fallback }
     }
 }
 
+private val cancelledMatch=Regex("(?i)postpon|cancel|abandon")
 internal fun upcomingFootball(rows: List<SportEvent>, now: Long): List<SportEvent> =
     Sports.dedupeFixtures(rows.filter {
         it.kind == "football" && it.home.isNotBlank() && it.away.isNotBlank() &&
             !Sports.finished(it, now) && it.start > now - 3 * 3600000L &&
-            !it.liveStatus.contains(Regex("(?i)postpon|cancel|abandon"))
+            !it.liveStatus.contains(cancelledMatch)
     })
 
 internal fun clubColour(raw: String?, fallback: Color): Color {
