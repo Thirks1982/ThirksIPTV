@@ -20,24 +20,54 @@ private fun amount(text:String)=text.toBigDecimalOrNull()?.movePointRight(6)?.lo
     var log by remember { mutableStateOf(emptyList<AiActivity>()) }
     var status by remember { mutableStateOf("Local snapshot · sync to check Dropbox") }
     var busy by remember { mutableStateOf(false) }
+    var initialized by remember { mutableStateOf(false) }
+    var readiness by remember { mutableStateOf("") }
     var panel by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             val local=AiLocal(ctx)
+            status=try {
+                aiPass(Dropbox(ctx).linked) { DevicePassphrase(ctx).read() }
+                "Dropbox linked · passphrase saved · sync to verify ledger"
+            } catch(e:Exception) { aiFailure(e,"Dropbox setup") }
+            initialized=local.hasSnapshot()
             book=local.book()
             log=local.log()
         }
     }
-    fun sync(create:Boolean=false,edit:((AiBook)->Unit)?=null) {
+    fun sync(create:Boolean=false,checkModels:Boolean=false,edit:((AiBook)->Unit)?=null) {
         if(busy || !enabled) return
         busy=true
+        readiness=""
         scope.launch {
             status="Checking encrypted document…"
             try {
                 book=withContext(Dispatchers.IO) { AiEngine.lock.withLock { AiRemote(ctx).update(create,edit) } }
+                initialized=true
                 status="Synced · "+Date()
+                if(checkModels) {
+                    readiness="Checking Google models without generating content…"
+                    readiness=withContext(Dispatchers.IO) {
+                        val key=aiKey(ctx).read()
+                        AiModel.values().map { model ->
+                            try {
+                                AiRest.available(key,model)
+                                val ready=when {
+                                    book.holds.isNotEmpty() -> "reservation pending · review Budget adjustments"
+                                    book.balance()<model.reservation(book.rates) -> "insufficient recorded credit · check Budget adjustments"
+                                    book.spent(System.currentTimeMillis())+model.reservation(book.rates)>AI_LIMIT -> "monthly limit"
+                                    else -> "estimated credit available"
+                                }
+                                model.id+" · accessible · "+ready
+                            } catch(e:Exception) { model.id+" · "+aiFailure(e,"Google model check") }
+                        }.joinToString("\n")
+                    }
+                }
             } catch(e:CancellationException) { throw e }
-            catch(e:Exception) { status="Unconfirmed · check Dropbox, saved passphrase and revision. Sync before retrying." }
+            catch(e:Exception) {
+                if(readiness.isNotEmpty()) readiness=aiFailure(e,"Reading device key")
+                else status=aiFailure(e,if(create) "Creating AI document" else "Checking Dropbox ledger")
+            }
             finally { busy=false }
         }
     }
@@ -53,7 +83,17 @@ private fun amount(text:String)=text.toBigDecimalOrNull()?.movePointRight(6)?.lo
     Text("Estimated credit ${pounds(balance)} · "+if(forecast>0) "%.1f months".format(balance.coerceAtLeast(0).toDouble()/forecast) else "lifespan unknown")
     Text("Check actual charges in Google AI Studio. No purchases or automatic top-ups. Automatic paid requests locked pending three-device tests.")
     Text("Shared cache · ${book.cache.values.count { it.expires>now }} fresh · $status")
+    if(!initialized) {
+        Text("First setup · Google AI needs its own encrypted Dropbox document. Your normal backup does not create it. Sync first to check for an existing document.")
+        if(status.startsWith("AI document missing")) {
+            Text("Create once on the first device only. If you used AI on another device, verify the Dropbox account before continuing.")
+            SettingsButton(enabled=enabled && !busy,onClick={ sync(true) }) { Text("Create encrypted shared AI document") }
+        }
+    }
     SettingsButton(enabled=enabled && !busy,onClick={ sync() }) { Text("Sync AI data now") }
+    SettingsButton(enabled=enabled && !busy,onClick={ sync(checkModels=true) }) { Text("Check AI setup · no generation or charge") }
+    if(readiness.isNotBlank()) Text(readiness)
+    if(initialized && balance<=0) Text("No available credit recorded. After syncing, use Budget adjustments → Record credit change for your verified opening balance once. This does not buy credit.")
     listOf("Features and schedules","Budget adjustments","Activity log","Advanced").forEach { name ->
         SettingsButton(onClick={ panel=if(panel==name) "" else name }) { Text(name) }
         if(panel==name) when(name) {
@@ -109,8 +149,6 @@ private fun amount(text:String)=text.toBigDecimalOrNull()?.movePointRight(6)?.lo
                 scope.launch { withContext(Dispatchers.IO) { AiLocal(ctx).clear() }; log=emptyList() }
             }
             else -> {
-                Text("First device only · link Dropbox and save a backup passphrase. Create never overwrites an existing document.")
-                SettingsButton(enabled=enabled && !busy,onClick={ sync(true) }) { Text("Create encrypted shared AI document") }
                 var fx by remember(book) { mutableStateOf(book.rates.fx.toString()) }
                 var tax by remember(book) { mutableStateOf(book.rates.tax.toString()) }
                 var safety by remember(book) { mutableStateOf(book.rates.safety.toString()) }

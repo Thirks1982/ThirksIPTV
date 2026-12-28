@@ -69,4 +69,15 @@ class AiLedgerTest {
             transactAi(storage,AiBook()) { it.reserve("other","C",AiTask.UFC,AiModel.SEARCH,2,true,false) }
         }
     }
+    @Test fun setupFailuresAreActionableAndRedacted() {
+        val offline=assertThrows(AiBlocked::class.java) { aiPass(false) { error("private") } }
+        assertTrue(offline.reason.contains("Link Dropbox"))
+        val missing=assertThrows(AiBlocked::class.java) { aiPass(true) { null } }
+        assertTrue(missing.reason.contains("No saved passphrase"))
+        val invalid=assertThrows(AiBlocked::class.java) { aiPass(true) { error("secret") } }
+        assertFalse(invalid.reason.contains("secret"))
+        assertEquals("locked",aiFailure(AiBlocked("locked"),"setup"))
+        assertEquals("Dropbox · timed out",aiFailure(java.net.SocketTimeoutException("secret"),"Dropbox"))
+        assertEquals("Free sources · failed",aiFailure(IllegalStateException("secret"),"Free sources"))
+    }
 }

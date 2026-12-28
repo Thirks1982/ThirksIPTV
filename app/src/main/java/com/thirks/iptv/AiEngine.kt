@@ -25,6 +25,7 @@ internal class AiLocal(ctx:Context) {
         check(prefs.edit().putString("device",it).commit())
     }
     fun enabled(task:AiTask)=prefs.getBoolean(task.name,false)
+    fun hasSnapshot()=prefs.contains("snapshot")
     fun book()=prefs.getString("snapshot",null)?.let { aiJson.fromJson(it,AiBook::class.java) } ?: AiBook()
     fun save(book:AiBook) { check(prefs.edit().putString("snapshot",aiJson.toJson(book)).commit()) }
     fun freeBook()=prefs.getString("free",null)?.let { aiJson.fromJson(it,AiBook::class.java) } ?: AiBook()
@@ -48,8 +49,8 @@ internal interface AiStorage {
 
 internal fun transactAi(storage:AiStorage,last:AiBook,create:Boolean=false,change:((AiBook)->Unit)?=null):AiBook {
     val (rev,book)=if(create) null to AiBook() else storage.read()
-    require(last.ledger.all { book.ledger[it.key]==it.value })
-    require(last.holds.all { book.holds[it.key]==it.value || it.key in book.ledger })
+    if(!last.ledger.all { book.ledger[it.key]==it.value }) throw AiBlocked("Ledger history differs · check the Dropbox account and latest revision")
+    if(!last.holds.all { book.holds[it.key]==it.value || it.key in book.ledger }) throw AiBlocked("Missing reservation · reconcile the latest Dropbox revision")
     require(book.ledger.all { it.key==it.value.id } && book.cache.size<=128)
     if(change!=null || create) {
         change?.invoke(book)
@@ -58,26 +59,54 @@ internal fun transactAi(storage:AiStorage,last:AiBook,create:Boolean=false,chang
     return book
 }
 
+internal fun aiFailure(e:Exception,step:String):String=when(e) {
+    is CancellationException -> throw e
+    is AiBlocked -> e.reason
+    is SyncConflict -> "Dropbox revision conflict · sync again before retrying"
+    is CloudFailure -> e.safe
+    is java.net.SocketTimeoutException -> "$step · timed out"
+    is java.io.IOException -> "$step · network or storage unavailable"
+    else -> "$step · failed"
+}
+
+internal fun aiPass(linked:Boolean,read:()->String?):String {
+    if(!linked) throw AiBlocked("Link Dropbox in Settings → Dropbox Sync & Backup on this device")
+    val pass=try { read() } catch(e:Exception) {
+        throw AiBlocked("Cannot read the saved passphrase · unlock an existing Dropbox backup on this device")
+    }
+    return pass ?: throw AiBlocked("No saved passphrase · use Dropbox Sync & Backup to make or unlock a backup on this device")
+}
+
 internal class AiRemote(ctx:Context):AiStorage {
     private val dropbox=Dropbox(ctx)
-    private val pass=requireNotNull(DevicePassphrase(ctx).read())
+    private val pass=aiPass(dropbox.linked) { DevicePassphrase(ctx).read() }
     private val local=AiLocal(ctx)
     private var previous:Snapshot?=null
     override fun read():Pair<String,AiBook> {
         val revision=dropbox.aiMetadata()
         previous=revision
-        val entry=Backup.open(dropbox.download(revision),pass).entries.single()
-        require(entry.store=="ai" && entry.key=="v1")
+        val bytes=try { dropbox.download(revision) }
+        catch(e:Exception) { throw AiBlocked(aiFailure(e,"Dropbox AI download")) }
+        val archive=try { Backup.open(bytes,pass) }
+        catch(e:Exception) { throw AiBlocked("Cannot unlock AI document · verify the original passphrase and Dropbox account. Do not recreate it.") }
+        val entry=archive.entries.singleOrNull()
+        if(entry==null || entry.store!="ai" || entry.key!="v1") throw AiBlocked("Unsupported AI document · no changes made")
         return revision.rev to aiJson.fromJson(entry.values.single(),AiBook::class.java)
     }
     override fun write(revision:String?,book:AiBook) {
         val archive=Archive(listOf(Entry(Part.UI,"ai","v1",listOf(aiJson.toJson(book)))))
         val bytes=Backup.seal(archive,pass)
         check(!CloudSync.playing && previous?.rev==revision)
-        dropbox.writeAi(bytes,previous)
+        try { dropbox.writeAi(bytes,previous) }
+        catch(e:SyncConflict) {
+            if(previous==null) throw AiBlocked("AI document already exists or changed · use Sync AI data now")
+            throw e
+        }
+        catch(e:Exception) { throw AiBlocked(aiFailure(e,"Dropbox AI upload or verification")+" · sync before repeating changes") }
     }
     fun update(create:Boolean=false,change:((AiBook)->Unit)?=null):AiBook {
-        check(!CloudSync.playing && dropbox.linked)
+        if(CloudSync.playing) throw AiBlocked("Stop playback before syncing AI data")
+        if(create && local.hasSnapshot()) throw AiBlocked("This device already synced AI data · use Sync AI data now. Do not replace the ledger.")
         return transactAi(this,local.book(),create,change).also(local::save)
     }
 }
@@ -128,8 +157,9 @@ internal object AiRest {
         .newBuilder().url("https://generativelanguage.googleapis.com/v1beta/models/"+model.id+suffix)
     suspend fun available(key:String,model:AiModel) {
         val info=JsonParser.parseString(send(request(key,model).build())).asJsonObject
-        require(info["name"].asString=="models/"+model.id &&
-            info.getAsJsonArray("supportedGenerationMethods").any { it.asString=="generateContent" })
+        if(info.field("name")!="models/"+model.id ||
+            info.getAsJsonArray("supportedGenerationMethods")?.any { it.asString=="generateContent" }!=true)
+            throw AiBlocked(model.id+" · generateContent unavailable for this key")
     }
     suspend fun generate(key:String,model:AiModel,prompt:String):AiReply {
         require(prompt.toByteArray().size<=3500)
@@ -167,6 +197,8 @@ internal object AiEngine {
         var meter:AiMeter?=null
         var cost:Long?=0
         var outcome=AiOutcome("Cancelled")
+        var step="Opening local AI data"
+        fun progress(label:String) { step=label; stage(label) }
         val owner=synchronized(pending) { pending.add(q.key) }
         try {
             outcome=lock.withLock {
@@ -180,7 +212,7 @@ internal object AiEngine {
                 if(!owner) throw AiBlocked("Skipped · duplicate")
                 val now=System.currentTimeMillis()
                 val cached=local.freeBook().fresh(q.key,now) ?: local.book().fresh(q.key,now)
-                stage("Checking local cache and free sources")
+                progress("Checking local cache and free sources")
                 resolveLocal(credentials.enabled && local.enabled(q.task),q,cached)?.let {
                     if(cached==null && it.result!=null) local.rememberFree(q.key,it.result)
                     return@withLock it
@@ -188,20 +220,21 @@ internal object AiEngine {
                 ensureActive()
                 allowed()
                 if(freeOnly) return@withLock AiOutcome("No free artwork found")
-                stage("Checking shared Dropbox cache")
+                progress("Checking shared Dropbox cache")
                 val remote=AiRemote(ctx)
                 val book=remote.update()
                 book.fresh(q.key,System.currentTimeMillis())?.let { return@withLock AiOutcome("Shared cache",it) }
                 if(!manual && !AUTOMATIC_PAID_ACCEPTED) throw AiBlocked("Skipped · automatic lock")
                 // Avoid a Google request at all when the current snapshot already blocks payment.
                 book.reserve(q.key,local.device,q.task,q.model,System.currentTimeMillis(),manual,override)
+                progress("Reading encrypted Gemini key")
                 val key=credentials.read()
-                stage("Checking Google model access")
+                progress("Checking Google model access")
                 AiRest.available(key,q.model)
                 ensureActive()
                 allowed()
                 lateinit var hold:AiHold
-                stage("Reserving shared credit")
+                progress("Reserving shared credit")
                 val reserved=remote.update { current ->
                     hold=current.reserve(q.key,local.device,q.task,q.model,System.currentTimeMillis(),manual,override)
                 }
@@ -212,12 +245,12 @@ internal object AiEngine {
                     require(credentials.read()==key && System.currentTimeMillis() in hold.start until hold.end-40000)
                     model=q.model
                     cost=null
-                    stage("Requesting Google AI artwork or information")
+                    progress("Requesting Google AI artwork or information")
                     val reply=AiRest.generate(key,q.model,q.prompt)
                     meter=reply.meter
                     cost=meter?.cost(q.model,reserved.rates)
                     allowed()
-                    stage("Checking sources and evidence")
+                    progress("Checking sources and evidence")
                     validated=q.validate(reply)
                 } finally {
                     if(cost!=null) remote.update { current ->
@@ -237,7 +270,7 @@ internal object AiEngine {
         } catch(e:CancellationException) { throw e }
         catch(e:AiBlocked) { outcome=AiOutcome(e.reason) }
         catch(e:SyncConflict) { outcome=AiOutcome("Dropbox conflict · stopped") }
-        catch(e:Exception) { outcome=AiOutcome("Failed · check connection and shared ledger") }
+        catch(e:Exception) { outcome=AiOutcome(aiFailure(e,step)) }
         finally {
             if(owner) synchronized(pending) { pending.remove(q.key) }
             local.append(AiActivity(start,q.task,local.device,manual,if(override) "Override" else if(q.task.artwork) "Find artwork" else "Missing facts",

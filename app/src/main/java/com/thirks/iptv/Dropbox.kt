@@ -181,7 +181,13 @@ internal class Dropbox(ctx:Context):BackupStorage {
                 }
                 401 -> return null
                 400 -> throw CloudFailure(REJECTED)
-                409 -> if(arg?.contains(SYNC_PATH)==true || arg?.contains(AI_PATH)==true) throw SyncConflict() else throw CloudFailure("Backup changed or unavailable. Refresh and retry.")
+                409 -> if(url==API+"2/files/get_metadata" && body.toString(Charsets.UTF_8).contains(AI_PATH)) {
+                    val missing=runCatching {
+                        parse(c.errorStream!!.limited(16384)).child("error").child("path").field(".tag")=="not_found"
+                    }.getOrDefault(false)
+                    if(missing) throw AiBlocked("AI document missing · check the Dropbox account. For first setup only, use Google AI → Create encrypted shared AI document.")
+                    throw CloudFailure("Dropbox could not locate the AI document · check account and app permissions")
+                } else if(arg?.contains(SYNC_PATH)==true || arg?.contains(AI_PATH)==true) throw SyncConflict() else throw CloudFailure("Backup changed or unavailable. Refresh and retry.")
                 507 -> throw CloudFailure("Dropbox is full. Upload paused.")
                 else -> throw CloudFailure("Dropbox unavailable. Refresh before retrying.")
             }

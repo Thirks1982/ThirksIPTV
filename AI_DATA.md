@@ -1,12 +1,16 @@
 # Gemini AI enrichment — research handover (23 December 2026)
 
+## 0.24.3 setup verification
+
+Check AI setup reads the shared ledger and checks both model endpoints without generation, reservation or credit changes. A successful model list alone does not verify shared budget access. Link Dropbox and save the backup passphrase on each device. Only initialise the document on first setup. Sync before entering opening credit once. An uncertain write needs confirmation by a fresh sync before another adjustment. Setup and lookup errors show the failing step without logging server payloads.
+
 ## 0.24.2 combat artwork follow-up
 
 Sports Centre UFC and Boxing offer Check upcoming artwork for the current upcoming list. This manual scan uses local, previously synced and free sources only. It skips existing banners and thumbnails, keeps fighter-only cards eligible, and caches candidates for owner review via Find better artwork. Scheduled checks continue through the 30-day queue in idle pairs. Paid automation stays locked. Manual checks show progress and generation estimates. Preflight failures are recorded locally with zero cost.
 
 ## AI.1 feature branch · acceptance pending
 
-This section supersedes the research defaults below. Master and six local feature switches start off. Enable with the device-only encrypted key. Link the same Dropbox and save the same passphrase on each device. Create the separate encrypted document once in Advanced, then sync on the other devices. Enter actual opening credit once (default zero). Manual only by default. Schedules use local weekday numbers and hour. Automatic paid execution is compile-time locked.
+This section supersedes the research defaults below. Master and six local feature switches start off. Enable with the device-only encrypted key. Link the same Dropbox and save the same passphrase on each device. Use Sync AI data now and create the separate encrypted document once if missing, then sync on the other devices. Enter actual opening credit once (default zero). Manual only by default. Schedules use local weekday numbers and hour. Automatic paid execution is compile-time locked.
 
 The ledger uses UTC calendar months, integer millionths of GBP, warning £0.40 and shared cap £0.50. Check estimated credit, projection and activity against AI Studio. Corrections and top-ups only record amounts. No automatic purchases. Default 0.79 GBP/USD, 20% tax, 1.2 safety factor. Estimates reserve 4096 input and 2048 generated tokens plus eight Search queries. Search can exceed the estimate. Cost is unknown if usage cannot be reconciled. Check actual billing before confirming an expired hold, including a confirmed zero. Activity retains 150 entries on this device. Clearing it leaves the append-only ledger intact.
 

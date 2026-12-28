@@ -121,7 +121,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                         response.result?.value?.split('|')?.take(3)?.forEach { url ->
                             verifiedPicture(url,event==null)?.let { candidates+=AiPicture(it,response.result.source.orEmpty()) }
                         }
-                        if(event!=null) candidates+=localBanner(ctx,event)
+                        if(event!=null && !hasCombatPortraits(event) && candidates.isEmpty() && response.result!=null) candidates+=localBanner(ctx,event)
                     }
                     response to candidates
                 }
@@ -144,7 +144,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
     if(open) AlertDialog(onDismissRequest={ close() },title={ Text(task.label) },text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("Checks free sources first. An unresolved lookup sends the public title and date to Google and may use shared credit.")
-            Text("Estimated reservation "+pounds(estimate)+" · "+model.id+". Actual charges can differ.")
+            Text("Budget hold if Google generation is needed · "+pounds(estimate)+" · "+model.id+". This is not a predicted charge.")
             if(busy) {
                 androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(stage+"…")
