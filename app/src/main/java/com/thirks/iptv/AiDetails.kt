@@ -138,13 +138,13 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
         if(fact.value!=null) Text(fact.value+" · "+fact.source.orEmpty())
     }
     val model=if(event!=null) AiModel.SEARCH else AiModel.LIGHT
-    val estimate by produceState<Long?>(null,open,result) {
-        if(open) value=withContext(Dispatchers.IO) { model.reservation(AiLocal(ctx).book().rates) }
+    val estimate by produceState<String>("",open,result,model) {
+        if(open) value=withContext(Dispatchers.IO) { model.holdDescription(AiLocal(ctx).book().rates) }
     }
     if(open) AlertDialog(onDismissRequest={ close() },title={ Text(task.label) },text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("Checks free sources first. An unresolved lookup sends the public title and date to Google and may use shared credit.")
-            Text("Budget hold if Google generation is needed · "+pounds(estimate)+" · "+model.id+". This is not a predicted charge.")
+            if(result==null || result?.status=="Monthly budget") Text(model.id+" · "+estimate)
             if(busy) {
                 androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(stage+"…")

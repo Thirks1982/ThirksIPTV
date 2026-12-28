@@ -92,4 +92,11 @@ class AiLedgerTest {
         assertEquals(4830000L,empty.balance())
         assertEquals(0L,empty.spent(3))
     }
+    @Test fun includedSearchScenarioDoesNotLowerReservation() {
+        val model=AiModel.SEARCH
+        assertEquals("1.22p",aiPence(model.reservation(book.rates,searchCovered=true)))
+        assertEquals("13.96p",aiPence(model.reservation(book.rates)))
+        assertEquals(139643L,reserve().estimate)
+        assertEquals(AiModel.LIGHT.reservation(book.rates),AiModel.LIGHT.reservation(book.rates,true))
+    }
 }

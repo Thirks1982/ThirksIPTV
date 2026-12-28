@@ -81,7 +81,7 @@ private fun amount(text:String)=text.toBigDecimalOrNull()?.movePointRight(6)?.lo
     Text("UTC $month · ${pounds(spent)} of £0.50 · reserved ${pounds(book.held())} · projected ${pounds(forecast)}")
     if(spent+book.held()>=AI_WARNING) Text(if(spent+book.held()>=AI_LIMIT) "Budget reached" else "Warning · £0.40 reached")
     Text("Estimated credit ${pounds(balance)} · "+if(forecast>0) "%.1f months".format(balance.coerceAtLeast(0).toDouble()/forecast) else "lifespan unknown")
-    Text("Check actual charges in Google AI Studio. No purchases or automatic top-ups. Automatic paid requests locked pending three-device tests.")
+    Text("Estimates count every search as billable. Included searches may reduce actual charges. Check actual charges in Google AI Studio. No purchases or automatic top-ups. Automatic paid requests locked pending three-device tests.")
     Text("Shared cache · ${book.cache.values.count { it.expires>now }} fresh · $status")
     if(!initialized) {
         Text("First setup · Google AI needs its own encrypted Dropbox document. Your normal backup does not create it. Sync first to check for an existing document.")

@@ -25,9 +25,17 @@ internal data class AiMeter(val input:Int,val output:Int,val thinking:Int?,val q
             rates.fx*(1+rates.tax/100)*rates.safety).toLong()
     }
 }
-internal fun AiModel.reservation(rates:AiRates)=requireNotNull(
-    AiMeter(4096,2048,0,if(this==AiModel.SEARCH) 8 else 0).cost(this,rates)
+internal fun AiModel.reservation(rates:AiRates,searchCovered:Boolean=false)=requireNotNull(
+    AiMeter(4096,2048,0,if(this==AiModel.SEARCH && !searchCovered) 8 else 0).cost(this,rates)
 )
+internal fun aiPence(micros:Long)=String.format(java.util.Locale.UK,"%.2fp",micros/10000.0)
+internal fun AiModel.holdDescription(rates:AiRates):String {
+    val hold=reservation(rates)
+    val tokens=reservation(rates,searchCovered=true)
+    return if(this==AiModel.SEARCH)
+        "Budget hold · ${aiPence(hold)} assuming 8 paid searches. Tokens alone · ${aiPence(tokens)} if Google covers all searches. Both include configured tax and safety margin. Search allowance unknown."
+    else "Budget hold · ${aiPence(hold)} including configured tax and safety margin."
+}
 internal data class AiRates(val fx:Double=0.79,val tax:Double=20.0,val safety:Double=1.2)
 internal data class AiSlot(val days:String="",val hour:Int=3) {
     fun next(after:Long):Long? {
