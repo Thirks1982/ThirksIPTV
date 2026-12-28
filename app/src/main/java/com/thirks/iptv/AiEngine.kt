@@ -36,7 +36,12 @@ internal class AiLocal(ctx:Context) {
     }
     fun log()=aiJson.fromJson(prefs.getString("log","[]"),Array<AiActivity>::class.java).toList()
     fun append(entry:AiActivity)=synchronized(lock) {
-        prefs.edit().putString("log",aiJson.toJson(listOf(entry)+log().take(149))).commit()
+        var count=0
+        val rows=(listOf(entry)+log().take(149)).map { row ->
+            val details=row.exchange
+            if(details?.json!=null && ++count>8) row.copy(exchange=details.copy(json=null)) else row
+        }
+        prefs.edit().putString("log",aiJson.toJson(rows)).commit()
     }
     fun clear()=synchronized(lock) { prefs.edit().remove("log").commit() }
     companion object { private val lock=Any() }
@@ -111,7 +116,7 @@ internal class AiRemote(ctx:Context):AiStorage {
     }
 }
 
-internal data class AiReply(val meter:AiMeter?,val result:JsonObject?,val sources:List<String>,val suggestions:String?,val finish:String?=null)
+internal data class AiReply(val meter:AiMeter?,val result:JsonObject?,val sources:List<String>,val suggestions:String?,val finish:String?=null,val json:String?=null)
 internal object AiRest {
     fun parse(body:String,model:AiModel):AiReply {
         val root=JsonParser.parseString(body).asJsonObject
@@ -137,7 +142,7 @@ internal object AiRest {
             JsonParser.parseString(text.trim().removePrefix("```json").removeSuffix("```")).asJsonObject
         }.getOrNull()
         return AiReply(meter,result,sources,grounding?.getAsJsonObject("searchEntryPoint")?.get("renderedContent")?.asString,
-            candidate?.field("finishReason")?.takeIf { it in setOf("STOP","MAX_TOKENS","SAFETY","RECITATION","OTHER","BLOCKLIST","PROHIBITED_CONTENT","MALFORMED_FUNCTION_CALL") })
+            candidate?.field("finishReason")?.takeIf { it in setOf("STOP","MAX_TOKENS","SAFETY","RECITATION","OTHER","BLOCKLIST","PROHIBITED_CONTENT","MALFORMED_FUNCTION_CALL") },responseJson(root))
     }
     const val GENERATION_SECONDS=90L
 
@@ -185,7 +190,7 @@ internal object AiRest {
 
 internal data class AiLookup(val task:AiTask,val key:String,val prompt:String,val model:AiModel,
     val free:suspend ()->AiCached?,val validate:suspend (AiReply)->AiCached?)
-internal data class AiOutcome(val status:String,val result:AiCached?=null,val billing:String="")
+internal data class AiOutcome(val status:String,val result:AiCached?=null,val billing:String="",val canOverride:Boolean=false)
 internal suspend fun resolveLocal(enabled:Boolean,lookup:AiLookup,local:AiCached?):AiOutcome? {
     if(!enabled) throw AiBlocked("Skipped · disabled")
     if(local!=null) return AiOutcome("Local cache",local)
@@ -197,6 +202,19 @@ internal fun AiReply.reportedMissing():Boolean {
     return finish=="STOP" && data.keySet()==setOf("missing") && data["missing"].toString()=="true"
 }
 
+internal fun lookupOutcome(reply:AiReply,validated:AiCached?,cost:Long?):String {
+    val result=when {
+        validated?.value!=null -> "Verified"
+        validated?.source!=null -> "Source only · no reusable artwork verified"
+        reply.reportedMissing() -> "No matching result"
+        reply.result==null -> "Unreadable response"
+        reply.result.field("source").isBlank() && !reply.result.has("id") -> "No source supplied"
+        reply.sources.isEmpty() && reply.result.has("source") -> "No Google citation to verify the source"
+        else -> "Rejected · insufficient evidence"
+    }
+    return if(cost==null) "$result · cost unknown" else result
+}
+
 internal object AiEngine {
     val lock=Mutex()
     @Volatile private var active:Job?=null
@@ -206,7 +224,6 @@ internal object AiEngine {
         val local=AiLocal(ctx)
         val start=System.currentTimeMillis()
         var model:AiModel?=null
-        var missing=false
         var meter:AiMeter?=null
         var exchange:AiExchange?=null
         var cost:Long?=0
@@ -252,6 +269,7 @@ internal object AiEngine {
                 val reserved=remote.update { current ->
                     hold=current.reserve(q.key,local.device,q.task,q.model,System.currentTimeMillis(),manual,override)
                 }
+                lateinit var reply:AiReply
                 var validated:AiCached?=null
                 try {
                     ensureActive()
@@ -261,8 +279,7 @@ internal object AiEngine {
                     model=q.model
                     cost=null
                     progress("Waiting for Google AI · up to ${AiRest.GENERATION_SECONDS}s · no automatic retry")
-                    val reply=AiRest.generate(key,q.model,q.prompt)
-                    missing=reply.reportedMissing()
+                    reply=AiRest.generate(key,q.model,q.prompt)
                     meter=reply.meter
                     cost=meter?.cost(q.model,reserved.rates)
                     exchange=exchange?.received(reply,q.model)
@@ -277,24 +294,17 @@ internal object AiEngine {
                         validated?.takeIf { now<hold.end && it.expires>now }?.let { current.put(q.key,it,now) }
                     }
                 }
-                AiOutcome(when {
-                    missing && cost==null -> "No matching result · search cost unknown · check Budget adjustments"
-                    cost==null -> "Unknown usage · reconcile"
-                    validated==null -> "Rejected · insufficient evidence"
-                    validated.value==null && validated.source!=null -> "Source only · no reusable artwork verified"
-                    validated.value==null -> "No result"
-                    else -> "Verified"
-                },validated)
+                AiOutcome(lookupOutcome(reply,validated,cost),validated)
             }
         } catch(e:CancellationException) { throw e }
-        catch(e:AiBlocked) { outcome=AiOutcome(e.reason) }
+        catch(e:AiBlocked) { outcome=AiOutcome(e.reason,canOverride=e.canOverride) }
         catch(e:SyncConflict) { outcome=AiOutcome("Dropbox conflict · stopped") }
         catch(e:Exception) { outcome=AiOutcome(aiFailure(e,step)) }
         finally {
             if(owner) synchronized(pending) { pending.remove(q.key) }
             local.append(AiActivity(start,q.task,local.device,manual,if(override) "Override" else if(q.task.artwork) "Find artwork" else "Missing facts",
                 outcome.status,System.currentTimeMillis()-start,model,meter,cost,outcome.result?.source?.takeIf {
-                    it in listOf(DB,ESPN,SOCCER,UFCAL,BOXER,"Schedule") || publicAiUrl(it) ||
+                    it in listOf(DB,ESPN,SOCCER,UFCAL,BOXER,"Schedule") || publicAiUrl(it) || ufcPost(it) ||
                         it.matches(Regex("https://www[.]themoviedb[.]org/(tv|movie)/[0-9]+"))
                 },exchange))
         }

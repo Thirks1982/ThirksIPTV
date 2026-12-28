@@ -174,7 +174,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                     }
                 }) { Text("Restore original sports artwork") }
             } else Text("Checks free sources first. An unresolved lookup sends the public title and date to Google and may use shared credit.")
-            if(result==null || result?.status=="Monthly budget") Text(model.id+" · "+estimate)
+            if(result==null || result?.canOverride==true) Text(model.id+" · "+estimate)
             if(busy) {
                 androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(stage+"…")
@@ -182,7 +182,6 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
             result?.let { response ->
                 Text(response.status)
                 if(response.billing.isNotBlank()) Text(response.billing)
-                if(response.status=="Monthly budget") Text("This request would exceed £0.50 this month. Confirm only to override the monthly limit for this request.")
                 if(!task.artwork) response.result?.value?.let { Text(it) }
                 response.result?.source?.let { source ->
                     if(combat && response.result.value==null && (publicAiUrl(source) || ufcPost(source))) {
@@ -218,7 +217,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
             }
         }
     },confirmButton={
-        val override=result?.status=="Monthly budget"
+        val override=result?.canOverride==true
         if(!busy && (result==null || override || result?.billing=="Stopped before Google · £0")) DetailCommand(onClick={ run(override,combat && !override) }) {
             Text(if(override) "Confirm one paid override" else if(result!=null) "Retry" else if(combat) "Preview free artwork" else "Check now")
         }

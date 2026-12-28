@@ -16,12 +16,23 @@ internal const val AI_THINKING="LOW"
 internal data class AiExchange(
     val prompt:String, val thinking:String, val rates:AiRates, val hold:Long,
     val response:String?=null, val finish:String?=null, val tokens:Long?=null,
-    val input:Long?=null, val output:Long?=null, val thoughts:Long?=null, val searches:Long?=null
+    val input:Long?=null, val output:Long?=null, val thoughts:Long?=null, val searches:Long?=null,
+    val evidence:String?=null,val json:String?=null
 ) {
     fun received(reply:AiReply,model:AiModel):AiExchange {
         val u=reply.meter
         fun price(i:Int=0,o:Int=0,t:Int=0,q:Int=0)=AiMeter(i,o,t,q).cost(model,rates)
-        return copy(response=safeAnswer(reply.result),finish=reply.finish,
+        val answer=safeAnswer(reply.result)
+        val source=reply.result?.field("source").orEmpty()
+        val evidence=if(model!=AiModel.SEARCH) null else {
+            val label=when {
+                source.isBlank() -> "No source URL returned"
+                !answer.contains("\"source\":") -> "Source withheld by privacy filter"
+                else -> "Source URL returned"
+            }
+            "$label · ${reply.sources.size} Google citations"
+        }
+        return copy(response=answer,finish=reply.finish,evidence=evidence,json=reply.json,
             input=u?.let { price(i=it.input) },output=u?.let { price(o=it.output) },
             thoughts=u?.thinking?.let { price(t=it) },searches=u?.queries?.let { price(q=it) },
             tokens=u?.copy(queries=0)?.cost(model,rates))
@@ -42,7 +53,7 @@ internal fun safeAnswer(data:JsonObject?):String {
         val permitted=when(name) {
             "missing" -> item.isBoolean
             "id" -> item.isNumber && value.matches(Regex("[1-9][0-9]{0,8}"))
-            "source" -> publicAiUrl(value) && !privateText.containsMatchIn(value.substringAfter("://").substringAfter('/'))
+            "source" -> ufcPost(value) || publicAiUrl(value) && !privateText.containsMatchIn(value.substringAfter("://").substringAfter('/'))
             else -> item.isString && safeAiText(value) && !privateText.containsMatchIn(value)
         }
         if(permitted) clean.add(name,item)
@@ -79,6 +90,20 @@ internal fun safeAnswer(data:JsonObject?):String {
         DetailLine("Outcome",row.status)
         if(row.model!=null) {
             DetailLine("Returned JSON",d?.response ?: if(d==null) "Not recorded" else "No readable reply captured")
+            d?.evidence?.let { DetailLine("Evidence",it) }
+            if(d?.json!=null) {
+                val show=androidx.compose.runtime.remember(row) { androidx.compose.runtime.mutableStateOf(false) }
+                SettingsButton(onClick={ show.value=!show.value }) {
+                    Text(if(show.value) "Hide JSON" else "View full JSON · sanitised")
+                }
+                if(show.value) {
+                    Text("Private fields withheld · embedded answer expanded")
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Text(d.json,fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace,
+                            style=MaterialTheme.typography.bodySmall)
+                    }
+                }
+            } else DetailLine("Full JSON","Unavailable for this entry")
             d?.finish?.let { DetailLine("Finish reason",it) }
         }
         row.citation?.let { DetailLine("Source",it) }

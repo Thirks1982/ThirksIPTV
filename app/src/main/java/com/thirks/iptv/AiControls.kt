@@ -149,7 +149,7 @@ private fun amount(text:String)=text.toBigDecimalOrNull()?.movePointRight(6)?.lo
                 SettingsButton(enabled=enabled && initialized && !busy && value.isNotBlank(),onClick={ adjust(false) }) { Text(if(opening) "Save opening balance" else "Set exact remaining balance") }
                 SettingsButton(enabled=enabled && initialized && !opening && !busy && value.isNotBlank(),onClick={ adjust(true) }) { Text("Correct monthly spend") }
                 book.holds.values.forEach { hold ->
-                    Text("${hold.device} · ${hold.task.label} · ${pounds(hold.estimate)} held until reconciled. Check billing first.")
+                    Text("${java.util.Date(hold.start)} · ${hold.device} · ${hold.task.label} · ${pounds(hold.estimate)} held until reconciled. Check billing first.")
                     SettingsButton(enabled=enabled && !busy && now>=hold.end && value.isNotBlank(),onClick={
                         val input=value
                         value=""

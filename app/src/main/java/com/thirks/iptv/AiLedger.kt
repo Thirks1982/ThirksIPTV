@@ -51,7 +51,7 @@ internal data class AiHold(val id:String,val key:String,val device:String,val ta
 }
 internal data class AiReceipt(val id:String,val time:Long,val cost:Long,val meter:AiMeter?=null,
     val credit:Long=0,val task:AiTask?=null,val device:String="")
-internal class AiBlocked(val reason:String):Exception()
+internal class AiBlocked(val reason:String,val canOverride:Boolean=false):Exception()
 internal fun monthAi(now:Long)=YearMonth.from(Instant.ofEpochMilli(now).atZone(ZoneOffset.UTC))
 
 internal class AiBook {
@@ -93,10 +93,18 @@ internal class AiBook {
         if(!manual && !AUTOMATIC_PAID_ACCEPTED) throw AiBlocked("Automatic paid requests locked")
         if(fresh(key,now)!=null) throw AiBlocked("Shared result available")
         // Expiry ends ownership, never the financial hold. Even a timed-out POST may have run.
-        if(holds.isNotEmpty()) throw AiBlocked(if(holds.values.any { it.end>now }) "Lease busy" else "Earlier charge unknown · check Google billing, then confirm the expired charge in Google AI → Budget adjustments")
+        if(holds.values.any { it.end>now }) throw AiBlocked("Another request is still reserved · wait for the three-minute lease to expire")
         val amount=model.reservation(rates)
         if(balance()<amount) throw AiBlocked("Insufficient estimated credit · "+pounds(balance())+" available · "+pounds(amount)+" required for the hold. Check Google AI → Budget adjustments.")
-        if(spent(now)+amount>AI_LIMIT && !(manual && override)) throw AiBlocked("Monthly budget")
+        val overLimit=spent(now)+held()+amount>AI_LIMIT
+        if(!(manual && override) && (holds.isNotEmpty() || overLimit)) {
+            val warning=buildList {
+                if(holds.isNotEmpty()) add("Earlier charges unknown · ${pounds(held())} stays reserved. Another lookup may charge again.")
+                if(overLimit) add("Including reservations this would exceed £0.50 this month.")
+                add("Confirm only to allow one additional paid request, including any monthly overrun.")
+            }
+            throw AiBlocked(warning.joinToString(" "),canOverride=manual)
+        }
         val hold=AiHold(UUID.randomUUID().toString(),key,device,task,model,now,amount,manual)
         holds[hold.id]=hold
         return hold

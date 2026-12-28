@@ -16,6 +16,21 @@ class AiLedgerTest {
         book.settle(hold,null,hold.end,1400)
         assertEquals(1400L,book.spent(hold.end))
     }
+    @Test fun oneOverridePreservesUncertainChargeAndCannotBypassActiveLease() {
+        val first=reserve()
+        assertFalse(assertThrows(AiBlocked::class.java) { reserve(11,override=true) }.canOverride)
+        assertTrue(assertThrows(AiBlocked::class.java) { reserve(first.end) }.canOverride)
+        assertThrows(AiBlocked::class.java) { reserve(first.end,manual=false,override=true) }
+        val second=reserve(first.end,override=true)
+        assertEquals(first.estimate+second.estimate,book.held())
+        assertThrows(AiBlocked::class.java) { reserve(first.end+1,override=true) }
+        book.settle(second,null,second.end,123)
+        assertEquals(1000000-first.estimate-123,book.balance())
+        assertTrue(assertThrows(AiBlocked::class.java) { reserve(second.end) }.canOverride)
+        book.record(AiReceipt("spent",second.end,800000))
+        assertFalse(assertThrows(AiBlocked::class.java) { reserve(second.end,override=true) }.canOverride)
+    }
+
     @Test fun confirmationIsManualOnly() {
         book.record(AiReceipt("expense",5,499999))
         assertThrows(AiBlocked::class.java) { reserve() }

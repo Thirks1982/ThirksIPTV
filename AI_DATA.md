@@ -95,3 +95,7 @@ Manual combat artwork discovery uses the sport and matchup first. Public card na
 
 ### 0.24.7 delayed generation
 Gemini generation POSTs have a 90-second total deadline and read timeout. Model checks and shared HTTP defaults are unchanged. Require at least 105 seconds left on the 180-second lease before sending. Never replay an uncertain POST. Missing usage retains the reservation for owner reconciliation. A free poster miss may still have a local portrait composition. Test cancellation and slow grounded search on device. A longer timeout does not guarantee usable artwork.
+
+### 0.24.8 manual overrides and response inspection
+After an earlier three-minute lease expires, Confirm one paid override permits one additional manual lookup. Prior reservations remain counted and the warning includes any monthly overrun. Active leases, insufficient balance, coordination failures and automatic locks cannot be overridden. Confirm real charges separately using the dated hold in Budget adjustments.
+The device keeps up to eight sanitised JSON responses (32,768 characters each) within the activity log. Embedded JSON answers expand for readability. Sensitive data, thought content, HTML and unsupported values are withheld. Older entries and oversized responses retain summaries only. No JSON in sync or export. Verify the manual warning on two devices, log clearing and mobile/TV readability.

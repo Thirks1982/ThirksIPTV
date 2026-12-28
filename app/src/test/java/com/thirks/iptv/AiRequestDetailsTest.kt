@@ -5,6 +5,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AiRequestDetailsTest {
+    @Test fun fullEnvelopeSanitisesNestedAnswerAndThoughts() {
+        val body="""{"candidates":[{"finishReason":"STOP","content":{"parts":[{"thought":true,"text":"private reasoning"},{"text":"{\"title\":\"UFC Dallas\",\"extra\":\"poster\",\"source\":\"https://private.example/key\"}","thoughtSignature":"sensitive"}]},"groundingMetadata":{"webSearchQueries":["UFC Dallas"],"searchEntryPoint":{"renderedContent":"private markup"}}}],"usageMetadata":{"promptTokenCount":124,"candidatesTokenCount":67,"totalTokenCount":191}}"""
+        val saved=request.received(AiRest.parse(body,model),model).json!!
+        val root=JsonParser.parseString(saved).asJsonObject
+        assertEquals(124,root.getAsJsonObject("usageMetadata").get("promptTokenCount").asInt)
+        assertTrue(saved.contains("poster"))
+        assertTrue(saved.contains("webSearchQueries"))
+        assertFalse(saved.contains("private"))
+        assertFalse(saved.contains("sensitive"))
+    }
     private val model=AiModel.SEARCH
     private val rates=AiRates()
     private val request=AiExchange("Find UFC artwork",AI_THINKING,rates,model.reservation(rates))
@@ -24,6 +34,19 @@ class AiRequestDetailsTest {
         val saved=aiJson.fromJson(aiJson.toJson(details),AiExchange::class.java)
         assertEquals(details,saved)
         assertEquals(0L,request.received(reply.copy(meter=AiMeter(78,5,0,0)),model).searches)
+    }
+    @Test fun unknownBillingDoesNotHideEvidenceFailure() {
+        val data=JsonParser.parseString("""{"title":"UFC Rodriguez vs Garcia","date":"2027-01-16"}""").asJsonObject
+        val reply=AiReply(AiMeter(124,67,0,null),data,emptyList(),null,"STOP")
+        val details=request.received(reply,model)
+        assertEquals(392L,details.tokens)
+        assertTrue(details.evidence!!.contains("No source"))
+        assertTrue(lookupOutcome(reply,null,null).contains("No source"))
+        data.addProperty("source","https://private.example/token")
+        val filtered=request.received(reply,model)
+        assertTrue(filtered.evidence!!.contains("withheld"))
+        assertFalse(filtered.response!!.contains("private"))
+        assertTrue(lookupOutcome(reply,null,null).contains("No Google citation"))
     }
     @Test fun privateFieldsDoNotPersist() {
         val data=JsonParser.parseString("""{"title":"UFC Fight Night","source":"https://private.example/token","debug":"secret","value":"192.0.2.1","thought":"private"}""").asJsonObject
