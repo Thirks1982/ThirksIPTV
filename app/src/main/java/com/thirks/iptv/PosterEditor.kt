@@ -6,6 +6,15 @@ import android.graphics.Paint
 import android.graphics.Rect
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import kotlin.math.roundToInt
 
@@ -57,5 +66,27 @@ internal data class PosterFrame(val zoom:Int=100,val x:Int=0,val y:Int=0,val wid
     }
     DetailCommand(onClick={ change(frame.copy(wide=!frame.wide)) }) {
         Text(if(frame.wide) "Use original proportions" else "Crop to 16:9")
+    }
+}
+
+@Composable internal fun PosterCropPreview(bytes:ByteArray,frame:PosterFrame) {
+    val bitmap by key(bytes) {
+        produceState<Bitmap?>(null,bytes) {
+            value=withContext(Dispatchers.Default) { runCatching { posterBitmap(bytes) }.getOrNull() }
+        }
+    }
+    val source=bitmap
+    if(source==null) {
+        FlexibleFightImage(bytes,"Original poster",Modifier.fillMaxWidth(),320)
+        return
+    }
+    val image=remember(source) { source.asImageBitmap() }
+    val ratio=if(frame.wide) 16f/9f else source.width.toFloat()/source.height
+    Box(Modifier.fillMaxWidth().heightIn(max=260.dp),contentAlignment=androidx.compose.ui.Alignment.Center) {
+        androidx.compose.foundation.Canvas(Modifier.aspectRatio(ratio)) {
+            val (left,top,right,bottom)=frame.window(source.width,source.height)
+            drawImage(image,srcOffset=IntOffset(left,top),srcSize=IntSize(right-left,bottom-top),
+                dstSize=IntSize(size.width.roundToInt().coerceAtLeast(1),size.height.roundToInt().coerceAtLeast(1)))
+        }
     }
 }

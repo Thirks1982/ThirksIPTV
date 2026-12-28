@@ -291,6 +291,8 @@ internal fun pagePictures(page:org.jsoup.nodes.Document):List<String> {
 internal suspend fun previewCombatPage(source:String):ByteArray? {
     if(!publicAiUrl(source) || CloudSync.playing) throw AiBlocked("Source unavailable or playback active")
     currentCoroutineContext().ensureActive()
+    if(Regex("\\.(jpe?g|png|webp)$",RegexOption.IGNORE_CASE).containsMatchIn(source))
+        return verifiedPicture(source,false,combat=true)
     val images=MetadataRoutes.open(URL(source)).use { c ->
         c.redirects=false
         c.readTimeout=8000

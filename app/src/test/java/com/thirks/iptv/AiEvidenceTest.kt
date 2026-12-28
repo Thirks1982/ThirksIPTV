@@ -86,6 +86,17 @@ class AiEvidenceTest {
             assertNull(checkEventReply(event,task,reply) { _,_,_,_ -> error("unsafe URL") })
         }
     }
+    @Test fun previewAndSaveUseTheSameCropWindow() {
+        val original=PosterFrame().window(1280,853)
+        val wide=PosterFrame(wide=true).window(1280,853)
+        val moved=PosterFrame(zoom=200,wide=true).move(2,-2).window(1280,853)
+        assertEquals(1280,wide[2]-wide[0])
+        assertEquals(720,wide[3]-wide[1])
+        assertEquals(640,moved[2]-moved[0])
+        assertEquals(360,moved[3]-moved[1])
+        assertNotEquals(original,moved)
+        assertEquals(original,PosterFrame().window(1280,853))
+    }
     @Test fun posterFramingPreservesBoundsAndDirection() {
         assertEquals(listOf(0,0,1280,853),PosterFrame().window(1280,853))
         assertEquals(listOf(0,66,1280,786),PosterFrame(wide=true).window(1280,853))

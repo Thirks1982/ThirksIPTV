@@ -122,16 +122,6 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
     var message by remember(identity,task) { mutableStateOf("") }
     fun close() { job?.cancel(); open=false; choices=emptyList(); preview=null; message="" }
     var frame by remember(preview) { mutableStateOf(PosterFrame()) }
-    val sourceBytes=preview
-    val rendered by key(sourceBytes) { produceState<Pair<PosterFrame,ByteArray>?>(null,sourceBytes,frame) {
-        val requested=frame
-        if(sourceBytes==null) { value=null; return@produceState }
-        if(requested!=PosterFrame()) delay(110)
-        try {
-            value=requested to withContext(Dispatchers.Default) { requested.render(sourceBytes) }
-        } catch(e:CancellationException) { throw e }
-        catch(e:Exception) { value=null; message="Cannot adjust this image · reset or choose another" }
-    } }
     fun run(override:Boolean,free:Boolean=false) {
         busy=true
         result=null
@@ -275,8 +265,6 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                 response.result?.source?.let { source ->
                     if(combat && response.result.value==null && (publicAiUrl(source) || ufcPost(source))) {
                         Text("Possible source only · artwork or reuse permission unverified")
-                        val browser=androidx.compose.ui.platform.LocalUriHandler.current
-                        DetailCommand(onClick={ runCatching { browser.openUri(source) } }) { Text("Open source") }
                     }
                     Text(source)
                 }
@@ -289,8 +277,6 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                 }) { Text("Choose poster from device") }
                 if(page!=null && result?.result?.source!=page) {
                     Text("Previous event source · "+page)
-                    val browser=androidx.compose.ui.platform.LocalUriHandler.current
-                    DetailCommand(onClick={ runCatching { browser.openUri(page) } }) { Text("Open source") }
                 }
                 if(page!=null && preview==null) DetailCommand(enabled=!busy,onClick={
                     busy=true
@@ -305,10 +291,10 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                         catch(e:Exception) { message="Could not load source preview" }
                         finally { busy=false }
                     }
-                }) { Text("Preview source image · free") }
+                }) { Text("Download and preview · free") }
                 if(message.isNotEmpty()) Text(message)
                 preview?.let { bytes ->
-                    FlexibleFightImage(rendered?.second ?: bytes,"Event image preview",Modifier.fillMaxWidth(),320)
+                    PosterCropPreview(bytes,frame)
                     FrameControls(frame) { if(!busy) frame=it }
                     DetailCommand(enabled=!busy,onClick={ preview=null; message="" }) { Text("Discard edit") }
                     Text("Check the fighters and date. Save only if you have permission to use this image.")
@@ -341,13 +327,15 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
         }
     },confirmButton={
         val override=result?.canOverride==true
-        val image=rendered?.takeIf { it.first==frame && preview!=null }?.second
-        if(!busy && image!=null) DetailCommand(onClick={
+        val image=preview
+        if(image!=null) DetailCommand(enabled=!busy,onClick={
             busy=true
             stage="Saving poster"
             job=scope.launch {
                 try {
-                    val saved=withContext(Dispatchers.IO) { saveChoice(ctx,identity,image) }
+                    val crop=frame
+                    val framed=withContext(Dispatchers.Default) { crop.render(image) }
+                    val saved=withContext(Dispatchers.IO) { saveChoice(ctx,identity,framed) }
                     selected?.value=saved
                     android.widget.Toast.makeText(ctx,"Poster saved on this device",android.widget.Toast.LENGTH_SHORT).show()
                     close()
