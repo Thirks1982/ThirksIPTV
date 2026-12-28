@@ -55,6 +55,13 @@ internal class AiBook {
     fun spent(now:Long)=ledger.values.filter { monthAi(it.time)==monthAi(now) }.sumOf { it.cost }
     fun held()=holds.values.sumOf { it.estimate }
     fun balance()=ledger.values.sumOf { it.credit-it.cost }-held()
+    fun hasOpeningCredit()=ledger.values.any { it.credit!=0L }
+    fun openCredit(id:String,now:Long,amount:Long) {
+        if(hasOpeningCredit() || holds.isNotEmpty() || ledger.isNotEmpty())
+            throw AiBlocked("Ledger already in use · sync again before adjusting credit")
+        if(amount<=0) throw AiBlocked("Enter the positive balance shown by Google in GBP")
+        record(AiReceipt(id,now,0,credit=amount))
+    }
     fun record(event:AiReceipt) {
         val old=ledger[event.id]
         require(old==null || old==event)
@@ -74,7 +81,7 @@ internal class AiBook {
         // Expiry ends ownership, never the financial hold. Even a timed-out POST may have run.
         if(holds.isNotEmpty()) throw AiBlocked(if(holds.values.any { it.end>now }) "Lease busy" else "Uncertain usage · reconcile first")
         val amount=model.reservation(rates)
-        if(balance()<amount) throw AiBlocked("Insufficient estimated credit")
+        if(balance()<amount) throw AiBlocked("Insufficient estimated credit · "+pounds(balance())+" available · "+pounds(amount)+" required for the hold. Check Google AI → Budget adjustments.")
         if(spent(now)+amount>AI_LIMIT && !(manual && override)) throw AiBlocked("Monthly budget")
         val hold=AiHold(UUID.randomUUID().toString(),key,device,task,model,now,amount,manual)
         holds[hold.id]=hold

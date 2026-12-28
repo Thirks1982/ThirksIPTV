@@ -80,4 +80,16 @@ class AiLedgerTest {
         assertEquals("Dropbox · timed out",aiFailure(java.net.SocketTimeoutException("secret"),"Dropbox"))
         assertEquals("Free sources · failed",aiFailure(IllegalStateException("secret"),"Free sources"))
     }
+    @Test fun budgetIsNotCreditAndOpeningCannotDoubleCount() {
+        val empty=AiBook()
+        val error=assertThrows(AiBlocked::class.java) {
+            empty.reserve("fight","phone",AiTask.UFC,AiModel.SEARCH,1,true,false)
+        }
+        assertTrue(error.reason.contains("£0.000000 available"))
+        assertTrue(error.reason.contains("£0.139643 required"))
+        empty.openCredit("phone",2,4830000)
+        assertThrows(AiBlocked::class.java) { empty.openCredit("tv",3,4830000) }
+        assertEquals(4830000L,empty.balance())
+        assertEquals(0L,empty.spent(3))
+    }
 }

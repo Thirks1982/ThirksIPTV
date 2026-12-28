@@ -122,20 +122,29 @@ private fun amount(text:String)=text.toBigDecimalOrNull()?.movePointRight(6)?.lo
             }
             "Budget adjustments" -> {
                 var value by remember { mutableStateOf("") }
-                Text("Enter opening credit or a manual top-up as a positive amount. Use signed corrections to reconcile billing. Confirm against Google before recording.")
+                val opening=book.ledger.isEmpty() && book.holds.isEmpty()
+                Text(status)
+                Text("Recorded available credit "+pounds(balance)+" · monthly limit £0.50")
+                Text(if(!initialized) "Sync AI data first to check for an existing balance."
+                    else if(opening) "Enter your current Google prepaid balance in pounds, once for all devices. This does not purchase credit."
+                    else "Enter only the change in credit. Do not re-enter your full balance. Correct monthly spend only for billing differences.")
                 ProviderField(value,{ value=it.take(12) },"GBP")
                 fun adjust(spend:Boolean) {
                     val input=value
                     value=""
                     val id=UUID.randomUUID().toString()
                     sync { b ->
-                        val delta=amount(input)
+                        val delta=try { amount(input.trim()) } catch(e:Exception) { throw AiBlocked("Enter a GBP amount such as 4.83 without a currency symbol") }
+                        if(opening && !spend) {
+                            b.openCredit(id,now,delta)
+                            return@sync
+                        }
                         if(spend) require(b.spent(now)+delta>=0)
                         b.record(AiReceipt(id,now,if(spend) delta else 0,credit=if(spend) 0 else delta))
                     }
                 }
-                SettingsButton(enabled=enabled && !busy && value.isNotBlank(),onClick={ adjust(false) }) { Text("Record credit change") }
-                SettingsButton(enabled=enabled && !busy && value.isNotBlank(),onClick={ adjust(true) }) { Text("Correct monthly spend") }
+                SettingsButton(enabled=enabled && initialized && !busy && value.isNotBlank(),onClick={ adjust(false) }) { Text(if(opening) "Save opening balance" else "Record credit change") }
+                SettingsButton(enabled=enabled && initialized && !opening && !busy && value.isNotBlank(),onClick={ adjust(true) }) { Text("Correct monthly spend") }
                 book.holds.values.forEach { hold ->
                     Text("${hold.device} · ${hold.task.label} · ${pounds(hold.estimate)} held until reconciled. Check billing first.")
                     SettingsButton(enabled=enabled && !busy && now>=hold.end && value.isNotBlank(),onClick={
