@@ -12,6 +12,9 @@ class AiRequestDetailsTest {
     @Test fun missingSearchUsageKeepsTokenPriceAndResponse() {
         val data=JsonParser.parseString("""{"missing":true}""").asJsonObject
         val reply=AiReply(AiMeter(78,5,0,null),data,emptyList(),null,"STOP")
+        assertTrue(reply.reportedMissing())
+        assertFalse(reply.copy(finish="MAX_TOKENS").reportedMissing())
+        assertFalse(reply.copy(result=null).reportedMissing())
         val details=request.received(reply,model)
         assertEquals(88L,details.tokens)
         assertEquals(0L,details.thoughts)

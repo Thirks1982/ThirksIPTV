@@ -93,7 +93,7 @@ internal class AiBook {
         if(!manual && !AUTOMATIC_PAID_ACCEPTED) throw AiBlocked("Automatic paid requests locked")
         if(fresh(key,now)!=null) throw AiBlocked("Shared result available")
         // Expiry ends ownership, never the financial hold. Even a timed-out POST may have run.
-        if(holds.isNotEmpty()) throw AiBlocked(if(holds.values.any { it.end>now }) "Lease busy" else "Uncertain usage · reconcile first")
+        if(holds.isNotEmpty()) throw AiBlocked(if(holds.values.any { it.end>now }) "Lease busy" else "Earlier charge unknown · check Google billing, then confirm the expired charge in Google AI → Budget adjustments")
         val amount=model.reservation(rates)
         if(balance()<amount) throw AiBlocked("Insufficient estimated credit · "+pounds(balance())+" available · "+pounds(amount)+" required for the hold. Check Google AI → Budget adjustments.")
         if(spent(now)+amount>AI_LIMIT && !(manual && override)) throw AiBlocked("Monthly budget")

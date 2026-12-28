@@ -186,6 +186,11 @@ internal suspend fun resolveLocal(enabled:Boolean,lookup:AiLookup,local:AiCached
     return lookup.free()?.let { AiOutcome("Free source",it) }
 }
 
+internal fun AiReply.reportedMissing():Boolean {
+    val data=result ?: return false
+    return finish=="STOP" && data.keySet()==setOf("missing") && data["missing"].toString()=="true"
+}
+
 internal object AiEngine {
     val lock=Mutex()
     @Volatile private var active:Job?=null
@@ -195,6 +200,7 @@ internal object AiEngine {
         val local=AiLocal(ctx)
         val start=System.currentTimeMillis()
         var model:AiModel?=null
+        var missing=false
         var meter:AiMeter?=null
         var exchange:AiExchange?=null
         var cost:Long?=0
@@ -250,6 +256,7 @@ internal object AiEngine {
                     cost=null
                     progress("Requesting Google AI artwork or information")
                     val reply=AiRest.generate(key,q.model,q.prompt)
+                    missing=reply.reportedMissing()
                     meter=reply.meter
                     cost=meter?.cost(q.model,reserved.rates)
                     exchange=exchange?.received(reply,q.model)
@@ -265,6 +272,7 @@ internal object AiEngine {
                     }
                 }
                 AiOutcome(when {
+                    missing && cost==null -> "No matching result · search cost unknown · check Budget adjustments"
                     cost==null -> "Unknown usage · reconcile"
                     validated==null -> "Rejected · insufficient evidence"
                     validated.value==null -> "No result"

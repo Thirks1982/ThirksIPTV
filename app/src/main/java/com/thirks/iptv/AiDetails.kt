@@ -30,7 +30,7 @@ private fun chosenFile(ctx:Context,key:String)=File(ctx.cacheDir,"ai-selected/"+
         val file=withContext(Dispatchers.IO) {
             chosenFile(ctx,key).takeIf { it.isFile && System.currentTimeMillis()-it.lastModified() in 0..7*DAY_MS }
         }
-        if(state.value==null) state.value=file?.toURI()?.toString()
+        state.value=file?.toURI()?.toString()
     }
     return state
 }
@@ -56,13 +56,24 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
     val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     paint.color=0xff253040.toInt()
     canvas.drawRoundRect(RectF(20f,20f,940f,520f),32f,32f,paint)
-    val bout=event.fights?.firstOrNull()
-    val portraits=if(SportPolicy.read(ctx).allows(SportField.Faces,DB))
-        listOf(bout?.firstImage,bout?.secondImage) else emptyList()
+    val bout=if(event.kind=="boxing") boxingBannerBouts(event).firstOrNull()
+        else billedBouts(event).firstOrNull()
+    val portraits=if(bout!=null && SportPolicy.read(ctx).allows(SportField.Faces,DB))
+        listOf(bout.first to bout.firstImage,bout.second to bout.secondImage) else emptyList()
     var used=false
-    for((index,raw) in portraits.withIndex()) {
-        if(raw==null || !publicAiUrl(raw,setOf("www.thesportsdb.com","r2.thesportsdb.com"))) continue
-        val bytes=verifiedPicture(raw,false,true) ?: continue
+    for((index,pair) in portraits.withIndex()) {
+        currentCoroutineContext().ensureActive()
+        if(CloudSync.playing) break
+        val (name,raw)=pair
+        suspend fun portrait(url:String?)=url?.takeIf {
+            publicAiUrl(it,setOf("www.thesportsdb.com","r2.thesportsdb.com"))
+        }?.let { verifiedPicture(it,false,true) }
+        val bytes=portrait(raw) ?: run {
+            if(CloudSync.playing) return@run null
+            val row=try { SportsMetadata.fighter(ctx,name,event.kind) }
+                catch(e:CancellationException) { throw e } catch(e:Exception) { null }
+            portrait(row?.field("strCutout")) ?: portrait(row?.field("strThumb"))
+        } ?: continue
         val face=BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply { inSampleSize=2 }) ?: continue
         val scale=minOf(310f/face.width,290f/face.height)
         val x=if(index==0) 242f else 718f
@@ -97,7 +108,8 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
     var busy by remember(identity,task) { mutableStateOf(false) }
     var stage by remember(identity,task) { mutableStateOf("") }
     fun close() { job?.cancel(); open=false; choices=emptyList() }
-    fun run(override:Boolean) {
+    val combat=task.artwork && event!=null
+    fun run(override:Boolean,free:Boolean=false) {
         busy=true
         result=null
         stage="Checking lookup details"
@@ -114,19 +126,19 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                             System.currentTimeMillis()-started,null,null,0,null))
                         return@withContext AiOutcome(reason,billing="Stopped before Google · £0") to emptyList<AiPicture>()
                     }
-                    val response=AiEngine.resolve(ctx,query,override=override) { stage=it }
+                    val response=AiEngine.resolve(ctx,query,override=override,freeOnly=free) { stage=it }
                     stage="Preparing results"
                     val candidates=mutableListOf<AiPicture>()
                     if(task.artwork && !CloudSync.playing && aiKey(ctx).enabled && AiLocal(ctx).enabled(task)) {
                         response.result?.value?.split('|')?.take(3)?.forEach { url ->
                             verifiedPicture(url,event==null)?.let { candidates+=AiPicture(it,response.result.source.orEmpty()) }
                         }
-                        if(event!=null && !hasCombatPortraits(event) && candidates.isEmpty() && response.result!=null) candidates+=localBanner(ctx,event)
+                        if(event!=null && candidates.isEmpty() && free) candidates+=localBanner(ctx,event)
                     }
                     response to candidates
                 }
                 result=answer
-                choices=pictures
+                if(free || pictures.isNotEmpty()) choices=pictures
             } catch(e:CancellationException) { throw e }
             catch(e:Exception) { result=AiOutcome("Could not display results · check Google AI activity before retrying") }
             finally { busy=false }
@@ -143,7 +155,25 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
     }
     if(open) AlertDialog(onDismissRequest={ close() },title={ Text(task.label) },text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            Text("Checks free sources first. An unresolved lookup sends the public title and date to Google and may use shared credit.")
+            if(combat) {
+                Text("Check free sources and preview a local banner first. Google can search for an openly licensed event banner. It cannot generate an image here.")
+                if(selected?.value!=null) DetailCommand(enabled=!busy,onClick={
+                    busy=true
+                    job=scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                val file=chosenFile(ctx,identity)
+                                check(!file.exists() || file.delete())
+                            }
+                            selected.value=null
+                            artworkRevision++
+                            close()
+                        } catch(e:CancellationException) { throw e }
+                        catch(e:Exception) { result=AiOutcome("Could not restore sports artwork") }
+                        finally { busy=false }
+                    }
+                }) { Text("Restore original sports artwork") }
+            } else Text("Checks free sources first. An unresolved lookup sends the public title and date to Google and may use shared credit.")
             if(result==null || result?.status=="Monthly budget") Text(model.id+" · "+estimate)
             if(busy) {
                 androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -155,6 +185,11 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                 if(response.status=="Monthly budget") Text("This request would exceed £0.50 this month. Confirm only to override the monthly limit for this request.")
                 if(!task.artwork) response.result?.value?.let { Text(it) }
                 response.result?.source?.let { Text(it) }
+            }
+            if(combat && result?.status=="No free artwork found" && !busy) {
+                Text("Optional Google search for this event only. Sends title and date and may use shared credit.")
+                Text(model.id+" · "+estimate)
+                DetailCommand(onClick={ run(false) }) { Text("Search Google for a banner") }
             }
             choices.forEach { picture ->
                 AsyncImage(model=picture.data,contentDescription=picture.source,contentScale=ContentScale.Fit,
@@ -177,8 +212,8 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
         }
     },confirmButton={
         val override=result?.status=="Monthly budget"
-        if(!busy && (result==null || override || result?.billing=="Stopped before Google · £0")) DetailCommand(onClick={ run(override) }) {
-            Text(if(override) "Confirm one paid override" else if(result!=null) "Retry" else "Check now")
+        if(!busy && (result==null || override || result?.billing=="Stopped before Google · £0")) DetailCommand(onClick={ run(override,combat && !override) }) {
+            Text(if(override) "Confirm one paid override" else if(result!=null) "Retry" else if(combat) "Preview free artwork" else "Check now")
         }
     },dismissButton={ DetailCommand(onClick={ close() }) { Text(if(busy) "Cancel" else "Close") } })
 }
