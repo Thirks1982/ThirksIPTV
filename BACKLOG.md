@@ -1,19 +1,20 @@
 # ThirksIPTV — Active backlog
 
-## Google AI test branch
+## Google AI — main, 0.24.12
 
-- [ ] AI.2 candidate 0.24.1. Validate artwork choices and permissions, missing venues and UK event-specific evidence, cache expiry, hidden rows, idle windows, focus, playback cancellation and signed in-place upgrade. Later roadmap numbering below is historical.
+- [ ] Owner-reported regression: local and AI poster approval/selection fail. Verify selection callback, persisted override, immediate display, restart, refresh, reset and approved cross-device sharing. Reuse cached candidates; no paid searches needed for selection tests.
+- [ ] AI.2 implemented; owner acceptance pending. Validate artwork choices and permissions, missing venues and UK event-specific evidence, cache expiry, hidden rows, idle windows, focus, playback cancellation and signed in-place upgrade. Later roadmap numbering below is historical.
 
 - [x] Owner accepted Home stability and refresh flicker fixes through ea91e49.
-- [ ] AI.1 code under review. Verify three-device ledger races, budget, lease expiry, real billing, settings, activity export and Fire TV before enabling automatic paid generation.
+- [ ] AI.1 implemented; owner acceptance pending. Verify three-device ledger races, budget, lease expiry, real billing, settings, activity export and Fire TV before enabling automatic paid generation.
 
 Consolidated 21 December 2026. Read only relevant sections. [DECISIONS.md](DECISIONS.md) governs approved defaults; [DESIGN.md](DESIGN.md) governs approved UI. Historical implementation claims and individual release notes are preserved verbatim in [archive](docs/archive/BACKLOG-through-2026-12-21.md). Do not read archive routinely. Audit current code before implementing any item; unchecked means outstanding or unverified, not necessarily missing. No new feature approval is implied by consolidation.
 
 ## Cross-device product direction
 Owner wants one shared personal app experience across living-room TV, bedroom TV and Android mobile. Treat Dropbox encrypted sync as a cross-cutting requirement for new persistent features: classify shared versus device-local data, preserve existing approved sync scope and consent, audit progress/history/watchlist/favourites/channel preferences/catalogue identity/Home/sports/AI results and usage. Keep hardware-specific rendering/playback settings and active sessions local. Design for incremental sync, offline changes, conflict/deletion handling and freshness; verify three-device resume and single-connection handoff. Review existing Dropbox implementation before expanding scope; no silent provider/VPN credential sharing or automatic playback transfer. Detailed conflict policy and device overrides require design review. Revisit Dropbox acceptance before expanding shared features.
 
-## Current priority — 0.23.67
-Follow ROADMAP.md phases 1–9; sync implemented, initial startup tuning shipped, TVmaze/TMDB shipped. Retain open acceptance checks.
+## Current priority — 0.24.12
+Follow ROADMAP.md phases 1–9; sync and core networking implemented, Home stability accepted, TVmaze/TMDB shipped, YouTube partial integration and AI.1/AI.2 implemented. Follow AGENTS.md for direct-to-main delivery. Prioritise the reported artwork regression. Retain open acceptance checks.
 
 ## Performance optimisation
 
