@@ -69,7 +69,7 @@ internal fun UfcCardContent(event: SportEvent, hideScores:Boolean=false, header:
     Column(verticalArrangement = Arrangement.spacedBy(sportsDp(tv,6,3))) {
         val selected=selectedArtwork(combatKey(event)).value
         if(selected!=null && (!hideScores || event.start>System.currentTimeMillis()))
-            AsyncImage(selected,event.title,Modifier.fillMaxWidth().height(sportsDp(tv,155,86)),contentScale=ContentScale.Fit)
+            AsyncImage(posterImageRequest(selected),event.title,Modifier.fillMaxWidth().height(sportsDp(tv,155,86)),contentScale=ContentScale.Fit)
         else SportImage(event,if (header || tv) SportShape.Strip else SportShape.Portrait,hideScores,true,Modifier.fillMaxWidth().height(if(header) sportsDp(tv,110,80) else sportsDp(tv,155,if (event.kind=="boxing" && boxingBannerBouts(event).isNotEmpty()) 112 else if (hasArtwork) 86 else 44)))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -101,11 +101,11 @@ internal fun UfcFightDetails(entry: SportEvent, find: () -> Unit, close: () -> U
             }
         }
     }
-    val artKey=combatKey(event)
+    val artKey=combatKey(entry)
     val choice=selectedArtwork(artKey)
     @Composable fun artwork(modifier:Modifier) {
         val local=choice.value
-        if(local!=null) FlexibleFightImage(local,event.title,modifier,if(tv) 112 else 240)
+        if(local!=null) FlexibleFightImage(posterImageRequest(local),event.title,modifier,if(tv) 112 else 240)
         else SportImage(event,SportShape.Landscape,hideScores=ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false),active=true,modifier=modifier.height(if(tv) 100.dp else 190.dp))
     }
     val browser = androidx.compose.ui.platform.LocalUriHandler.current

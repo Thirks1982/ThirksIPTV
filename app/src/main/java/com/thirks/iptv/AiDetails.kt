@@ -18,38 +18,43 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.update
 import java.io.File
 
-private var artworkRevision by mutableIntStateOf(0)
-internal fun ownedFile(ctx:Context,key:String)=File(ctx.noBackupFilesDir,"combat-selected/"+aiDigest(key))
-internal fun sharedPoster(ctx:Context,key:String)=File(ctx.noBackupFilesDir,"combat-shared/"+aiDigest(key))
-private fun chosenFile(ctx:Context,key:String)=File(ctx.cacheDir,"ai-selected/"+aiDigest(key))
+private val artworkChanges = kotlinx.coroutines.flow.MutableStateFlow(0L)
+private fun publishArtworkChange() {
+    artworkChanges.update { it+1 }
+}
+private fun posterStore(ctx:Context)=PosterStore(ctx.noBackupFilesDir,ctx.cacheDir)
+internal fun ownedFile(ctx:Context,key:String)=posterStore(ctx).owned(key)
+internal fun sharedPoster(ctx:Context,key:String)=posterStore(ctx).shared(key)
+private fun chosenFile(ctx:Context,key:String)=posterStore(ctx).cached(key)
+
 @Composable internal fun selectedArtwork(key:String):MutableState<String?> {
     val ctx=LocalContext.current.applicationContext
     val state=remember(key) { mutableStateOf<String?>(null) }
-    LaunchedEffect(key,artworkRevision) {
-        if(!aiKey(ctx).enabled) return@LaunchedEffect
+    val revision by artworkChanges.collectAsState()
+    LaunchedEffect(key,revision) {
         val file=withContext(Dispatchers.IO) {
-            ownedFile(ctx,key).takeIf { key.startsWith("event|") && it.isFile } ?:
-            sharedPoster(ctx,key).takeIf { key.startsWith("event|") && it.isFile } ?:
-            chosenFile(ctx,key).takeIf { it.isFile && System.currentTimeMillis()-it.lastModified() in 0..7*DAY_MS }
+            posterStore(ctx).resolve(key,System.currentTimeMillis(),aiKey(ctx).enabled)
         }
-        state.value=file?.let { it.toURI().toString()+"#"+artworkRevision }
+        state.value=file?.let { posterModelId(it,revision) }
     }
     return state
 }
+
+@Composable internal fun posterImageRequest(model:String):coil.request.ImageRequest {
+    val ctx=LocalContext.current
+    return remember(ctx,model) {
+        val file=File(java.net.URI(model.substringBeforeLast('#')))
+        coil.request.ImageRequest.Builder(ctx).data(file).memoryCacheKey(model).build()
+    }
+}
+
 internal fun saveChoice(ctx:Context,key:String,bytes:ByteArray,manual:Boolean=true,shared:Boolean=false):String {
-    val path=if(shared) sharedPoster(ctx,key) else if(manual && key.startsWith("event|")) ownedFile(ctx,key) else chosenFile(ctx,key)
-    val dir=requireNotNull(path.parentFile)
-    dir.mkdirs()
-    val temp=File.createTempFile("choice",".part",dir)
-    try {
-        temp.writeBytes(bytes)
-        check(temp.renameTo(path))
-        dir.listFiles()?.filter { it!=path }?.sortedByDescending { it.lastModified() }?.drop(23)?.forEach { it.delete() }
-    } finally { temp.delete() }
-    artworkRevision++
-    return path.toURI().toString()+"#"+artworkRevision
+    val file=posterStore(ctx).save(key,bytes,manual,shared)
+    publishArtworkChange()
+    return posterModelId(file,artworkChanges.value)
 }
 
 private data class AiPicture(val data:ByteArray,val source:String)
@@ -103,7 +108,9 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
 @Composable internal fun AiAction(task:AiTask,identity:String,event:SportEvent?=null,
     selected:MutableState<String?>?=null,review:Boolean=false,build:()->AiLookup) {
     val ctx=LocalContext.current.applicationContext
-    if(!aiKey(ctx).enabled || !aiPrefs(ctx).getBoolean(task.name,false)) return
+    val aiEnabled=aiKey(ctx).enabled && aiPrefs(ctx).getBoolean(task.name,false)
+    val combat=task.combatArt && event!=null
+    if(!aiEnabled && !combat) return
     val scope=rememberCoroutineScope()
     var open by remember(identity,task) { mutableStateOf(false) }
     var result by remember(identity,task) { mutableStateOf<AiOutcome?>(null) }
@@ -125,7 +132,6 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
         } catch(e:CancellationException) { throw e }
         catch(e:Exception) { value=null; message="Cannot adjust this image · reset or choose another" }
     } }
-    val combat=task.artwork && event!=null
     fun run(override:Boolean,free:Boolean=false) {
         busy=true
         result=null
@@ -144,6 +150,8 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                         return@withContext AiOutcome(reason,billing="Stopped before Google · £0") to emptyList<AiPicture>()
                     }
                     val response=AiEngine.resolve(ctx,query,override=override,freeOnly=free) { stage=it }
+                    if(combat && response.result?.source!=null && response.result.value==null)
+                        AiLocal(ctx).rememberFree(query.key,response.result)
                     stage="Preparing results"
                     val candidates=mutableListOf<AiPicture>()
                     if(task.artwork && !CloudSync.playing && aiKey(ctx).enabled && AiLocal(ctx).enabled(task)) {
@@ -156,6 +164,8 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                 }
                 result=answer
                 if(free || pictures.isNotEmpty()) choices=pictures
+                if(task.artwork && answer.result?.value!=null && pictures.isEmpty())
+                    result=answer.copy(status="Artwork could not be opened · the image may be unavailable or unsupported")
             } catch(e:CancellationException) { throw e }
             catch(e:Exception) { result=AiOutcome("Could not display results · check Google AI activity before retrying") }
             finally { busy=false }
@@ -173,14 +183,55 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
     val previous by produceState<String?>(null,open,identity,task) {
         value=if(open && combat && event!=null) withContext(Dispatchers.IO) {
             val local=AiLocal(ctx)
-            local.freeBook().fresh(aiEventKey(event,task),System.currentTimeMillis())?.source?.takeIf { publicAiUrl(it) }
+            val now=System.currentTimeMillis()
+            val eventKey=aiEventKey(event,task)
+            (local.freeBook().fresh(eventKey,now) ?: local.book().fresh(eventKey,now))
+                ?.source?.takeIf { publicAiUrl(it) }
                 ?: priorCombatPage(local.log(),task,event)
         } else null
+    }
+    val picker=androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent()
+    ) { uri ->
+        if(open && uri!=null) {
+            if(uri.scheme!="content" && uri.scheme!="file") {
+                message="The picker returned an unsupported file location"
+                return@rememberLauncherForActivityResult
+            }
+            busy=true
+            stage="Checking selected poster"
+            message=""
+            job=scope.launch {
+                try {
+                    preview=withContext(Dispatchers.IO) {
+                        val stream=ctx.contentResolver.openInputStream(uri)
+                            ?: throw AiBlocked("Could not open the selected file")
+                        val bytes=try { stream.limited(4000000) }
+                            catch(e:IllegalArgumentException) { throw AiBlocked("Image exceeds the 4 MB limit") }
+                        val bounds=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+                        BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+                        if(bounds.outMimeType !in setOf("image/jpeg","image/png","image/webp"))
+                            throw AiBlocked("Unsupported image format · choose JPEG, PNG or WebP")
+                        if(!combatShape(bounds.outWidth,bounds.outHeight))
+                            throw AiBlocked("Unsupported size · ${bounds.outWidth} × ${bounds.outHeight}. Choose an image at least 480 × 320 with a long edge of 600 or more.")
+                        bounds.inJustDecodeBounds=false
+                        bounds.inSampleSize=4
+                        val decoded=BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+                            ?: throw AiBlocked("The selected image could not be decoded")
+                        decoded.recycle()
+                        bytes
+                    }
+                } catch(e:CancellationException) { throw e }
+                catch(e:AiBlocked) { preview=null; message=e.reason }
+                catch(e:Exception) { preview=null; message="Could not read the selected image · choose the file again" }
+                finally { busy=false }
+            }
+        }
     }
     if(open) AlertDialog(onDismissRequest={ close() },title={ Text(task.label) },text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             if(combat) {
-                Text("Check free sources and preview a local banner first. Google can search for official posters and banners. It cannot generate an image here.")
+                if(aiEnabled) Text("Check free sources and preview a local banner first. Google can search for official posters and banners. It cannot generate an image here.")
                 if(selected?.value!=null && preview==null) DetailCommand(enabled=!busy,onClick={
                     busy=true
                     stage="Opening saved poster"
@@ -200,11 +251,11 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                     job=scope.launch {
                         try {
                             withContext(Dispatchers.IO) {
-                                for(file in listOf(chosenFile(ctx,identity),ownedFile(ctx,identity),sharedPoster(ctx,identity)))
+                                for(file in listOf(chosenFile(ctx,identity),ownedFile(ctx,identity),posterStore(ctx).legacyOwned(identity),sharedPoster(ctx,identity)).distinct())
                                     check(!file.exists() || file.delete())
                             }
                             selected.value=null
-                            artworkRevision++
+                            publishArtworkChange()
                             close()
                         } catch(e:CancellationException) { throw e }
                         catch(e:Exception) { result=AiOutcome("Could not restore sports artwork") }
@@ -212,7 +263,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                     }
                 }) { Text("Restore original sports artwork") }
             } else Text("Checks free sources first. An unresolved lookup sends the public title and date to Google and may use shared credit.")
-            if(!review && (result==null || result?.canOverride==true)) Text(model.id+" · "+estimate)
+            if(aiEnabled && !review && (result==null || result?.canOverride==true)) Text(model.id+" · "+estimate)
             if(busy) {
                 androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(stage+"…")
@@ -232,34 +283,6 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
             }
             val page=result?.result?.takeIf { it.value==null }?.source?.takeIf { publicAiUrl(it) } ?: previous
             if(combat) {
-                val picker=androidx.activity.compose.rememberLauncherForActivityResult(
-                    androidx.activity.result.contract.ActivityResultContracts.GetContent()
-                ) { uri ->
-                    if(uri?.scheme=="content") {
-                        busy=true
-                        stage="Checking selected poster"
-                        message=""
-                        job=scope.launch {
-                            try {
-                                preview=withContext(Dispatchers.IO) {
-                                    val bytes=requireNotNull(ctx.contentResolver.openInputStream(uri)).limited(4000000)
-                                    val bounds=BitmapFactory.Options().apply { inJustDecodeBounds=true }
-                                    BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
-                                    require(bounds.outMimeType in setOf("image/jpeg","image/png","image/webp"))
-                                    if(!combatShape(bounds.outWidth,bounds.outHeight))
-                                        throw AiBlocked("Unsupported size · ${bounds.outWidth} × ${bounds.outHeight}. Choose an image at least 480 × 320 with a long edge of 600 or more.")
-                                    bounds.inJustDecodeBounds=false
-                                    bounds.inSampleSize=4
-                                    requireNotNull(BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)).recycle()
-                                    bytes
-                                }
-                            } catch(e:CancellationException) { throw e }
-                            catch(e:AiBlocked) { preview=null; message=e.reason }
-                            catch(e:Exception) { preview=null; message="Choose an image under 4 MB · JPEG, PNG or WebP" }
-                            finally { busy=false }
-                        }
-                    }
-                }
                 DetailCommand(enabled=!busy,onClick={
                     try { picker.launch("image/*") }
                     catch(e:android.content.ActivityNotFoundException) { message="No image picker installed on this device" }
@@ -291,7 +314,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                     Text("Check the fighters and date. Save only if you have permission to use this image.")
                 }
             }
-            if(preview==null && combat && !review && result?.status=="No ready-made poster or banner found" && !busy) {
+            if(aiEnabled && preview==null && combat && !review && result?.status=="No ready-made poster or banner found" && !busy) {
                 Text("Optional Google search for this event only. Sends public matchup, venue and date and may use shared credit.")
                 Text(model.id+" · "+estimate)
                 DetailCommand(onClick={ run(false) }) { Text("Search Google for event art") }
@@ -301,8 +324,8 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                 else AsyncImage(model=picture.data,contentDescription=picture.source,contentScale=ContentScale.Fit,
                     modifier=Modifier.fillMaxWidth().height(150.dp))
                 Text(picture.source)
-                if(combat) DetailCommand(enabled=!busy,onClick={ preview=picture.data }) { Text("Adjust image") }
-                DetailCommand(onClick={
+                if(combat) DetailCommand(enabled=!busy,onClick={ preview=picture.data }) { Text("Review and use artwork") }
+                else DetailCommand(onClick={
                     busy=true
                     job=scope.launch {
                         try {
@@ -333,7 +356,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                 finally { busy=false }
             }
         }) { Text("I have permission · save poster") }
-        else if(!busy && preview==null && (result==null || override || result?.billing=="Stopped before Google · £0")) DetailCommand(onClick={ run(override,combat && !override) }) {
+        else if(aiEnabled && !busy && preview==null && (result==null || override || result?.billing=="Stopped before Google · £0")) DetailCommand(onClick={ run(override,combat && !override) }) {
             Text(if(override) "Confirm one paid override" else if(result!=null) "Retry" else if(combat) "Preview free artwork" else "Check now")
         }
     },dismissButton={ DetailCommand(onClick={ close() }) { Text(if(busy) "Cancel" else "Close") } })

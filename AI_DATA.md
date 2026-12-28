@@ -118,3 +118,6 @@ Choose a local image, then Share selected poster and confirm permission for all 
 Combat previews, picker and Dropbox encoding accept 3:2 banners including 1280 × 853. The dialog confirmation saves the displayed image locally and shows a success message. Review Google search cost → Preview prompt displays the proposed group prompt without contacting Google. Free checks and manual image selection do not generate prompts in the activity log.
 
 Event preview and selection support square, portrait and landscape artwork with adaptive display and fixed card bounds. Use Adjust current poster or Adjust image for 100–300% zoom, arrows, reset or a 16:9 crop. The first pan zooms to 110% to avoid exposed borders. The saved edit is a flattened local copy. Reset restores the current editing session's input. Share again to publish a revised crop.
+
+### 0.24.13 poster selection repair
+Manual combat selections use the provider event ID across time corrections. Existing selections remain readable using their original event and start-time key. Home, Sports Centre and details resolve saved files before provider artwork and invalidate the image cache after replacement. Device picker and cached art share the combat approval and framing screen. Local approval is available with Gemini disabled. Device and Dropbox acceptance remain open.

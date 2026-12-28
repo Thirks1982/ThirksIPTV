@@ -109,7 +109,7 @@ internal fun SportImage(event: SportEvent, shape: SportShape, hideScores: Boolea
         val chosen=selectedArtwork(combatKey(event)).value
         if(chosen!=null) {
             Box(modifier) {
-                coil.compose.AsyncImage(chosen,event.title,Modifier.matchParentSize(),
+                coil.compose.AsyncImage(posterImageRequest(chosen),event.title,Modifier.matchParentSize(),
                     contentScale=androidx.compose.ui.layout.ContentScale.Fit)
                 caption?.invoke(this)
             }

@@ -173,7 +173,7 @@ import kotlinx.coroutines.sync.withLock
                         value=withContext(Dispatchers.IO) { ownedFile(ctx,id).isFile }
                     }
                     Text(if(manual) "Selected on this device" else labels[id].orEmpty())
-                    selected.value?.let { FlexibleFightImage(it,event.title,Modifier.fillMaxWidth(),320) }
+                    selected.value?.let { FlexibleFightImage(posterImageRequest(it),event.title,Modifier.fillMaxWidth(),320) }
                     Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                         DetailCommand(enabled=index>0,onClick={ confirm=""; index-- }) { Text("Previous") }
                         DetailCommand(enabled=index<list.lastIndex,onClick={ confirm=""; index++ }) { Text("Next") }
