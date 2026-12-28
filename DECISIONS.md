@@ -2,6 +2,10 @@
 
 Approved planning baseline: 15 December 2026. Requirements are not implementation claims. Latest decisions override conflicting historical backlog entries. Deferred items are not authorised for current implementation.
 
+## Owner-approved development workflow — 28 December 2026
+
+AGENTS.md is the authoritative delivery workflow: requested changes go directly to main, without separate branches or PRs unless explicitly requested. Verify full affected functionality, run necessary local checks, push and report submission, then stop. Owner monitors CI and performs device acceptance. This supersedes historical branch and publication-wait instructions, not product safety or feature approval gates.
+
 ## Dropbox and devices
 
 - **D001** — Dropbox App Folder provider; OAuth authorization code PKCE, offline refresh, public app key, phone-assisted TV setup; no embedded secret.
