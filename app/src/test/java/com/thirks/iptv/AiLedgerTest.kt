@@ -69,4 +69,46 @@ class AiLedgerTest {
             transactAi(storage,AiBook()) { it.reserve("other","C",AiTask.UFC,AiModel.SEARCH,2,true,false) }
         }
     }
+    @Test fun setupFailuresAreActionableAndRedacted() {
+        val offline=assertThrows(AiBlocked::class.java) { aiPass(false) { error("private") } }
+        assertTrue(offline.reason.contains("Link Dropbox"))
+        val missing=assertThrows(AiBlocked::class.java) { aiPass(true) { null } }
+        assertTrue(missing.reason.contains("No saved passphrase"))
+        val invalid=assertThrows(AiBlocked::class.java) { aiPass(true) { error("secret") } }
+        assertFalse(invalid.reason.contains("secret"))
+        assertEquals("locked",aiFailure(AiBlocked("locked"),"setup"))
+        assertEquals("Dropbox · timed out",aiFailure(java.net.SocketTimeoutException("secret"),"Dropbox"))
+        assertEquals("Free sources · failed",aiFailure(IllegalStateException("secret"),"Free sources"))
+    }
+    @Test fun budgetIsNotCreditAndOpeningCannotDoubleCount() {
+        val empty=AiBook()
+        val error=assertThrows(AiBlocked::class.java) {
+            empty.reserve("fight","phone",AiTask.UFC,AiModel.SEARCH,1,true,false)
+        }
+        assertTrue(error.reason.contains("£0.000000 available"))
+        assertTrue(error.reason.contains("£0.139643 required"))
+        empty.openCredit("phone",2,4830000)
+        assertThrows(AiBlocked::class.java) { empty.openCredit("tv",3,4830000) }
+        assertEquals(4830000L,empty.balance())
+        assertEquals(0L,empty.spent(3))
+    }
+    @Test fun includedSearchScenarioDoesNotLowerReservation() {
+        val model=AiModel.SEARCH
+        assertEquals("1.22p",aiPence(model.reservation(book.rates,searchCovered=true)))
+        assertEquals("13.96p",aiPence(model.reservation(book.rates)))
+        assertEquals(139643L,reserve().estimate)
+        assertEquals(AiModel.LIGHT.reservation(book.rates),AiModel.LIGHT.reservation(book.rates,true))
+    }
+    @Test fun repeatedExactBalanceIsSafeAndPreservesSpend() {
+        val b=AiBook()
+        b.openCredit("first",1,4830000)
+        b.record(AiReceipt("second",2,0,credit=4820000))
+        repeat(2) { b.setCredit("adjust$it",3,9650000,4820000) }
+        assertEquals(4820000L,b.balance())
+        assertEquals(3,b.ledger.size)
+        assertEquals(0L,b.spent(3))
+        assertThrows(AiBlocked::class.java) { b.setCredit("stale",4,9650000,4000000) }
+        b.reserve("fight","phone",AiTask.UFC,AiModel.SEARCH,5,true,false)
+        assertThrows(AiBlocked::class.java) { b.setCredit("held",6,b.balance(),4820000) }
+    }
 }

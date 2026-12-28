@@ -121,7 +121,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                         response.result?.value?.split('|')?.take(3)?.forEach { url ->
                             verifiedPicture(url,event==null)?.let { candidates+=AiPicture(it,response.result.source.orEmpty()) }
                         }
-                        if(event!=null) candidates+=localBanner(ctx,event)
+                        if(event!=null && !hasCombatPortraits(event) && candidates.isEmpty() && response.result!=null) candidates+=localBanner(ctx,event)
                     }
                     response to candidates
                 }
@@ -138,13 +138,13 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
         if(fact.value!=null) Text(fact.value+" · "+fact.source.orEmpty())
     }
     val model=if(event!=null) AiModel.SEARCH else AiModel.LIGHT
-    val estimate by produceState<Long?>(null,open,result) {
-        if(open) value=withContext(Dispatchers.IO) { model.reservation(AiLocal(ctx).book().rates) }
+    val estimate by produceState<String>("",open,result,model) {
+        if(open) value=withContext(Dispatchers.IO) { model.holdDescription(AiLocal(ctx).book().rates) }
     }
     if(open) AlertDialog(onDismissRequest={ close() },title={ Text(task.label) },text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("Checks free sources first. An unresolved lookup sends the public title and date to Google and may use shared credit.")
-            Text("Estimated reservation "+pounds(estimate)+" · "+model.id+". Actual charges can differ.")
+            if(result==null || result?.status=="Monthly budget") Text(model.id+" · "+estimate)
             if(busy) {
                 androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(stage+"…")

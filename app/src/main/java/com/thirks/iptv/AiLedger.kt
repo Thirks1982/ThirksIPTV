@@ -25,9 +25,17 @@ internal data class AiMeter(val input:Int,val output:Int,val thinking:Int?,val q
             rates.fx*(1+rates.tax/100)*rates.safety).toLong()
     }
 }
-internal fun AiModel.reservation(rates:AiRates)=requireNotNull(
-    AiMeter(4096,2048,0,if(this==AiModel.SEARCH) 8 else 0).cost(this,rates)
+internal fun AiModel.reservation(rates:AiRates,searchCovered:Boolean=false)=requireNotNull(
+    AiMeter(4096,2048,0,if(this==AiModel.SEARCH && !searchCovered) 8 else 0).cost(this,rates)
 )
+internal fun aiPence(micros:Long)=String.format(java.util.Locale.UK,"%.2fp",micros/10000.0)
+internal fun AiModel.holdDescription(rates:AiRates):String {
+    val hold=reservation(rates)
+    val tokens=reservation(rates,searchCovered=true)
+    return if(this==AiModel.SEARCH)
+        "Budget hold · ${aiPence(hold)} assuming 8 paid searches. Tokens alone · ${aiPence(tokens)} if Google covers all searches. Both include configured tax and safety margin. Search allowance unknown."
+    else "Budget hold · ${aiPence(hold)} including configured tax and safety margin."
+}
 internal data class AiRates(val fx:Double=0.79,val tax:Double=20.0,val safety:Double=1.2)
 internal data class AiSlot(val days:String="",val hour:Int=3) {
     fun next(after:Long):Long? {
@@ -55,6 +63,19 @@ internal class AiBook {
     fun spent(now:Long)=ledger.values.filter { monthAi(it.time)==monthAi(now) }.sumOf { it.cost }
     fun held()=holds.values.sumOf { it.estimate }
     fun balance()=ledger.values.sumOf { it.credit-it.cost }-held()
+    fun setCredit(id:String,now:Long,expected:Long,target:Long) {
+        if(holds.isNotEmpty()) throw AiBlocked("Reconcile pending reservations before setting credit")
+        if(target<0) throw AiBlocked("Enter the current non-negative Google balance")
+        if(balance()==target) return
+        if(balance()!=expected) throw AiBlocked("Credit changed on another device · sync before setting the balance")
+        record(AiReceipt(id,now,0,credit=target-expected))
+    }
+    fun openCredit(id:String,now:Long,amount:Long) {
+        if(holds.isNotEmpty() || ledger.isNotEmpty())
+            throw AiBlocked("Ledger already in use · sync again before adjusting credit")
+        if(amount<=0) throw AiBlocked("Enter the positive balance shown by Google in GBP")
+        record(AiReceipt(id,now,0,credit=amount))
+    }
     fun record(event:AiReceipt) {
         val old=ledger[event.id]
         require(old==null || old==event)
@@ -74,7 +95,7 @@ internal class AiBook {
         // Expiry ends ownership, never the financial hold. Even a timed-out POST may have run.
         if(holds.isNotEmpty()) throw AiBlocked(if(holds.values.any { it.end>now }) "Lease busy" else "Uncertain usage · reconcile first")
         val amount=model.reservation(rates)
-        if(balance()<amount) throw AiBlocked("Insufficient estimated credit")
+        if(balance()<amount) throw AiBlocked("Insufficient estimated credit · "+pounds(balance())+" available · "+pounds(amount)+" required for the hold. Check Google AI → Budget adjustments.")
         if(spent(now)+amount>AI_LIMIT && !(manual && override)) throw AiBlocked("Monthly budget")
         val hold=AiHold(UUID.randomUUID().toString(),key,device,task,model,now,amount,manual)
         holds[hold.id]=hold
