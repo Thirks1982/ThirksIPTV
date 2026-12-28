@@ -124,3 +124,5 @@ See [AI_DATA.md](AI_DATA.md) for tested capabilities and approved economy defaul
 
 ## Phase 9 — Repo hygiene (after 4K)
 - [ ] Split MainActivity.kt and Sports.kt by feature; separate ktfmt PR; audit obsolete root zip/apply-*.sh before pruning.
+
+- 0.24.11 acceptance · One confirmed search for ten missing cards, reject mismatched links, approve one poster on phone, sync on both TVs, test conflicts and offline behaviour. Keep paid automation locked.

@@ -181,13 +181,14 @@ internal class Dropbox(ctx:Context):BackupStorage {
                 }
                 401 -> return null
                 400 -> throw CloudFailure(REJECTED)
-                409 -> if(url==API+"2/files/get_metadata" && body.toString(Charsets.UTF_8).contains(AI_PATH)) {
+                409 -> if(url==API+"2/files/get_metadata" && (body.toString(Charsets.UTF_8).contains(AI_PATH) || body.toString(Charsets.UTF_8).contains(ART_PREFIX))) {
                     val missing=runCatching {
                         parse(c.errorStream!!.limited(16384)).child("error").child("path").field(".tag")=="not_found"
                     }.getOrDefault(false)
+                    if(missing && body.toString(Charsets.UTF_8).contains(ART_PREFIX)) throw MissingArtFile()
                     if(missing) throw AiBlocked("AI document missing · check the Dropbox account. For first setup only, use Google AI → Create encrypted shared AI document.")
                     throw CloudFailure("Dropbox could not locate the AI document · check account and app permissions")
-                } else if(arg?.contains(SYNC_PATH)==true || arg?.contains(AI_PATH)==true) throw SyncConflict() else throw CloudFailure("Backup changed or unavailable. Refresh and retry.")
+                } else if(arg?.contains(SYNC_PATH)==true || arg?.contains(AI_PATH)==true || arg?.contains(ART_PREFIX)==true) throw SyncConflict() else throw CloudFailure("Backup changed or unavailable. Refresh and retry.")
                 507 -> throw CloudFailure("Dropbox is full. Upload paused.")
                 else -> throw CloudFailure("Dropbox unavailable. Refresh before retrying.")
             }
@@ -195,6 +196,12 @@ internal class Dropbox(ctx:Context):BackupStorage {
     }
     private fun rpc(path:String,args:Any?)=post(API+"2/"+path,json.toJson(args).toByteArray(),"application/json")
     private fun snapshot(obj:JsonObject)=Snapshot(obj["path_lower"].asString,obj["rev"].asString,obj["size"].asLong,obj["server_modified"].asString)
+    fun artMetadata(task:AiTask):Snapshot? {
+        val path=artPath(task)
+        return try { snapshot(parse(rpc("files/get_metadata",mapOf("path" to path)))).also { check(it.path==path) } }
+        catch(e:MissingArtFile) { null }
+    }
+    fun writeArt(task:AiTask,bytes:ByteArray,previous:Snapshot?)=writeDocument(bytes,previous,artPath(task))
     fun aiMetadata()=snapshot(parse(rpc("files/get_metadata",mapOf("path" to AI_PATH)))).also { check(it.path==AI_PATH) }
     fun syncMetadata():Snapshot {
         val metadata=parse(rpc("files/get_metadata",mapOf("path" to SYNC_PATH)))

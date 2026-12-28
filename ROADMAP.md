@@ -115,3 +115,5 @@ Phase 4A/4B stabilisation awaits Fire TV and Android mobile feedback. Keep autom
 ## 0.21.51 · Hotfix acceptance
 
 The immediate gate is cold startup and repeated navigation on AFTGAZL and Android mobile with existing user data. Verify the single-session provider separately. Await owner feedback before any additional Phase 4 work.
+
+- 0.24.11 · Manual grouped combat artwork and encrypted, owner-approved poster sharing implemented. Three-device review pending.

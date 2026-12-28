@@ -21,7 +21,8 @@ import kotlinx.coroutines.*
 import java.io.File
 
 private var artworkRevision by mutableIntStateOf(0)
-private fun ownedFile(ctx:Context,key:String)=File(ctx.noBackupFilesDir,"combat-selected/"+aiDigest(key))
+internal fun ownedFile(ctx:Context,key:String)=File(ctx.noBackupFilesDir,"combat-selected/"+aiDigest(key))
+internal fun sharedPoster(ctx:Context,key:String)=File(ctx.noBackupFilesDir,"combat-shared/"+aiDigest(key))
 private fun chosenFile(ctx:Context,key:String)=File(ctx.cacheDir,"ai-selected/"+aiDigest(key))
 @Composable internal fun selectedArtwork(key:String):MutableState<String?> {
     val ctx=LocalContext.current.applicationContext
@@ -30,14 +31,15 @@ private fun chosenFile(ctx:Context,key:String)=File(ctx.cacheDir,"ai-selected/"+
         if(!aiKey(ctx).enabled) return@LaunchedEffect
         val file=withContext(Dispatchers.IO) {
             ownedFile(ctx,key).takeIf { key.startsWith("event|") && it.isFile } ?:
+            sharedPoster(ctx,key).takeIf { key.startsWith("event|") && it.isFile } ?:
             chosenFile(ctx,key).takeIf { it.isFile && System.currentTimeMillis()-it.lastModified() in 0..7*DAY_MS }
         }
         state.value=file?.let { it.toURI().toString()+"#"+artworkRevision }
     }
     return state
 }
-private fun saveChoice(ctx:Context,key:String,bytes:ByteArray,manual:Boolean=true):String {
-    val path=if(manual && key.startsWith("event|")) ownedFile(ctx,key) else chosenFile(ctx,key)
+internal fun saveChoice(ctx:Context,key:String,bytes:ByteArray,manual:Boolean=true,shared:Boolean=false):String {
+    val path=if(shared) sharedPoster(ctx,key) else if(manual && key.startsWith("event|")) ownedFile(ctx,key) else chosenFile(ctx,key)
     val dir=requireNotNull(path.parentFile)
     dir.mkdirs()
     val temp=File.createTempFile("choice",".part",dir)
@@ -99,7 +101,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
 }
 
 @Composable internal fun AiAction(task:AiTask,identity:String,event:SportEvent?=null,
-    selected:MutableState<String?>?=null,build:()->AiLookup) {
+    selected:MutableState<String?>?=null,review:Boolean=false,build:()->AiLookup) {
     val ctx=LocalContext.current.applicationContext
     if(!aiKey(ctx).enabled || !aiPrefs(ctx).getBoolean(task.name,false)) return
     val scope=rememberCoroutineScope()
@@ -146,7 +148,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
             finally { busy=false }
         }
     }
-    val label=if(task.artwork) "Find better artwork" else "Find missing information"
+    val label=if(review) "Review or choose artwork" else if(task.artwork) "Find better artwork" else "Find missing information"
     DetailCommand(onClick={ result=null; open=true }) { Text(label) }
     if(!task.artwork) result?.result?.let { fact ->
         if(fact.value!=null) Text(fact.value+" · "+fact.source.orEmpty())
@@ -157,7 +159,9 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
     }
     val previous by produceState<String?>(null,open,identity,task) {
         value=if(open && combat && event!=null) withContext(Dispatchers.IO) {
-            priorCombatPage(AiLocal(ctx).log(),task,event)
+            val local=AiLocal(ctx)
+            local.freeBook().fresh(aiEventKey(event,task),System.currentTimeMillis())?.source?.takeIf { publicAiUrl(it) }
+                ?: priorCombatPage(local.log(),task,event)
         } else null
     }
     if(open) AlertDialog(onDismissRequest={ close() },title={ Text(task.label) },text={
@@ -169,7 +173,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                     job=scope.launch {
                         try {
                             withContext(Dispatchers.IO) {
-                                for(file in listOf(chosenFile(ctx,identity),ownedFile(ctx,identity)))
+                                for(file in listOf(chosenFile(ctx,identity),ownedFile(ctx,identity),sharedPoster(ctx,identity)))
                                     check(!file.exists() || file.delete())
                             }
                             selected.value=null
@@ -181,7 +185,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                     }
                 }) { Text("Restore original sports artwork") }
             } else Text("Checks free sources first. An unresolved lookup sends the public title and date to Google and may use shared credit.")
-            if(result==null || result?.canOverride==true) Text(model.id+" · "+estimate)
+            if(!review && (result==null || result?.canOverride==true)) Text(model.id+" · "+estimate)
             if(busy) {
                 androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(stage+"…")
@@ -235,7 +239,11 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                     try { picker.launch("image/*") }
                     catch(e:android.content.ActivityNotFoundException) { message="No image picker installed on this device" }
                 }) { Text("Choose poster from device") }
-                if(page!=null && result?.result?.source!=page) Text("Previous event source · "+page)
+                if(page!=null && result?.result?.source!=page) {
+                    Text("Previous event source · "+page)
+                    val browser=androidx.compose.ui.platform.LocalUriHandler.current
+                    DetailCommand(onClick={ runCatching { browser.openUri(page) } }) { Text("Open source") }
+                }
                 if(page!=null && preview==null) DetailCommand(enabled=!busy,onClick={
                     busy=true
                     stage="Checking source page for an image"
@@ -243,8 +251,9 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                     job=scope.launch {
                         try {
                             preview=withContext(Dispatchers.IO) { previewCombatPage(page) }
-                            if(preview==null) message="No suitable preview available. The page may be unavailable or have no supported image."
+                            if(preview==null) message="Page loaded · no supported poster image passed the checks."
                         } catch(e:CancellationException) { throw e }
+                        catch(e:AiBlocked) { message=e.reason }
                         catch(e:Exception) { message="Could not load source preview" }
                         finally { busy=false }
                     }
@@ -272,7 +281,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                     }
                 }
             }
-            if(combat && result?.status=="No ready-made poster or banner found" && !busy) {
+            if(combat && !review && result?.status=="No ready-made poster or banner found" && !busy) {
                 Text("Optional Google search for this event only. Sends public matchup, venue and date and may use shared credit.")
                 Text(model.id+" · "+estimate)
                 DetailCommand(onClick={ run(false) }) { Text("Search Google for event art") }
@@ -321,51 +330,3 @@ internal fun upcomingArt(rows:List<SportEvent>,task:AiTask,now:Long)=rows.filter
     it.kind==task.name.lowercase() && it.start>=now && it.phase!="post" &&
         listOf(it.banner,it.thumbnail).all { url -> url.isNullOrBlank() }
 }.distinctBy { aiEventKey(it,task) }.sortedWith(compareBy<SportEvent> { hasCombatPortraits(it) }.thenBy { it.start })
-
-@Composable internal fun UpcomingArtScan(task:AiTask,rows:List<SportEvent>) {
-    val ctx=LocalContext.current.applicationContext
-    if(!aiKey(ctx).enabled || !aiPrefs(ctx).getBoolean(task.name,false)) return
-    val scope=rememberCoroutineScope()
-    var job by remember { mutableStateOf<Job?>(null) }
-    var status by remember { mutableStateOf("") }
-    Column {
-        DetailCommand(onClick={
-            if(job!=null) job?.cancel() else job=scope.launch {
-                try {
-                    status="Checking upcoming events…"
-                    withContext(Dispatchers.IO) {
-                        val targets=upcomingArt(rows,task,System.currentTimeMillis())
-                        var found=0
-                        var failed=0
-                        val local=AiLocal(ctx)
-                        for((index,e) in targets.withIndex()) {
-                            ensureActive()
-                            if(CloudSync.playing || !local.enabled(task) || !aiKey(ctx).enabled) {
-                                status="Stopped · playback or feature disabled"
-                                return@withContext
-                            }
-                            status="Checking ${index+1} of ${targets.size} · $found found"
-                            val lookup=try { eventLookup(ctx,e,task) } catch(error:AiBlocked) {
-                                local.append(AiActivity(System.currentTimeMillis(),task,local.device,true,"Upcoming artwork",
-                                    error.reason,0,null,null,0,null))
-                                failed++
-                                continue
-                            }
-                            val answer=AiEngine.resolve(ctx,lookup,freeOnly=true)
-                            if(answer.result?.value!=null) {
-                                found++
-                                fillBlankCard(ctx,e,answer)
-                            }
-                            else if(answer.status.startsWith("Failed")) failed++
-                            if(index%2==1) delay(1000)
-                        }
-                        status="Checked ${targets.size} · $found found · $failed failed · £0. Open details to review artwork."
-                    }
-                } catch(e:CancellationException) { status="Scan stopped"; throw e }
-                catch(e:Exception) { status="Scan stopped · check Google AI activity" }
-                finally { job=null }
-            }
-        }) { Text(if(job==null) "Check upcoming artwork · free" else "Cancel artwork scan") }
-        if(status.isNotEmpty()) Text(status)
-    }
-}

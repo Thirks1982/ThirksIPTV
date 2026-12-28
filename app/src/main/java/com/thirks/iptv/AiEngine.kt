@@ -191,7 +191,7 @@ internal object AiRest {
 }
 
 internal data class AiLookup(val task:AiTask,val key:String,val prompt:String,val model:AiModel,
-    val free:suspend ()->AiCached?,val validate:suspend (AiReply)->AiCached?)
+    val free:suspend ()->AiCached?,val validate:suspend (AiReply)->AiCached?,val groupKeys:List<String> = emptyList())
 internal data class AiOutcome(val status:String,val result:AiCached?=null,val billing:String="",val canOverride:Boolean=false)
 internal suspend fun resolveLocal(enabled:Boolean,lookup:AiLookup,local:AiCached?):AiOutcome? {
     if(!enabled) throw AiBlocked("Skipped · disabled")
@@ -258,6 +258,8 @@ internal object AiEngine {
                 val remote=AiRemote(ctx)
                 val book=remote.update()
                 book.fresh(q.key,System.currentTimeMillis())?.let { return@withLock AiOutcome("Shared cache",it) }
+                if(q.groupKeys.any { book.fresh(it,System.currentTimeMillis())!=null })
+                    throw AiBlocked("New shared results · refresh free checks before searching")
                 if(!manual && !AUTOMATIC_PAID_ACCEPTED) throw AiBlocked("Skipped · automatic lock")
                 // Avoid a Google request at all when the current snapshot already blocks payment.
                 book.reserve(q.key,local.device,q.task,q.model,System.currentTimeMillis(),manual,override)
@@ -270,6 +272,8 @@ internal object AiEngine {
                 lateinit var hold:AiHold
                 progress("Reserving shared credit")
                 val reserved=remote.update { current ->
+                    if(q.groupKeys.any { current.fresh(it,System.currentTimeMillis())!=null })
+                        throw AiBlocked("Shared results changed · refresh free checks")
                     hold=current.reserve(q.key,local.device,q.task,q.model,System.currentTimeMillis(),manual,override)
                 }
                 lateinit var reply:AiReply
@@ -295,10 +299,17 @@ internal object AiEngine {
                         check(current.rates==reserved.rates && current.holds[hold.id]==hold)
                         val now=System.currentTimeMillis()
                         current.settle(hold,meter ?: AiMeter(0,0,0,0),now)
-                        validated?.takeIf { now<hold.end && it.expires>now }?.let { current.put(q.key,it,now) }
+                        validated?.takeIf { now<hold.end && it.expires>now }?.let { result ->
+                            current.put(q.key,result,now)
+                            if(q.groupKeys.isNotEmpty()) {
+                                val found=result.value?.let { aiJson.fromJson(it,JsonObject::class.java) }
+                                for(id in q.groupKeys) current.put(id,AiCached(result.time,result.expires,null,
+                                    found?.field(id)?.takeIf { publicAiUrl(it) }),now)
+                            }
+                        }
                     }
                 }
-                AiOutcome(lookupOutcome(reply,validated,cost,q.task),validated)
+                AiOutcome(if(q.groupKeys.isNotEmpty()) (if(validated==null) "No readable group result" else "Group search · ${q.groupKeys.size} events") else lookupOutcome(reply,validated,cost,q.task),validated)
             }
         } catch(e:CancellationException) { throw e }
         catch(e:AiBlocked) { outcome=AiOutcome(e.reason,canOverride=e.canOverride) }
@@ -306,7 +317,7 @@ internal object AiEngine {
         catch(e:Exception) { outcome=AiOutcome(aiFailure(e,step)) }
         finally {
             if(owner) synchronized(pending) { pending.remove(q.key) }
-            local.append(AiActivity(start,q.task,local.device,manual,if(override) "Override" else if(q.task.artwork) "Find artwork" else "Missing facts",
+            local.append(AiActivity(start,q.task,local.device,manual,if(q.groupKeys.isNotEmpty()) "Upcoming artwork · ${q.groupKeys.size}"+(if(override) " · override" else "") else if(override) "Override" else if(q.task.artwork) "Find artwork" else "Missing facts",
                 outcome.status,System.currentTimeMillis()-start,model,meter,cost,outcome.result?.source?.takeIf {
                     it in listOf(DB,ESPN,SOCCER,UFCAL,BOXER,"Schedule") || publicAiUrl(it) || ufcPost(it) ||
                         it.matches(Regex("https://www[.]themoviedb[.]org/(tv|movie)/[0-9]+"))

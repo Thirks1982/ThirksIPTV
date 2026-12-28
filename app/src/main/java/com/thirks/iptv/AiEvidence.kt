@@ -286,12 +286,13 @@ internal fun pagePictures(page:org.jsoup.nodes.Document):List<String> {
 }
 
 internal suspend fun previewCombatPage(source:String):ByteArray? {
-    if(!publicAiUrl(source) || CloudSync.playing) return null
+    if(!publicAiUrl(source) || CloudSync.playing) throw AiBlocked("Source unavailable or playback active")
     currentCoroutineContext().ensureActive()
     val images=MetadataRoutes.open(URL(source)).use { c ->
         c.redirects=false
         c.readTimeout=8000
-        if(c.status!=200 || c.responseHeader("Content-Type")?.startsWith("text/html")!=true) return null
+        if(c.status!=200) throw AiBlocked("Source unavailable · HTTP "+c.status)
+        if(c.responseHeader("Content-Type")?.startsWith("text/html")!=true) throw AiBlocked("Source did not return a web page")
         pagePictures(Jsoup.parse(String(c.inputStream.limited(1200000)),source))
     }
     for(url in images) verifiedPicture(url,false,combat=true)?.let { return it }
