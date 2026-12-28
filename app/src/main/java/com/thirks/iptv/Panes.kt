@@ -115,7 +115,7 @@ private val blue: Color get() = Theme.accent
         LazyColumn(mod) {
             item { PaneItem(effective == "*", { setGrp("*"); setChan(null) }, Modifier) { Text("All channels", Modifier.weight(1f), color = Color.White); Text("${channels.size}", color = muted, style = MaterialTheme.typography.labelSmall) } }
             item { PaneItem(effective == "★", { setGrp("★"); setChan(null) }) { Text("★ Favourites", Modifier.weight(1f), color = Color.White) } }
-            items(groups) { g ->
+            items(groups,key={it},contentType={"group"}) { g ->
                 PaneItem(effective == g, { setGrp(g); setChan(null) }, Modifier) {
                     Text(g.ifBlank { "Uncategorised" }, Modifier.weight(1f), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("${counts[g] ?: 0}", color = muted, style = MaterialTheme.typography.labelSmall)
@@ -126,7 +126,7 @@ private val blue: Color get() = Theme.accent
     @Composable fun ChannelList(mod: Modifier) {
         LazyColumn(mod, state = channelState) {
             if (list.isEmpty()) item { Text(if (effective == "★") "No favourite channels yet. Open a channel and tap Favourite." else "No channels here. Check group visibility in Manage groups.", color = muted) }
-            items(list, key = channelKey) { c ->
+            items(list, key = channelKey, contentType={"channel"}) { c ->
                 val sources = qualitySources(c)
                 val preferred = sources.firstOrNull()
                 val result = preferred?.let(qualityResult)
@@ -396,7 +396,7 @@ internal fun homeCardKeys(cards:List<Channel>):List<String> {
     val compact=compactHomeTv()
     val parents=remember(list,series) { val ids=list.mapNotNull{it.item.seriesId.takeIf{v->v.isNotBlank()}}.toSet();series.filter{it.seriesId in ids}.associateBy{it.seriesId} }
     LazyRow(state = homeRowState(), contentPadding = PaddingValues(if(compact) 2.dp else 4.dp), horizontalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 12.dp)) {
-        items(list, key = { Library.id(it.item) }) { w ->
+        items(list, key = { Library.id(it.item) },contentType={"progress"}) { w ->
             var focused by remember { mutableStateOf(false) }
             val shape = RoundedCornerShape(12.dp)
             Column(Modifier.width(if(compact) homeTvLandscapeWidth else (if (wide) 252.dp else 208.dp)*LocalHomeSize.current.scale)

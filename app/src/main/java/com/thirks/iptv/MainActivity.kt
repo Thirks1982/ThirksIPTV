@@ -305,11 +305,15 @@ class MainActivity : ComponentActivity() {
     var focus by remember { mutableStateOf(false) }
     Surface(color=if(focus) Color.White else panel, shape=RoundedCornerShape(16.dp), border=BorderStroke(if(focus) 4.dp else 1.dp, if(focus) blue else Color(0x33FFFFFF)), modifier=Modifier.fillMaxWidth().padding(vertical=3.dp).onFocusChanged { focus=it.isFocused }.clickable(onClick=action)) { Text(label, Modifier.padding(14.dp), color=if(focus) Color.Black else Color.White) }
 }
+private val cardSuffix=Regex("""\s*\((?:19|20)\d{2}\)\s*$""")
+private val cardYear=Regex("""\(((?:19|20)\d{2})\)\s*$""")
+private val cardQuality=Regex("""(?i)^\s*(4K|8K|UHD|FHD|HD|SD|1080P|2160P)\b""")
+private val episodePrefix=Regex("""(?i)^S\d+E\d+\s*""")
 private val vodPrefix=Regex("""(?i)^\s*(?:(?:4K|8K|UHD|FHD|HD|SD|1080P|720P|2160P)(?:-[A-Z0-9]+)?|EN|ENG|UK|US|GB|FR|FRE|DE|GER|IT|ITA|ES|SPA|PT|POR|NL|AR|HI|MULTI|VIP|VOD)\s*[-:|]\s*""")
 fun cleanPosterTitle(name: String): String {
     var title=name.trim()
     repeat(5) { title=title.replace(vodPrefix,"").trim() }
-    return title.replace(Regex("""\s*\((?:19|20)\d{2}\)\s*$"""),"").trim().ifBlank { name }
+    return title.replace(cardSuffix,"").trim().ifBlank { name }
 }
 @Composable fun MediaCard(c: Channel, poster: Boolean, onFocused: ((Channel)->Unit)?=null, home:Boolean=false, displayName:String?=null, modifier: Modifier = Modifier, compactCatalogue:Boolean=false, notInterested:(()->Unit)?=null, action: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
@@ -338,8 +342,8 @@ fun cleanPosterTitle(name: String): String {
             ChannelLogo(c,Modifier.fillMaxWidth().height(48.dp))
         }
         Text(displayName ?: if(poster) cleanPosterTitle(c.name) else LiveIdentity.displayName(c), color=Color.White, fontWeight=FontWeight.SemiBold, maxLines=2, minLines=if(compact) 2 else 1, overflow=TextOverflow.Ellipsis, style=if(compact) MaterialTheme.typography.labelLarge else LocalTextStyle.current, modifier=Modifier.padding(top=if(compact) 3.dp else 6.dp))
-        val year = c.releaseYear?.takeIf { it.length==4 } ?: Regex("""\(((?:19|20)\d{2})\)\s*$""").find(c.name)?.groupValues?.get(1).orEmpty()
-        val quality = if(c.type=="movie") remember(c,MovieQuality.revision){ MovieQuality.summary(c) } else Regex("""(?i)^\s*(4K|8K|UHD|FHD|HD|SD|1080P|2160P)\b""").find(c.name)?.value?.uppercase().orEmpty()
+        val year = c.releaseYear?.takeIf { it.length==4 } ?: cardYear.find(c.name)?.groupValues?.get(1).orEmpty()
+        val quality = if(c.type=="movie") remember(c,MovieQuality.revision){ MovieQuality.summary(c) } else cardQuality.find(c.name)?.value?.uppercase().orEmpty()
         val detail = if(poster) listOf(year,quality,c.rating.takeIf { it.isNotBlank() && it!="0" && it!="0.0" }?.let { "★ $it" }.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ") else c.group.ifBlank { c.type.uppercase() }
         if(detail.isNotBlank()) Text(detail, color=muted, maxLines=if(compact) 2 else 1, overflow=TextOverflow.Ellipsis, style=MaterialTheme.typography.labelSmall)
     }
@@ -527,6 +531,12 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            override fun onEvents(sender:Player,events:Player.Events) {
+                if(events.containsAny(Player.EVENT_TRACKS_CHANGED,Player.EVENT_PLAYBACK_STATE_CHANGED,
+                        Player.EVENT_VIDEO_SIZE_CHANGED,Player.EVENT_RENDERED_FIRST_FRAME,Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                    avBadges=if(player.playbackState==Player.STATE_READY) StreamStats.badges(player) else emptyList()
+                }
+            }
             override fun onRenderedFirstFrame() {
                 liveQuality.rendered()
                 if (startingOnTexture && pendingPrepare == null &&
@@ -764,10 +774,13 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             }
         }
     }
-    LaunchedEffect(player, playing, engine) {
-        streamInfo = ""; avBadges=emptyList()
+    var playerDiagnostics by remember(playing) { mutableStateOf(false) }
+    var diagnostics by remember(playing) { mutableStateOf(false) }
+    LaunchedEffect(player, playing, engine,playerDiagnostics,diagnostics) {
+        streamInfo = ""
         var savedFormat=""
         while (playing != null) {
+            if(playerDiagnostics || diagnostics) {
             streamInfo = try { StreamStats.describe(player) } catch (e: Exception) { CrashDiagnostics.record("Stream statistics", e); "Stream statistics unavailable"; }
             fallbackReason?.let { reason ->
                 val audio=player.currentTracks.groups.filter { it.type==androidx.media3.common.C.TRACK_TYPE_AUDIO }
@@ -779,7 +792,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             }
             val tracks=player.currentTracks.groups.filter{it.type==androidx.media3.common.C.TRACK_TYPE_VIDEO}
             if(player.playbackState==Player.STATE_READY && playing?.type=="live") streamInfo += if(tracks.isEmpty()) " | No video tracks detected" else " | Video: "+tracks.flatMap{g->(0 until g.length).map{i->val f=g.getTrackFormat(i); "${f.sampleMimeType ?: "unknown"} ${f.codecs.orEmpty()} ${f.width}x${f.height} supported=${g.isTrackSupported(i)} selected=${g.isTrackSelected(i)}"}}.joinToString("; ")
-            avBadges=if(player.playbackState==Player.STATE_READY) StreamStats.badges(player) else emptyList()
+            }
             val title=playing
             val video=player.videoFormat
             if (title?.type == "live" && nativeActive) {
@@ -1257,7 +1270,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
         if (playing!=null || footballFocus.active) TvCommand(onClick = { focusSetup = true }) { Text("Football Focus") }
     }
     var liveMenu by remember { mutableStateOf<LiveChannelMenu?>(null) }
-    var playerDiagnostics by remember(playing) { mutableStateOf(false) }
+
     var voiceSeekNote by remember(playing) { mutableStateOf("") }
     var guideTarget by remember { mutableStateOf<String?>(null) }
     var liveReturnFocus by remember { mutableStateOf<String?>(null) }
@@ -1823,7 +1836,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 Column(mod,verticalArrangement=Arrangement.spacedBy(5.dp)) {
                     VideoSurface(Modifier.weight(1f).fillMaxWidth(),controller=true)
                     playing?.let { c ->
-                        var diagnostics by remember(c) { mutableStateOf(false) }
+
                         Row(verticalAlignment=Alignment.CenterVertically) {
                             if(c.type=="live") { ChannelLogo(c,Modifier.size(42.dp)); Spacer(Modifier.width(8.dp)) }
                             PlayerVpnShield()
@@ -2076,7 +2089,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                                 LazyColumn(Modifier.weight(1f)) {
                                     item { PaneItem(category==null,{category=null;showGroups=false}) { Text("All channels") } }
                                     item { PaneItem(category=="★",{category="★";showGroups=false}) { Text("★ Favourites") } }
-                                    items(cats){g->PaneItem(category==g,{category=g;showGroups=false}){Text(g.ifBlank{"Uncategorised"},maxLines=2,overflow=TextOverflow.Ellipsis)}}
+                                    items(cats,key={it},contentType={"category"}){g->PaneItem(category==g,{category=g;showGroups=false}){Text(g.ifBlank{"Uncategorised"},maxLines=2,overflow=TextOverflow.Ellipsis)}}
                                 }
                             }
                         }
@@ -2314,7 +2327,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                                 val progress=remember(shown,Library.progressRevision.intValue){Library.progress()}
                                 androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                                     items(shown) { c ->
-                                        DetailEpisodeCard(episodeNumber(c.name)?.label() ?: "Episode", c.name.replace(Regex("""(?i)^S\d+E\d+\s*"""),""),c.logo,detailsRuntime(c.episodeRuntime.orEmpty()),progress.firstOrNull{it.item.name==c.name && it.item.seriesId==c.seriesId}){open(c)}
+                                        DetailEpisodeCard(episodeNumber(c.name)?.label() ?: "Episode", c.name.replace(episodePrefix,""),c.logo,detailsRuntime(c.episodeRuntime.orEmpty()),progress.firstOrNull{it.item.name==c.name && it.item.seriesId==c.seriesId}){open(c)}
                                     }
                                 }
                             }
@@ -2447,7 +2460,7 @@ private fun HeaderClock(tvLayout: Boolean) {
         if (!foreground) return@LaunchedEffect
         while (true) {
             clock = formatter.format(java.util.Date())
-            delay(15000)
+            delay(60000L-System.currentTimeMillis()%60000L)
         }
     }
     Text(clock, modifier=if(tvLayout) Modifier.offset(x=3.dp,y=(-3).dp) else Modifier, color = VpnGuard.indicator.tint, fontWeight = FontWeight.Medium,

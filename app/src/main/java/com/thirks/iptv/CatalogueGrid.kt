@@ -61,17 +61,16 @@ internal fun ColumnScope.CatalogueGrid(
         if(!enabled || !searching) return@LaunchedEffect
         delay(350)
         state.grid.scrollToItem(0)
-        val requests=kotlinx.coroutines.sync.Semaphore(4)
         coroutineScope {
             urls.forEach { url -> launch {
                 try {
-                    val manifest=requests.withPermit { runInterruptible(Dispatchers.IO) { Stremio.load(url) } }
+                    val manifest=WorkloadCoordinator.interactive { runInterruptible(Dispatchers.IO) { Stremio.load(url) } }
                     val searchable=Stremio.searchCatalogues(Stremio.cats(manifest)).filter {
                         it.type==kind && !Stremio.isHidden(it)
                     }
                     coroutineScope {
                         searchable.forEach { cat -> launch {
-                            try { results[cat]=requests.withPermit { Stremio.searchPage(cat,term) } }
+                            try { results[cat]=WorkloadCoordinator.interactive { Stremio.searchPage(cat,term) } }
                             catch(e:CancellationException) { throw e }
                             catch(e:Exception) { failedSearch++ }
                         } }
@@ -305,7 +304,7 @@ private val groupingLock=kotlinx.coroutines.sync.Mutex()
     val pages=state.pages.toMap()
     val manifests=state.manifests.toMap()
     val version=state.mappingRevision
-    LaunchedEffect(provider,pages,manifests,version) {
+    LaunchedEffect(HomeInputKey(provider),HomeInputKey(pages),HomeInputKey(manifests),version) {
         if(state.knownGroups.isNotEmpty()) delay(250)
         val groups=withContext(Dispatchers.Default) {
             groupingLock.lock()
