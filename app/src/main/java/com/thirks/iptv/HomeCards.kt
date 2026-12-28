@@ -85,7 +85,8 @@ internal fun BoxScope.HomeHeroArtwork(urls: List<String>, wide: Boolean, active:
     val compact=compactHomeTv()
     var index by remember(urls) { mutableIntStateOf(0) }
     var previous by remember { mutableStateOf<MemoryCache.Key?>(null) }
-    val url = urls.getOrNull(index)
+    val unique=remember(urls) { urls.distinct() }
+    val url = unique.getOrNull(index)
     if (url != null) {
         val image = remember(context, url, wide) {
             homeImageRequest(context, url, backdropWidth = if (wide) null else 780)
@@ -96,7 +97,7 @@ internal fun BoxScope.HomeHeroArtwork(urls: List<String>, wide: Boolean, active:
         AsyncImage(image, null, Modifier.matchParentSize(),
             alignment = Alignment.CenterEnd, contentScale = ContentScale.Crop,
             onSuccess = { previous = it.result.memoryCacheKey },
-            onError = { if (active && index < urls.lastIndex) index++ })
+            onError = { if (active && index < unique.lastIndex) index++ })
     }
     Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
         0f to (if(compact) Color(0xFA0A131F) else Color(0xF51A1A20)),
@@ -122,18 +123,11 @@ internal fun HomeRecentChannels(
             delay(30_000)
         }
     }
+    val schedules=guideWindow(if(active) channels else emptyList(),guideRevision,guideSources)
     LazyRow(state = homeRowState(), contentPadding = PaddingValues(if(compact) 2.dp else 4.dp),
         horizontalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 12.dp)) {
         items(channels, key = quality::key) { channel ->
-            val schedule by produceState(emptyList<Prog>(), channel, guideRevision, active) {
-                if (active) {
-                    val sources = guideSources(channel)
-                    value = withContext(Dispatchers.IO) {
-                        sources.firstNotNullOfOrNull { Epg.forChannel(it).takeIf(List<Prog>::isNotEmpty) }
-                            ?: Epg.forChannel(channel)
-                    }
-                }
-            }
+            val schedule=schedules[channel].orEmpty()
             val current = remember(schedule, now) { schedule.firstOrNull { now in it.start until it.stop } }
             val source = playing?.takeIf { quality.key(it) == quality.key(channel) } ?: channel
             val label = liveQualityLabel(source, quality.result(source), quality.hasCurrentFormat(source))
@@ -193,7 +187,7 @@ internal fun HomeFeatured(
                 .padding(horizontal = if(compact) 12.dp else if (wide) 22.dp else 16.dp, vertical = if(compact) 8.dp else 16.dp),
                 verticalArrangement = Arrangement.spacedBy(if(compact) 3.dp else 6.dp)) {
                 if (selected != null) Text(selected.second, color = homeMuted, style = MaterialTheme.typography.labelSmall)
-                val title = channel?.let { cleanPosterTitle(it.name) } ?: "Home"
+                val title = remember(channel) { channel?.let { cleanPosterTitle(it.name) } ?: "Home" }
                 val titleStyle = if(compact) MaterialTheme.typography.headlineSmall else if (wide) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineMedium
                 val titleText: @Composable () -> Unit = {
                     Text(title, style = titleStyle, fontWeight = FontWeight.Bold, color = Color.White,

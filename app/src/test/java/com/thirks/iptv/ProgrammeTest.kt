@@ -25,4 +25,24 @@ class ProgrammeTest {
         assertTrue(filmLines.size>=45)
         repeat(100) { assertTrue(pickLine((0..7).toList())>7) }
     }
+    @Test fun exactEmbedOnly() {
+        val good="https://www.youtube-nocookie.com/embed/abcDE123_-4"
+        assertTrue(allowedTrailer("$good?autoplay=1"))
+        for(url in listOf(good.replace("https","http"),good.replace(".com",".com.evil"),good+"/more",
+                good.replace("www.","evil@www."),good.replace("/embed/","/embed%2F"),"https://evil.example/?next=$good")) {
+            assertFalse(url,allowedTrailer(url))
+        }
+    }
+    @Test fun boundedGuide() {
+        val ids=(0..129).map(Int::toString)
+        val batches=guideBatches(ids+ids)
+        assertEquals(listOf(64,64,2),batches.map { it.size })
+        assertEquals(ids,batches.flatten())
+    }
+    @Test fun closeBeforeExecute() {
+        val exchange=HttpExchange(java.net.URL("https://example.invalid/"))
+        exchange.close()
+        exchange.close()
+        assertThrows(java.io.IOException::class.java) { exchange.status }
+    }
 }

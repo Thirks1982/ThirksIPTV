@@ -16,7 +16,8 @@ import java.util.TimeZone
 
 object Epg {
     private val gson = Gson()
-    private val fmts = HashMap<String, SimpleDateFormat>()
+    private val fmts = ThreadLocal.withInitial { HashMap<String, SimpleDateFormat>() }
+    internal val revision=androidx.compose.runtime.mutableIntStateOf(0)
     private lateinit var file: File
     @Volatile private var db: android.database.sqlite.SQLiteDatabase? = null
     @Volatile private var programmeCount=0
@@ -80,6 +81,7 @@ object Epg {
         }
         metadata(d)
         db=d
+        revision.intValue++
         if(programmeCount>0) status="SQLite guide: ${channelKeys.size} channels, $programmeCount programmes"
         return d
     }
@@ -88,17 +90,38 @@ object Epg {
         appContext=ctx.applicationContext
         Thread { runCatching { ensureDb(ctx.applicationContext) }.onFailure { status="Guide database unavailable; refresh to retry" } }.start()
     }
+    internal fun window(sources:Map<Channel,List<Channel>>):Map<Channel,List<Prog>> {
+        val cache=hot
+        val database=db
+        val keys=sources.values.flatten().flatMap { listOf(norm(it.tvgId),norm("stream:${it.streamId}")) }
+            .filter { it in channelKeys }.distinct()
+        val found=mutableMapOf<String,List<Prog>>()
+        synchronized(cache) { for(key in keys) cache[key]?.let { found[key]=it } }
+        if(database!=null) for(batch in guideBatches(keys.filterNot(found::containsKey))) {
+            val rows=batch.associateWith { mutableListOf<Prog>() }
+            val args=batch.joinToString(",") { "?" }
+            database.rawQuery("SELECT channel,start,stop,title,description FROM programmes WHERE channel IN ($args) ORDER BY channel,start",
+                batch.toTypedArray()).use { cursor ->
+                while(cursor.moveToNext()) rows[cursor.getString(0)]?.add(Prog(cursor.getLong(1),cursor.getLong(2),cursor.getString(3),cursor.getString(4)))
+            }
+            found.putAll(rows)
+            synchronized(cache) { cache.putAll(rows) }
+        }
+        return sources.mapValues { (_,options) ->
+            guideFallback(options,found) { short[it] }
+        }
+    }
     fun forChannel(id:String):List<Prog> {
         val key=norm(id)
         if(key.isBlank() || key !in channelKeys) return emptyList()
         val cache=hot
-        synchronized(cache) {
-            cache[key]?.let{return it}
+        synchronized(cache) { cache[key]?.let{return it} }
+        run {
             val d=db ?: return emptyList()
             val rows=runCatching { d.rawQuery("SELECT start,stop,title,description FROM programmes WHERE channel=? ORDER BY start",arrayOf(key)).use { c ->
                 buildList {while(c.moveToNext()) add(Prog(c.getLong(0),c.getLong(1),c.getString(2),c.getString(3)))}
             } }.getOrDefault(emptyList())
-            cache[key]=rows
+            synchronized(cache) { cache[key]=rows }
             return rows
         }
     }
@@ -113,7 +136,7 @@ object Epg {
     private fun time(s:String?):Long {
         val raw=s?.trim().orEmpty()
         for(pattern in listOf("yyyyMMddHHmmss Z","yyyyMMddHHmmssZ","yyyyMMddHHmmss")) {
-            val f=fmts.getOrPut(pattern){SimpleDateFormat(pattern,Locale.US).apply{isLenient=false;timeZone=TimeZone.getTimeZone("UTC")}}
+            val f=fmts.get()!!.getOrPut(pattern){SimpleDateFormat(pattern,Locale.US).apply{isLenient=false;timeZone=TimeZone.getTimeZone("UTC")}}
             val pos=java.text.ParsePosition(0); val d=f.parse(raw,pos)
             if(d!=null && pos.index==raw.length)return d.time
         };return 0
@@ -133,7 +156,7 @@ object Epg {
     fun fetchShort(c:Channel):Boolean {
         val x=Store.state.xtream ?: return false
         if(c.streamId.isBlank()) return false
-        return short.fetch(c.streamId) {
+        val fetched=short.fetch(c.streamId) {
             val u="${x.host.trim().trimEnd('/')}/player_api.php?username=${URLEncoder.encode(x.user,"UTF-8")}&password=${URLEncoder.encode(x.pass,"UTF-8")}&action=get_short_epg&stream_id=${c.streamId}&limit=12"
             val conn=HttpExchange(URL(u)); conn.connectTimeout=10000; conn.readTimeout=15000
             conn.use {
@@ -144,6 +167,8 @@ object Epg {
                 }
             }
         }
+        if(fetched) revision.intValue++
+        return fetched
     }
     private const val refreshInterval = 6 * 60 * 60_000L
     private val automaticAttempt = java.util.concurrent.atomic.AtomicLong()
@@ -221,6 +246,7 @@ object Epg {
                 programmeCount=n
                 channelKeys=keys
                 updated=stamp
+                revision.intValue++
             }
             status="XMLTV refreshed: ${channelKeys.size} channels, ${count()} programmes"
         }catch(e:Exception){status="XMLTV refresh failed (${e.javaClass.simpleName}); previous guide retained"}

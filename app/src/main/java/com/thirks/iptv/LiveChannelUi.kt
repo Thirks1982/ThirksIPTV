@@ -52,7 +52,7 @@ internal fun LiveChannelDialog(title: String, onDismiss: () -> Unit,
 @Composable
 internal fun RecentLiveGuide(
     channels: List<Channel>, modifier: Modifier, playing: Channel?, quality: LiveQuality,
-    programmes: (Channel) -> List<Prog>, onSelect: (Channel) -> Unit, onHold: (Channel) -> Unit,
+    sources: (Channel) -> List<Channel>, onSelect: (Channel) -> Unit, onHold: (Channel) -> Unit,
     returnFocus: String?, onFocusRestored: () -> Unit
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -62,6 +62,7 @@ internal fun RecentLiveGuide(
             now = System.currentTimeMillis()
         }
     }
+    val schedules=guideWindow(channels,now/60000,sources)
     val listState = rememberLazyListState()
     val rowFocus = remember { FocusRequester() }
     LaunchedEffect(returnFocus) {
@@ -91,7 +92,7 @@ internal fun RecentLiveGuide(
                 items(channels, key = quality::key) { c ->
                     val isPlaying = playing?.let(quality::key) == quality.key(c)
                     val source = playing?.takeIf { isPlaying } ?: c
-                    val schedule = programmes(c)
+                    val schedule = schedules[c].orEmpty()
                     val current = schedule.firstOrNull { now in it.start until it.stop }
                     val next = schedule.filter { it.start >= (current?.stop ?: now) }.minByOrNull(Prog::start)
                     val focus = if (returnFocus == quality.key(c)) Modifier.focusRequester(rowFocus) else Modifier

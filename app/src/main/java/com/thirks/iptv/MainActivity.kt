@@ -2109,7 +2109,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                 })},tick,busy,{work{Store.refreshEpg()}},{selectLive(it, true)},
                     tv=tvLayout,playing=playing?.takeIf{it.type=="live"},onPreview={c->selectLive(c, false)},onStopPreview={stopPlayback()},
                     preview={mod->if(playing?.type=="live") VideoSurface(mod) else Box(mod,contentAlignment=Alignment.Center){Text("OK to preview",style=MaterialTheme.typography.labelMedium,color=muted)}},
-                    groupCommand={TvCommand(onClick={showGroups=true}){Text("Groups: "+when(category){null->"All";"★"->"Favourites";else->category.orEmpty().ifBlank{"Uncategorised"}},maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.widthIn(max=180.dp))}},isFavourite=::isLiveFavourite,onFavourite=::toggleLiveFavourite,programmes=::liveGuide,onChannelActions=::channelActions,channelKey=liveQuality::key,guideTarget=guideTarget,onGuideTargetReached={guideTarget=null; liveReturnFocus=null},previewAlert={ FocusPlayerBanner() }, previewCommands={ playing?.takeIf { it.type == "live" }?.let { FocusPlayerCommands(); LivePlayerCommands(it) } },onManageGroups={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"})
+                    groupCommand={TvCommand(onClick={showGroups=true}){Text("Groups: "+when(category){null->"All";"★"->"Favourites";else->category.orEmpty().ifBlank{"Uncategorised"}},maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.widthIn(max=180.dp))}},isFavourite=::isLiveFavourite,onFavourite=::toggleLiveFavourite,sources=::eligible,onChannelActions=::channelActions,channelKey=liveQuality::key,guideTarget=guideTarget,onGuideTargetReached={guideTarget=null; liveReturnFocus=null},previewAlert={ FocusPlayerBanner() }, previewCommands={ playing?.takeIf { it.type == "live" }?.let { FocusPlayerCommands(); LivePlayerCommands(it) } },onManageGroups={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"})
             }
 
             @Composable fun ColumnScope.GroupsPane() {
@@ -2378,7 +2378,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         if (continueLive.isEmpty()) Text("Recently watched live channels appear here.", color = muted)
                         RecentLiveGuide(continueLive, Modifier.weight(1f),
                             playing?.takeIf { it.type == "live" && liveQuality.isPlayingSource(it) }, liveQuality,
-                            ::liveGuide, { selectLive(it, true) }, ::channelActions,
+                            ::eligible, { selectLive(it, true) }, ::channelActions,
                             liveReturnFocus.takeIf { continueLive.isNotEmpty() }, { liveReturnFocus = null })
                     }
                     "LiveGuide" -> LiveGuidePane()
@@ -2422,7 +2422,7 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
                         val guideChannels = remember(groupRows,tick) { liveRows(groupRows) }
                         GuideScreen(guideChannels,tick,busy,{ work { Store.refreshEpg() } },::choose,
                             tv=tvLayout,onPreview=::choose,isFavourite=::isLiveFavourite,onFavourite=::toggleLiveFavourite,
-                            programmes=::liveGuide,channelKey=liveQuality::key,showPreview=false,groupCommand=groupsButton,
+                            sources=::eligible,channelKey=liveQuality::key,showPreview=false,groupCommand=groupsButton,
                             onChannelActions={ liveMenu=LiveChannelMenu(it,LiveChannelPage.Actions,fullScreen=false) },
                             onManageGroups={ playerChannels=false;groupType="live";groupQuery="";groupReturn=tab;tab="Manage Groups" })
                     }

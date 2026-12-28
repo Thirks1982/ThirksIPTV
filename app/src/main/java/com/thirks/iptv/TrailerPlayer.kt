@@ -91,7 +91,7 @@ fun TrailerPlayer(youtubeId: String, title: String, onUnavailable: (() -> Unit)?
                         domStorageEnabled = true
                         mediaPlaybackRequiresUserGesture = false
                         cacheMode = WebSettings.LOAD_DEFAULT
-                        mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                         userAgentString = userAgentString.replace("; wv", "")
                     }
                     webChromeClient = object : WebChromeClient() {
@@ -112,7 +112,7 @@ fun TrailerPlayer(youtubeId: String, title: String, onUnavailable: (() -> Unit)?
                             request: WebResourceRequest?
                         ): Boolean {
                             val url = request?.url?.toString().orEmpty()
-                            return !url.contains("youtube.com/embed") && !url.contains("youtube-nocookie.com/embed")
+                            return !allowedTrailer(url)
                         }
                     }
 
@@ -167,3 +167,11 @@ fun TrailerPlayer(youtubeId: String, title: String, onUnavailable: (() -> Unit)?
         }
     }
 }
+
+private val embedPath=Regex("/embed/[A-Za-z0-9_-]{11}")
+private val videoHosts=setOf("youtube.com","www.youtube.com","youtube-nocookie.com","www.youtube-nocookie.com")
+internal fun allowedTrailer(raw:String):Boolean = try {
+    val uri=java.net.URI(raw)
+    uri.scheme.equals("https",true) && uri.rawUserInfo==null && uri.port in setOf(-1,443) &&
+        uri.host?.lowercase() in videoHosts && embedPath.matches(uri.rawPath.orEmpty())
+} catch(_:java.net.URISyntaxException) { false }

@@ -27,7 +27,7 @@ import kotlinx.coroutines.delay
     tv:Boolean=false,playing:Channel?=null,onPreview:(Channel)->Unit=play,onStopPreview:()->Unit={},
     preview:@Composable (Modifier)->Unit={ mod -> Box(mod,contentAlignment=Alignment.Center){Text("Press OK to watch")} },
     groupCommand:@Composable ()->Unit={},isFavourite:(Channel)->Boolean = { false },onFavourite:(Channel)->Unit={},onManageGroups:()->Unit={},
-    programmes:(Channel)->List<Prog> = { Epg.forChannel(it) }, previewAlert:@Composable ()->Unit = {}, previewCommands:@Composable RowScope.()->Unit = {},
+    sources:(Channel)->List<Channel> = { listOf(it) }, previewAlert:@Composable ()->Unit = {}, previewCommands:@Composable RowScope.()->Unit = {},
     onChannelActions: (Channel) -> Unit = {}, channelKey: (Channel) -> String = LiveIdentity::source,
     guideTarget: String? = null, onGuideTargetReached: () -> Unit = {}, showPreview: Boolean = true
 ){
@@ -40,9 +40,13 @@ import kotlinx.coroutines.delay
     val fmt=remember{SimpleDateFormat("HH:mm",Locale.UK)}
     val date=remember{SimpleDateFormat("EEE d MMM HH:mm",Locale.UK)}
     val matched=remember(channels,revision,Epg.updated){Epg.matched(channels)}
-    fun nowFor(c: Channel, time: Long) = programmes(c).firstOrNull { it.start <= time && time < it.stop }
+
     val visible=remember(channels,query){channels.filter{it.name.contains(query,true) || LiveIdentity.displayName(it).contains(query,true)}}
     val listState = rememberLazyListState()
+    val first by remember { derivedStateOf { listState.firstVisibleItemIndex/8*8 } }
+    val window=remember(visible,first) { visible.drop(first).take(32) }
+    val schedules=guideWindow(window,revision,sources)
+    fun nowFor(c:Channel,time:Long)=schedules[c].orEmpty().firstOrNull { it.start<=time && time<it.stop }
     val targetFocus = remember { FocusRequester() }
     LaunchedEffect(guideTarget) {
         if (guideTarget != null) {
@@ -61,7 +65,7 @@ import kotlinx.coroutines.delay
     var selected by remember{mutableStateOf<Pair<Channel,Prog>?>(null)}
     var highlighted by remember(channels,start,query){mutableStateOf<Pair<Channel,Prog?>?>(null)}
     var searchOpen by remember{mutableStateOf(false)}
-    val fallback=remember(visible,now,revision,Epg.updated,tv){if(tv) visible.firstOrNull()?.let{it to nowFor(it,now)} else null}
+    val fallback=remember(visible,now,revision,schedules,tv){if(tv) visible.firstOrNull()?.let{it to nowFor(it,now)} else null}
     val active=if(tv) highlighted ?: fallback else null
     var optionsOpen by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(if(tv) 3.dp else 5.dp)){
@@ -121,7 +125,7 @@ import kotlinx.coroutines.delay
                     Row(Modifier.horizontalScroll(scroll)){repeat(6){Text(fmt.format(start+it*1800000L),Modifier.width(unit).padding(6.dp),color=Theme.accent)}}
                 }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=listState,verticalArrangement=Arrangement.spacedBy(if(tv) 2.dp else 3.dp)){
-                    items(visible, key=channelKey){c->
+                    items(visible, key=channelKey,contentType={"timeline"}){c->
                         Row(verticalAlignment=Alignment.CenterVertically){
                             var channelFocus by remember(c){mutableStateOf(false)}
                             Row(Modifier.width(nameWidth).height(rowHeight).then(if (guideTarget == channelKey(c)) Modifier.focusRequester(targetFocus) else Modifier).onFocusChanged{channelFocus=it.isFocused;if(tv && it.isFocused) highlighted=c to nowFor(c,now)}.then(if(tv) Modifier.compactTvFocus(channelFocus, quiet = true, cornerRadius = 6.dp)
@@ -132,7 +136,7 @@ import kotlinx.coroutines.delay
                             }
                             Row(Modifier.horizontalScroll(scroll)){
                                 Box(Modifier.width(timeline).height(rowHeight).background(Theme.base.copy(alpha=0.50f))){
-                                    val timeline=remember(c,revision,start,Epg.updated){programmes(c).filter{it.stop>start && it.start<end}}
+                                    val timeline=remember(c,start,schedules){schedules[c].orEmpty().filter{it.stop>start && it.start<end}}
                                     if(timeline.isEmpty())Text("No programme data",Modifier.padding(8.dp),style=MaterialTheme.typography.labelSmall,color=Color.LightGray)
                                     timeline.forEach{p->
                                         val x=unit*((maxOf(p.start,start)-start)/1800000f)
@@ -163,3 +167,24 @@ import kotlinx.coroutines.delay
     }},confirmButton={TextButton(onClick={optionsOpen=false}){Text("Close")}})
     selected?.let{(c,p)->AlertDialog(onDismissRequest={selected=null},containerColor=Theme.panel.copy(alpha=1f),title={Text(p.title)},text={Text("${LiveIdentity.displayName(c)}\n${date.format(p.start)} – ${fmt.format(p.stop)}\n\n${p.desc.ifBlank{"No description available"}}")},confirmButton={TextButton(onClick={selected=null;play(c)}){Text("Watch channel")}},dismissButton={TextButton(onClick={selected=null}){Text("Close")}})}
 }
+
+internal fun guideBatches(ids:List<String>)=ids.distinct().chunked(64)
+
+@Composable internal fun guideWindow(rows:List<Channel>,revision:Any,sources:(Channel)->List<Channel>):Map<Channel,List<Prog>> {
+    val data by produceState(emptyMap<Channel,List<Prog>>(),rows,revision,Epg.revision.intValue) {
+        val options=rows.associateWith { c -> sources(c)+c }
+        try {
+            value=WorkloadCoordinator.interactive {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Epg.window(options) }
+            }
+        } catch(e:android.database.sqlite.SQLiteException) { CrashDiagnostics.record("Guide window",e) }
+    }
+    return data
+}
+
+internal fun guideFallback(options:List<Channel>,found:Map<String,List<Prog>>,short:(String)->List<Prog>) =
+    options.firstNotNullOfOrNull { c ->
+        found[c.tvgId.trim().lowercase()].orEmpty()
+            .ifEmpty { found["stream:${c.streamId}".trim().lowercase()].orEmpty() }
+            .ifEmpty { short(c.streamId) }.takeIf { it.isNotEmpty() }
+    }.orEmpty()

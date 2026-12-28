@@ -199,8 +199,8 @@ internal fun SportsCentre(live: List<Channel>, startInMyTeams: Boolean, onFootba
         }).sortedBy { it.name }
     }
     val selectedTeam = team
-    val shown = remember(events, selected, section, selectedTeam, favourites, mainEventsOnly, combatTab) {
-        events.filter { match ->
+    val shown by produceState(emptyList<SportEvent>(),events, selected, section, selectedTeam, favourites, mainEventsOnly, combatTab) {
+        value=withContext(Dispatchers.Default) { events.filter { match ->
             (if (section == SportsSection.Ufc || section == SportsSection.Boxing) match.kind == if (section == SportsSection.Ufc) "ufc" else "boxing"
              else (match.kind == "football" || (section == SportsSection.Dashboard || section == SportsSection.Live) && match.kind in setOf("ufc","boxing")) && (match.kind in setOf("ufc","boxing") || section == SportsSection.MyTeams || match.competitionKey() in selected)) &&
                 when {
@@ -210,7 +210,7 @@ internal fun SportsCentre(live: List<Channel>, startInMyTeams: Boolean, onFootba
                     selectedTeam != null && (section == SportsSection.MyTeams) -> Sports.forTeam(match, selectedTeam)
                     else -> true
                 }
-        }.sortedBy { it.start }
+        }.sortedBy { it.start } }
     }
     val rightsEvent = remember(events,competition,centreTab,section) {
         if (section == SportsSection.Competitions && competition != null && centreTab == "TV rights")
