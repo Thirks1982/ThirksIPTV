@@ -307,7 +307,7 @@ internal object AiEngine {
                             if(q.groupKeys.isNotEmpty()) {
                                 val found=result.value?.let { aiJson.fromJson(it,JsonObject::class.java) }
                                 for(id in q.groupKeys) current.put(id,AiCached(result.time,result.expires,null,
-                                    found?.field(id)?.takeIf { publicAiUrl(it) }),now)
+                                    found?.field(id)?.takeIf { combatPageUrl(q.task,it) }),now)
                             }
                         }
                     }
@@ -322,7 +322,7 @@ internal object AiEngine {
             if(owner) synchronized(pending) { pending.remove(q.key) }
             local.append(AiActivity(start,q.task,local.device,manual,if(q.groupKeys.isNotEmpty()) "Upcoming artwork · ${q.groupKeys.size}"+(if(override) " · override" else "") else if(override) "Override" else if(q.task.artwork) "Find artwork" else "Missing facts",
                 outcome.status,System.currentTimeMillis()-start,model,meter,cost,outcome.result?.source?.takeIf {
-                    it in listOf(DB,ESPN,SOCCER,UFCAL,BOXER,"Schedule") || publicAiUrl(it) || ufcPost(it) ||
+                    it in listOf(DB,ESPN,SOCCER,UFCAL,BOXER,"Schedule") || combatPageUrl(q.task,it) || ufcPost(it) ||
                         it.matches(Regex("https://www[.]themoviedb[.]org/(tv|movie)/[0-9]+"))
                 },exchange))
         }

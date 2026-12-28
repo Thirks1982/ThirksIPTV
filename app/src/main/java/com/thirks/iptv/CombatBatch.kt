@@ -16,7 +16,7 @@ internal fun batchSources(events:List<SportEvent>,task:AiTask,data:JsonObject?):
             it.field("title")==combatSearchTitle(e) && it.field("date")==aiDate(e)
         } ?: continue
         val source=row.field("source")
-        if(publicAiUrl(source)) found[aiEventKey(e,task)]=source
+        if(combatPageUrl(task,source)) found[aiEventKey(e,task)]=source
     }
     return found
 }

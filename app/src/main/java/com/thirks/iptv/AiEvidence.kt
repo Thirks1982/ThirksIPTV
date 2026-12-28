@@ -38,8 +38,15 @@ internal fun validAiShape(w:Int,h:Int,poster:Boolean,portrait:Boolean=false):Boo
         else -> w>=640 && ratio in 1.55..2.05
     }
 }
+internal fun boxingPublisherPage(url:String)=
+    publicAiUrl(url,setOf("www.kinoshita-group.co.jp")) &&
+        url.removePrefix("https://www.kinoshita-group.co.jp").startsWith("/news/")
+
+internal fun combatPageUrl(task:AiTask,url:String)=
+    publicAiUrl(url) || (task==AiTask.BOXING && boxingPublisherPage(url))
+
 internal suspend fun verifiedPicture(raw:String,poster:Boolean,portrait:Boolean=false,combat:Boolean=false):ByteArray? {
-    if(!publicAiUrl(raw,imageHosts) || CloudSync.playing) return null
+    if(!publicAiUrl(raw,imageHosts+setOf("www.kinoshita-group.co.jp")) || CloudSync.playing) return null
     currentCoroutineContext().ensureActive()
     return try {
         MetadataRoutes.open(URL(raw)).use { c ->
@@ -149,7 +156,7 @@ internal suspend fun checkEventReply(e:SportEvent,task:AiTask,reply:AiReply,
         return aiResult(null,null)
     if(answer.field("title")!=(if(task.artwork) combatSearchTitle(e) else aiEventTitle(e)) || answer.field("date")!=aiDate(e)) return null
     val source=answer.field("source")
-    if(!publicAiUrl(source) && !(e.kind=="ufc" && task.artwork && ufcPost(source))) return null
+    if(!combatPageUrl(task,source) && !(e.kind=="ufc" && task.artwork && ufcPost(source))) return null
     if(!task.combatArt && reply.sources.take(6).none {
         currentCoroutineContext().ensureActive()
         !CloudSync.playing && resolveCitation(it)==source
@@ -160,7 +167,7 @@ internal suspend fun checkEventReply(e:SportEvent,task:AiTask,reply:AiReply,
 
 private suspend fun verifyPage(e:SportEvent,task:AiTask,source:String,answer:com.google.gson.JsonObject):AiCached? {
     currentCoroutineContext().ensureActive()
-    if(CloudSync.playing || !publicAiUrl(source)) return null
+    if(CloudSync.playing || !combatPageUrl(task,source)) return null
     val page=MetadataRoutes.open(URL(source)).use { c ->
         c.redirects=false
         if(c.status!=200 || c.responseHeader("Content-Type")?.startsWith("text/html")!=true) return null
@@ -271,11 +278,17 @@ internal fun priorCombatPage(rows:List<AiActivity>,task:AiTask,event:SportEvent)
     val title=combatSearchTitle(event)
     val date=aiDate(event)
     return rows.firstNotNullOfOrNull { row ->
-        val url=row.citation ?: return@firstNotNullOfOrNull null
-        if(row.task!=task || !publicAiUrl(url)) return@firstNotNullOfOrNull null
-        val text=row.exchange?.response ?: return@firstNotNullOfOrNull null
-        val answer=runCatching { com.google.gson.JsonParser.parseString(text).asJsonObject }.getOrNull()
-        url.takeIf { answer?.field("title")==title && answer.field("date")==date }
+        if(row.task!=task) return@firstNotNullOfOrNull null
+        val exchange=row.exchange ?: return@firstNotNullOfOrNull null
+        val saved=runCatching { com.google.gson.JsonParser.parseString(exchange.response).asJsonObject }.getOrNull()
+        val original=if(row.citation==null && task==AiTask.BOXING) {
+            exchange.sessionId?.let(SessionReplies::read)?.let { body ->
+                runCatching { AiRest.parse(body,AiModel.SEARCH).result }.getOrNull()
+            }
+        } else null
+        val answer=original ?: saved ?: return@firstNotNullOfOrNull null
+        val url=row.citation ?: answer.field("source")
+        url.takeIf { combatPageUrl(task,it) && answer.field("title")==title && answer.field("date")==date }
     }
 }
 
@@ -285,11 +298,11 @@ internal fun pagePictures(page:org.jsoup.nodes.Document):List<String> {
     val posters=page.select("img[alt],img[class]").toList().filter {
         Regex("poster|key.art|event.hero",RegexOption.IGNORE_CASE).containsMatchIn(it.attr("alt")+" "+it.className())
     }.map { it.absUrl("src") }
-    return (posters+meta).filter { publicAiUrl(it,imageHosts) }.distinct().take(3)
+    return (posters+meta).filter { publicAiUrl(it,imageHosts+setOf("www.kinoshita-group.co.jp")) }.distinct().take(3)
 }
 
-internal suspend fun previewCombatPage(source:String):ByteArray? {
-    if(!publicAiUrl(source) || CloudSync.playing) throw AiBlocked("Source unavailable or playback active")
+internal suspend fun previewCombatPage(source:String,task:AiTask):ByteArray? {
+    if(!combatPageUrl(task,source) || CloudSync.playing) throw AiBlocked("Source unavailable or playback active")
     currentCoroutineContext().ensureActive()
     if(Regex("\\.(jpe?g|png|webp)$",RegexOption.IGNORE_CASE).containsMatchIn(source))
         return verifiedPicture(source,false,combat=true)

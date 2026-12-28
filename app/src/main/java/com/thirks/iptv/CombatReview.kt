@@ -125,7 +125,7 @@ import kotlinx.coroutines.sync.withLock
             val reports=labels.toMutableMap()
             for(e in targets) {
                 val id=aiEventKey(e,task)
-                val url=found?.field(id)?.takeIf { publicAiUrl(it) }
+                val url=found?.field(id)?.takeIf { combatPageUrl(task,it) }
                 if(url!=null) count++
                 local.rememberFree(id,AiCached(result.time,result.expires,null,url))
                 reports[combatKey(e)]=if(url==null) "No matching source" else "Source ready for review"

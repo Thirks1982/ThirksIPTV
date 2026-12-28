@@ -178,7 +178,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
             val now=System.currentTimeMillis()
             val eventKey=aiEventKey(event,task)
             (local.freeBook().fresh(eventKey,now) ?: local.book().fresh(eventKey,now))
-                ?.source?.takeIf { publicAiUrl(it) }
+                ?.source?.takeIf { combatPageUrl(task,it) }
                 ?: priorCombatPage(local.log(),task,event)
         } else null
     }
@@ -265,13 +265,13 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                 if(response.billing.isNotBlank()) Text(response.billing)
                 if(!task.artwork) response.result?.value?.let { Text(it) }
                 response.result?.source?.let { source ->
-                    if(combat && response.result.value==null && (publicAiUrl(source) || ufcPost(source))) {
+                    if(combat && response.result.value==null && (combatPageUrl(task,source) || ufcPost(source))) {
                         Text("Possible source only · artwork or reuse permission unverified")
                     }
                     Text(source)
                 }
             }
-            val page=result?.result?.takeIf { it.value==null }?.source?.takeIf { publicAiUrl(it) } ?: previous
+            val page=result?.result?.takeIf { it.value==null }?.source?.takeIf { combatPageUrl(task,it) } ?: previous
             if(combat) {
                 DetailCommand(enabled=!busy,onClick={
                     try { picker.launch("image/*") }
@@ -286,7 +286,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                     message=""
                     job=scope.launch {
                         try {
-                            preview=withContext(Dispatchers.IO) { previewCombatPage(page) }
+                            preview=withContext(Dispatchers.IO) { previewCombatPage(page,task) }
                             if(preview==null) message="Page loaded · no supported poster image passed the checks."
                         } catch(e:CancellationException) { throw e }
                         catch(e:AiBlocked) { message=e.reason }

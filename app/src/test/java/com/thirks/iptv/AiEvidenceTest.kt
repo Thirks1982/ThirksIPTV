@@ -107,6 +107,33 @@ class AiEvidenceTest {
             assertTrue(l>=0 && t>=0 && r<=800 && b<=1200 && l<r && t<b)
         }
     }
+    @Test fun kinoshitaNewsIsScopedToBoxing() {
+        val url="https://www.kinoshita-group.co.jp/news/2026/12/14_11000010996.html"
+        assertTrue(combatPageUrl(AiTask.BOXING,url))
+        assertFalse(combatPageUrl(AiTask.CHANNEL,url))
+        assertFalse(combatPageUrl(AiTask.UFC,url))
+        assertFalse(combatPageUrl(AiTask.BOXING,url+"?token=private"))
+        assertFalse(combatPageUrl(AiTask.BOXING,"https://www.kinoshita-group.co.jp/account/"))
+    }
+    @Test fun rejectedBoxingPageCanBeRecoveredFromCurrentSession() {
+        val event=SportEvent("boxing:1","Antonio Vargas","Tenshin Nasukawa","Vargas vs Nasukawa","Boxing","boxing",1800057600000L)
+        val url="https://www.kinoshita-group.co.jp/news/2026/12/14_11000010996.html"
+        val answer=com.google.gson.JsonObject().apply {
+            addProperty("title",combatSearchTitle(event))
+            addProperty("date",aiDate(event))
+            addProperty("source",url)
+        }
+        val body=aiJson.toJson(mapOf("candidates" to listOf(mapOf("finishReason" to "STOP",
+            "content" to mapOf("parts" to listOf(mapOf("text" to answer.toString())))))))
+        SessionReplies.keep("boxing-recovery",body,"dummy-credential")
+        try {
+            val row=AiActivity(1,AiTask.BOXING,"test",true,"Find artwork","Rejected",1,AiModel.SEARCH,null,null,null,
+                AiExchange("test","LOW",AiRates(),1,sessionId="boxing-recovery"))
+            assertEquals(url,priorCombatPage(listOf(row),AiTask.BOXING,event))
+            assertNull(priorCombatPage(listOf(row),AiTask.BOXING,event.copy(start=event.start+DAY_MS)))
+        } finally { SessionReplies.clear() }
+    }
+
     @Test fun provenanceAndShape() {
         assertTrue(publicAiUrl("https://www.ufc.com/event/fight"))
         for(url in listOf("http://www.ufc.com/event","https://www.ufc.com.evil.test/event","https://www.ufc.com/event?key=test",

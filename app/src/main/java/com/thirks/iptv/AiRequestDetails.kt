@@ -53,7 +53,7 @@ internal fun safeAnswer(data:JsonObject?):String {
         val permitted=when(name) {
             "missing" -> item.isBoolean
             "id" -> item.isNumber && value.matches(Regex("[1-9][0-9]{0,8}"))
-            "source" -> ufcPost(value) || publicAiUrl(value) && !privateText.containsMatchIn(value.substringAfter("://").substringAfter('/'))
+            "source" -> ufcPost(value) || boxingPublisherPage(value) || publicAiUrl(value) && !privateText.containsMatchIn(value.substringAfter("://").substringAfter('/'))
             else -> item.isString && safeAiText(value) && !privateText.containsMatchIn(value)
         }
         if(permitted) clean.add(name,item)
