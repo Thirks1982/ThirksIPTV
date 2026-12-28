@@ -89,3 +89,6 @@ Independent Sync AI results toggle, default on when AI and Dropbox sync enabled.
 
 ### 0.24.5 combat artwork acceptance
 Find better artwork starts with a free preview. Check that restoring the original Sports artwork clears a previous title card across details and lists. Verify the local banner with and without exact TheSportsDB headliner matches. Preview and restore must leave the ledger unchanged. Only the separate optional Google action can request paid source discovery for one event. No image generation. A completed missing response with unreported searches keeps the hold until billing reconciliation. Check on phone and Fire TV before acceptance.
+
+### 0.24.6 combat poster discovery
+Manual combat artwork discovery uses the sport and matchup first. Public card names, venue and UTC date help verify identity. One optional Gemini call may use multiple billable searches. Free previews include permitted TheSportsDB posters. A grounded promoter page or UFC post can appear as an unverified source link. This does not grant permission to reuse its images. Web image extraction still requires image-specific CC0 evidence, identity and date checks, and validated landscape or portrait image data. Defaults and billing holds unchanged. Verify UFC and boxing on device with free preview first.

@@ -275,6 +275,7 @@ internal object AiEngine {
                     missing && cost==null -> "No matching result · search cost unknown · check Budget adjustments"
                     cost==null -> "Unknown usage · reconcile"
                     validated==null -> "Rejected · insufficient evidence"
+                    validated.value==null && validated.source!=null -> "Source only · no reusable artwork verified"
                     validated.value==null -> "No result"
                     else -> "Verified"
                 },validated)

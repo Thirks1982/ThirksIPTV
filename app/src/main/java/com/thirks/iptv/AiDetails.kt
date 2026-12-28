@@ -131,7 +131,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                     val candidates=mutableListOf<AiPicture>()
                     if(task.artwork && !CloudSync.playing && aiKey(ctx).enabled && AiLocal(ctx).enabled(task)) {
                         response.result?.value?.split('|')?.take(3)?.forEach { url ->
-                            verifiedPicture(url,event==null)?.let { candidates+=AiPicture(it,response.result.source.orEmpty()) }
+                            verifiedPicture(url,event==null,combat=event!=null)?.let { candidates+=AiPicture(it,response.result.source.orEmpty()) }
                         }
                         if(event!=null && candidates.isEmpty() && free) candidates+=localBanner(ctx,event)
                     }
@@ -156,7 +156,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
     if(open) AlertDialog(onDismissRequest={ close() },title={ Text(task.label) },text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             if(combat) {
-                Text("Check free sources and preview a local banner first. Google can search for an openly licensed event banner. It cannot generate an image here.")
+                Text("Check free sources and preview a local banner first. Google can search for official posters and banners. It cannot generate an image here.")
                 if(selected?.value!=null) DetailCommand(enabled=!busy,onClick={
                     busy=true
                     job=scope.launch {
@@ -184,12 +184,19 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                 if(response.billing.isNotBlank()) Text(response.billing)
                 if(response.status=="Monthly budget") Text("This request would exceed £0.50 this month. Confirm only to override the monthly limit for this request.")
                 if(!task.artwork) response.result?.value?.let { Text(it) }
-                response.result?.source?.let { Text(it) }
+                response.result?.source?.let { source ->
+                    if(combat && response.result.value==null && (publicAiUrl(source) || ufcPost(source))) {
+                        Text("Possible source only · artwork or reuse permission unverified")
+                        val browser=androidx.compose.ui.platform.LocalUriHandler.current
+                        DetailCommand(onClick={ runCatching { browser.openUri(source) } }) { Text("Open source") }
+                    }
+                    Text(source)
+                }
             }
             if(combat && result?.status=="No free artwork found" && !busy) {
-                Text("Optional Google search for this event only. Sends title and date and may use shared credit.")
+                Text("Optional Google search for this event only. Sends public matchup, venue and date and may use shared credit.")
                 Text(model.id+" · "+estimate)
-                DetailCommand(onClick={ run(false) }) { Text("Search Google for a banner") }
+                DetailCommand(onClick={ run(false) }) { Text("Search Google for event art") }
             }
             choices.forEach { picture ->
                 AsyncImage(model=picture.data,contentDescription=picture.source,contentScale=ContentScale.Fit,
@@ -227,7 +234,7 @@ internal suspend fun fillBlankCard(ctx:Context,event:SportEvent,answer:AiOutcome
     val url=answer.result?.value ?: return
     val key=combatKey(event)
     if(chosenFile(ctx,key).exists()) return
-    val bytes=verifiedPicture(url,false) ?: return
+    val bytes=verifiedPicture(url,false,combat=true) ?: return
     currentCoroutineContext().ensureActive()
     if(!chosenFile(ctx,key).exists()) saveChoice(ctx,key,bytes)
 }

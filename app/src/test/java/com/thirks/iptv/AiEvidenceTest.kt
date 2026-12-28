@@ -19,6 +19,22 @@ class AiEvidenceTest {
         assertNull(channel("$proof not confirmed"))
         assertNull(channel("Generic UK rights TV TNT Sports 1"))
     }
+    @Test fun combatDiscoveryAndReuseAreSeparate() {
+        val event=SportEvent("a","Rodriguez","Garcia","UFC Fight Night: Rodriguez vs. Garcia","UFC","ufc",1800057600000L)
+        val prompt=combatPrompt(event)
+        assertTrue(prompt.contains("UFC Rodriguez vs Garcia official poster"))
+        assertEquals(prompt,safePrompt(prompt))
+        assertFalse(listOf("Fight Night","CC0","landscape").any { prompt.contains(it) })
+        assertTrue(combatPrompt(event.copy(kind="boxing")).contains("Boxing Rodriguez vs Garcia"))
+        assertTrue(matchesCombatFigure(event,"Garcia v Rodriguez "+aiDate(event)))
+        assertFalse(matchesCombatFigure(event,"Garcia v Smith "+aiDate(event)))
+        assertFalse(matchesCombatFigure(event,"Garcia v Rodriguez 2020-01-01"))
+        assertTrue(combatShape(800,1000))
+        assertTrue(combatShape(1280,720))
+        assertFalse(combatShape(100,125))
+        assertTrue(ufcPost("https://x.com/ufc/status/123456789123"))
+        assertFalse(ufcPost("https://x.com/fan/status/123456789123"))
+    }
     @Test fun provenanceAndShape() {
         assertTrue(publicAiUrl("https://www.ufc.com/event/fight"))
         for(url in listOf("http://www.ufc.com/event","https://www.ufc.com.evil.test/event","https://www.ufc.com/event?key=test",
