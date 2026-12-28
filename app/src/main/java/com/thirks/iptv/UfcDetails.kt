@@ -105,8 +105,8 @@ internal fun UfcFightDetails(entry: SportEvent, find: () -> Unit, close: () -> U
     val choice=selectedArtwork(artKey)
     @Composable fun artwork(modifier:Modifier) {
         val local=choice.value
-        if(local!=null) coil.compose.AsyncImage(local,event.title,modifier,contentScale=ContentScale.Fit)
-        else SportImage(event,SportShape.Landscape,hideScores=ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false),active=true,modifier=modifier)
+        if(local!=null) FlexibleFightImage(local,event.title,modifier,if(tv) 112 else 240)
+        else SportImage(event,SportShape.Landscape,hideScores=ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false),active=true,modifier=modifier.height(if(tv) 100.dp else 190.dp))
     }
     val browser = androidx.compose.ui.platform.LocalUriHandler.current
     val hideScores = ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false)
@@ -123,13 +123,13 @@ internal fun UfcFightDetails(entry: SportEvent, find: () -> Unit, close: () -> U
                     DetailCommand(onClick = find) { Text("Where to watch") }
                 }
                 if(tv) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    artwork(Modifier.width(sportsDp(tv,220,210)).height(sportsDp(tv,190,100)))
+                    artwork(Modifier.width(sportsDp(tv,220,210)))
                     Column(Modifier.weight(1f)) {
                         Text(event.title,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
                         Text(listOfNotNull(event.liveStatus.takeIf { it.isNotBlank() },event.venue,event.league.takeIf { it!=event.title }).joinToString(" · "),style=MaterialTheme.typography.labelMedium)
                     }
                 } else {
-                    artwork(Modifier.fillMaxWidth().height(190.dp))
+                    artwork(Modifier.fillMaxWidth())
                     Text(event.title,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
                     Text(listOfNotNull(event.liveStatus.takeIf { it.isNotBlank() },event.venue,event.league.takeIf { it!=event.title }).joinToString(" · "),style=MaterialTheme.typography.labelMedium)
                 }

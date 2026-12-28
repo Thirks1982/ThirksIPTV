@@ -17,7 +17,7 @@ internal fun artPath(task:AiTask):String {
 internal fun posterId(e:SportEvent)=aiDigest(combatKey(e)+"|"+combatSearchTitle(e).lowercase())
 
 // Strip EXIF and bound both decode memory and the size of the encrypted document.
-private fun posterBitmap(data:ByteArray):Bitmap {
+internal fun posterBitmap(data:ByteArray):Bitmap {
     val opts=BitmapFactory.Options().apply { inJustDecodeBounds=true }
     BitmapFactory.decodeByteArray(data,0,data.size,opts)
     require(combatShape(opts.outWidth,opts.outHeight))

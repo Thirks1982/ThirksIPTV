@@ -7,10 +7,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.withLock
 
@@ -156,6 +154,12 @@ import kotlinx.coroutines.sync.withLock
                     Text("One Gemini request for ${batch.size} of ${unresolved.size} unresolved events. Public matchups and dates only. Multiple searches may be billed.")
                     if(confirm=="paid" || confirm=="override") {
                         Text(estimate)
+                        val prompt=remember(batch) { batchPrompt(batch) }
+                        var showPrompt by remember(batch) { mutableStateOf(false) }
+                        DetailCommand(onClick={ showPrompt=!showPrompt }) {
+                            Text(if(showPrompt) "Hide prompt" else "Preview prompt · free")
+                        }
+                        if(showPrompt) Text(prompt)
                         DetailCommand(onClick={ search(confirm=="override") }) {
                             Text(if(confirm=="override") "Confirm one paid override" else "Confirm one group request")
                         }
@@ -169,7 +173,7 @@ import kotlinx.coroutines.sync.withLock
                         value=withContext(Dispatchers.IO) { ownedFile(ctx,id).isFile }
                     }
                     Text(if(manual) "Selected on this device" else labels[id].orEmpty())
-                    selected.value?.let { AsyncImage(it,event.title,Modifier.fillMaxWidth().height(160.dp),contentScale=ContentScale.Fit) }
+                    selected.value?.let { FlexibleFightImage(it,event.title,Modifier.fillMaxWidth(),320) }
                     Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                         DetailCommand(enabled=index>0,onClick={ confirm=""; index-- }) { Text("Previous") }
                         DetailCommand(enabled=index<list.lastIndex,onClick={ confirm=""; index++ }) { Text("Next") }

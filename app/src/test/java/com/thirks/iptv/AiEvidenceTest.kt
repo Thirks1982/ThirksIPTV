@@ -47,6 +47,15 @@ class AiEvidenceTest {
         assertFalse(matchesCombatFigure(event,"Garcia v Rodriguez 2020-01-01"))
         assertTrue(combatShape(800,1000))
         assertTrue(combatShape(1280,720))
+        assertTrue(combatShape(1280,853))
+        assertTrue(combatShape(1200,800))
+        assertTrue(combatShape(1000,1000))
+        assertTrue(combatShape(1200,900))
+        assertFalse(combatShape(3000,480))
+        assertTrue(combatShape(1280,854))
+        assertFalse(validAiShape(1280,853,false))
+        assertFalse(combatShape(300,200))
+        assertFalse(combatShape(4800,3200))
         assertFalse(combatShape(100,125))
         assertTrue(ufcPost("https://x.com/ufc/status/123456789123"))
         assertFalse(ufcPost("https://x.com/fan/status/123456789123"))
@@ -75,6 +84,16 @@ class AiEvidenceTest {
             data.addProperty("title",combatSearchTitle(event))
             data.addProperty("source","https://private.example/key")
             assertNull(checkEventReply(event,task,reply) { _,_,_,_ -> error("unsafe URL") })
+        }
+    }
+    @Test fun posterFramingPreservesBoundsAndDirection() {
+        assertEquals(listOf(0,0,1280,853),PosterFrame().window(1280,853))
+        assertEquals(listOf(0,66,1280,786),PosterFrame(wide=true).window(1280,853))
+        val frame=PosterFrame(200)
+        assertTrue(frame.move(1,0).window(1280,853)[0]<frame.window(1280,853)[0])
+        for(x in -5..5) for(y in -5..5) {
+            val (l,t,r,b)=PosterFrame(300,x,y,true).window(800,1200)
+            assertTrue(l>=0 && t>=0 && r<=800 && b<=1200 && l<r && t<b)
         }
     }
     @Test fun provenanceAndShape() {
