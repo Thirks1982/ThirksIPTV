@@ -92,3 +92,6 @@ Find better artwork starts with a free preview. Check that restoring the origina
 
 ### 0.24.6 combat poster discovery
 Manual combat artwork discovery uses the sport and matchup first. Public card names, venue and UTC date help verify identity. One optional Gemini call may use multiple billable searches. Free previews include permitted TheSportsDB posters. A grounded promoter page or UFC post can appear as an unverified source link. This does not grant permission to reuse its images. Web image extraction still requires image-specific CC0 evidence, identity and date checks, and validated landscape or portrait image data. Defaults and billing holds unchanged. Verify UFC and boxing on device with free preview first.
+
+### 0.24.7 delayed generation
+Gemini generation POSTs have a 90-second total deadline and read timeout. Model checks and shared HTTP defaults are unchanged. Require at least 105 seconds left on the 180-second lease before sending. Never replay an uncertain POST. Missing usage retains the reservation for owner reconciliation. A free poster miss may still have a local portrait composition. Test cancellation and slow grounded search on device. A longer timeout does not guarantee usable artwork.

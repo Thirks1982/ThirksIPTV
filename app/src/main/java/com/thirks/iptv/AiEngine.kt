@@ -64,7 +64,7 @@ internal fun aiFailure(e:Exception,step:String):String=when(e) {
     is AiBlocked -> e.reason
     is SyncConflict -> "Dropbox revision conflict · sync again before retrying"
     is CloudFailure -> e.safe
-    is java.net.SocketTimeoutException -> "$step · timed out"
+    is java.io.InterruptedIOException -> "$step · timed out"
     is java.io.IOException -> "$step · network or storage unavailable"
     else -> "$step · failed"
 }
@@ -139,9 +139,15 @@ internal object AiRest {
         return AiReply(meter,result,sources,grounding?.getAsJsonObject("searchEntryPoint")?.get("renderedContent")?.asString,
             candidate?.field("finishReason")?.takeIf { it in setOf("STOP","MAX_TOKENS","SAFETY","RECITATION","OTHER","BLOCKLIST","PROHIBITED_CONTENT","MALFORMED_FUNCTION_CALL") })
     }
-    private suspend fun send(req:Request):String=suspendCancellableCoroutine { continuation ->
-        val call=SharedHttp.client().newBuilder().followRedirects(false).retryOnConnectionFailure(false)
-            .callTimeout(35,TimeUnit.SECONDS).build().newCall(req)
+    const val GENERATION_SECONDS=90L
+
+    internal suspend fun send(req:Request):String=suspendCancellableCoroutine { continuation ->
+        val client=SharedHttp.client().newBuilder().followRedirects(false).retryOnConnectionFailure(false)
+        // The inherited 10 s socket read can end a grounded search before the call deadline.
+        if(req.method=="POST") client.readTimeout(GENERATION_SECONDS,TimeUnit.SECONDS)
+            .callTimeout(GENERATION_SECONDS,TimeUnit.SECONDS)
+        else client.callTimeout(35,TimeUnit.SECONDS)
+        val call=client.build().newCall(req)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object:Callback {
             override fun onFailure(call:Call,e:java.io.IOException)=continuation.resumeWithException(e)
@@ -227,7 +233,7 @@ internal object AiEngine {
                 }
                 ensureActive()
                 allowed()
-                if(freeOnly) return@withLock AiOutcome("No free artwork found")
+                if(freeOnly) return@withLock AiOutcome("No ready-made poster or banner found")
                 progress("Checking shared Dropbox cache")
                 val remote=AiRemote(ctx)
                 val book=remote.update()
@@ -250,11 +256,11 @@ internal object AiEngine {
                 try {
                     ensureActive()
                     allowed()
-                    require(credentials.read()==key && System.currentTimeMillis() in hold.start until hold.end-40000)
+                    require(credentials.read()==key && System.currentTimeMillis() in hold.start until hold.end-TimeUnit.SECONDS.toMillis(AiRest.GENERATION_SECONDS+15))
                     exchange=AiExchange(safePrompt(q.prompt),AI_THINKING,reserved.rates,hold.estimate)
                     model=q.model
                     cost=null
-                    progress("Requesting Google AI artwork or information")
+                    progress("Waiting for Google AI · up to ${AiRest.GENERATION_SECONDS}s · no automatic retry")
                     val reply=AiRest.generate(key,q.model,q.prompt)
                     missing=reply.reportedMissing()
                     meter=reply.meter
@@ -294,7 +300,7 @@ internal object AiEngine {
         }
         outcome.copy(billing=when {
             model==null -> "No generation request · £0"
-            cost==null -> "Google request attempted · cost unknown. Check billing before retrying."
+            cost==null -> "Cost unknown · reservation retained. Check Google billing before confirming the charge in Google AI → Budget adjustments."
             else -> "Google usage estimate "+pounds(cost)
         })
     }

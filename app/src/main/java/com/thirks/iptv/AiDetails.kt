@@ -193,7 +193,7 @@ private suspend fun localBanner(ctx:Context,event:SportEvent):AiPicture {
                     Text(source)
                 }
             }
-            if(combat && result?.status=="No free artwork found" && !busy) {
+            if(combat && result?.status=="No ready-made poster or banner found" && !busy) {
                 Text("Optional Google search for this event only. Sends public matchup, venue and date and may use shared credit.")
                 Text(model.id+" · "+estimate)
                 DetailCommand(onClick={ run(false) }) { Text("Search Google for event art") }
