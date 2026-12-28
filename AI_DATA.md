@@ -1,5 +1,9 @@
 # Gemini AI enrichment — research handover (23 December 2026)
 
+## 0.24.4 activity details
+
+Expand Request, response and costs on an individual activity entry. New generation attempts capture the public prompt, requested thinking level, model, sanitised structured answer, finish reason where available, original hold and estimated GBP by component at request-time rates. Missing search usage leaves the total unknown. Older rows retain only the fields originally saved. No raw payloads, internal thought text or search HTML. Expanded exchanges stay in the bounded 150-entry device log, excluded from export and Dropbox. Clearing activity leaves the ledger intact. Verify long prompts and remote focus on Fire TV.
+
 ## 0.24.3 setup verification
 
 Check AI setup reads the shared ledger and checks both model endpoints without generation, reservation or credit changes. A successful model list alone does not verify shared budget access. Link Dropbox and save the backup passphrase on each device. Only initialise the document on first setup. Sync before entering opening credit once. An uncertain write needs confirmation by a fresh sync before another adjustment. Set exact remaining balance appends only the difference and preserves monthly spend. Repeating an unchanged balance has no effect. Setup and lookup errors show the failing step without logging server payloads.
