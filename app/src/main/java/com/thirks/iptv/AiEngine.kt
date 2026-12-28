@@ -43,7 +43,7 @@ internal class AiLocal(ctx:Context) {
         }
         prefs.edit().putString("log",aiJson.toJson(rows)).commit()
     }
-    fun clear()=synchronized(lock) { prefs.edit().remove("log").commit() }
+    fun clear()=synchronized(lock) { SessionReplies.clear(); prefs.edit().remove("log").commit() }
     companion object { private val lock=Any() }
 }
 
@@ -173,7 +173,7 @@ internal object AiRest {
             info.getAsJsonArray("supportedGenerationMethods")?.any { it.asString=="generateContent" }!=true)
             throw AiBlocked(model.id+" · generateContent unavailable for this key")
     }
-    suspend fun generate(key:String,model:AiModel,prompt:String):AiReply {
+    suspend fun generate(key:String,model:AiModel,prompt:String,sessionId:String):AiReply {
         require(prompt.toByteArray().size<=3500)
         val data=mutableMapOf<String,Any>("contents" to listOf(mapOf("parts" to listOf(mapOf("text" to prompt)))),
             "generationConfig" to mapOf("maxOutputTokens" to 2048,"responseMimeType" to "application/json",
@@ -184,7 +184,9 @@ internal object AiRest {
             override fun isOneShot()=true
             override fun writeTo(sink:BufferedSink) { sink.writeUtf8(aiJson.toJson(data)) }
         }
-        return parse(send(request(key,model,":generateContent").post(body).build()),model)
+        val response=send(request(key,model,":generateContent").post(body).build())
+        SessionReplies.keep(sessionId,response,key)
+        return parse(response,model)
     }
 }
 
@@ -202,13 +204,14 @@ internal fun AiReply.reportedMissing():Boolean {
     return finish=="STOP" && data.keySet()==setOf("missing") && data["missing"].toString()=="true"
 }
 
-internal fun lookupOutcome(reply:AiReply,validated:AiCached?,cost:Long?):String {
+internal fun lookupOutcome(reply:AiReply,validated:AiCached?,cost:Long?,task:AiTask?=null):String {
     val result=when {
         validated?.value!=null -> "Verified"
         validated?.source!=null -> "Source only · no reusable artwork verified"
         reply.reportedMissing() -> "No matching result"
         reply.result==null -> "Unreadable response"
         reply.result.field("source").isBlank() && !reply.result.has("id") -> "No source supplied"
+        task?.combatArt==true -> "Rejected · check event identity, date or permitted source"
         reply.sources.isEmpty() && reply.result.has("source") -> "No Google citation to verify the source"
         else -> "Rejected · insufficient evidence"
     }
@@ -275,11 +278,12 @@ internal object AiEngine {
                     ensureActive()
                     allowed()
                     require(credentials.read()==key && System.currentTimeMillis() in hold.start until hold.end-TimeUnit.SECONDS.toMillis(AiRest.GENERATION_SECONDS+15))
-                    exchange=AiExchange(safePrompt(q.prompt),AI_THINKING,reserved.rates,hold.estimate)
+                    val sessionId=UUID.randomUUID().toString()
+                    exchange=AiExchange(safePrompt(q.prompt),AI_THINKING,reserved.rates,hold.estimate,sessionId=sessionId)
                     model=q.model
                     cost=null
                     progress("Waiting for Google AI · up to ${AiRest.GENERATION_SECONDS}s · no automatic retry")
-                    reply=AiRest.generate(key,q.model,q.prompt)
+                    reply=AiRest.generate(key,q.model,q.prompt,sessionId)
                     meter=reply.meter
                     cost=meter?.cost(q.model,reserved.rates)
                     exchange=exchange?.received(reply,q.model)
@@ -294,7 +298,7 @@ internal object AiEngine {
                         validated?.takeIf { now<hold.end && it.expires>now }?.let { current.put(q.key,it,now) }
                     }
                 }
-                AiOutcome(lookupOutcome(reply,validated,cost),validated)
+                AiOutcome(lookupOutcome(reply,validated,cost,q.task),validated)
             }
         } catch(e:CancellationException) { throw e }
         catch(e:AiBlocked) { outcome=AiOutcome(e.reason,canOverride=e.canOverride) }

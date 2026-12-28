@@ -99,3 +99,8 @@ Gemini generation POSTs have a 90-second total deadline and read timeout. Model 
 ### 0.24.8 manual overrides and response inspection
 After an earlier three-minute lease expires, Confirm one paid override permits one additional manual lookup. Prior reservations remain counted and the warning includes any monthly overrun. Active leases, insufficient balance, coordination failures and automatic locks cannot be overridden. Confirm real charges separately using the dated hold in Budget adjustments.
 The device keeps up to eight sanitised JSON responses (32,768 characters each) within the activity log. Embedded JSON answers expand for readability. Sensitive data, thought content, HTML and unsupported values are withheld. Older entries and oversized responses retain summaries only. No JSON in sync or export. Verify the manual warning on two devices, log clearing and mobile/TV readability.
+
+### 0.24.9 combat artwork
+Google citation matching is optional for UFC and boxing artwork only. Keep event title, date, approved HTTPS sources and independent image and licence verification. A source-only link is unverified and cannot replace artwork. Broadcasters and venue still require matching Google citations. Missing billing data remains unknown.
+
+The activity table can show original Gemini response JSON for the last four replies in this app process. Mask the configured key and common signed URL credentials. Treat remaining links as private. These bodies are memory only and excluded from export, sync and saved logs. Clearing the activity log drops the session copies. Saved summaries retain the 0.24.8 filters.

@@ -43,3 +43,17 @@ internal fun responseJson(root:JsonObject):String?=runCatching {
     }
     jsonPrinter.toJson(clean(root,0)).takeIf { it.length<=32768 }
 }.getOrNull()
+
+// Never serialize the original response into activity, exports or Dropbox.
+internal object SessionReplies {
+    private val replies=linkedMapOf<String,String>()
+    private val signed=Regex("""(?i)([?&](?:key|token|access_token|signature|sig|x-goog-signature|x-amz-signature)=)[^&\s"\\]+""")
+    @Synchronized fun keep(id:String,body:String,key:String) {
+        if(key.isBlank()) return
+        val masked=body.replace(key,"[key hidden]")
+        replies[id]=signed.replace(masked) { it.groupValues[1]+"[credential hidden]" }
+        while(replies.size>4) replies.remove(replies.keys.first())
+    }
+    @Synchronized fun read(id:String)=replies[id]
+    @Synchronized fun clear()=replies.clear()
+}

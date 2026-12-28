@@ -17,7 +17,7 @@ internal data class AiExchange(
     val prompt:String, val thinking:String, val rates:AiRates, val hold:Long,
     val response:String?=null, val finish:String?=null, val tokens:Long?=null,
     val input:Long?=null, val output:Long?=null, val thoughts:Long?=null, val searches:Long?=null,
-    val evidence:String?=null,val json:String?=null
+    val evidence:String?=null,val json:String?=null,val sessionId:String?=null
 ) {
     fun received(reply:AiReply,model:AiModel):AiExchange {
         val u=reply.meter
@@ -91,15 +91,16 @@ internal fun safeAnswer(data:JsonObject?):String {
         if(row.model!=null) {
             DetailLine("Returned JSON",d?.response ?: if(d==null) "Not recorded" else "No readable reply captured")
             d?.evidence?.let { DetailLine("Evidence",it) }
-            if(d?.json!=null) {
+            val original=d?.sessionId?.let(SessionReplies::read)
+            if(original!=null || d?.json!=null) {
                 val show=androidx.compose.runtime.remember(row) { androidx.compose.runtime.mutableStateOf(false) }
                 SettingsButton(onClick={ show.value=!show.value }) {
-                    Text(if(show.value) "Hide JSON" else "View full JSON · sanitised")
+                    Text(if(show.value) "Hide JSON" else if(original!=null) "View original JSON · this session" else "View saved JSON · sanitised")
                 }
                 if(show.value) {
-                    Text("Private fields withheld · embedded answer expanded")
+                    Text(if(original!=null) "Device only · may contain private links. Avoid sharing." else "Private fields withheld · embedded answer expanded")
                     androidx.compose.foundation.text.selection.SelectionContainer {
-                        Text(d.json,fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace,
+                        Text(original ?: d?.json.orEmpty(),fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace,
                             style=MaterialTheme.typography.bodySmall)
                     }
                 }

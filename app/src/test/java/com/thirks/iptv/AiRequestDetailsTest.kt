@@ -5,6 +5,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AiRequestDetailsTest {
+    @Test fun sessionViewKeepsPublicLinksAndDropsSecrets() {
+        SessionReplies.clear()
+        val body="""{"source":"https://example.org/poster/123456789","key":"exampleKey","url":"https://example.org/a?token=private"}"""
+        SessionReplies.keep("a",body,"exampleKey")
+        val value=SessionReplies.read("a")!!
+        assertTrue(value.contains("https://example.org/poster/123456789"))
+        assertFalse(value.contains("exampleKey"))
+        assertFalse(value.contains("private"))
+        assertFalse(aiJson.toJson(request.copy(sessionId="a")).contains("example.org"))
+        repeat(4) { SessionReplies.keep(it.toString(),body,"exampleKey") }
+        assertNull(SessionReplies.read("a"))
+        SessionReplies.clear()
+        assertNull(SessionReplies.read("3"))
+    }
     @Test fun fullEnvelopeSanitisesNestedAnswerAndThoughts() {
         val body="""{"candidates":[{"finishReason":"STOP","content":{"parts":[{"thought":true,"text":"private reasoning"},{"text":"{\"title\":\"UFC Dallas\",\"extra\":\"poster\",\"source\":\"https://private.example/key\"}","thoughtSignature":"sensitive"}]},"groundingMetadata":{"webSearchQueries":["UFC Dallas"],"searchEntryPoint":{"renderedContent":"private markup"}}}],"usageMetadata":{"promptTokenCount":124,"candidatesTokenCount":67,"totalTokenCount":191}}"""
         val saved=request.received(AiRest.parse(body,model),model).json!!

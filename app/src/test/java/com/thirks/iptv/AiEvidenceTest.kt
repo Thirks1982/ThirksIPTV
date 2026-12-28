@@ -35,6 +35,32 @@ class AiEvidenceTest {
         assertTrue(ufcPost("https://x.com/ufc/status/123456789123"))
         assertFalse(ufcPost("https://x.com/fan/status/123456789123"))
     }
+    @Test fun uncitedCombatArtStillRequiresIndependentChecks() = kotlinx.coroutines.runBlocking {
+        for(task in listOf(AiTask.UFC,AiTask.BOXING)) {
+            val event=SportEvent("a","Rodriguez","Garcia","Rodriguez vs Garcia","Test",task.name.lowercase(),1800057600000L)
+            val url=if(task==AiTask.UFC) "https://www.ufc.com/event/test" else "https://www.matchroomboxing.com/events/test"
+            val data=com.google.gson.JsonObject().apply {
+                addProperty("title",combatSearchTitle(event))
+                addProperty("date",aiDate(event))
+                addProperty("source",url)
+            }
+            val reply=AiReply(AiMeter(124,67,0,null),data,emptyList(),null,"STOP")
+            val candidate=aiResult("poster",url)
+            assertSame(candidate,checkEventReply(event,task,reply) { _,_,source,_ -> assertEquals(url,source); candidate })
+            val link=checkEventReply(event,task,reply) { _,_,_,_ -> null }
+            assertEquals(url,link?.source)
+            assertNull(link?.value)
+            assertTrue(lookupOutcome(reply,link,null,task).startsWith("Source only"))
+            data.addProperty("date","2000-01-01")
+            assertNull(checkEventReply(event,task,reply) { _,_,_,_ -> error("wrong date") })
+            data.addProperty("date",aiDate(event))
+            data.addProperty("title",aiEventTitle(event))
+            assertNull(checkEventReply(event,AiTask.CHANNEL,reply) { _,_,_,_ -> error("uncited broadcaster") })
+            data.addProperty("title",combatSearchTitle(event))
+            data.addProperty("source","https://private.example/key")
+            assertNull(checkEventReply(event,task,reply) { _,_,_,_ -> error("unsafe URL") })
+        }
+    }
     @Test fun provenanceAndShape() {
         assertTrue(publicAiUrl("https://www.ufc.com/event/fight"))
         for(url in listOf("http://www.ufc.com/event","https://www.ufc.com.evil.test/event","https://www.ufc.com/event?key=test",
