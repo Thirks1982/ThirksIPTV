@@ -52,7 +52,8 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: bash scripts/release.sh
 
-      - name: Sign APK
+      - name: Sign and verify production APK
+        id: signed
         if: github.ref == 'refs/heads/main'
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -71,8 +72,18 @@ jobs:
             --ks-pass env:KEYSTORE_PASSWORD \
             --key-pass env:KEYSTORE_PASSWORD \
             --out release/ThirksIPTV.apk \
-            app/build/outputs/apk/debug/app-debug.apk
-          "$SIGNER" verify --verbose release/ThirksIPTV.apk
+            app/build/outputs/apk/release/app-release-unsigned.apk
+          bash scripts/verify-release.sh release/ThirksIPTV.apk >> "$GITHUB_OUTPUT"
+          node scripts/mapping.mjs seal "$KEYSTORE" app/build/outputs/mapping/release/mapping.txt "$RUNNER_TEMP/mapping.enc"
+
+      - name: Retain encrypted R8 mapping
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: R8-${{ steps.signed.outputs.version }}-${{ steps.signed.outputs.code }}-${{ github.sha }}
+          path: ${{ runner.temp }}/mapping.enc
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Upload signed APK
         if: github.ref == 'refs/heads/main'
@@ -88,9 +99,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          BADGING="$("$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging release/ThirksIPTV.apk | head -n 1)"
-          VERSION="$(printf '%s' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
-          CODE="$(printf '%s' "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")"
+          VERSION="${{ steps.signed.outputs.version }}"
+          CODE="${{ steps.signed.outputs.code }}"
           test -n "$VERSION" && test -n "$CODE"
           NOTES="$(git log -1 --format=%s)"
           gh release create "$TAG" release/ThirksIPTV.apk \

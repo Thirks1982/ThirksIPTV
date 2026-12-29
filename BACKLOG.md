@@ -126,8 +126,11 @@ See [AI_DATA.md](AI_DATA.md) for tested capabilities and approved economy defaul
 - [ ] Verify lease conflict prevents duplicate spend across both TVs/mobile; concurrent reservations and offline tests.
 - [ ] Cube Gen 3 cold-start and peak memory (HomeDiagnostics.describe(), DeviceMemory.describe()); owner acceptance.
 
-## Phase 7 — Production release/R8 (deferred)
-- [ ] Explicit approval after hardening 1–5 and Phase 6 acceptance; feature branch scripts/release.sh and CI from assembleDebug to signed non-debuggable minified release. Preserve signing and upgrade, keep rules, full device regression; benchmark speed.
+## Phase 7 — Production release and R8
+
+- [x] Owner approved the standalone switch to an optimised, non-debuggable release after accepting the 0.24.17 integration. Preserve the existing signing identity and update channel.
+- [ ] Verify 0.24.18 installs over build 471-1 on Cube Gen 3 and Android 9. Check existing data, both video surfaces, VPN, EPG, QR, Dropbox, posters and scheduled work against [TEST_PLAN.md](TEST_PLAN.md). Compare measured size, startup, frames and memory.
+- [ ] Confirm the encrypted mapping artifact is recoverable with the exact backed-up keystore before artifact expiry. See [production notes](docs/PRODUCTION.md).
 
 ## Phase 9 — Repo hygiene (after 4K)
 - [ ] Split MainActivity.kt and Sports.kt by feature; separate ktfmt PR; audit obsolete root zip/apply-*.sh before pruning.

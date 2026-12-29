@@ -19,7 +19,11 @@ adb shell dumpsys gfxinfo com.thirks.iptv framestats
 adb shell dumpsys meminfo com.thirks.iptv
 adb shell dumpsys media.codec
 adb shell dumpsys media.metrics
+adb shell 'stat -c %s "$(pm path com.thirks.iptv | head -n 1 | cut -d: -f2)"'
+adb shell dumpsys package com.thirks.iptv | grep -E 'versionCode|versionName|DEBUGGABLE'
 ```
+
+For the production comparison, collect the old build first and install the signed update in place. The stat command reports the installed base APK in bytes, excluding private data and caches. Compare Java Heap, Native Heap and total PSS in the memory report at the same point on Home and during the same playback workload. Use the in-app AV diagnostics for dropped frames, selected tracks and buffering. Android UI frame statistics alone cannot measure video decoder drops.
 
 Reset frame statistics before the navigation sequence and collect them afterwards. Inspect codec and media metrics locally during playback. These are device-wide and availability varies by Fire OS version. Redact private metadata before sharing.
 
