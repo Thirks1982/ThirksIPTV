@@ -14,12 +14,21 @@ class TvCatalogueTest {
         assertEquals(1,catalogueColumns(70f,160,1f))
     }
 
-    @Test fun bannerTracksTheFirstRowInBothDirections() {
-        assertEquals(listOf(true,true,false,false,true),
-            listOf(0,6,7,20,3).map { showCatalogueBanner(it,7,450f) })
-        assertFalse(showCatalogueBanner(4,4,400f))
-        assertFalse(showCatalogueBanner(0,7,280f))
-        assertFalse(showCatalogueBanner(1,7,450f,7))
+    @Test fun bannerStaysPinnedAndTracksFocusedPosterAcrossRows() {
+        for (index in listOf(3, 10, 11, 18, 25, 18, 11, 4)) {
+            val first = (index / 7) * 7
+            assertEquals(index, catalogueBannerIndex(index, 28, first, first + 6, 450f))
+        }
+        assertEquals(10, catalogueBannerIndex(10, 28, 0, 13, 450f))
+    }
+
+    @Test fun bannerFollowsManualScrollAndHandlesRestorationAndShortLists() {
+        assertEquals(14, catalogueBannerIndex(3, 28, 14, 27, 450f))
+        assertEquals(0, catalogueBannerIndex(25, 28, 0, 13, 450f))
+        assertEquals(18, catalogueBannerIndex(18, 28, 0, -1, 450f))
+        assertEquals(2, catalogueBannerIndex(18, 3, 14, 27, 450f))
+        assertNull(catalogueBannerIndex(0, 0, 0, -1, 450f))
+        assertNull(catalogueBannerIndex(1, 7, 0, 6, 280f))
     }
 
     @Test fun restoreByIdentityAfterRefreshOrPageChange() {

@@ -49,8 +49,12 @@ internal fun catalogueColumns(width: Float, poster: Int, density: Float): Int {
         else (width / target).toInt().coerceAtLeast(1)
 }
 
-internal fun showCatalogueBanner(position: Int, columns: Int, height: Float, firstVisible: Int = 0) =
-    position in 0 until columns && firstVisible < columns && height >= 310f
+internal fun catalogueBannerIndex(position: Int, count: Int, first: Int, last: Int, height: Float): Int? {
+    if (count == 0 || height < 310f) return null
+    // A manual scroll can move the last focused poster out of view.
+    val focused = position.coerceIn(0, count - 1)
+    return if (last < first || focused in first..last) focused else first.coerceIn(0, count - 1)
+}
 
 internal fun catalogueRestoreIndex(id: String?, position: Int, count: Int, identity: (Int)->String): Int {
     if (id == null) return -1
@@ -162,11 +166,17 @@ internal fun ColumnScope.TvPosterGrid(state: TvBrowseState, entries: List<*>, id
     }
     BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
         val columns = catalogueColumns(maxWidth.value, Theme.posterWidth, Theme.tvScale)
-        val position = state.position.coerceIn(0,count-1)
         val height = maxHeight
+        val bannerIndex by remember(state, count, height) {
+            derivedStateOf {
+                val visible = grid.layoutInfo.visibleItemsInfo
+                catalogueBannerIndex(state.position, count, grid.firstVisibleItemIndex,
+                    visible.lastOrNull()?.index ?: -1, height.value)
+            }
+        }
         Column(Modifier.fillMaxSize()) {
-            if (showCatalogueBanner(position, columns, height.value, grid.firstVisibleItemIndex)) {
-                CatalogueBanner(title(position), Modifier.fillMaxWidth().height(minOf(160.dp,height*.36f)))
+            bannerIndex?.let { i ->
+                CatalogueBanner(title(i), Modifier.fillMaxWidth().height(minOf(160.dp,height*.36f)))
             }
             LazyVerticalGrid(columns=GridCells.Fixed(columns), state=grid, modifier=Modifier.weight(1f),
                 contentPadding=PaddingValues(vertical=2.dp)) {
