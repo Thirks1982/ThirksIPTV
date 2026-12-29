@@ -133,6 +133,22 @@ class HubTest {
         assertEquals(2,calls)
     }
 
+    @Test fun resumeOnlyValidPagesWithinDailyWindow() {
+        val cursor=HubCheckpoint(76,293,5850,now)
+        assertTrue(cursor.usable(now+60000))
+        assertFalse(cursor.usable(now+DAY_MS))
+        assertFalse(cursor.copy(page=294).usable(now))
+        assertFalse(cursor.copy(total=200).usable(now))
+    }
+    @Test fun leavingHubReleasesRecordsWithoutResettingTab() {
+        val nav=HubNavigation()
+        nav.tab=3
+        nav.snapshot=HubSnapshot(HubIndex(listOf(show)),emptyList())
+        nav.releaseCatalogue()
+        assertEquals(3,nav.tab)
+        assertNull(nav.snapshot)
+        assertEquals(-1,nav.version)
+    }
     @Test fun navigationRetainsTabAndRankIdentity() {
         val nav=HubNavigation()
         nav.tab=3

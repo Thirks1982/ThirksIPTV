@@ -1024,7 +1024,9 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
     val youtube = rememberYouTube(startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && trailerKey==null && !full)
     SideEffect { youtube.stop = { if (playing != null) stopPlayback() } }
     val hub = rememberHub(startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && trailerKey==null && !full)
-    val hubNav = remember(tab) { if(tab=="Netflix") HubNavigation() else null }
+    val hubNavigation = remember { HubNavigation() }
+    val hubNav = hubNavigation.takeIf { tab=="Netflix" }
+    LaunchedEffect(tab) { if(hubNav==null) hubNavigation.releaseCatalogue() }
     val releases = rememberReleases(startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && trailerKey==null && !full, tab=="Settings")
     val canInspect = MovieProbe.foreground.value && playing==null && trailerKey==null && !full && VpnGuard.canProbe()
     LaunchedEffect(playbackState) {

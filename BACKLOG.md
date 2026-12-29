@@ -1,8 +1,9 @@
 # ThirksIPTV — Active backlog
 
-## Netflix UK · 0.24.24
+## Netflix UK · 0.24.25
 
 - [x] Owner approved Stage 1 visuals. Netflix hub, configurable navigation and 21 row preferences, shared local GB catalogue, unified details and encrypted UI preferences implemented.
+- [ ] Verify first-sync previews and checkpoint resume after switching apps, playback and restart. Confirm tab retention after leaving Netflix.
 - [ ] Owner device acceptance pending. Check signed upgrade, idle first refresh, low-memory Fire TV, focus and scroll return, touch layouts, offline cache, cross-device settings and protected playback.
 - [ ] Validate live TMDB coverage and installed Netflix handling. Official weekly charts currently require manual country TSV import. Automatic access needs explicit permission. Unverified Originals, New Episodes and Coming Soon stay hidden pending reliable UK evidence.
 

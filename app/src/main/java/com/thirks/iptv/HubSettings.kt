@@ -55,7 +55,10 @@ internal class HubState(val service:HubService) {
                     else {
                         state.busy=true
                         withContext(Dispatchers.IO) {
-                            HubStore.refresh(state.service,state.manual) { state.message=it }
+                            HubStore.refresh(state.service,state.manual) { label,preview ->
+                                state.message=label
+                                if(preview) state.version++
+                            }
                         }
                         state.readStatus()
                         state.version++

@@ -44,6 +44,15 @@ internal class HubNavigation {
     var buckets by mutableStateOf<Map<HubRow,List<HubEntry>>>(emptyMap())
     var groups by mutableStateOf<Map<String,TitleGroup>>(emptyMap())
     var results by mutableStateOf<List<HubEntry>>(emptyList())
+    fun releaseCatalogue() {
+        snapshot=null
+        selection=null
+        buckets=emptyMap()
+        groups=emptyMap()
+        results=emptyList()
+        personal=PersonalRows(emptyList(),emptyMap(),emptyList())
+        version=-1
+    }
     fun clearFilter() {
         browse.query=""
         browse.category=null
@@ -211,6 +220,7 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
         val width=if(tv) homeTvPosterWidth else (Theme.posterWidth*size.scale).dp
         if(state.status.success==0L && state.message.isNotBlank()) Text(state.message,style=MaterialTheme.typography.bodySmall)
         if(grid) {
+            if(results.isEmpty() && state.status.success==0L && state.busy) Text("More titles will appear as the catalogue downloads.")
             val selected=nav.selection ?: results.firstOrNull()
             if(tv && selected!=null) HubBanner(selected,active)
             Text("${results.size} titles · UK availability via JustWatch",style=MaterialTheme.typography.labelMedium)
