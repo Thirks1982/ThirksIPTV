@@ -350,8 +350,8 @@ fun cleanPosterTitle(name: String): String {
         if(detail.isNotBlank()) Text(detail, color=muted, maxLines=if(compact) 2 else 1, overflow=TextOverflow.Ellipsis, style=MaterialTheme.typography.labelSmall)
     }
 }
-private fun navLabel(tab:String)=if(tab=="Series") "TV shows" else tab
-private fun navIcon(tab: String): ImageVector = when(tab) {
+internal fun navLabel(tab:String)=if(tab=="Series") "TV shows" else tab
+internal fun navIcon(tab: String): ImageVector = when(tab) {
     "Home" -> Icons.Filled.Home
     "Live TV" -> Icons.Filled.LiveTv
     "Sports Centre" -> Icons.Filled.SportsSoccer
@@ -1823,10 +1823,18 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             artworkBrowse -> browseArt
             else -> ""
         }
-        Box(Modifier.fillMaxSize()) {
+        val cinematicHome = tvLayout && showHomeArt && trailerKey == null
+        val homeContent = remember { FocusRequester() }
+        Box(Modifier.fillMaxSize().then(if (cinematicHome) Modifier.background(Color(0xFF060F20)) else Modifier)) {
             ScreenArtwork(homeArt, showHomeArt, homeActive, screenArt, tvLayout, isDetail, artworkBrowse)
-        Column(Modifier.fillMaxSize().padding(12.dp)) {
-            if(artworkBrowse) {
+        Column(Modifier.fillMaxSize().then(if(cinematicHome)
+            Modifier.padding(start=62.dp,end=10.dp,top=4.dp).focusRequester(homeContent).focusGroup()
+            else Modifier.padding(12.dp))) {
+            if(cinematicHome) {
+                Box(Modifier.fillMaxWidth().padding(end=6.dp),contentAlignment=Alignment.CenterEnd) {
+                    HeaderClock(true)
+                }
+            } else if(artworkBrowse) {
                 CompactCatalogueHeader(
                     title=navLabel(tab),state=catalogue,index=catalogueIndex,query=query,
                     onMenu={more=true},onQuery={query=it;catalogue.returnFocusId=null},
@@ -2463,7 +2471,8 @@ private fun navIcon(tab: String): ImageVector = when(tab) {
             } else if(full) PlayerPane(Modifier.weight(1f)) else if(wide && tab=="Live TV" && !liveRecent && (!guideMode || tvLayout)) Content(Modifier.weight(1f).fillMaxWidth()) else if(wide && playing!=null && tab!="Settings") Row(Modifier.weight(1f),horizontalArrangement=Arrangement.spacedBy(12.dp)) { Content(Modifier.weight(if (tab == "Live TV" && liveRecent) 2f else 1f).fillMaxHeight()); PlayerPane(Modifier.weight(1f).fillMaxHeight()) } else { if(playing!=null && tab!="Settings") PlayerPane(Modifier.height(240.dp).fillMaxWidth()); Content(Modifier.weight(1f).fillMaxWidth()) }
             if(!full && !wide) MobileNavigation(tabs,tab,more,::select) { more=it }
         }
-        if(wide && !full && more) WideNavigation(tabs,tab,::select) { more=it }
+        if(cinematicHome) HomeRail(tabs,homeNavigation,homeContent,more,{ more=it },::select)
+        else if(wide && !full && more) WideNavigation(tabs,tab,::select) { more=it }
         }
         }
     }

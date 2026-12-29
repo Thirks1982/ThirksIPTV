@@ -133,7 +133,8 @@ internal data class HomeLayout(
                 prefs.getString("position", null),
                 SportsCompetitionPrefs.selected(ctx),
                 prefs.getString("rows", null),
-                prefs.getStringSet("hidden_rows", emptySet()).orEmpty()
+                prefs.getStringSet("hidden_rows", emptySet()).orEmpty(),
+                cinematicDefault = isTelevision(ctx) && !prefs.contains("slot_order")
             ).copy(selectionCustom = true,
                 defaultSize = HomeSize.entries.firstOrNull { it.name == prefs.getString("default_size",null) } ?: HomeSize.Standard,
                 sizes = prefs.getStringSet("row_sizes",emptySet()).orEmpty().mapNotNull { entry ->
@@ -148,11 +149,14 @@ internal data class HomeLayout(
             )
         }
 
-        internal fun fromPreferences(position: String?, competitions: Set<String>, rows: String?, hidden: Set<String>): HomeLayout {
+        internal fun fromPreferences(position: String?, competitions: Set<String>, rows: String?, hidden: Set<String>, cinematicDefault: Boolean = false): HomeLayout {
             val defaults = HomeRow.entries.toList()
             val sports = listOf(HomeRow.Sport, HomeRow.Teams, HomeRow.Ufc)
             val withoutSports = defaults - sports.toSet()
             val legacyOrder = when (position) {
+                null -> if (cinematicDefault && rows == null)
+                    listOf(HomeRow.Featured, HomeRow.Sport) + (defaults - HomeRow.Featured - HomeRow.Sport)
+                else defaults
                 "Top" -> sports + withoutSports
                 "Below featured" -> withoutSports.take(1) + sports + withoutSports.drop(1)
                 "Below Continue watching" -> withoutSports.take(2) + sports + withoutSports.drop(2)
@@ -397,6 +401,7 @@ internal class HomeNavigation {
     }
     val requesters = mutableStateMapOf<Target, FocusRequester>()
     var lastFocus: Target? = null
+    var browsingFeatured by mutableStateOf(false)
     var featuredIndex by mutableIntStateOf(0)
     var featuredItem by mutableStateOf<String?>(null)
 

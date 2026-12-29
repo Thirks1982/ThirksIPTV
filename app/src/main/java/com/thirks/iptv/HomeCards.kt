@@ -55,7 +55,7 @@ internal fun HomeProgress(progress: () -> Float, modifier: Modifier = Modifier) 
     LinearProgressIndicator(
         progress = progress,
         modifier = modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(2.dp)),
-        color = Color(0xFFE3E3EB), trackColor = Color(0x40FFFFFF),
+        color = if (compactHomeTv()) Color(0xFF91DCFF) else Color(0xFFE3E3EB), trackColor = Color(0x40FFFFFF),
         gapSize = 0.dp, drawStopIndicator = {}
     )
 }
@@ -95,9 +95,16 @@ internal fun BoxScope.HomeHeroArtwork(urls: List<String>, wide: Boolean, active:
                 .build()
         }
         AsyncImage(image, null, Modifier.matchParentSize(),
-            alignment = Alignment.CenterEnd, contentScale = ContentScale.Crop,
+            alignment = if (compact) androidx.compose.ui.BiasAlignment(1f, -.45f) else Alignment.CenterEnd, contentScale = ContentScale.Crop,
             onSuccess = { previous = it.result.memoryCacheKey },
             onError = { if (active && index < unique.lastIndex) index++ })
+    }
+    if (compact) {
+        val base = Color(0xFF060F20)
+        Box(Modifier.matchParentSize()
+            .background(Brush.horizontalGradient(0f to base, .35f to base.copy(alpha=.84f), .78f to Color.Transparent))
+            .background(Brush.verticalGradient(.63f to Color.Transparent, 1f to base)))
+        return
     }
     Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
         0f to (if(compact) Color(0xFA0A131F) else Color(0xF51A1A20)),
@@ -164,13 +171,14 @@ internal fun HomeRecentChannels(
 @Composable
 internal fun HomeFeatured(
     emptyMessage: String, titles: List<Triple<Channel, String, String>>,
-    index: Int, listState: LazyListState, cinematic: Ratings.CinematicArt,
+    index: Int, listState: LazyListState, navigation: HomeNavigation, cinematic: Ratings.CinematicArt,
     heroArt: String, tileArt: String, wide: Boolean, active: Boolean,
     select: (Int) -> Unit, onFocus: (Boolean) -> Unit, play: (Channel) -> Unit,
     open: (Channel) -> Unit, customise: () -> Unit, live: () -> Unit
 ) {
     val context = LocalContext.current
     val compact=compactHomeTv()
+    val browsing = navigation.browsingFeatured
     val selected = titles.getOrNull(index)
     val channel = selected?.first
     val urls = remember(heroArt, cinematic.backdrop, tileArt, channel) {
@@ -180,8 +188,9 @@ internal fun HomeFeatured(
     Column(Modifier.fillMaxWidth().onFocusChanged { onFocus(it.hasFocus) }.focusGroup(),
         verticalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 8.dp)) {
         val shape = RoundedCornerShape(if(compact) 12.dp else 17.dp)
-        Box(Modifier.fillMaxWidth().heightIn(min = (if(compact) (154 * Theme.tvScale).dp else if (wide) 218.dp else 208.dp)*LocalHomeSize.current.scale)
-            .clip(shape).background(if(compact) Color(0xFF111D2B) else Color(0xFF202027)).border(1.dp, Color(0x20FFFFFF), shape)) {
+        Box(Modifier.fillMaxWidth().heightIn(min = (if(compact) (174 * Theme.tvScale).dp else if (wide) 218.dp else 208.dp)*LocalHomeSize.current.scale)
+            .then(if (compact) Modifier.background(Color(0xFF060F20)) else
+                Modifier.clip(shape).background(Color(0xFF202027)).border(1.dp, Color(0x20FFFFFF), shape))) {
             HomeHeroArtwork(urls, wide, active)
             Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(if (wide) 0.64f else 0.92f)
                 .padding(horizontal = if(compact) 12.dp else if (wide) 22.dp else 16.dp, vertical = if(compact) 8.dp else 16.dp),
@@ -204,7 +213,7 @@ internal fun HomeFeatured(
                         if (!useLogo || !logoLoaded) titleText()
                         if (useLogo) {
                             val image = remember(context, cinematic.logo) {
-                                homeImageRequest(context, cinematic.logo, 180).build()
+                                homeImageRequest(context, cinematic.logo, 180).apply { if (compact) size(760, 160) }.build()
                             }
                             AsyncImage(image, title, Modifier.matchParentSize(), contentScale = ContentScale.Fit,
                                 alignment = Alignment.CenterStart, onSuccess = { logoLoaded = true },
@@ -221,15 +230,25 @@ internal fun HomeFeatured(
                     }
                 } else {
                     val rating = channel.rating.takeIf { (it.toDoubleOrNull() ?: 0.0) > 0 }
-                    if (rating != null || compact) Text(rating?.let { "★ $it" }.orEmpty(), color = homeMuted,
+                    val metadata = if (compact) homeHeroMetadata(channel) else rating?.let { "★ $it" }.orEmpty()
+                    if (metadata.isNotEmpty()) Text(metadata, color = homeMuted,
                         style = MaterialTheme.typography.labelLarge, minLines = 1, maxLines = 1)
                     val synopsis = cinematic.overview.ifBlank { channel.plot }
-                    if (wide && (compact || synopsis.isNotBlank())) Text(synopsis, color = homeMuted,
+                    if (wide && synopsis.isNotBlank()) Text(synopsis, color = homeMuted,
                         style = MaterialTheme.typography.bodyMedium, minLines = if (compact) 2 else 1,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 8.dp)) {
-                        if (channel.url.isNotBlank()) HomeCommand({ play(channel) }, homeFocus("play")) { Text("▶ Watch now") }
+                        if (channel.url.isNotBlank()) HomeCommand({ play(channel) }, homeFocus("play").then(
+                            if (compact) Modifier.background(Color(0xFF284F77), RoundedCornerShape(9.dp)) else Modifier
+                        )) { Text("▶ Watch now") }
                         HomeCommand({ open(channel) }, homeFocus("details")) { Text("Details") }
+                        if (compact && titles.size > 1) {
+                            HomeCommand({ select((index + titles.lastIndex) % titles.size) }, homeFocus("previous")) { Text("‹") }
+                            HomeCommand({ navigation.browsingFeatured = !browsing }, homeFocus("browse")) {
+                                Text(if (browsing) "Hide titles" else "Browse ${index+1}/${titles.size}")
+                            }
+                            HomeCommand({ select((index + 1) % titles.size) }, homeFocus("next")) { Text("›") }
+                        }
                         HomeCommand(customise, homeFocus("edit")) { Text("Customise Home") }
                     }
                 }
@@ -240,7 +259,7 @@ internal fun HomeFeatured(
                 }
             }
         }
-        if (wide && titles.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (wide && titles.isNotEmpty() && (!compact || browsing)) BoxWithConstraints(Modifier.fillMaxWidth()) {
             val tileWidth = if(compact) homeTvLandscapeWidth else ((maxWidth - 44.dp) / 4).coerceIn(118.dp, 225.dp)*LocalHomeSize.current.scale
             val width = with(LocalDensity.current) { tileWidth.roundToPx() }
             LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 12.dp),
@@ -274,5 +293,26 @@ internal fun HomeFeatured(
                 }
             }
         }
+    }
+}
+
+
+internal fun homeHeroMetadata(channel: Channel): String = listOfNotNull(
+    channel.releaseYear?.trim()?.takeIf { it.length == 4 && it.all(Char::isDigit) },
+    channel.rating.takeIf { (it.toDoubleOrNull() ?: 0.0) > 0 }?.let { "★ $it" }
+).joinToString("    ")
+
+internal fun homeShelfWidth(available: Float, gap: Float, scale: Float): Float =
+    ((available - 4f - 3 * gap) / 4).coerceIn(144f, 280f) * scale
+
+@Composable
+internal fun HomeShelf(content: @Composable (androidx.compose.ui.unit.Dp) -> Unit) {
+    if (!compactHomeTv()) {
+        content(homeTvLandscapeWidth)
+        return
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        content(homeShelfWidth(maxWidth.value, CompactTvLayout.gap.value,
+            LocalHomeSize.current.scale * Theme.tvScale).dp)
     }
 }

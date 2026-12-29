@@ -260,22 +260,23 @@ internal fun FeaturedSportRow(
     open: (SportEvent) -> Unit
 ) {
     val gap = CompactTvLayout.gap
-    val width = homeTvLandscapeWidth
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Featured Sport", style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold, color = Color.White)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val width = if (compactHomeTv()) homeShelfWidth(maxWidth.value, gap.value,
+                LocalHomeSize.current.scale * Theme.tvScale).dp else homeTvLandscapeWidth
             val remaining = maxWidth - width * events.size - gap * events.size - 4.dp
             LazyRow(state = homeRowState("featured-sport"), horizontalArrangement = Arrangement.spacedBy(gap),
                 contentPadding = PaddingValues(2.dp)) {
                 items(events, key = { it.kind + ":" + it.id }) { event ->
-                    FeaturedHomeSportCard(event, now, active, hideScores, open)
+                    FeaturedHomeSportCard(event, now, active, hideScores, width, open)
                 }
                 if (events.isNotEmpty() && results.isNotEmpty() && remaining > 0.dp) {
                     item("results-spacing") { Spacer(Modifier.width(remaining)) }
                 }
                 items(results, key = { "result:" + it.id }) { event ->
-                    FeaturedHomeSportCard(event, now, active, hideScores, open)
+                    FeaturedHomeSportCard(event, now, active, hideScores, width, open)
                 }
             }
         }
@@ -284,7 +285,7 @@ internal fun FeaturedSportRow(
 
 @Composable
 private fun FeaturedHomeSportCard(
-    event: SportEvent, now: Long, active: Boolean, hideScores: Boolean, open: (SportEvent) -> Unit
+    event: SportEvent, now: Long, active: Boolean, hideScores: Boolean, width: androidx.compose.ui.unit.Dp, open: (SportEvent) -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     val football = event.kind == "football"
@@ -303,7 +304,27 @@ private fun FeaturedHomeSportCard(
     val matchup = if (football) "${event.home} v ${event.away}"
         else headliner?.let { "${it.first} v ${it.second}" } ?: event.title
     val status = featuredCardStatus(event, now, hideScores)
-    Column(Modifier.width(homeTvLandscapeWidth).then(homeFocus("sport:${event.id}"))
+    if (compactHomeTv()) {
+        Box(Modifier.width(width).then(homeFocus("sport:${event.id}"))
+            .onFocusChanged { focused = it.isFocused }.compactTvFocus(focused, quiet = true)
+            .clickable { open(event) }) {
+            val imageHeight = width * .32f
+            SportImage(event, SportShape.Strip, hideScores, active,
+                Modifier.fillMaxWidth().height(imageHeight), composedFight = !football, landscapeOnly = football)
+            Column(Modifier.fillMaxWidth().padding(top = imageHeight * .72f)
+                .background(Brush.verticalGradient(0f to Color.Transparent, .32f to Color(0xE6060F20), 1f to Color(0xFF060F20)))
+                .padding(start=6.dp, end=6.dp, top=8.dp, bottom=4.dp)) {
+                Text(label, color=homeMuted, style=MaterialTheme.typography.labelSmall,
+                    maxLines=1, overflow=TextOverflow.Ellipsis)
+                Text(matchup, color=Color.White, fontWeight=FontWeight.SemiBold,
+                    style=MaterialTheme.typography.labelLarge, maxLines=2, overflow=TextOverflow.Ellipsis)
+                Text(status, color=homeMuted, style=MaterialTheme.typography.labelSmall,
+                    maxLines=2, overflow=TextOverflow.Ellipsis)
+            }
+        }
+        return
+    }
+    Column(Modifier.width(width).then(homeFocus("sport:${event.id}"))
         .onFocusChanged { focused = it.isFocused }.compactTvFocus(focused, control = true)
         .clickable { open(event) }.padding(5.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         SportImage(event, SportShape.Strip, hideScores, active,

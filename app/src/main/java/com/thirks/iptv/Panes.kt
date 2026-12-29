@@ -395,45 +395,47 @@ internal fun homeCardKeys(cards:List<Channel>):List<String> {
 @Composable private fun ContinueRow(list: List<WatchProgress>, series:List<Channel>, wide:Boolean, active:Boolean, action: (Channel) -> Unit, focus: (Channel) -> Unit) {
     val compact=compactHomeTv()
     val parents=remember(list,series) { val ids=list.mapNotNull{it.item.seriesId.takeIf{v->v.isNotBlank()}}.toSet();series.filter{it.seriesId in ids}.associateBy{it.seriesId} }
-    LazyRow(state = homeRowState(), contentPadding = PaddingValues(if(compact) 2.dp else 4.dp), horizontalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 12.dp)) {
-        items(list, key = { Library.id(it.item) },contentType={"progress"}) { w ->
-            var focused by remember { mutableStateOf(false) }
-            val shape = RoundedCornerShape(12.dp)
-            Column(Modifier.width(if(compact) homeTvLandscapeWidth else (if (wide) 252.dp else 208.dp)*LocalHomeSize.current.scale)
-                .then(homeFocus(Library.id(w.item))).onFocusChanged {
-                    focused = it.isFocused
-                    if (focused) focus(w.item)
-                }.then(if(compact) Modifier.compactTvFocus(focused,control=true)
-                    else Modifier.focusLift(wide && focused).clip(shape)
-                        .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color(0x24FFFFFF), shape))
-                .homeActions(w.item, continuing = true) { action(w.item) }) {
-                val parent=parents[w.item.seriesId]
-                val source = Store.state.xtream
-                val key = remember(w.item, source, parent, Ratings.tmdbKey) {
-                    "backdrop:" + homeArtKey(w.item) + if (parent == null) "" else ":${parent.name}"
-                }
-                val art = rememberHomeArt(key, active) {
-                    Ratings.CinematicArt(backdrop = when {
-                        w.item.type=="movie" -> homeMovieBackdrop(w.item, source).ifBlank { Ratings.backdrop(w.item.name) }
-                        parent!=null -> Ratings.backdrop(parent.name,true)
-                        w.item.type=="addon" && w.item.streamId.startsWith("movie:") -> Ratings.backdrop(w.item.name)
-                        w.item.type=="addon" && w.item.streamId.startsWith("series:") -> Ratings.backdrop(w.item.name.substringBefore(" S"),true)
-                        else -> ""
-                    })
-                }.backdrop
-                val url = art.ifBlank { w.item.logo.ifBlank { parent?.logo.orEmpty() } }
-                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(homeGlass)) {
-                    HomeCardArtwork(url, Modifier.matchParentSize(), ContentScale.Crop, backdropWidth = 780)
-                    Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
-                        listOf(Color.Transparent, Color(0x42191920), Color(0xF0191920)))))
-                    Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(if(compact) 6.dp else 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(if(compact) 3.dp else 5.dp)) {
-                        Text(cleanPosterTitle(w.item.name), color = Color.White, maxLines = 2,
-                            style=if(compact) MaterialTheme.typography.labelLarge else LocalTextStyle.current,
-                            overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                        Text("${fmtTime((w.dur - w.pos).coerceAtLeast(0L))} remaining",
-                            color = homeMuted, style = MaterialTheme.typography.labelSmall)
-                        HomeProgress({ (w.pos.toFloat() / w.dur.coerceAtLeast(1L)).coerceIn(0f, 1f) })
+    HomeShelf { cardWidth ->
+        LazyRow(state = homeRowState(), contentPadding = PaddingValues(if(compact) 2.dp else 4.dp), horizontalArrangement = Arrangement.spacedBy(if(compact) CompactTvLayout.gap else 12.dp)) {
+            items(list, key = { Library.id(it.item) },contentType={"progress"}) { w ->
+                var focused by remember { mutableStateOf(false) }
+                val shape = RoundedCornerShape(12.dp)
+                Column(Modifier.width(if(compact) cardWidth else (if (wide) 252.dp else 208.dp)*LocalHomeSize.current.scale)
+                    .then(homeFocus(Library.id(w.item))).onFocusChanged {
+                        focused = it.isFocused
+                        if (focused) focus(w.item)
+                    }.then(if(compact) Modifier.compactTvFocus(focused,quiet=true)
+                        else Modifier.focusLift(wide && focused).clip(shape)
+                            .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color(0x24FFFFFF), shape))
+                    .homeActions(w.item, continuing = true) { action(w.item) }) {
+                    val parent=parents[w.item.seriesId]
+                    val source = Store.state.xtream
+                    val key = remember(w.item, source, parent, Ratings.tmdbKey) {
+                        "backdrop:" + homeArtKey(w.item) + if (parent == null) "" else ":${parent.name}"
+                    }
+                    val art = rememberHomeArt(key, active) {
+                        Ratings.CinematicArt(backdrop = when {
+                            w.item.type=="movie" -> homeMovieBackdrop(w.item, source).ifBlank { Ratings.backdrop(w.item.name) }
+                            parent!=null -> Ratings.backdrop(parent.name,true)
+                            w.item.type=="addon" && w.item.streamId.startsWith("movie:") -> Ratings.backdrop(w.item.name)
+                            w.item.type=="addon" && w.item.streamId.startsWith("series:") -> Ratings.backdrop(w.item.name.substringBefore(" S"),true)
+                            else -> ""
+                        })
+                    }.backdrop
+                    val url = art.ifBlank { w.item.logo.ifBlank { parent?.logo.orEmpty() } }
+                    Box(Modifier.fillMaxWidth().aspectRatio(if (compact) 2.55f else 16f / 9f).background(if (compact) Color.Transparent else homeGlass)) {
+                        HomeCardArtwork(url, Modifier.matchParentSize(), ContentScale.Crop, backdropWidth = 780)
+                        Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(Color.Transparent, Color(0x42191920), Color(0xF0191920)))))
+                        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(if(compact) 6.dp else 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(if(compact) 3.dp else 5.dp)) {
+                            Text(cleanPosterTitle(w.item.name), color = Color.White, maxLines = 2,
+                                style=if(compact) MaterialTheme.typography.labelLarge else LocalTextStyle.current,
+                                overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                            if (!compact || w.dur > 0) Text("${fmtTime((w.dur - w.pos).coerceAtLeast(0L))} remaining",
+                                color = homeMuted, style = MaterialTheme.typography.labelSmall)
+                            if (!compact || w.dur > 0) HomeProgress({ (w.pos.toFloat() / w.dur.coerceAtLeast(1L)).coerceIn(0f, 1f) })
+                        }
                     }
                 }
             }
@@ -710,8 +712,8 @@ private object HomeCache {
             }
         }
     }
-    LaunchedEffect(heroIndex, wide, heroFocused, active, featuredVisible) {
-        if (active && featuredVisible && wide && !heroFocused && featuredList.isNotEmpty() &&
+    LaunchedEffect(heroIndex, wide, heroFocused, active, featuredVisible, navigation.browsingFeatured) {
+        if (active && featuredVisible && wide && (!compact || navigation.browsingFeatured) && !heroFocused && featuredList.isNotEmpty() &&
             featuredScroll.layoutInfo.visibleItemsInfo.none { it.index == heroIndex }) {
             featuredScroll.animateScrollToItem(heroIndex)
         }
@@ -987,7 +989,7 @@ private object HomeCache {
                         CardRow(favouriteLive,false,170,onPlay,focusRow)
                     }
                     HomeRow.Featured -> HomeFeatured(
-                        emptyCarouselMessage, featuredList, heroIndex, featuredScroll,
+                        emptyCarouselMessage, featuredList, heroIndex, featuredScroll, navigation,
                         cinematic, heroArt, tileArt, wide, heroActive, ::selectHero,
                         { hasFocus ->
                             heroFocused = hasFocus
