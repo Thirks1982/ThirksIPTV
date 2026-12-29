@@ -323,7 +323,7 @@ fun cleanPosterTitle(name: String): String {
     val compact=tv && compactCatalogue && poster
     Column(modifier.fillMaxWidth().padding(if(compact) 2.dp else if(tv) 5.dp else 3.dp).onFocusChanged { focused=it.isFocused;if(focused) onFocused?.invoke(c) }
         .then(when {
-            tv -> Modifier.compactTvFocus(focused, quiet = true)
+            tv -> Modifier.compactTvFocus(focused, quiet = true, focusColor=if(compactCatalogue) Color(0xFFC2F3FF) else Theme.focusOutline)
             home -> {
                 val shape = RoundedCornerShape(12.dp)
                 Modifier.clip(shape).background(homeGlass)
@@ -995,6 +995,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
         return movieState.byId[id] ?: seriesState.byId[id]
     }
     val otherCatalogue=remember { CatalogueState() }
+    val addonBrowseState=remember { TvBrowseState() }
     val catalogue=catalogues[tab] ?: otherCatalogue
     val embedded=catalogue.detail
     LaunchedEffect(tab,embedded,full,playing,engine) {
@@ -1795,17 +1796,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
         @Composable fun LiveSwitch(recentFocus: Modifier = Modifier) { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { BrowseChip(modifier=recentFocus,selected=liveRecent,onClick={liveRecent=true},label={Text("Continue Watching")}); BrowseChip(selected=!guideMode && !liveRecent,onClick={liveRecent=false;guideMode=false},label={Text("Channels")}); BrowseChip(selected=guideMode && !liveRecent,onClick={liveRecent=false;guideMode=true},label={Text("Guide")}) } }
         fun select(t:String) { openSportsMyTeams=false; catalogue.detail=null; catalogues[t]?.detail=null; returnHomeFromCatalogue=false; homeMatch=null; detailTrail.clear(); pendingSeries=null; if(t=="Live TV") liveRecent=true; homeDetailOrigin=false; resumeEpisode=null; movieDetails=null; tab=t; episodes=null; query=""; category=null; more=false }
         val artworkBrowse=embedded==null && tvLayout && tab in listOf("Movies","Series") && movieDetails==null && episodes==null
-        var browseSelection by remember(tab,category,query,episodes) { mutableStateOf<Channel?>(null) }
-        var browseArt by remember(tab) { mutableStateOf("") }
-        val browseCache=remember(tab){object:LinkedHashMap<String,String>(32,0.75f,true){override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,String>?)=size>32}}
-        LaunchedEffect(artworkBrowse,browseSelection) {
-            val c=browseSelection
-            if(artworkBrowse && c!=null) {
-                delay(450)
-                val key=c.type+":"+c.streamId+":"+c.seriesId+":"+c.name
-                browseArt=browseCache[key] ?: withContext(Dispatchers.IO) { runCatching{Ratings.backdrop(c.name,c.type=="series" || (c.type=="stremio" && c.group=="series")).ifBlank{if(c.type=="movie") Store.client()?.movieInfo(c.streamId)?.get("backdrop").orEmpty() else ""}}.getOrDefault("").ifBlank{c.logo} }.also{browseCache[key]=it}
-            }
-        }
+        var addonBrowsing by remember(tab) { mutableStateOf(true) }
         val detailChannel=movieDetails ?: openItem.takeIf{tab=="Series" && episodes!=null}
         var detailArt by remember(detailChannel){mutableStateOf("")}
         var addonArt by remember(tab,movieDetails){mutableStateOf("")}
@@ -1820,30 +1811,28 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
             showHomeArt -> ""
             detailChannel != null -> detailArt.ifBlank { detailChannel.logo }
             embedded != null || tab == "Add-ons" -> addonArt
-            artworkBrowse -> browseArt
             else -> ""
         }
         val cinematicHome = tvLayout && showHomeArt && trailerKey == null
+        val tvBrowse = when {
+            !tvLayout || full || trailerKey != null -> null
+            artworkBrowse -> catalogue.browse
+            tab=="Add-ons" && addonBrowsing && !isDetail && movieDetails==null -> addonBrowseState
+            else -> null
+        }
+        val railVisible = cinematicHome || tvBrowse != null
         val homeContent = remember { FocusRequester() }
-        Box(Modifier.fillMaxSize().then(if (cinematicHome) Modifier.background(Color(0xFF060F20)) else Modifier)) {
+        Box(Modifier.fillMaxSize().then(if (railVisible) Modifier.background(Color(0xFF060F20)) else Modifier)) {
             ScreenArtwork(homeArt, showHomeArt, homeActive, screenArt, tvLayout, isDetail, artworkBrowse)
-        Column(Modifier.fillMaxSize().then(if(cinematicHome)
+        Column(Modifier.fillMaxSize().then(if(railVisible)
             Modifier.padding(start=62.dp,end=10.dp,top=4.dp).focusRequester(homeContent).focusGroup()
             else Modifier.padding(12.dp))) {
             if(cinematicHome) {
                 Box(Modifier.fillMaxWidth().padding(end=6.dp),contentAlignment=Alignment.CenterEnd) {
                     HeaderClock(true)
                 }
-            } else if(artworkBrowse) {
-                CompactCatalogueHeader(
-                    title=navLabel(tab),state=catalogue,index=catalogueIndex,query=query,
-                    onMenu={more=true},onQuery={query=it;catalogue.returnFocusId=null},
-                    onCategory={category=null},onGroups={
-                        groupType=if(tab=="Movies") "movie" else "series"
-                        groupQuery="";groupReturn=tab;tab="Manage Groups"
-                    },
-                    clock={HeaderClock(true)}
-                )
+            } else if(tvBrowse!=null) {
+                CompactCatalogueHeader(navLabel(tab),tvBrowse) { HeaderClock(true) }
             } else if(wide && !full) {
                 var headerIdle by remember(tab){mutableStateOf(false)}
                 LaunchedEffect(tab,headerFocused,more,Theme.fadeHeader) {
@@ -2250,10 +2239,20 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                     guideSources=::eligible, onGuideVisible={ homeGuideVisible=it },homeSources=homeSources,favouriteLive=favouriteChannels,onPinOpen={ pin ->
                         if(pin.kind=="addon") homeSources.catalogue(pin)?.let { cat ->
                             val dest=if(cat.type=="movie") "Movies" else "Series"
-                            select(dest);catalogues.getValue(dest).source=CatalogueSource.ADDONS;catalogues.getValue(dest).selected=cat
+                            select(dest)
+                            if (tvLayout) catalogues.getValue(dest).browse.apply { reset(); this.category=null; this.query="" }
+                            catalogues.getValue(dest).source=CatalogueSource.ADDONS;catalogues.getValue(dest).selected=cat
                         } else homeSources.group(pin)?.let { group ->
                             if(pin.kind=="live") { select("Live TV");liveRecent=false;guideMode=false;liveGrp=group }
-                            else { val dest=if(pin.kind=="movie") "Movies" else "Series";select(dest);catalogues.getValue(dest).source=CatalogueSource.IPTV;catalogues.getValue(dest).selected=null;category=group }
+                            else {
+                                val dest=if(pin.kind=="movie") "Movies" else "Series"
+                                select(dest)
+                                val pinned=catalogues.getValue(dest)
+                                pinned.source=CatalogueSource.IPTV
+                                pinned.selected=null
+                                if (tvLayout) pinned.browse.apply { reset(); this.category=group; this.query="" }
+                                else category=group
+                            }
                         }
                     }, openMyTeams = { select("Sports Centre"); openSportsMyTeams = true })
             }
@@ -2268,9 +2267,14 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                 fun open(c:Channel) { if(c.type=="movie" || c.type=="episode") movieDetails=c else if(c.type=="series") scope.launch { resumeEpisode=null;openItem=c; try { episodes=withContext(Dispatchers.IO){Store.client()?.episodes(c.seriesId).orEmpty()} } catch(e:Exception){status="Could not load episodes"} } else play(c) }
                 if(episodes==null && (tab=="Movies" || tab=="Series")) {
                     val kind=if(tab=="Movies") "movie" else "series"
-                    CatalogueGrid(catalogue,catalogueIndex,kind,if(kind=="movie") movieCatalogue else visibleSeries,
-                        category,{category=it},query,fav,watch,showAllQuality,{showAllQuality=!showAllQuality},
-                        { if(artworkBrowse) browseSelection=it },compactTv=artworkBrowse)
+                    key(kind) { CatalogueGrid(catalogue,catalogueIndex,kind,if(kind=="movie") movieCatalogue else visibleSeries,
+                        if (artworkBrowse) catalogue.browse.category else category,
+                        { if (artworkBrowse) catalogue.browse.category=it else category=it },
+                        if (artworkBrowse) catalogue.browse.query else query,
+                        fav,watch,showAllQuality,{showAllQuality=!showAllQuality},
+                        { catalogue.browse.query=it }, {
+                            groupType=kind;groupQuery="";groupReturn=tab;tab="Manage Groups"
+                        },compactTv=artworkBrowse) }
                     if(status=="Could not load episodes") Text(status)
                 } else {
                 val list=remember(tab,tick,episodes,query,fav,liveIndex) { (episodes ?: when(tab) { "Favourites"->liveRows(Store.visible("live").filter(::isLiveFavourite)) + Store.state.channels.filter { it.type != "live" && it.name in fav }; "Catch-up"->Store.visible("live").filter{it.archiveDays>0}; else->Store.visible("live") }).filter{it.name.contains(query,true)} }
@@ -2429,7 +2433,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) { LiveSwitch(); OutlinedButton(onClick={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"}) { Text("⚙  Manage groups") } } }
                     "Catch-up" -> CatchUpScreen(remember(tick){Store.visible("live")}) { play(it) }
                     "Home" -> HomePane()
-                    "Add-ons" -> StremioScreen({ watch = Library.watch() }, stremioOpen, { stremioOpen = null }, onPlaybackOrigin={addonOrigin=it},onArtworkChanged={art,isDetails->addonArt=art;addonDetail=isDetails},openRelated=::openRelated) { item,meta -> play(item,nextContext=EpisodePlaybackContext(meta=meta)); full = true }
+                    "Add-ons" -> StremioScreen(addonBrowseState, {addonBrowsing=it}, { watch = Library.watch() }, stremioOpen, { stremioOpen = null }, onPlaybackOrigin={addonOrigin=it},onArtworkChanged={art,isDetails->addonArt=art;addonDetail=isDetails},openRelated=::openRelated) { item,meta -> play(item,nextContext=EpisodePlaybackContext(meta=meta)); full = true }
                     "Recordings" -> Text("Recording support is planned for a future build.")
                     else -> browsePane()
                 }
@@ -2471,7 +2475,9 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
             } else if(full) PlayerPane(Modifier.weight(1f)) else if(wide && tab=="Live TV" && !liveRecent && (!guideMode || tvLayout)) Content(Modifier.weight(1f).fillMaxWidth()) else if(wide && playing!=null && tab!="Settings") Row(Modifier.weight(1f),horizontalArrangement=Arrangement.spacedBy(12.dp)) { Content(Modifier.weight(if (tab == "Live TV" && liveRecent) 2f else 1f).fillMaxHeight()); PlayerPane(Modifier.weight(1f).fillMaxHeight()) } else { if(playing!=null && tab!="Settings") PlayerPane(Modifier.height(240.dp).fillMaxWidth()); Content(Modifier.weight(1f).fillMaxWidth()) }
             if(!full && !wide) MobileNavigation(tabs,tab,more,::select) { more=it }
         }
-        if(cinematicHome) HomeRail(tabs,homeNavigation,homeContent,more,{ more=it },::select)
+        if(railVisible) key(tab) {
+            TvRail(tabs, if (cinematicHome) homeNavigation else null,homeContent,more,{ more=it },::select,tab,tvBrowse)
+        }
         else if(wide && !full && more) WideNavigation(tabs,tab,::select) { more=it }
         }
         }

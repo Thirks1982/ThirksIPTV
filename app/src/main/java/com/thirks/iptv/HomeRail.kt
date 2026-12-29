@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,9 +23,9 @@ internal fun homeRailDelay(target: String?, expanded: Boolean): Long? =
 
 /** One focus tree for both widths. Changing labels never replaces the focused button. */
 @Composable
-internal fun BoxScope.HomeRail(
-    tabs: List<String>, navigation: HomeNavigation, content: FocusRequester,
-    menu: Boolean, setMenu: (Boolean) -> Unit, select: (String) -> Unit
+internal fun BoxScope.TvRail(
+    tabs: List<String>, navigation: HomeNavigation?, content: FocusRequester,
+    menu: Boolean, setMenu: (Boolean) -> Unit, select: (String) -> Unit, current: String, browse: TvBrowseState?
 ) {
     val first = remember { FocusRequester() }
     var target by remember { mutableStateOf<String?>(null) }
@@ -35,7 +36,7 @@ internal fun BoxScope.HomeRail(
         expanded = false
         target = null
         setMenu(false)
-        val saved = navigation.lastFocus?.let { navigation.requesters[it] }
+        val saved = browse?.last ?: navigation?.lastFocus?.let { navigation.requesters[it] }
         (saved ?: content).requestFocus()
     }
     LaunchedEffect(menu) {
@@ -83,12 +84,13 @@ internal fun BoxScope.HomeRail(
                 Modifier.padding(horizontal=8.dp).size(24.dp))
             if (expanded) Text("ThirksIPTV",style=MaterialTheme.typography.titleMedium,color=Color.White)
         }
-        val entries = if (expanded) listOf("") + tabs else tabs
+        val entries = (if (expanded) listOf("") else emptyList()) +
+            (if (browse != null) listOf("Catalogues") else emptyList()) + tabs
         entries.forEachIndexed { index, id -> key(id) {
             val focused = target == id
             val shape = RoundedCornerShape(9.dp)
             Row(Modifier.fillMaxWidth().height(40.dp)
-                .then(if (id=="Home") Modifier.focusRequester(first) else Modifier)
+                .then(if (id==current) Modifier.focusRequester(first) else Modifier)
                 .onPreviewKeyEvent { event ->
                     (index == 0 && event.key == Key.DirectionUp) ||
                         (index == entries.lastIndex && event.key == Key.DirectionDown)
@@ -99,12 +101,21 @@ internal fun BoxScope.HomeRail(
                         latestMenu(true)
                     }
                 }
-                .background(if (id=="Home") Theme.midnightSelection else Color.Transparent,shape)
+                .background(if (id==current) Theme.midnightSelection else Color.Transparent,shape)
                 .border(2.dp,if (focused) Color(0xFFC2F3FF) else Color.Transparent,shape)
-                .clickable { if (id.isEmpty() || id=="Home") close() else select(id) },
+                .clickable {
+                    when {
+                        id=="Catalogues" || (browse!=null && id==current) -> {
+                            close()
+                            browse?.open=true
+                        }
+                        id.isEmpty() || id==current -> close()
+                        else -> select(id)
+                    }
+                },
                 verticalAlignment=Alignment.CenterVertically) {
                 val label = if (id.isEmpty()) "Close menu" else navLabel(id)
-                Icon(if (id.isEmpty()) Icons.Filled.Close else navIcon(id),
+                Icon(if (id.isEmpty()) Icons.Filled.Close else if (id=="Catalogues") Icons.AutoMirrored.Filled.List else navIcon(id),
                     if (expanded) null else label, Modifier.padding(horizontal=9.dp).size(22.dp),
                     tint=if (focused) Color(0xFFC2F3FF) else Color.White)
                 if (expanded) Text(label, color=Color.White, maxLines=1, overflow=TextOverflow.Ellipsis,

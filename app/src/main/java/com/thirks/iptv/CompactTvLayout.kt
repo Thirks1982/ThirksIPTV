@@ -1,18 +1,14 @@
 package com.thirks.iptv
 
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,13 +16,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /** TV-only sizing; keep existing density, text size and poster preferences authoritative. */
@@ -43,7 +35,7 @@ internal fun compactCataloguePosterWidth(existingWidth:Int,density:Float):Int =
 internal fun Modifier.compactTvFocus(
     focused: Boolean, selected: Boolean = false, enabled: Boolean = true,
     control: Boolean = false, quiet: Boolean = false,
-    cornerRadius: Dp = if (control) 9.dp else 10.dp
+    cornerRadius: Dp = if (control) 9.dp else 10.dp, focusColor: Color = Theme.focusOutline
 ): Modifier {
     val shape=RoundedCornerShape(cornerRadius)
     val fill=when {
@@ -53,7 +45,7 @@ internal fun Modifier.compactTvFocus(
         else -> Color.Transparent
     }
     val outline=when {
-        focused && enabled -> Theme.focusOutline
+        focused && enabled -> focusColor
         quiet -> Color.Transparent
         !enabled -> Color(0x208CA8BF)
         selected || control -> Color(0x556D8BA6)
@@ -80,52 +72,16 @@ internal fun Modifier.compactTvFocus(
     }
 }
 
-/** Same existing menu, catalogue state, refresh and group management actions on one line.
- * A narrower TV or larger user typography may scroll the action group rather than clip controls.
- * Search only opens the keyboard on explicit Select, not on remote focus.
- */
-@Composable internal fun CompactCatalogueHeader(
-    title:String,state:CatalogueState,index:CatalogueIndex,query:String,
-    onMenu:()->Unit,onQuery:(String)->Unit,onCategory:()->Unit,onGroups:()->Unit,
-    clock:@Composable ()->Unit
-) {
-    val context=LocalContext.current
-    val scope=rememberCoroutineScope()
+@Composable internal fun CompactCatalogueHeader(title:String, browse:TvBrowseState, clock:@Composable ()->Unit) {
     Row(Modifier.fillMaxWidth().padding(bottom=CompactTvLayout.gap),
-        horizontalArrangement=Arrangement.spacedBy(CompactTvLayout.gap),
-        verticalAlignment=Alignment.CenterVertically) {
-        CompactTvControl(onClick=onMenu) {
-            Icon(Icons.Filled.Menu,contentDescription="Open navigation",modifier=Modifier.size(18.dp))
+        horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
+        Text(title, style=MaterialTheme.typography.titleLarge, fontWeight=androidx.compose.ui.text.font.FontWeight.Bold, color=Color.White)
+        CompactTvControl({ browse.open=true }) {
+            Icon(Icons.Filled.Menu,contentDescription=null,modifier=Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text(title)
+            Text("Catalogues")
         }
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-            horizontalArrangement=Arrangement.spacedBy(CompactTvLayout.gap),verticalAlignment=Alignment.CenterVertically) {
-            CatalogueSource.values().forEach { option ->
-                CompactTvControl(selected=state.source==option,onClick={
-                    state.source=option
-                    state.selected=null
-                    state.returnFocusId=null
-                    onCategory()
-                    scope.launch { state.grid.scrollToItem(0) }
-                }) { Text(option.label) }
-            }
-            CompactTvControl(onClick={index.request++},enabled=!index.running) { Text("Refresh catalogues") }
-            CompactTvControl(onClick={
-                showTvEditor(context,query,"Search channels and titles",false,false,onQuery)
-            }) { Icon(Icons.Filled.Search,contentDescription="Search",modifier=Modifier.size(18.dp)) }
-            if(query.isNotBlank()) {
-                Text(query,style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis,
-                    modifier=Modifier.widthIn(max=100.dp))
-                CompactTvControl(onClick={onQuery("")}) {
-                    Icon(Icons.Filled.Close,contentDescription="Clear search",modifier=Modifier.size(18.dp))
-                }
-            }
-            CompactTvControl(onClick=onGroups) {
-                Icon(Icons.Filled.Settings,contentDescription="Manage groups",modifier=Modifier.size(18.dp))
-            }
-        }
-        androidx.compose.foundation.Image(painterResource(R.drawable.logo_mark),contentDescription="ThirksIPTV",modifier=Modifier.size(24.dp))
+        Spacer(Modifier.weight(1f))
         clock()
     }
 }

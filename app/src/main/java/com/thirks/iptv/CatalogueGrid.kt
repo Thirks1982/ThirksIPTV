@@ -10,12 +10,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.flow.first
 
 internal class CatalogueState {
     var source by mutableStateOf(CatalogueSource.ALL)
@@ -28,7 +25,7 @@ internal class CatalogueState {
     var mappingRevision by mutableIntStateOf(0)
     val grid=LazyGridState()
     val categoryScroll=androidx.compose.foundation.lazy.LazyListState()
-    var returnFocusId by mutableStateOf<String?>(null)
+    val browse = TvBrowseState(grid)
     val manifests=mutableStateMapOf<String,List<StCat>>()
 
     val pages=mutableStateMapOf<StCat,CataloguePage>()
@@ -46,7 +43,7 @@ internal fun watchTitleKey(c:Channel):String = when(c.type) {
 internal fun ColumnScope.CatalogueGrid(
     state:CatalogueState, index:CatalogueIndex, kind:String, provider:List<Channel>, category:String?, choose:(String?)->Unit,
     query:String, favourites:Set<String>, watch:List<Channel>, showAll:Boolean, toggleQuality:()->Unit,
-    focus:(Channel)->Unit, compactTv:Boolean=false
+    onQuery:(String)->Unit, manageGroups:()->Unit, compactTv:Boolean=false
 ) {
     val scope=rememberCoroutineScope()
     val context=androidx.compose.ui.platform.LocalContext.current
@@ -60,7 +57,7 @@ internal fun ColumnScope.CatalogueGrid(
     LaunchedEffect(term,enabled,kind,urls,state.selected,index.revision) {
         if(!enabled || !searching) return@LaunchedEffect
         delay(350)
-        state.grid.scrollToItem(0)
+        if (!compactTv || state.browse.restore==null) state.grid.scrollToItem(0)
         coroutineScope {
             urls.forEach { url -> launch {
                 try {
@@ -174,10 +171,10 @@ internal fun ColumnScope.CatalogueGrid(
         }
     }
     fun select(group:String?,cat:StCat?=null) {
-        state.returnFocusId=null
+        if (compactTv) state.browse.reset()
         state.selected=cat
         choose(group)
-        scope.launch { state.grid.scrollToItem(0) }
+        if (!compactTv) scope.launch { state.grid.scrollToItem(0) }
     }
     if(!compactTv) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -190,11 +187,53 @@ internal fun ColumnScope.CatalogueGrid(
             CataloguePagination(state,index,cats,selected,snapshot,compactTv,scope)
         }
     }
-    LazyRow(state=state.categoryScroll,horizontalArrangement=Arrangement.spacedBy(if(compactTv) CompactTvLayout.gap else 6.dp),verticalAlignment=Alignment.CenterVertically) {
+    val filters = listOf(null to "All","★" to "★ Favourites","＋" to "＋ Watchlist","history" to "History","new" to "Recently added")
+    if (compactTv) {
+        val browse = state.browse
+        fun search(value:String) { browse.reset(); onQuery(value) }
+        CatalogueDrawer(browse, if (kind=="movie") "Movies" else "TV shows") {
+            item { browse.option("Search") { showTvEditor(context,query,"Search channels and titles",false,false,::search) } }
+            if (searching) item { browse.option("Clear search") { search("") } }
+            item { browse.option("Refresh catalogues",enabled=!index.running) { index.request++ } }
+            item { browse.option("Manage groups",action=manageGroups) }
+            if (kind=="movie" && source!=CatalogueSource.ADDONS) item {
+                browse.option(if(showAll) "Restore quality filters" else "Show all qualities",showAll) {
+                    browse.reset()
+                    toggleQuality()
+                }
+            }
+            item { DrawerHeading("Sources") }
+            items(CatalogueSource.values().toList()) { option ->
+                browse.option(option.label, source==option) { state.source=option; select(null) }
+            }
+            item { DrawerHeading("Library") }
+            items(filters) { (id,label) ->
+                browse.option(label, category==id && selected==null) { select(id) }
+            }
+            if (enabled && cats.isNotEmpty()) {
+                item { DrawerHeading("Catalogues") }
+                items(cats) { cat ->
+                    browse.option("${cat.addon} · ${cat.name}", selected==cat) {
+                        if (searching) search("")
+                        select(null,cat)
+                    }
+                }
+            }
+            if (categories.isNotEmpty()) {
+                item { DrawerHeading("Provider groups") }
+                items(categories) { group ->
+                    browse.option(group.ifBlank { "Uncategorised" },category==group) {
+                        if (searching) search("")
+                        select(group)
+                    }
+                }
+            }
+        }
+    } else LazyRow(state=state.categoryScroll,horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically) {
         if(kind=="movie" && source!=CatalogueSource.ADDONS) item {
             CatalogueFilter(compactTv,showAll,if(showAll) "Restore quality filters" else "Show all qualities",toggleQuality)
         }
-        items(listOf(null to "All","★" to "★ Favourites","＋" to "＋ Watchlist","history" to "History","new" to "Recently added")) { (id,label) ->
+        items(filters) { (id,label) ->
             CatalogueFilter(compactTv,category==id && selected==null,label) { select(id) }
         }
         items(categories) { g ->
@@ -215,41 +254,25 @@ internal fun ColumnScope.CatalogueGrid(
     if(compactTv) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement=Arrangement.spacedBy(CompactTvLayout.gap),verticalAlignment=Alignment.CenterVertically) {
-            Text(resultText,style=MaterialTheme.typography.labelSmall)
+            val selection = if (searching) query else selected?.name ?: filters.firstOrNull { it.first==category }?.second ?: category
+            Text(listOfNotNull(source.label,selection?.takeUnless { it==source.label }, resultText).joinToString("   ·   "),style=MaterialTheme.typography.labelSmall)
             if(pin!=null) CompactTvControl(onClick={pinHome(context,pin);pinned=true},enabled=!pinned){Text(if(pinned) "Added to Home" else "+ Add to Home")}
             if(enabled && !searching) CataloguePagination(state,index,cats,selected,snapshot,compactTv,scope)
         }
     } else Row(verticalAlignment=Alignment.CenterVertically) { Text(resultText,style=MaterialTheme.typography.labelSmall,modifier=Modifier.weight(1f)); if(pin!=null) TextButton(onClick={pinHome(context,pin);pinned=true},enabled=!pinned){Text(if(pinned) "Added to Home" else "Add to Home")} }
-    LaunchedEffect(visible.isEmpty(),category,source,selected,query) {
-        visible.getOrNull(state.grid.firstVisibleItemIndex)?.let { focus(it.first.card(it.second)) }
-    }
-    val restoreId=state.returnFocusId.takeIf { compactTv }
-    val restoreIndex=if(restoreId==null) -1 else visible.indexOfFirst { Library.id(it.second.channel)==restoreId }
-    val restoreFocus=remember { FocusRequester() }
-    LaunchedEffect(restoreId,restoreIndex,visible.isNotEmpty()) {
-        if(restoreId!=null && visible.isNotEmpty()) {
-            if(restoreIndex>=0) {
-                state.grid.scrollToItem(restoreIndex)
-                val placed=withTimeoutOrNull(1000) {
-                    snapshotFlow { state.grid.layoutInfo.visibleItemsInfo.any { it.index==restoreIndex } }.first { it }
-                }==true
-                if(placed) {
-                    withFrameNanos { }
-                    runCatching { restoreFocus.requestFocus() }
-                }
-            }
-            state.returnFocusId=null
+    if (compactTv) {
+        TvPosterGrid(state.browse,visible, { Library.id(visible[it].second.channel) }, { i ->
+            val (group,row) = visible[i]
+            TvTitle(group.card(row),row.meta?.background.orEmpty(),kind=="series",row.channel.name)
+        }) { i ->
+            val (group,row) = visible[i]
+            state.detail=TitleDetails(group,row)
         }
-    }
-    val posterWidth=if(compactTv) CompactTvLayout.cataloguePosterWidth else Theme.posterWidth.dp
-    LazyVerticalGrid(columns=GridCells.Adaptive(posterWidth),state=state.grid,modifier=Modifier.weight(1f),
-        contentPadding=PaddingValues(vertical=if(compactTv) 2.dp else 6.dp)) {
-        itemsIndexed(visible) { position,(group,row) ->
+    } else LazyVerticalGrid(columns=GridCells.Adaptive(Theme.posterWidth.dp),state=state.grid,modifier=Modifier.weight(1f),
+        contentPadding=PaddingValues(vertical=6.dp)) {
+        itemsIndexed(visible) { _,(group,row) ->
             val card=remember(group,row) { group.card(row) }
-            MediaCard(card.copy(name=row.channel.name),true,onFocused={ focus(card) },displayName=card.name,
-                modifier=if(position==restoreIndex) Modifier.focusRequester(restoreFocus) else Modifier,
-                compactCatalogue=compactTv) {
-                if(compactTv) state.returnFocusId=Library.id(row.channel)
+            MediaCard(card.copy(name=row.channel.name),true,displayName=card.name) {
                 state.detail=TitleDetails(group,row)
             }
         }

@@ -64,7 +64,7 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
 /** A Stremio title stored as a Channel so it can live in the same watchlist as your Xtream movies and series. */
 internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group = m.type, logo = m.poster, type = "stremio", streamId = m.id, plot = m.description, rating = m.rating, imdbId=m.imdbId, tmdbId=m.tmdbId, releaseYear=m.year.take(4))
 
-@Composable fun StremioScreen(onWatchChanged: () -> Unit = {}, initial: Channel? = null, onInitialConsumed: () -> Unit = {}, onPlaybackOrigin: (Channel) -> Unit = {}, onArtworkChanged: (String,Boolean) -> Unit = {_,_->}, openRelated:(Channel)->Unit={}, play: (Channel,StMeta?) -> Unit) {
+@Composable internal fun StremioScreen(browse:TvBrowseState, onBrowsing:(Boolean)->Unit, onWatchChanged: () -> Unit = {}, initial: Channel? = null, onInitialConsumed: () -> Unit = {}, onPlaybackOrigin: (Channel) -> Unit = {}, onArtworkChanged: (String,Boolean) -> Unit = {_,_->}, openRelated:(Channel)->Unit={}, play: (Channel,StMeta?) -> Unit) {
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
     remember(ctx) { Stremio.initHiding(ctx) }   // synchronous, so hidden and reordered catalogues apply from the first frame
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }
@@ -79,11 +79,13 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
     val cats = remember(searchCats) { searchCats.filter { !it.searchOnly } }
     var cat by remember(cats) { mutableStateOf(Stremio.lastCatalogue(cats)) }
     var searchOpen by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }; var active by remember { mutableStateOf("") }
+    val tv = isTelevision(ctx)
+    var query by remember { mutableStateOf(if (tv) browse.query else "") }
+    var active by remember { mutableStateOf(query) }
     var metas by remember { mutableStateOf<List<StMeta>>(emptyList()) }
     var status by remember { mutableStateOf("") }; var loading by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<StMeta?>(null) }
-    var showWatch by remember { mutableStateOf(false) }
+    var showWatch by remember { mutableStateOf(tv && browse.category=="watch") }
     val watchMetas = remember(showWatch, detail) { Library.watch().filter { it.type == "stremio" }.map { StMeta(it.streamId, it.group, it.name, poster = it.logo, description = it.plot, rating = it.rating) } }
     var picked by remember { mutableStateOf<String?>(null) }
     var pickedId by remember { mutableStateOf("") }
@@ -153,34 +155,40 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
         if(artworkDetail) detailArt=m.background.takeIf{it.startsWith("http")} ?: withContext(Dispatchers.IO){runCatching{Ratings.backdrop(m.name,m.type=="series")}.getOrDefault("")}.ifBlank{m.poster}
     }
     val displayed=if(showWatch) watchMetas else metas
-    var focusedMeta by remember(cat,active,showWatch,refresh) { mutableStateOf<StMeta?>(null) }
-    var resolvedArt by remember { mutableStateOf<Pair<String,String>?>(null) }
-    val browseCache=remember { object:LinkedHashMap<String,String>(32,0.75f,true){override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,String>?)=size>32} }
-    fun artKey(m: StMeta)=m.type+":"+m.id+":"+m.background+":"+m.poster
-    LaunchedEffect(artworkBrowse,displayed) {
-        if(artworkBrowse && (focusedMeta==null || displayed.none{it.id==focusedMeta?.id && it.type==focusedMeta?.type})) focusedMeta=displayed.firstOrNull()
-    }
-    val selectedMeta=focusedMeta?.takeIf { selected -> displayed.any { it.id==selected.id && it.type==selected.type } }
-    val selectedKey=selectedMeta?.let { artKey(it) }
-    val browseArt=if(!artworkBrowse || selectedMeta==null) "" else resolvedArt?.takeIf{it.first==selectedKey}?.second
-        ?: selectedKey?.let { browseCache[it] } ?: selectedMeta.background.takeIf{it.startsWith("http")} ?: selectedMeta.poster
-    LaunchedEffect(artworkBrowse,selectedKey,cat,active,showWatch,refresh) {
-        val m=selectedMeta ?: return@LaunchedEffect
-        if(!artworkBrowse) return@LaunchedEffect
-        val key=artKey(m)
-        val cached=browseCache[key]
-        if(cached!=null) { resolvedArt=key to cached; return@LaunchedEffect }
-        val direct=m.background.takeIf{it.startsWith("http")}
-        if(direct!=null) { browseCache[key]=direct; resolvedArt=key to direct; return@LaunchedEffect }
-        kotlinx.coroutines.delay(450)
-        val art=withContext(Dispatchers.IO) { runCatching{Ratings.backdrop(m.name,m.type=="series")}.getOrDefault("").ifBlank{m.poster} }
-        if(focusedMeta?.let{artKey(it)}==key) { browseCache[key]=art; resolvedArt=key to art }
-    }
     SideEffect {
-        onArtworkChanged(if(artworkDetail) detailArt.ifBlank{detailMeta?.background.orEmpty().ifBlank{detailMeta?.poster.orEmpty()}} else if(artworkBrowse) browseArt else "",artworkDetail)
+        onBrowsing(artworkBrowse)
+        onArtworkChanged(if(artworkDetail) detailArt.ifBlank { detailMeta?.background.orEmpty().ifBlank { detailMeta?.poster.orEmpty() } } else "",artworkDetail)
+    }
+    if (artworkBrowse) {
+        fun change(value:String="", watch:Boolean=false) {
+            browse.reset()
+            browse.category=if (watch) "watch" else null
+            browse.query=value
+            query=value
+            active=value
+            showWatch=watch
+        }
+        CatalogueDrawer(browse,"Add-ons") {
+            item { browse.option("Discover", !showWatch && active.isBlank()) { change() } }
+            item { browse.option("Manage add-ons") { tab="Add-ons" } }
+            item { browse.option("Search") {
+                showTvEditor(ctx,query,"Search movies and series",false,false) { change(it.trim()) }
+            } }
+            if(active.isNotBlank()) item { browse.option("Clear search") { change() } }
+            if(!showWatch) item { browse.option("Refresh",enabled=!loading) { Stremio.clearCatalogues(); refresh++ } }
+            item { browse.option("＋ Watchlist",showWatch) { change(watch=true) } }
+            item { DrawerHeading("Catalogues") }
+            items(cats) { c ->
+                browse.option("${c.addon} · ${c.name} · ${typeLabel(c.type)}",!showWatch && c==cat && active.isBlank()) {
+                    change()
+                    cat=c
+                    Stremio.selectCatalogue(c)
+                }
+            }
+        }
     }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!artworkBrowse) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Add-ons", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = blue, modifier = Modifier.padding(end = 8.dp))
             BrowseChip(selected = tab == "Discover", onClick = { tab = "Discover" }, label = { Text("Discover") })
             BrowseChip(selected = tab == "Add-ons", onClick = { tab = "Add-ons" }, label = { Text("Add-ons") })
@@ -291,7 +299,6 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
                 val seasons = remember(m) { m.videos.map { it.season }.distinct() }
                 val sel = season ?: seasons.firstOrNull { it > 0 } ?: seasons.firstOrNull()
                 val dScroll = rememberScrollState()
-                val tv=isTelevision(ctx)
                 var onList by remember(m.id){mutableStateOf(Library.inWatch(Library.watch(),stremioChannel(m)))}
                 var where by remember(m.id){mutableStateOf(false)}
                 var expanded by remember(m.id){mutableStateOf(true)}
@@ -350,20 +357,33 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
             }
             else -> Column(Modifier.fillMaxSize()) {
                 if (cats.isEmpty() && !loadingAddons) Text("No catalogues available. Open Add-ons and install Cinemeta (${Stremio.CINEMETA}) or another catalogue add-on.", color = muted)
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (artworkBrowse) {
+                    val label = when {
+                        showWatch -> "Watchlist"
+                        active.isNotEmpty() -> active
+                        else -> cat?.let { "${it.addon} · ${it.name} · ${typeLabel(it.type)}" }.orEmpty()
+                    }
+                    Text(label, color=muted, style=MaterialTheme.typography.labelSmall, maxLines=1, overflow=TextOverflow.Ellipsis)
+                } else Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if(!searchOpen && active.isBlank()) TextButton(onClick={searchOpen=true}) { Text("Search") }
                     if(!showWatch) TextButton(enabled=!loading,onClick={Stremio.clearCatalogues();refresh++}) { Text("Refresh") }
                     BrowseChip(selected = showWatch, onClick = { showWatch = true; active = ""; query = "" }, label = { Text("＋ Watchlist") })
                     cats.forEach { c -> BrowseChip(selected = !showWatch && c == cat && active.isBlank(), onClick = { showWatch = false; cat = c; Stremio.selectCatalogue(c); active = ""; query = "" }, label = { Text("${c.name} · ${typeLabel(c.type)}") }) }
                 }
-                if(searchOpen || active.isNotBlank()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if(!artworkBrowse && (searchOpen || active.isNotBlank())) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(Modifier.weight(1f)) { ProviderField(query, { query = it }, "Search movies and series") }
                     Button(onClick = { showWatch = false; active = query.trim() }) { Text("Search") }
                     TextButton(onClick = { active = ""; query = "";searchOpen=false }) { Text("Close") }
                 }
                 if (showWatch) { if (watchMetas.isEmpty()) Text("Nothing on your Stremio watchlist yet. Open a title and tap Add to watchlist.", color = muted) } else if (loading) Text("Loading...", color = muted) else if (status.isNotBlank()) Text(status, color = muted)
-                LazyVerticalGrid(columns = GridCells.Adaptive(Theme.posterWidth.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp)) {
-                    items(displayed.distinctBy { it.type to it.id }, key = { it.type + ":" + it.id }) { m -> SCard(m,onFocused={if(artworkBrowse) focusedMeta=it}) { open(m) } }
+                if (artworkBrowse) {
+                    val titles = remember(displayed) { displayed.distinctBy { it.type to it.id } }
+                    TvPosterGrid(browse, titles, { i -> titles[i].let { it.type+":"+it.id } }, { i ->
+                        val m=titles[i]
+                        TvTitle(stremioChannel(m),m.background,m.type=="series")
+                    }) { i -> open(titles[i]) }
+                } else LazyVerticalGrid(columns = GridCells.Adaptive(Theme.posterWidth.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp)) {
+                    items(displayed.distinctBy { it.type to it.id }, key = { it.type + ":" + it.id }) { m -> SCard(m) { open(m) } }
                 }
                 if (!showWatch && active.isBlank() && metas.isNotEmpty() && cat != null && !loading && !ended) TextButton(onClick = {
                     val c = cat ?: return@TextButton
