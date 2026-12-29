@@ -61,12 +61,24 @@ internal data class HomeSources(
     fun featuredMovies(source: String, watched: Set<String>): List<Channel> =
         featuredUpdate(source, watched, false).items.orEmpty()
 
-    fun featuredUpdate(source: String, watched: Set<String>, catalogueLoading: Boolean): HomeRowUpdate<Channel> {
+    private fun featuredCatalogue(source: String): StCat? {
         val movieCatalogues = catalogues.keys.filter { it.type == "movie" }
-        val cat = if (source.isNotEmpty()) movieCatalogues.firstOrNull { homeCataloguePin(it).id == source }
+        return if (source.isNotEmpty()) movieCatalogues.firstOrNull { homeCataloguePin(it).id == source }
         else movieCatalogues.sortedBy { if (it.addonUrl == Stremio.CINEMETA) 0 else 1 }
             .firstOrNull { it.name.contains("featured", ignoreCase = true) ||
                 it.addonUrl == Stremio.CINEMETA && it.id == "top" }
+    }
+
+    // Channel.logo is the poster. Resolve artwork against the current page even for restored lineups.
+    fun featuredBackground(source: String, movie: Channel): String {
+        if (movie.type != "stremio" || movie.streamId.isBlank()) return ""
+        val cat = featuredCatalogue(source) ?: return ""
+        return catalogues[cat]?.titles?.firstOrNull { it.id == movie.streamId }
+            ?.background?.takeIf { it.startsWith("https://") && it != movie.logo }.orEmpty()
+    }
+
+    fun featuredUpdate(source: String, watched: Set<String>, catalogueLoading: Boolean): HomeRowUpdate<Channel> {
+        val cat = featuredCatalogue(source)
         if (cat != null) return pinUpdate(homeCataloguePin(cat), watched, catalogueLoading)
         val groupPin = HomePin(source, "movie", "")
         return if (source.isNotEmpty() && group(groupPin) != null) pinUpdate(groupPin, watched, catalogueLoading)

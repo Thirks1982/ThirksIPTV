@@ -83,6 +83,14 @@ internal fun HomeCardArtwork(url: String, modifier: Modifier, scale: ContentScal
 internal fun BoxScope.HomeHeroArtwork(urls: List<String>, wide: Boolean, active: Boolean) {
     val context = LocalContext.current
     val compact=compactHomeTv()
+    if (compact) {
+        TvHeroImage(urls, active)
+        val base = Color(0xFF060F20)
+        Box(Modifier.matchParentSize()
+            .background(Brush.horizontalGradient(0f to base, .35f to base.copy(alpha=.84f), .78f to Color.Transparent))
+            .background(Brush.verticalGradient(.63f to Color.Transparent, 1f to base)))
+        return
+    }
     var index by remember(urls) { mutableIntStateOf(0) }
     var previous by remember { mutableStateOf<MemoryCache.Key?>(null) }
     val unique=remember(urls) { urls.distinct() }
@@ -95,16 +103,9 @@ internal fun BoxScope.HomeHeroArtwork(urls: List<String>, wide: Boolean, active:
                 .build()
         }
         AsyncImage(image, null, Modifier.matchParentSize(),
-            alignment = if (compact) androidx.compose.ui.BiasAlignment(1f, -.45f) else Alignment.CenterEnd, contentScale = ContentScale.Crop,
+            alignment = Alignment.CenterEnd, contentScale = ContentScale.Crop,
             onSuccess = { previous = it.result.memoryCacheKey },
             onError = { if (active && index < unique.lastIndex) index++ })
-    }
-    if (compact) {
-        val base = Color(0xFF060F20)
-        Box(Modifier.matchParentSize()
-            .background(Brush.horizontalGradient(0f to base, .35f to base.copy(alpha=.84f), .78f to Color.Transparent))
-            .background(Brush.verticalGradient(.63f to Color.Transparent, 1f to base)))
-        return
     }
     Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
         0f to (if(compact) Color(0xFA0A131F) else Color(0xF51A1A20)),
@@ -172,7 +173,7 @@ internal fun HomeRecentChannels(
 internal fun HomeFeatured(
     emptyMessage: String, titles: List<Triple<Channel, String, String>>,
     index: Int, listState: LazyListState, navigation: HomeNavigation, cinematic: Ratings.CinematicArt,
-    heroArt: String, tileArt: String, wide: Boolean, active: Boolean,
+    heroArt: String, tileArt: String, catalogueArt: String, wide: Boolean, active: Boolean,
     select: (Int) -> Unit, onFocus: (Boolean) -> Unit, play: (Channel) -> Unit,
     open: (Channel) -> Unit, customise: () -> Unit, live: () -> Unit
 ) {
@@ -181,8 +182,9 @@ internal fun HomeFeatured(
     val browsing = navigation.browsingFeatured
     val selected = titles.getOrNull(index)
     val channel = selected?.first
-    val urls = remember(heroArt, cinematic.backdrop, tileArt, channel) {
-        listOf(heroArt, cinematic.backdrop, tileArt, channel?.logo.orEmpty())
+    val urls = remember(heroArt, cinematic, tileArt, catalogueArt, channel, compact) {
+        if (compact) tvHeroSources(heroArt, cinematic.backdrop, catalogueArt, tileArt, channel?.logo.orEmpty())
+        else listOf(heroArt, cinematic.backdrop, tileArt, channel?.logo.orEmpty())
             .filter { it.startsWith("http") }.distinct()
     }
     Column(Modifier.fillMaxWidth().onFocusChanged { onFocus(it.hasFocus) }.focusGroup(),

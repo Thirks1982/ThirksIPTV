@@ -720,7 +720,14 @@ private object HomeCache {
     }
     val selected=featuredList.getOrNull(heroIndex)
     val featured=selected?.first
-    val knownId=remember(featured,trendingMovies) { trendingMovies.firstOrNull{it.first==featured}?.second?.id }
+    val catalogueArt = remember(featured, mode, sourceId, HomeInputKey(homeSources.catalogues), compact) {
+        if (compact && mode == HomeCarousel.Featured && featured != null)
+            homeSources.featuredBackground(sourceId, featured) else ""
+    }
+    val knownId = remember(featured, trendingMovies, compact) {
+        trendingMovies.firstOrNull { it.first == featured }?.second?.id
+            ?: featured?.tmdbId?.toIntOrNull()?.takeIf { compact && it > 0 }
+    }
     val heroActive = active && showFeatured && featuredVisible && !fixtureDialog && !customise && !scrolling
     val source = Store.state.xtream
     val featuredKey = remember(featured, metadataKey, source) { featured?.let(::homeArtKey) }
@@ -734,8 +741,8 @@ private object HomeCache {
         }.orEmpty())
     }
     val backdrop = selected?.third.orEmpty().ifBlank { providerArt.backdrop }
-    val tileArt=backdrop.ifBlank { cinematic.backdrop.ifBlank { featured?.logo.orEmpty() } }
-    val heroArt=cinematic.backgroundFor(tileArt).ifBlank { backdrop }
+    val tileArt=backdrop.ifBlank { catalogueArt }.ifBlank { cinematic.backdrop.ifBlank { featured?.logo.orEmpty() } }
+    val heroArt=cinematic.backgroundFor(tileArt).ifBlank { backdrop }.ifBlank { catalogueArt }
     LaunchedEffect(featured,heroArt,Theme.mode,heroActive) {
         if(heroActive && Theme.mode=="adaptive" && featured!=null) {
             val url=heroArt.ifBlank { featured.logo }
@@ -990,7 +997,7 @@ private object HomeCache {
                     }
                     HomeRow.Featured -> HomeFeatured(
                         emptyCarouselMessage, featuredList, heroIndex, featuredScroll, navigation,
-                        cinematic, heroArt, tileArt, wide, heroActive, ::selectHero,
+                        cinematic, heroArt, tileArt, catalogueArt, wide, heroActive, ::selectHero,
                         { hasFocus ->
                             heroFocused = hasFocus
                             if (hasFocus) rowSelection = null
