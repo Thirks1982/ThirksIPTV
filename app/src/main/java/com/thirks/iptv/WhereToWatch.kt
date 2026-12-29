@@ -204,6 +204,12 @@ object WhereToWatch {
         }
     } catch (e: Exception) { null }
 
+    internal fun savedLinks(ctx:Context,media:String,id:String,region:String):List<WmSource> {
+        val raw=ctx.getSharedPreferences("where_to_watch",Context.MODE_PRIVATE)
+            .getString("wm:$media:$id:$region",null) ?: return emptyList()
+        return decodeSources(raw).orEmpty()
+    }
+
     /** Watchmode sources with a 24-hour cache per title and region, so each title costs the free quota at most once a day. */
     suspend fun watchmodeCached(ctx: Context, key: String, hit: TitleHit, region: String, refresh: Boolean = false): ApiResult<List<WmSource>> {
         val prefs = ctx.applicationContext.getSharedPreferences("where_to_watch", Context.MODE_PRIVATE)

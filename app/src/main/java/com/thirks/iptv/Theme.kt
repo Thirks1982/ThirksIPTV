@@ -38,7 +38,7 @@ object Theme {
             bodyLarge=fit(t.bodyLarge,14,18),bodyMedium=fit(t.bodyMedium,13,17),bodySmall=fit(t.bodySmall,11,15),
             labelLarge=fit(t.labelLarge,12,16),labelMedium=fit(t.labelMedium,11,14),labelSmall=fit(t.labelSmall,10,13))
     }
-    val defaultMenu=listOf("Home","Live TV","Sports Centre","Movies","Series","Recordings","Add-ons","Settings")
+    val defaultMenu=listOf("Home","Live TV","Sports Centre","Movies","Series","Netflix","Recordings","Add-ons","Settings")
     var menuOrder by mutableStateOf(defaultMenu); private set
     var hideRecordings by mutableStateOf(true); private set
     var autoHideMenu by mutableStateOf(true); private set
@@ -46,7 +46,13 @@ object Theme {
     var clockSize by mutableStateOf("Medium"); private set
     val clockSizes = listOf("Extra Small","Small","Medium","Large")
     val clockSp get()=when(clockSize) {"Extra Small"->10.sp;"Small"->12.sp;"Large"->22.sp;else->16.sp}
-    val visibleMenu get()=menuOrder.filter{!hideRecordings || it!="Recordings"}
+    internal var hub by mutableStateOf(HubPrefs())
+        private set
+    internal fun saveHub(value:HubPrefs) {
+        hub=value
+        p?.edit()?.putBoolean("netflixVisible",value.enabled)?.putString("netflixRows",value.encode())?.apply()
+    }
+    val visibleMenu get()=menuOrder.filter{(!hideRecordings || it!="Recordings") && (hub.enabled || it!="Netflix")}
     fun moveMenu(id:String,delta:Int) {
         val list=menuOrder.toMutableList()
         val i=list.indexOf(id)
@@ -60,7 +66,11 @@ object Theme {
     fun changeClockSize(value:String){if(value in clockSizes){clockSize=value;p?.edit()?.putString("clockSize",value)?.apply()}}
     val posterWidth: Int get() = when(posterSize) { "Small" -> 100; "Large" -> 160; else -> 128 }
     fun changePosterSize(size: String) { posterSize = size; p?.edit()?.putString("posterSize", size)?.apply() }
-    fun init(ctx: Context) { p = ctx.getSharedPreferences("theme", 0); typeface = AppTypeface.fromId(p?.getString("typeface", null)); mode = when(val saved=p?.getString("mode", "aurora")) { "cinema", "adaptive", "grey", "dark", MIDNIGHT -> saved; else -> "aurora" }; posterSize = p?.getString("posterSize", "Medium") ?: "Medium"; tvDensity=p?.getString("tvDensity","Standard")?.takeIf{it in listOf("Compact","Standard","Large")} ?: "Standard"; val savedMenu=p?.getString("menuOrder","").orEmpty().split("|").filter{it in defaultMenu}.distinct();menuOrder=(savedMenu+defaultMenu).distinct();hideRecordings=p?.getBoolean("hideRecordings",true) ?: true;autoHideMenu=p?.getBoolean("autoHideMenu",true) ?: true;fadeHeader=p?.getBoolean("fadeHeader",true) ?: true;clockSize=p?.getString("clockSize","Medium")?.takeIf{it in clockSizes} ?: "Medium" }
+    fun init(ctx: Context) { p = ctx.getSharedPreferences("theme", 0); typeface = AppTypeface.fromId(p?.getString("typeface", null)); mode = when(val saved=p?.getString("mode", "aurora")) { "cinema", "adaptive", "grey", "dark", MIDNIGHT -> saved; else -> "aurora" }; posterSize = p?.getString("posterSize", "Medium") ?: "Medium"; tvDensity=p?.getString("tvDensity","Standard")?.takeIf{it in listOf("Compact","Standard","Large")} ?: "Standard"; val savedMenu=p?.getString("menuOrder","").orEmpty().split("|").filter{it in defaultMenu}.distinct();hub=HubPrefs.decode(p?.getBoolean("netflixVisible",true) ?: true,p?.getString("netflixRows","").orEmpty())
+        menuOrder=(savedMenu+defaultMenu).distinct().toMutableList().apply {
+            if("Netflix" !in savedMenu) { remove("Netflix");add(indexOf("Series")+1,"Netflix") }
+        }
+        hideRecordings=p?.getBoolean("hideRecordings",true) ?: true;autoHideMenu=p?.getBoolean("autoHideMenu",true) ?: true;fadeHeader=p?.getBoolean("fadeHeader",true) ?: true;clockSize=p?.getString("clockSize","Medium")?.takeIf{it in clockSizes} ?: "Medium" }
     private var artworkAccent by mutableStateOf<Color?>(null)
     fun updateArtworkAccent(c: Color?) { artworkAccent = c }
     val accent: Color get() = when(mode) { MIDNIGHT -> Color(0xFF91DCFF); "dark" -> Color(0xFFB1C8E0); "cinema" -> Color(0xFFF2A66C); "grey" -> Color(0xFFCCD5DF); "adaptive" -> artworkAccent ?: Color(0xFF58DFFF); else -> Color(0xFF58DFFF) }

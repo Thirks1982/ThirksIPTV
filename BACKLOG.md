@@ -1,16 +1,10 @@
 # ThirksIPTV — Active backlog
 
-## Next feature phase — Netflix / Streaming Service Hub (owner approved 29 December 2026)
+## Netflix UK · 0.24.24
 
-Start immediately after the current redesign, as a separate feature phase. Preserve outstanding regression and device acceptance checks; do not interrupt the current redesign.
-
-- [ ] Source-backed realistic design previews for owner approval before production implementation. Show Fire TV and responsive Android layouts, sidebar icon, focus, category rows, ranked posters and details navigation. No aspirational mockups.
-- [ ] Netflix UK hub with Netflix icon in customisable navigation, Home / Movies / TV shows / New & Popular tabs, hub-specific search, configurable row visibility and ordering, and Netflix red accents within Dark Glass.
-- [ ] Approved default rows in order: Featured; Continue Watching; Top 10 Movies in the UK; Top 10 TV Shows in the UK; Recently Added; New Movies; New TV Shows; New Episodes; Netflix Originals; Popular Movies; Popular TV Shows; Coming Soon; My Watchlist; Recommended for You; Action & Adventure; Comedy; Crime & Thrillers; Drama; Documentaries; Sci-Fi & Fantasy; Horror. Hide confirmed empty rows.
-- [ ] Validate permitted free data access and coverage before implementation: TMDB/JustWatch GB subscription availability, TVmaze release/episode metadata and official Netflix weekly UK rankings. Preserve actual rank and period; never substitute popularity as official Top 10. Recently Added means observed catalogue additions after baseline, not release dates; distinguish originals, release dates and confirmed Netflix availability. Document unsupported categories or data limitations rather than fabricate content.
-- [ ] Reuse existing unified title identities, details, library, progress, resume, stream selector and supported official app deep links. Match IPTV/Add-on sources conservatively; availability metadata does not establish playable sources or entitlement. No duplicate library or catalogue.
-- [ ] Reusable service-hub architecture; Netflix first, other services deferred. Shared bounded cached catalogue with derived rows, daily catalogue refresh and weekly rankings where supported, enabled services only, lazy artwork, cached-first atomic refresh, no startup blocking, no automatic stream probing, no Gemini or new paid API subscriptions. Preserve VPN and single-connection safeguards.
-- [ ] Sync hub preferences via existing encrypted Dropbox scope; keep provider-derived caches local unless permitted. Verify offline/stale data, identity, focus, scroll, memory, playback, signed upgrade and device acceptance. Follow AGENTS.md: after design approval, direct main delivery, one version increment and one signed CI APK; owner monitors CI.
+- [x] Owner approved Stage 1 visuals. Netflix hub, configurable navigation and 21 row preferences, shared local GB catalogue, unified details and encrypted UI preferences implemented.
+- [ ] Owner device acceptance pending. Check signed upgrade, idle first refresh, low-memory Fire TV, focus and scroll return, touch layouts, offline cache, cross-device settings and protected playback.
+- [ ] Validate live TMDB coverage and installed Netflix handling. Official weekly charts currently require manual country TSV import. Automatic access needs explicit permission. Unverified Originals, New Episodes and Coming Soon stay hidden pending reliable UK evidence.
 
 ## Fire TV network cleanup · 0.24.23
 

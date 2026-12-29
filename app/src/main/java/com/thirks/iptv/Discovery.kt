@@ -97,6 +97,13 @@ internal object Discover {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Discovery>?) = size > 16
     }
 
+    internal fun cachedRecommendations(history:List<Channel>):List<Suggestion> = synchronized(cache) {
+        history.flatMap { item ->
+            val media=if(isHomeMovie(item)) "movie" else "tv"
+            cache["$media:${item.name}:false"]?.titles.orEmpty()
+        }.distinctBy { it.series to it.id }
+    }
+
     fun load(channel: Channel, key: String, actor: Performer? = null): Discovery {
         val series = channel.type == "series"
         val media = if (actor != null) "person" else if (series) "tv" else "movie"

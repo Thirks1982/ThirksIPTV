@@ -1,0 +1,134 @@
+package com.thirks.iptv
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import java.time.Instant
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.*
+
+internal class HubState(val service:HubService) {
+    var status by mutableStateOf(HubStatus())
+    var message by mutableStateOf("")
+    var manual by mutableStateOf(false)
+    var busy by mutableStateOf(false)
+    var version by mutableIntStateOf(0)
+    var now by mutableLongStateOf(System.currentTimeMillis())
+    var nextAttempt=0L
+    val freshness get()=when {
+        status.success==0L -> "No completed refresh"
+        stale(status.success,now,DAY_MS) -> "Stale"
+        else -> "Updated within 24 hours"
+    }
+    suspend fun readStatus() {
+        status=withContext(Dispatchers.IO) { HubStore.status(service) }
+        now=System.currentTimeMillis()
+    }
+}
+
+@Composable internal fun rememberHub(ready:Boolean):HubState {
+    val state=remember { HubState(netflix) }
+    val enabled=Theme.hub.enabled
+    LaunchedEffect(ready,enabled,state.manual,CloudSync.applied) {
+        if(!ready) return@LaunchedEffect
+        if(!state.manual) delay(9000)
+        while(isActive) {
+            try {
+                if(!state.manual) WorkloadCoordinator.awaitIdle()
+                state.readStatus()
+                if(state.status.success>0 && state.now-state.status.success>175*DAY_MS) {
+                    withContext(Dispatchers.IO) { HubStore.expire() }
+                    state.readStatus()
+                    state.version++
+                }
+                if(enabled && (state.manual || state.now>=state.nextAttempt && stale(state.status.success,state.now,DAY_MS))) {
+                    if(Ratings.tmdbKey.isBlank()) state.message="Set your TMDB key in API settings."
+                    else {
+                        state.busy=true
+                        withContext(Dispatchers.IO) {
+                            HubStore.refresh(state.service,state.manual) { state.message=it }
+                        }
+                        state.readStatus()
+                        state.version++
+                        state.message=""
+                    }
+                }
+            } catch(e:CancellationException) { throw e }
+            catch(_:Exception) {
+                state.nextAttempt=System.currentTimeMillis()+60*60*1000L
+                state.message="Incomplete refresh · previous catalogue retained"
+            } finally { state.busy=false }
+            if(state.manual) { state.manual=false;return@LaunchedEffect }
+            delay(300000)
+        }
+    }
+    return state
+}
+
+@Composable internal fun HubSettings(state:HubState) {
+    val prefs=Theme.hub
+    val ctx=LocalContext.current
+    val scope=rememberCoroutineScope()
+    var importStatus by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { runCatching { state.readStatus() } }
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if(uri!=null) scope.launch {
+            importStatus="Reading UK chart…"
+            try {
+                withContext(Dispatchers.IO) {
+                    val chart=checkNotNull(ctx.contentResolver.openInputStream(uri)).bufferedReader().use {
+                        ukChart(it,LocalDate.now(ukZone))
+                    }
+                    HubStore.importChart(state.service,chart)
+                }
+                state.readStatus()
+                state.version++
+                importStatus="UK chart imported"
+            } catch(e:CancellationException) { throw e }
+            catch(_:Exception) { importStatus="Use the official country TSV with a complete UK week. Previous chart retained." }
+        }
+    }
+    Text(state.service.name,style=MaterialTheme.typography.titleMedium)
+    SettingsCheckRow("Show in sidebar and refresh daily",prefs.enabled) { Theme.saveHub(prefs.copy(enabled=it)) }
+    val i=Theme.menuOrder.indexOf(state.service.name)
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically) {
+        Text("Position ${i+1}")
+        SettingsButton({ Theme.moveMenu(state.service.name,-1) },enabled=i>0) { Text("Up") }
+        SettingsButton({ Theme.moveMenu(state.service.name,1) },enabled=i<Theme.menuOrder.lastIndex) { Text("Down") }
+        SettingsButton({ state.manual=true },enabled=prefs.enabled && !state.busy && !state.manual) { Text("Refresh catalogue") }
+    }
+    val s=state.status
+    val last=if(s.success==0L) "Never" else Instant.ofEpochMilli(s.success).atZone(ukZone).format(DateTimeFormatter.ofPattern("dd MMM yyyy HH:mm"))
+    Text("Last success · $last · ${state.freshness}\nJustWatch via TMDB · ${s.count} titles · ${s.unknown} unknown",style=MaterialTheme.typography.bodySmall)
+    if(state.message.isNotBlank()) Text(state.message,color=Theme.accent)
+    val week=s.week
+    Text(if(week.isBlank()) "Netflix UK weekly charts · no import" else "Week ending $week"+if(LocalDate.parse(week).plusDays(7)<LocalDate.now(ukZone)) " · stale" else "")
+    SettingsButton({ runCatching { picker.launch(arrayOf("*/*")) }.onFailure { importStatus="No document picker installed" } },enabled=!state.busy) {
+        Text("Import Netflix country TSV")
+    }
+    if(importStatus.isNotEmpty()) Text(importStatus)
+    Text("Use Netflix Top 10 → Download → all-weeks-countries.tsv. Weekly import is manual. Only unambiguous matches appear. Originals, future UK releases and exact episode coverage are unverified and hidden.",style=MaterialTheme.typography.bodySmall)
+    Text("Categories",style=MaterialTheme.typography.titleMedium)
+    prefs.order.forEachIndexed { index,row -> key(row) {
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                SettingsCheckRow(row.label,row !in prefs.hidden) { show ->
+                    Theme.saveHub(prefs.copy(hidden=if(show) prefs.hidden-row else prefs.hidden+row))
+                }
+            }
+            SettingsButton({ Theme.saveHub(prefs.move(row,-1)) },enabled=index>0) { Text("↑") }
+            SettingsButton({ Theme.saveHub(prefs.move(row,1)) },enabled=index<prefs.order.lastIndex) { Text("↓") }
+        }
+    } }
+    androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.tmdb_credit),"TMDB",Modifier.width(96.dp))
+    Text("This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.",style=MaterialTheme.typography.bodySmall)
+}

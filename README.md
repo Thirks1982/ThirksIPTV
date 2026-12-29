@@ -28,3 +28,11 @@ Start with AGENTS.md and the documents relevant to the requested change. Check c
 Keep credentials, private provider URLs, signing secrets and unredacted diagnostics out of this public repository. Documentation-only changes should not trigger APK builds.
 
 Historical release notes and the original backlog: [archive](docs/archive/BACKLOG-through-2026-12-21.md). Consult only when needed for a specific historical question.
+
+### Netflix UK
+
+Enable Netflix and arrange its 21 categories in **Settings → Streaming Service Hubs**. Position is shared with Appearance. Configure an existing TMDB key in API settings. The first full catalogue can take several minutes of idle foreground time. Refresh waits during navigation or playback. Search and categories use the local catalogue. Visibility and row preferences travel with encrypted UI sync. Provider data stays on this device.
+
+[JustWatch via TMDB](https://developer.themoviedb.org/reference/movie-watch-providers) supplies GB subscription listings. Availability does not establish entitlement, playable local links or exact episode coverage. Daily discovery stages both media types in catalogue.db and rejects incomplete or oversized scans. A missing result alone leaves status unknown. New releases use the past 30 days of original release dates. Recently Added tracks local observations after baseline. Recommendations depend on cached discovery results. Unsupported Originals, upcoming UK releases and new episodes stay hidden.
+
+For optional weekly rankings, obtain the [official Netflix country TSV](https://www.netflix.com/tudum/top10/data/all-weeks-countries.tsv) and select **Import Netflix country TSV** with an Android document picker. Only the latest complete UK week is accepted. The supplied file must be genuine. Unmatched and ambiguous titles are omitted without renumbering. Two seasons may rank separately. No automatic Netflix requests or chart redistribution. Opening Netflix uses installed-app preferences, saved links or a title search, with confirmation before app home. External viewing does not update local progress.

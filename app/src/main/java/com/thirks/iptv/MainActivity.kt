@@ -362,7 +362,8 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
     else -> Icons.Filled.Settings
 }
 @Composable private fun NavGlyph(tab: String, tint: Color) {
-    if(tab=="Sports Centre") Icon(androidx.compose.ui.res.painterResource(R.drawable.sports_glass_ball),contentDescription="Sports",tint=Color.Unspecified,modifier=Modifier.size(26.dp))
+    if(tab=="Netflix") NetflixGlyph()
+    else if(tab=="Sports Centre") Icon(androidx.compose.ui.res.painterResource(R.drawable.sports_glass_ball),contentDescription="Sports",tint=Color.Unspecified,modifier=Modifier.size(26.dp))
     else Icon(navIcon(tab),contentDescription=navLabel(tab),tint=tint)
 }
 @Composable private fun NavRail(tabs: List<String>, tab: String, select: (String)->Unit, close:()->Unit) {
@@ -1022,6 +1023,8 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }  // youtube id, title
     val youtube = rememberYouTube(startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && trailerKey==null && !full)
     SideEffect { youtube.stop = { if (playing != null) stopPlayback() } }
+    val hub = rememberHub(startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && trailerKey==null && !full)
+    val hubNav = remember(tab) { if(tab=="Netflix") HubNavigation() else null }
     val releases = rememberReleases(startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && trailerKey==null && !full, tab=="Settings")
     val canInspect = MovieProbe.foreground.value && playing==null && trailerKey==null && !full && VpnGuard.canProbe()
     LaunchedEffect(playbackState) {
@@ -1820,7 +1823,8 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
             tab=="Add-ons" && addonBrowsing && !isDetail && movieDetails==null -> addonBrowseState
             else -> null
         }
-        val railVisible = cinematicHome || tvBrowse != null
+        val hubRail=tvLayout && hubNav!=null && !isDetail && !full && trailerKey==null
+        val railVisible = cinematicHome || tvBrowse != null || hubRail
         val homeContent = remember { FocusRequester() }
         Box(Modifier.fillMaxSize().then(if (railVisible) Modifier.background(Color(0xFF060F20)) else Modifier)) {
             ScreenArtwork(homeArt, showHomeArt, homeActive, screenArt, tvLayout, isDetail, artworkBrowse)
@@ -1833,7 +1837,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                 }
             } else if(tvBrowse!=null) {
                 CompactCatalogueHeader(navLabel(tab),tvBrowse) { HeaderClock(true) }
-            } else if(wide && !full) {
+            } else if(wide && !full && !hubRail) {
                 var headerIdle by remember(tab){mutableStateOf(false)}
                 LaunchedEffect(tab,headerFocused,more,Theme.fadeHeader) {
                     headerIdle=false
@@ -1907,7 +1911,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                 val tv = isTelevision(ctx)
                 var section by remember { mutableStateOf("Appearance") }
                 fun fieldMod(i:Int):Modifier=Modifier
-                val sections=listOf("Appearance","Updates","Provider","VPN","Dropbox Sync & Backup","Playback","Storage","API settings","Release discovery","Google AI","Sports","Diagnostics","Library","History")
+                val sections=listOf("Appearance","Streaming Service Hubs","Updates","Provider","VPN","Dropbox Sync & Backup","Playback","Storage","API settings","Release discovery","Google AI","Sports","Diagnostics","Library","History")
                 val sectionScroll=key(section) { rememberScrollState() }
                 Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -1926,6 +1930,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                     Column(Modifier.fillMaxWidth().weight(1f).then(if(tv) Modifier else Modifier.glass(RoundedCornerShape(18.dp))).tvScroll(sectionScroll).verticalScroll(sectionScroll).padding(if(tv) 10.dp else 14.dp),verticalArrangement=Arrangement.spacedBy(if(tv) 6.dp else 10.dp)) {
                     if(wide) Text(section,style=MaterialTheme.typography.titleLarge,color=Color.White,fontWeight=FontWeight.SemiBold)
                     if(section=="Updates") { AppUpdatesScreen() }
+                    if(section=="Streaming Service Hubs") HubSettings(hub)
                     if(section=="Release discovery") ReleaseSettings(releases)
                     if(section=="VPN") { VpnSettings() }
                     if(section=="Dropbox Sync & Backup") { DropboxSettings() }
@@ -2433,6 +2438,12 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) { LiveSwitch(); OutlinedButton(onClick={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"}) { Text("⚙  Manage groups") } } }
                     "Catch-up" -> CatchUpScreen(remember(tick){Store.visible("live")}) { play(it) }
                     "Home" -> HomePane()
+                    "Netflix" -> hubNav?.let { nav ->
+                        HubScreen(hub,nav,movieState,seriesState,watch,{ watch=Library.watch() },releases,
+                            MovieProbe.foreground.value && !more && playing==null && trailerKey==null && !full) {
+                            catalogue.detail=it
+                        }
+                    }
                     "Add-ons" -> StremioScreen(addonBrowseState, {addonBrowsing=it}, { watch = Library.watch() }, stremioOpen, { stremioOpen = null }, onPlaybackOrigin={addonOrigin=it},onArtworkChanged={art,isDetails->addonArt=art;addonDetail=isDetails},openRelated=::openRelated) { item,meta -> play(item,nextContext=EpisodePlaybackContext(meta=meta)); full = true }
                     "Recordings" -> Text("Recording support is planned for a future build.")
                     else -> browsePane()

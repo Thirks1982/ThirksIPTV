@@ -19,6 +19,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.withPermit
 
 internal class TitleDetails(val group:TitleGroup,val selected:Listing,val discoveryOnly:Boolean=false) {
+    var hub:HubTitle?=null
     val iptv=group.listings.filter { it.meta==null }
     val addons=group.listings.filter { it.meta!=null }
     val series=selected.identity.type=="series"
@@ -41,7 +42,11 @@ internal fun UnifiedDetails(
 ) {
     val ctx=LocalContext.current
     val scope=rememberCoroutineScope()
-    val title=details.card
+    val hub=details.hub
+    val title=remember(details) { hub?.let {
+        details.card.copy(tmdbId=it.id,logo=details.card.logo.ifBlank { it.poster },
+            releaseYear=details.card.releaseYear ?: it.year)
+    } ?: details.card }
     val group=details.group
     val kind=title.type
     val aliases=remember(group) { listingKeys(group) }
@@ -227,10 +232,10 @@ internal fun UnifiedDetails(
         }
     }
     val picture=metas.firstOrNull { it.background.startsWith("https://") }?.background.orEmpty()
-    val backdrop=details.info["backdrop"].orEmpty().ifBlank { picture }
+    val backdrop=details.info["backdrop"].orEmpty().ifBlank { picture }.ifBlank { hub?.backdrop.orEmpty() }
     SideEffect { artwork(backdrop.ifBlank { title.logo }) }
     val original=details.iptv.firstOrNull()?.channel ?: details.selected.channel
-    val watchItems=group.listings.map { it.channel }
+    val watchItems=group.listings.map { it.channel }+listOfNotNull(hub?.channel())
     var onList by remember(group) { mutableStateOf(watchItems.any { Library.inWatch(Library.watch(),it) }) }
     val trailer=extractYoutubeId(details.info["youtube_trailer"].orEmpty()).ifBlank { rating?.trailer.orEmpty() }.ifBlank {
         metas.firstOrNull { it.trailer.isNotBlank() }?.trailer.orEmpty()
@@ -248,7 +253,7 @@ internal fun UnifiedDetails(
             DetailActions {
                 DetailCommand(close) { Text("‹ Back") }
                 DetailCommand({
-                    if(onList) watchItems.distinctBy { it.url }.forEach { if(Library.inWatch(Library.watch(),it)) Library.toggleWatch(it) }
+                    if(onList) watchItems.distinctBy(Library::id).forEach { if(Library.inWatch(Library.watch(),it)) Library.toggleWatch(it) }
                     else Library.toggleWatch(original)
                     onList=!onList
                     changed()
@@ -264,12 +269,17 @@ internal fun UnifiedDetails(
             }
             val artKey="title|"+title.type+"|"+title.name+"|"+title.releaseYear
             val chosen=selectedArtwork(artKey)
-            AiAction(if(details.series) AiTask.TV else AiTask.MOVIE,artKey,selected=chosen) {
+            if(hub==null) AiAction(if(details.series) AiTask.TV else AiTask.MOVIE,artKey,selected=chosen) {
                 movieLookup(title.name,year,details.series)
             }
             DetailArtworkPanel(title.name,title.logo.ifBlank { metas.firstOrNull()?.poster.orEmpty() },backdrop,if(tv) (80*Theme.tvScale).dp else 96.dp,metadata=meta,chosen=chosen.value) {
                 val sources=listOfNotNull("IPTV".takeIf { details.iptv.isNotEmpty() },"Add ons".takeIf { !details.discoveryOnly && details.addons.isNotEmpty() })
                 if(sources.isNotEmpty()) Text(sources.joinToString(" · "),style=MaterialTheme.typography.labelSmall,color=Theme.accent)
+                if(hub!=null) Text(when {
+                    hub.unknown -> "Netflix UK availability unknown"
+                    details.series -> "Netflix UK · show listing only · episode availability unknown"
+                    else -> "Netflix UK · subscription listing via JustWatch"
+                },style=MaterialTheme.typography.labelSmall)
                 DetailSynopsis(synopsis)
                 DetailActions {
                     if(old!=null) {
@@ -279,6 +289,7 @@ internal fun UnifiedDetails(
                     if(best!=null) DetailCommand({ start(best,0L) }) { Text("Watch now") }
                     if(showChooser || canFind || (best==null && immediate.isNotEmpty())) DetailCommand({ chooser=true }) { Text("Choose source") }
                     if(canFind) DetailCommand({ find() },enabled=!finding) { Text("Find streams") }
+                    if(hub!=null) HubLaunch(hub,tv)
                     DetailCommand({ where=true }) { Text("Where to Watch") }
                 }
             }

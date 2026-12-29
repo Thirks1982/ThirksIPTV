@@ -15,6 +15,7 @@ object Store {
         private set
     private lateinit var groups: android.content.SharedPreferences
     private var catalogue: android.database.sqlite.SQLiteDatabase? = null
+    internal fun hubDatabase() = checkNotNull(catalogue)
     private var savedSettings:ByteArray?=null
     private var savedAccount:Xtream?=null
     private var persistedChannels: List<Channel>? = null
