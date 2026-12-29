@@ -27,6 +27,17 @@ class ProviderHttpTest {
         }.build())
     }
 
+    @Test fun invalidationReplacesPoolsImmediatelyAndCleanupRunsOffCaller() {
+        val original = SharedHttp.client()
+        SharedHttp.invalidate()
+        val replacement = SharedHttp.client()
+        assertNotSame(original.connectionPool, replacement.connectionPool)
+        val worker = java.util.concurrent.FutureTask { Thread.currentThread() }
+        SharedHttp.cleanup.execute(worker)
+        assertNotSame(Thread.currentThread(), worker.get(5, java.util.concurrent.TimeUnit.SECONDS))
+        assertSame(replacement, SharedHttp.client())
+    }
+
     @Test fun isolatedRequestsAndRoutePolicy() {
         val url=URL("https://example.org/")
         val client=SharedHttp.client()

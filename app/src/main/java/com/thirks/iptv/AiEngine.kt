@@ -153,7 +153,7 @@ internal object AiRest {
             .callTimeout(GENERATION_SECONDS,TimeUnit.SECONDS)
         else client.callTimeout(35,TimeUnit.SECONDS)
         val call=client.build().newCall(req)
-        continuation.invokeOnCancellation { call.cancel() }
+        continuation.invokeOnCancellation { SharedHttp.cleanup.execute(call::cancel) }
         call.enqueue(object:Callback {
             override fun onFailure(call:Call,e:java.io.IOException)=continuation.resumeWithException(e)
             override fun onResponse(call:Call,response:Response) {

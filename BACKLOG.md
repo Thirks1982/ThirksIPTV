@@ -1,5 +1,9 @@
 # ThirksIPTV — Active backlog
 
+## Fire TV network cleanup · 0.24.23
+
+- [ ] Verify Home, playback and VPN refresh on Android 9 after moving retired pool cleanup off Main. Check for recurring NetworkOnMainThreadException.
+
 ## Google AI — main, 0.24.12
 
 - [ ] Owner-reported regression: local and AI poster approval/selection fail. Verify selection callback, persisted override, immediate display, restart, refresh, reset and approved cross-device sharing. Reuse cached candidates; no paid searches needed for selection tests.

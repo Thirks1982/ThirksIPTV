@@ -2,6 +2,8 @@ package com.thirks.iptv
 
 import android.net.ConnectivityManager
 import android.net.Network
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import okhttp3.*
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.Closeable
@@ -18,15 +20,25 @@ internal object SharedHttp {
     private var normal: OkHttpClient? = null
 
     private var physical:Pair<Network,OkHttpClient>?=null
+    // Android 9 can perform TLS shutdown even when closing an idle socket.
+    // Cleanup must outlive the screen or coroutine that requested it.
+    val cleanup = Dispatchers.IO.asExecutor()
+
+    private fun retire(pool: ConnectionPool?) {
+        if (pool != null) cleanup.execute { pool.evictAll() }
+    }
+
     @Synchronized fun invalidate() {
-        normal?.connectionPool?.evictAll()
-        physical?.second?.connectionPool?.evictAll()
-        normal=null
-        physical=null
+        val oldDefault = normal?.connectionPool
+        val oldPhysical = physical?.second?.connectionPool
+        normal = null
+        physical = null
+        retire(oldDefault)
+        retire(oldPhysical)
     }
     @Synchronized fun metadata(url:URL,network:Network):HttpExchange {
         val client=physical?.takeIf { it.first==network }?.second ?: run {
-            physical?.second?.connectionPool?.evictAll()
+            retire(physical?.second?.connectionPool)
             base.newBuilder().proxy(Proxy.NO_PROXY).connectionPool(ConnectionPool())
                 .socketFactory(network.socketFactory).dns(object:Dns {
                     override fun lookup(hostname:String)=network.getAllByName(hostname).toList()
@@ -100,7 +112,9 @@ internal class HttpExchange(private val target: URL, private val route: OkHttpCl
         it.body?.byteStream() ?: throw IOException("No response body")
     }
     @Synchronized override fun close() {
+        if (closed) return
         closed=true
-        if (response == null) call?.cancel() else response?.close()
+        if (response == null) call?.let { SharedHttp.cleanup.execute(it::cancel) }
+        else response?.close()
     }
 }
