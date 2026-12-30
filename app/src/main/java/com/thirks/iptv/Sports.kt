@@ -69,7 +69,8 @@ data class SportEvent(
     val resultReport: String? = null,
     val startTimeKnown: Boolean? = null,
     val sourceUrl: String? = null,
-    val mainCardStart: Long? = null
+    val mainCardStart: Long? = null,
+    val scoreEvents: List<ScoreboardIncident>? = null
 )
 
 // Nullable collection on MatchDetails keeps older disk caches readable.
@@ -277,18 +278,32 @@ object Sports {
         }
     }
 
-    private fun resultIncidents(comp: JsonObject): List<String> = comp.list("details").mapNotNull { play ->
+    private fun assistText(play: JsonObject, actor: String): String {
+        val name = play.obj("assist")?.s("displayName").orEmpty()
+            .ifBlank { play.obj("assistedBy")?.s("displayName").orEmpty() }
+            .ifBlank { play.s("assistedBy") }
+            .ifBlank {
+                val helper = (play.list("athletesInvolved") + play.list("participants")).firstOrNull {
+                    it.s("role").equals("assist",true) || it.s("type").equals("assist",true)
+                }
+                (helper?.obj("athlete") ?: helper)?.s("displayName").orEmpty()
+            }
+        return if (name.isBlank() || name.equals(actor,true)) "" else "Assisted by $name"
+    }
+
+    private fun resultIncidents(comp: JsonObject, home: String?, away: String?) = comp.list("details").mapNotNull { play ->
         val type = play.obj("type")?.s("text").orEmpty()
         val goal = play.s("scoringPlay") == "true" && play.s("shootout") != "true"
         val red = play.s("redCard") == "true" || type.contains("red card", true) ||
             type.contains("second yellow", true)
         if (!goal && !red) return@mapNotNull null
-        val athletes = play.list("athletesInvolved")
         val actor = incidentActor(play)
-        val assist = play.obj("assist")?.s("displayName").orEmpty()
-            .ifBlank { play.obj("assistedBy")?.s("displayName").orEmpty() }
-            .ifBlank { play.s("assistedBy") }.ifBlank {
-            athletes.firstOrNull { it.s("role").equals("assist", true) }?.s("displayName").orEmpty()
+        val team = play.obj("team")?.s("id")
+        val side = when {
+            team.isNullOrBlank() || home == away -> null
+            team == home -> "home"
+            team == away -> "away"
+            else -> null
         }
         val label = when {
             red -> "Red card"
@@ -296,9 +311,10 @@ object Sports {
             play.s("penaltyKick") == "true" -> "Penalty goal"
             else -> "Goal"
         }
-        listOf(play.obj("clock")?.s("displayValue").orEmpty(), label, actor,
-            if (goal && assist.isNotBlank() && assist != actor) "Assisted by $assist" else "")
+        val text = listOf(play.obj("clock")?.s("displayValue").orEmpty(), label, actor,
+            if (goal && !red && label != "Own goal") assistText(play,actor) else "")
             .filter { it.isNotBlank() }.joinToString(" · ")
+        ScoreboardIncident(side,text,isScoreboardGoal(label))
     }.distinct().take(16)
 
     internal fun parseEspnEvent(o: JsonObject, fallbackLeague: String, slug: String = ""): SportEvent? {
@@ -344,6 +360,7 @@ object Sports {
             val team = side.obj("team") ?: return null
             return team.s("logo").ifBlank { team.list("logos").firstOrNull()?.s("href").orEmpty() }
         }
+        val incidents = resultIncidents(comp,homeComp.obj("team")?.s("id"),awayComp.obj("team")?.s("id"))
         val eventId = o.s("id").ifBlank { "$homeName-$awayName-$t" }
 
         return SportEvent(
@@ -359,7 +376,7 @@ object Sports {
             homeBadge = badge(homeComp), awayBadge = badge(awayComp),
             homeColour = homeComp.obj("team")?.s("color"), awayColour = awayComp.obj("team")?.s("color"),
             venue = comp.obj("venue")?.s("fullName"),
-            score = scoreText, scorers = goals(comp), keyIncidents = resultIncidents(comp),
+            score = scoreText, scorers = goals(comp), keyIncidents = incidents.map { it.text }, scoreEvents = incidents,
             liveStatus = liveStatusText, phase = state, leagueSlug = slug.ifBlank { o.obj("league")?.s("slug").orEmpty() }
         )
     }
@@ -1018,9 +1035,11 @@ object Sports {
                 teamId.isNotBlank() && teamId == e.awayId -> "away"
                 else -> null
             }
-            val text = listOf(clock, label, actor.ifBlank { item.s("shortText").ifBlank { item.s("text") } }).filter { it.isNotBlank() }.joinToString(" · ")
+            val text = listOf(clock, label, actor.ifBlank { item.s("shortText").ifBlank { item.s("text") } },
+                if (label == "Goal" || label == "Penalty goal") assistText(item,actor) else "").filter { it.isNotBlank() }.joinToString(" · ")
             ScoreboardIncident(side, text, isScoreboardGoal(label))
-        }.distinctBy { it.text }
+        }.groupBy { it.side to it.text.substringBefore(" · Assisted by") }
+            .values.map { variants -> variants.maxBy { it.text.length } }
         return MatchDetails(result, incidents, lineups, phase, state?.s("shortDetail"), comp?.let { goals(it) }, centre = centre, scoreboard = scoreboard)
     }
     fun liveMatch(ctx: Context, event: SportEvent, force: Boolean, enrich: Boolean? = null,
@@ -1364,7 +1383,7 @@ object Sports {
     }
 
     @Synchronized
-    fun refreshTables(ctx: Context, force: Boolean) {
+    internal fun cachedTables(ctx: Context): Map<String,List<Standing>> {
         ensureTeamsLoaded(ctx)
         if (!::tableFile.isInitialized) {
             tableFile = File(ctx.filesDir, "sports_tables.json")
@@ -1376,6 +1395,12 @@ object Sports {
                 }
             }
         }
+        return tables
+    }
+
+    @Synchronized
+    fun refreshTables(ctx: Context, force: Boolean) {
+        cachedTables(ctx)
         if (!force && tables.isNotEmpty()) { tablesStatus="${tables.size} cached tables"; return }
         val cal = Calendar.getInstance()
         val y = cal.get(Calendar.YEAR)
@@ -1570,8 +1595,9 @@ fun TablesScreen(initialLeague:String = "Premier League", onTeam:(String)->Unit 
     }
 }
 
-private fun scoreboardSummary(event: SportEvent, details: Sports.MatchDetails?, allowEspn: Boolean): List<ScoreboardIncident> {
+internal fun scoreboardSummary(event: SportEvent, details: Sports.MatchDetails?, allowEspn: Boolean): List<ScoreboardIncident> {
     details?.scoreboard?.takeIf { it.isNotEmpty() }?.let { return it }
+    if (details?.incidents.isNullOrEmpty() && allowEspn) event.scoreEvents?.takeIf { it.isNotEmpty() }?.let { return it }
     val source = details?.incidents.orEmpty().ifEmpty {
         if (allowEspn) event.keyIncidents.orEmpty() else emptyList()
     }
@@ -1584,7 +1610,7 @@ private fun scoreboardSummary(event: SportEvent, details: Sports.MatchDetails?, 
             ?: scoreboardIncidentLabel(line.takeIf { it.contains("red card", true) || it.contains("own goal", true) || it.contains("disallowed", true) } ?: "")
             ?: (if (Regex("""(?i)^\s*\d[^ ]*\s+goal\b""").containsMatchIn(line)) "Goal" else null)
             ?: return@mapNotNull null
-        ScoreboardIncident(side, parts.filterNot { it.equals(event.home, true) || it.equals(event.away, true) || it.startsWith("Assisted by") || it.startsWith("Assist") }.joinToString(" · "), isScoreboardGoal(label))
+        ScoreboardIncident(side, parts.filterNot { it.equals(event.home, true) || it.equals(event.away, true) }.joinToString(" · "), isScoreboardGoal(label))
     }
     return rows.distinct().ifEmpty {
         // Older caches have no verified team identifiers. Never guess from club abbreviations.
@@ -1594,13 +1620,18 @@ private fun scoreboardSummary(event: SportEvent, details: Sports.MatchDetails?, 
 }
 
 @Composable
-private fun ScoreboardIncidentSummary(rows: List<ScoreboardIncident>, modifier: Modifier = Modifier, align: androidx.compose.ui.text.style.TextAlign = androidx.compose.ui.text.style.TextAlign.Start) {
+internal fun ScoreboardIncidentSummary(rows: List<ScoreboardIncident>, modifier: Modifier = Modifier, align: androidx.compose.ui.text.style.TextAlign = androidx.compose.ui.text.style.TextAlign.Start) {
     if (rows.isEmpty()) return
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        val ordered = rows.sortedByDescending { it.goal }
+        val ordered = rows.sortedBy { when {
+            it.text.contains("Red card",true) -> 0
+            it.goal -> 1
+            else -> 2
+        } }
         ordered.take(3).forEach { incident ->
-            Text(incident.text, Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelMedium, textAlign = align,
-                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, color = Color(0xFFDCE3EE))
+            Text(incident.text.replace(" · Goal · ", "  ").replace("Assisted by ", "Assist · "), Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelMedium, textAlign = align,
+                maxLines = if (incident.text.contains("Assist")) 2 else 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                color = if (incident.text.contains("Red card",true)) Color(0xFFFF9999) else Color(0xFFDCE3EE))
         }
         if (ordered.size > 3) Text("+${ordered.size - 3} more in Incidents", Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelSmall, textAlign = align)
     }
@@ -1689,20 +1720,18 @@ private fun ScoreboardIncidentSummary(rows: List<ScoreboardIncident>, modifier: 
     val tv=isTelevision(ctx)
     val centre = details?.centre
     val hideScores = ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false)
-    val headerEvents = if (hideScores || !tv) emptyList() else remember(current, details) {
-        scoreboardSummary(current, details, SportPolicy.read(ctx).allows(SportField.Incidents, ESPN))
+    val headerEvents = if (hideScores) emptyList() else remember(current, details) {
+        scoreboardSummary(current, details, SportPolicy.read(ctx).allows(SportField.Incidents, if(current.id.startsWith("api:")) FOOT else ESPN))
     }
     androidx.compose.ui.window.Dialog(onDismissRequest=close,properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
         CompositionLocalProvider(LocalContentColor provides Color.White) {
             Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
-                listOf(Color(0xFF252A30), Color(0xFF16191D)))).padding(sportsDp(tv,12,9)),
+                listOf(Color(0xFF0E203C), Color(0xFF060F20)))).padding(sportsDp(tv,12,9)),
                 verticalArrangement=Arrangement.spacedBy(sportsDp(tv,6,4))) {
-                if(!tv) SportImage(current, SportShape.Landscape, ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false), true, Modifier.fillMaxWidth().height(120.dp))
-                Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(12.dp), false).padding(sportsDp(tv,9,6)),
+                Column(Modifier.fillMaxWidth().scoreGlass(current).padding(sportsDp(tv,9,6)),
                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        if(tv) SportImage(current,SportShape.Landscape,hideScores,true,Modifier.width(110.dp).height(58.dp))
-                        Crest(current.home,current.homeBadge,sportsDp(tv,58,38))
+                        Crest(current.home,current.homeBadge,sportsDp(tv,30,38))
                         Column(Modifier.weight(1f)) {
                             Text(current.home,fontWeight=FontWeight.Bold,maxLines=2)
                             ScoreboardIncidentSummary(headerEvents.filter { it.side == "home" })
@@ -1713,7 +1742,7 @@ private fun ScoreboardIncidentSummary(rows: List<ScoreboardIncident>, modifier: 
                             Text(current.away,Modifier.fillMaxWidth(),fontWeight=FontWeight.Bold,maxLines=2,textAlign=androidx.compose.ui.text.style.TextAlign.End)
                             ScoreboardIncidentSummary(headerEvents.filter { it.side == "away" }, align=androidx.compose.ui.text.style.TextAlign.End)
                         }
-                        Crest(current.away,current.awayBadge,sportsDp(tv,58,38))
+                        Crest(current.away,current.awayBadge,sportsDp(tv,30,38))
                     }
                     ScoreboardIncidentSummary(headerEvents.filter { it.side !in setOf("home","away") },
                         Modifier.fillMaxWidth(), androidx.compose.ui.text.style.TextAlign.Center)

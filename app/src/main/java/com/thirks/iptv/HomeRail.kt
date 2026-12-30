@@ -25,7 +25,7 @@ internal fun homeRailDelay(target: String?, expanded: Boolean): Long? =
 @Composable
 internal fun BoxScope.TvRail(
     tabs: List<String>, navigation: HomeNavigation?, content: FocusRequester,
-    menu: Boolean, setMenu: (Boolean) -> Unit, select: (String) -> Unit, current: String, browse: TvBrowseState?
+    menu: Boolean, setMenu: (Boolean) -> Unit, select: (String) -> Unit, current: String, browse: TvBrowseState?, competitions: (() -> Unit)? = null
 ) {
     val first = remember { FocusRequester() }
     var target by remember { mutableStateOf<String?>(null) }
@@ -85,7 +85,7 @@ internal fun BoxScope.TvRail(
             if (expanded) Text("ThirksIPTV",style=MaterialTheme.typography.titleMedium,color=Color.White)
         }
         val entries = (if (expanded) listOf("") else emptyList()) +
-            (if (browse != null) listOf("Catalogues") else emptyList()) + tabs
+            (if (browse != null) listOf("Catalogues") else if (competitions != null) listOf("Competitions") else emptyList()) + tabs
         entries.forEachIndexed { index, id -> key(id) {
             val focused = target == id
             val shape = RoundedCornerShape(9.dp)
@@ -105,6 +105,7 @@ internal fun BoxScope.TvRail(
                 .border(2.dp,if (focused) Color(0xFFC2F3FF) else Color.Transparent,shape)
                 .clickable {
                     when {
+                        id=="Competitions" || (competitions!=null && id==current) -> { close(); competitions?.invoke() }
                         id=="Catalogues" || (browse!=null && id==current) -> {
                             close()
                             browse?.open=true
@@ -115,7 +116,7 @@ internal fun BoxScope.TvRail(
                 },
                 verticalAlignment=Alignment.CenterVertically) {
                 val label = if (id.isEmpty()) "Close menu" else navLabel(id)
-                if(id=="Netflix") NetflixGlyph() else Icon(if (id.isEmpty()) Icons.Filled.Close else if (id=="Catalogues") Icons.AutoMirrored.Filled.List else navIcon(id),
+                if(id=="Netflix") NetflixGlyph() else Icon(if (id.isEmpty()) Icons.Filled.Close else if (id=="Catalogues" || id=="Competitions") Icons.AutoMirrored.Filled.List else navIcon(id),
                     if (expanded) null else label, Modifier.padding(horizontal=9.dp).size(22.dp),
                     tint=if (focused) Color(0xFFC2F3FF) else Color.White)
                 if (expanded) Text(label, color=Color.White, maxLines=1, overflow=TextOverflow.Ellipsis,

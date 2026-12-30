@@ -168,13 +168,14 @@ internal object FootballData {
         val score = if (goals.field("home").isNotEmpty() && goals.field("away").isNotEmpty())
             goals.field("home") + " - " + goals.field("away") else ""
         val elapsed = f.child("status").field("elapsed")
-        return SportEvent("api:$id", home, away, "$home v $away", Sports.homeLeagues[slug] ?: o.child("league").field("name"),
+        val event = SportEvent("api:$id", home, away, "$home v $away", Sports.homeLeagues[slug] ?: o.child("league").field("name"),
             "football", start, score, if (phase == "in" && elapsed.isNotEmpty()) "$elapsed′" else state,
             phase, slug, teams.child("home").field("logo"), teams.child("away").field("logo"),
             homeId=teams.child("home").field("id"), awayId=teams.child("away").field("id"),
             venue = f.child("venue").field("name"), scorers = o.rows("events").filter {
                 it.field("type") == "Goal" && it.field("detail") != "Missed Penalty"
             }.map { incident(it) }, leagueBadge = o.child("league").field("logo"))
+        return if(o.rows("events").isEmpty()) event else event.copy(scoreEvents=scoreEvents(o,event))
     }
 
     private fun incident(item: JsonObject): String {
@@ -204,7 +205,10 @@ internal object FootballData {
             }
             if (players.isEmpty()) emptyList() else listOf(side.child("team").field("name") + "  " + side.field("formation")) + players
         }
-        val scoreboard = o.rows("events").mapNotNull { item ->
+        return Sports.MatchDetails(e.score, o.rows("events").map(::incident), lineups, phase=e.phase, status=e.liveStatus, centre = parseCentre(o), scoreboard = scoreEvents(o,e))
+    }
+
+    private fun scoreEvents(o:JsonObject,e:SportEvent) = o.rows("events").mapNotNull { item ->
             val type = item.field("type")
             val detail = item.field("detail")
             val label = scoreboardIncidentLabel(detail.ifBlank { type }, type == "Goal" && detail != "Missed Penalty") ?: return@mapNotNull null
@@ -216,11 +220,13 @@ internal object FootballData {
             }
             val time = item.child("time")
             val minute = time.field("elapsed").let { if (it.isBlank()) "" else it + time.field("extra").let { extra -> if (extra.isBlank()) "" else "+$extra" } + "′" }
-            ScoreboardIncident(side, listOf(minute, label, item.child("player").field("name")).filter { it.isNotBlank() }.joinToString(" · "),
+            val actor = item.child("player").field("name")
+            val assist = item.child("assist").field("name")
+            ScoreboardIncident(side, listOf(minute, label, actor,
+                if (label == "Goal" && assist.isNotBlank() && !assist.equals(actor,true)) "Assisted by $assist" else "").filter { it.isNotBlank() }.joinToString(" · "),
                 label in setOf("Goal", "Own goal", "Penalty goal"))
         }.distinct()
-        return Sports.MatchDetails(e.score, o.rows("events").map(::incident), lineups, phase=e.phase, status=e.liveStatus, centre = parseCentre(o), scoreboard = scoreboard)
-    }
+
 
     internal fun parseLive(root: JsonObject) = root.rows("response").mapNotNull { row ->
         val league = row.child("league").field("id").toIntOrNull()

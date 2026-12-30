@@ -9,7 +9,7 @@ class FootballDataTest {
       "fixture":{"id":42,"timestamp":1700000000,"status":{"short":"2H","elapsed":61}},
       "teams":{"home":{"name":"Hosts","logo":"h.png"},"away":{"name":"Visitors"}},
       "goals":{"home":1,"away":0},
-      "events":[{"time":{"elapsed":60},"type":"Goal","detail":"Normal Goal","player":{"name":"Lee"}},
+      "events":[{"time":{"elapsed":60},"type":"Goal","detail":"Normal Goal","player":{"name":"Lee"},"assist":{"name":"Alex"}},
                 {"time":{"elapsed":61},"type":"Card","detail":"Yellow Card"}],
       "lineups":[{"team":{"name":"Hosts"},"formation":"4-3-3","startXI":[{"player":{"number":9,"name":"Lee"}}]}]
     }""").asJsonObject
@@ -32,7 +32,7 @@ class FootballDataTest {
             "teams":{"home":{"id":1,"name":"Hosts"},"away":{"id":2,"name":"Visitors"}},
             "goals":{"home":1,"away":0},
             "events":[
-                {"time":{"elapsed":30},"team":{"id":1},"type":"Goal","detail":"Normal Goal","player":{"name":"Lee"}},
+                {"time":{"elapsed":30},"team":{"id":1},"type":"Goal","detail":"Normal Goal","player":{"name":"Lee"},"assist":{"name":"Alex"}},
                 {"time":{"elapsed":45,"extra":2},"team":{"id":2},"type":"Card","detail":"Red Card","player":{"name":"Smith"}},
                 {"time":{"elapsed":50},"team":{"id":2},"type":"Goal","detail":"Missed Penalty","player":{"name":"Patel"}},
                 {"time":{"elapsed":55},"team":{"id":1},"type":"Card","detail":"Yellow Card"},
@@ -46,6 +46,8 @@ class FootballDataTest {
         assertEquals("away",scoreboard[1].side)
         assertTrue(scoreboard[1].text.contains("45+2"))
         assertTrue(scoreboard[0].goal)
+        assertTrue(scoreboard[0].text.contains("Assisted by Alex"))
+        assertEquals(scoreboard,match.scoreEvents)
         assertFalse(scoreboard[2].goal)
         assertNull(scoreboard[3].side)
     }

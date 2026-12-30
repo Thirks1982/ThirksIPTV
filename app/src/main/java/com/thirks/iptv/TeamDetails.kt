@@ -2,6 +2,8 @@ package com.thirks.iptv
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -78,21 +80,32 @@ internal fun TeamDetails(initial: String, events: List<SportEvent>, close: () ->
     val recent = matches.filter { Sports.finished(it,now) }.sortedByDescending { it.start }
     val badge = metadata?.field("strBadge").orEmpty().ifBlank { matches.firstNotNullOfOrNull { if (Sports.teamMatches(it.home,club)) it.homeBadge else it.awayBadge }.orEmpty() }
     val banner = metadata?.field("strBanner").orEmpty().ifBlank { metadata?.field("strStadiumThumb").orEmpty() }
-    val standing = Sports.tables[reference?.league].orEmpty().firstOrNull { Sports.teamMatches(it.team,club) }
+    val leagueTable = remember(club, reference?.league, Sports.tables) {
+        Sports.tables[reference?.league]?.takeIf { clubRow(it,club)!=null }
+            ?: Sports.tables.values.firstOrNull { clubRow(it,club)!=null }.orEmpty()
+    }
+    val standing = clubRow(leagueTable,club)
+    var highlighted by remember(club,tab,squad) { mutableStateOf<JsonObject?>(null) }
+    val playerHero = highlighted ?: squad.firstOrNull()
+    val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 760
     var favourite by remember(club) { mutableStateOf(club in Sports.myTeams) }
     val fmt = remember { SimpleDateFormat("EEE d MMM · HH:mm",Locale.UK) }
     val hideScores = ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false)
     Dialog(onDismissRequest=close, properties=DialogProperties(usePlatformDefaultWidth=false)) {
-        Surface(Modifier.fillMaxSize().padding(sportsDp(tv,8,6)),color=if(tv) Theme.panel else Color(0xFF1E252B),shape=RoundedCornerShape(14.dp)) {
+        Surface(Modifier.fillMaxSize().padding(sportsDp(tv,8,6)),color=sportsNight,shape=RoundedCornerShape(14.dp)) {
             Column(Modifier.fillMaxSize().padding(sportsDp(tv,12,8)),verticalArrangement=Arrangement.spacedBy(sportsDp(tv,8,4))) {
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     DetailCommand(onClick=close) { Text("← Sports Centre") }
                     DetailCommand(onClick={ Sports.setMyTeams(ctx, if (favourite) Sports.myTeams - club else Sports.myTeams + club); favourite = !favourite; favouritesChanged(Sports.myTeams) }) { Text(if (favourite) "★ My Teams" else "☆ Add to My Teams") }
                 }
-                Column(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(clubColour(if (reference!=null && Sports.teamMatches(reference.home,club)) reference.homeColour else reference?.awayColour,Color(0xFF294653)),Color(0xFF202830))),RoundedCornerShape(12.dp))) {
+                if(tab=="Squad" && playerHero!=null && wide) {
+                    AthleteBanner(playerHero.field("strPlayer"),listOf(club,playerHero.field("strPosition"),
+                        playerHero.field("strNumber").ifBlank { playerHero.field("intNumber") }.takeIf { it.isNotBlank() }?.let { "#$it" }.orEmpty())
+                        .filter(String::isNotBlank).joinToString("  ·  "),playerHero.field("strCutout").ifBlank { playerHero.field("strThumb") })
+                } else Column(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(clubColour(if (reference!=null && Sports.teamMatches(reference.home,club)) reference.homeColour else reference?.awayColour,Color(0xFF184983)),Color(0xFF10233C))),RoundedCornerShape(12.dp))) {
                     if (!tv && banner.startsWith("https://")) AsyncImage(banner,null,Modifier.fillMaxWidth().height(72.dp),contentScale=ContentScale.Fit)
                     Row(Modifier.padding(sportsDp(tv,10,6)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(sportsDp(tv,12,8))) {
-                        Crest(club,badge,sportsDp(tv,42,36))
+                        Crest(club,badge,sportsDp(tv,42,if(tab=="Overview") 64 else 32))
                         Column(Modifier.weight(1f)) { Text(club,style=if(tv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
                             standing?.takeUnless { hideScores }?.let { Text("League position ${it.pos} · ${it.points} pts") }
                             metadata?.field("strStadium").orEmpty().takeIf { it.isNotBlank() }?.let { Text(it,style=MaterialTheme.typography.bodySmall) }
@@ -103,46 +116,54 @@ internal fun TeamDetails(initial: String, events: List<SportEvent>, close: () ->
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     listOf("Overview","Fixtures & results","Squad","League table","About").forEach { name -> if(tv) DetailCommand(onClick={tab=name},selected=tab==name){Text(name)} else FilterChip(tab==name,{tab=name},label={Text(name)}) }
                 }
+                Row(Modifier.weight(1f),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                 LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(sportsDp(tv,7,4))) {
                     when(tab) {
                         "Overview" -> {
                             item { VideoFilter(VideoGroup.Football,listOf(club)) }
                             val lead = matches.firstOrNull { Sports.liveNow(it,now) } ?: upcoming.firstOrNull()
                             if (lead!=null) item { Text("Live or next match",style=MaterialTheme.typography.titleMedium); MatchLink(lead,hideScores,fmt) { openMatch(lead) } }
-                            if (recent.isNotEmpty()) item { Text("Recent form",style=MaterialTheme.typography.titleMedium) }
-                            items(recent.take(5),key={"form:${it.id}"}) { event -> MatchLink(event,hideScores,fmt) { openMatch(event) } }
+                            if (!hideScores && recent.isNotEmpty()) item { Text("Recent form",style=MaterialTheme.typography.titleMedium) }
+                            if(!hideScores) items(recent.take(5),key={"form:${it.id}"}) { event -> MatchLink(event,hideScores,fmt) { openMatch(event) } }
                         }
                         "Fixtures & results" -> items(matches.sortedBy { it.start },key={it.id}) { event -> MatchLink(event,hideScores,fmt) { openMatch(event) } }
                         "Squad" -> {
                             if (squad.isEmpty()) item { Text("Verified squad unavailable.") }
                             squad.groupBy { it.field("strPosition").ifBlank { "Other" } }.toSortedMap().forEach { (position,players) ->
                                 item("position:$position") { Text(position,style=MaterialTheme.typography.titleMedium) }
-                                val columns=if(tv) 3 else 2
-                                items(players.chunked(columns)) { pair ->
-                                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                                        pair.forEach { player ->
-                                            val name=player.field("strPlayer")
-                                            val photo=player.field("strCutout").ifBlank { player.field("strThumb") }
-                                            DetailCommand(onClick={ athlete=AthleteReference(player.field("idPlayer"),name,club,photo=photo,soccerSeason=player.field("soccerSeason").takeIf(String::isNotBlank)) },
-                                                modifier=Modifier.weight(1f)) {
-                                                AsyncImage(photo,null,Modifier.size(sportsDp(tv,36,28)),contentScale=ContentScale.Fit)
-                                                Spacer(Modifier.width(6.dp))
-                                                Column {
-                                                    Text(name,maxLines=2,overflow=TextOverflow.Ellipsis)
-                                                    val number=player.field("strNumber").ifBlank { player.field("intNumber") }.toIntOrNull()
-                                                    if (number!=null && number>0) Text("#$number",style=MaterialTheme.typography.labelSmall)
+                                item("players:$position") {
+                                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                        val width = (maxWidth - 5.dp * 5) / 6
+                                        LazyRow(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                                            items(players) { player ->
+                                                val name=player.field("strPlayer")
+                                                val photo=player.field("strCutout").ifBlank { player.field("strThumb") }
+                                                var focused by remember { mutableStateOf(false) }
+                                                Column(Modifier.width(width.coerceAtLeast(100.dp)).onFocusChanged {
+                                                    focused=it.isFocused
+                                                    if(focused) highlighted=player
+                                                }.compactTvFocus(focused).clickable {
+                                                    athlete=AthleteReference(player.field("idPlayer"),name,club,photo=photo,soccerSeason=player.field("soccerSeason").takeIf(String::isNotBlank))
+                                                }.padding(5.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                                                    Box(Modifier.fillMaxWidth().height(96.dp)) {
+                                                        val number=player.field("strNumber").ifBlank { player.field("intNumber") }.toIntOrNull()
+                                                        if(number!=null && number>0) Text(number.toString(),style=MaterialTheme.typography.headlineMedium,color=sportsIce.copy(alpha=.5f))
+                                                        AsyncImage(photo,null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit,alignment=Alignment.BottomCenter)
+                                                    }
+                                                    Text(name,maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium)
                                                 }
                                             }
                                         }
-                                        repeat(columns-pair.size) { Spacer(Modifier.weight(1f)) }
                                     }
                                 }
                             }
                         }
                         "League table" -> {
                             if (table.isEmpty()) item { Text("Verified league table unavailable.") }
-                            if (table.isNotEmpty() && !hideScores) item { CompactStanding(null) }
-                            if (!hideScores) items(table,key={it.team}) { row ->
+                            if (table.isNotEmpty() && !hideScores && tv && wide) item {
+                                LeagueBoard(table,events.filter { it.league==reference?.league },now,fmt,openMatch) { club=it; tab="Overview" }
+                            } else if (table.isNotEmpty() && !hideScores) item { CompactStanding(null) }
+                            if (!hideScores && !(tv && wide)) items(table,key={it.team}) { row ->
                                 CompactStanding(row,Sports.teamMatches(row.team,club)) { club=row.team;tab="Overview" }
                             }
                             if (hideScores) item { Text("Standings hidden by spoiler protection.") }
@@ -159,6 +180,17 @@ internal fun TeamDetails(initial: String, events: List<SportEvent>, close: () ->
                         }
                     } }
                 }
+                if(tab=="Overview" && wide && !hideScores && standing!=null) {
+                    Column(Modifier.weight(.72f).verticalScroll(rememberScrollState()).background(Color(0xFF10233C),RoundedCornerShape(10.dp)).padding(8.dp)) {
+                        DetailCommand(onClick={tab="League table"}) { Text("League table ›") }
+                        StandingLine(null,compact=true)
+                        clubStandings(leagueTable,club).forEachIndexed { index,row ->
+                            if(index==6) Text("My team",color=sportsIce,style=MaterialTheme.typography.labelSmall)
+                            StandingLine(row,row==standing,compact=true) { club=row.team }
+                        }
+                    }
+                }
+                }
             }
         }
     }
@@ -174,7 +206,7 @@ private fun MatchLink(event: SportEvent, hideScores: Boolean, fmt: SimpleDateFor
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
             Crest(event.home,event.homeBadge,sportsDp(tv,30,22))
             Text(event.home + "  v  " + event.away,Modifier.weight(1f))
-            Text(if (hideScores) "–" else event.score.ifBlank { fmt.format(Date(event.start)) })
+            Text(if (hideScores || event.score.isBlank()) fmt.format(Date(event.start)) else event.score)
             Crest(event.away,event.awayBadge,sportsDp(tv,30,22))
         }
     }

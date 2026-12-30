@@ -1826,7 +1826,9 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
             else -> null
         }
         val hubRail=tvLayout && hubNav!=null && !isDetail && !full && trailerKey==null
-        val railVisible = cinematicHome || tvBrowse != null || hubRail
+        val sportsRail = tvLayout && !full && trailerKey == null && tab == "Sports Centre"
+        var sportsPicker by remember(tab) { mutableStateOf(false) }
+        val railVisible = cinematicHome || tvBrowse != null || hubRail || sportsRail
         val homeContent = remember { FocusRequester() }
         Box(Modifier.fillMaxSize().then(if (railVisible) Modifier.background(Color(0xFF060F20)) else Modifier)) {
             ScreenArtwork(homeArt, showHomeArt, homeActive, screenArt, tvLayout, isDetail, artworkBrowse)
@@ -1839,7 +1841,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                 }
             } else if(tvBrowse!=null) {
                 CompactCatalogueHeader(navLabel(tab),tvBrowse) { HeaderClock(true) }
-            } else if(wide && !full && !hubRail) {
+            } else if(wide && !full && !hubRail && !sportsRail) {
                 var headerIdle by remember(tab){mutableStateOf(false)}
                 LaunchedEffect(tab,headerFocused,more,Theme.fadeHeader) {
                     headerIdle=false
@@ -2402,7 +2404,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                         key(movie) { MovieDetailsScreen(movie, ::closeDetails, { play(movie); full=true }, { watch = Library.watch() }, { k -> trailerKey = k to movie.name }, onArtworkChanged={detailArt=it},openTitle=::openRelated, playVideo={id,name -> trailerKey=id to name}, canInspect=canInspect, agent=streamAgent, onStartOver={play(movie,true);full=true}) }
                     }
                     "Settings" -> appSettings()
-                    "Sports Centre" -> SportsCentre(remember(tick) { Store.visible("live") }, startInMyTeams = openSportsMyTeams, onFootballFocus = { focusSetup = true }) { play(it) }
+                    "Sports Centre" -> SportsCentre(remember(tick) { Store.visible("live") }, startInMyTeams = openSportsMyTeams, picker = sportsPicker, setPicker = { sportsPicker=it }, onFootballFocus = { focusSetup = true }) { play(it) }
                     "LiveRecent" -> {
                         val tabFocus = remember { FocusRequester() }
                         LiveSwitch(Modifier.focusRequester(tabFocus))
@@ -2489,7 +2491,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
             if(!full && !wide) MobileNavigation(tabs,tab,more,::select) { more=it }
         }
         if(railVisible) key(tab) {
-            TvRail(tabs, if (cinematicHome) homeNavigation else null,homeContent,more,{ more=it },::select,tab,tvBrowse)
+            TvRail(tabs, if (cinematicHome) homeNavigation else null,homeContent,more,{ more=it },::select,tab,tvBrowse, if (sportsRail) ({ sportsPicker=true }) else null)
         }
         else if(wide && !full && more) WideNavigation(tabs,tab,::select) { more=it }
         }
@@ -2499,7 +2501,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
 
 
 @Composable
-private fun HeaderClock(tvLayout: Boolean) {
+internal fun HeaderClock(tvLayout: Boolean) {
     val formatter = remember { SimpleDateFormat("HH:mm", Locale.UK) }
     var clock by remember { mutableStateOf(formatter.format(java.util.Date())) }
     val foreground = MovieProbe.foreground.value

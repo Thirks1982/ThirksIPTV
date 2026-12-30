@@ -12,8 +12,8 @@ android {
         // Each CI run and rerun has a distinct, increasing Android version code.
         val run = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
         val attempt = System.getenv("GITHUB_RUN_ATTEMPT")?.toIntOrNull() ?: 1
-        versionCode = if (run != null) 100000 + run * 1000 + attempt else 103
-        versionName = "0.24.25"
+        versionCode = if (run != null) 100000 + run * 1000 + attempt else 104
+        versionName = "0.24.26"
     }
     buildTypes {
         getByName("release") {

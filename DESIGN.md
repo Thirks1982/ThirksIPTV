@@ -187,3 +187,12 @@ Use whole available width with compact buttons and possibly two fully visible ro
 - Keep the compact two-pane Settings layout on TV and the responsive Settings layout on touch devices. Use compact checkboxes for independent on/off preferences in the revised sections, with a focusable row and an independent high-contrast remote focus outline. Keep actions as buttons and use single-choice controls where only one value is valid.
 - Appearance includes a saved typeface preference with Android default, Inter, and Manrope headings with Inter for other text. Preview before applying. Retain existing theme, density, font scaling, poster size and clock preferences.
 - Centralize API keys, provider preferences, fallback, quotas and API connection tests in Settings under API settings. Keep keys masked and use the existing storage and removal paths. Sports Centre continues to provide competition, team, spoiler and Football Focus controls, along with per-match details. API configuration is available through Settings.
+
+## Sports Centre · 0.24.26
+
+- On TV, select Competitions in the icon rail or select Sports Centre again to open the competition picker. The rail retains its two-second expansion delay. Selecting a league opens its Overview without changing the saved competition list.
+- Football features use Home ranking with favourites and available cached standings. The centre does not scan channels to calculate broadcast weights. Focus a live match to change the TV scoreboard. Goals, named assists and dismissals use supplied incident data. Unassigned incidents stay centred.
+- On wide TVs, focus a league table row to see up to three upcoming fixtures and three recent results for that club. Select the row to open the club. A club dashboard with cached standings shows the top six and the club’s own position if lower.
+- TV line-ups rotate every ten seconds between the interactive pitch, each team and the combined formation. Focusing the pitch suspends rotation. Manual page selection pauses it until Rotate is selected. Narrow screens stack the two pitches. Missing portraits fall back to shirt numbers.
+- Overview limits combat listings to the next eligible UFC event and verified boxing headliners. Open the event for its full supplied card. Fighter comparisons and profiles omit unavailable facts.
+- Physical TV and mobile acceptance remains pending.

@@ -43,8 +43,9 @@ internal fun CombatProviderFacts(
 }
 
 @Composable
-internal fun NativeCombatProfile(provider: String, id: String, name: String, hideScores: Boolean, close: () -> Unit) {
+internal fun NativeCombatProfile(provider: String, id: String, name: String, hideScores: Boolean, photo:String?, close: () -> Unit) {
     val ctx = LocalContext.current
+    val isWide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 700
     var history by remember(id) { mutableStateOf(false) }
     val root by produceState<JsonObject?>(null,provider,id,history) {
         value = withContext(Dispatchers.IO) {
@@ -55,10 +56,11 @@ internal fun NativeCombatProfile(provider: String, id: String, name: String, hid
     val identity = payload?.field("name").orEmpty()
     val verified = SportIdentity.canonical(identity)==SportIdentity.canonical(name)
     val uri = LocalUriHandler.current
-    Dialog(onDismissRequest=close) {
-        Surface(color=Color(0xff20252b),shape=MaterialTheme.shapes.large) {
-            Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                Text(name,style=MaterialTheme.typography.titleMedium)
+    Dialog(onDismissRequest=close,properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
+        Surface(Modifier.fillMaxSize(),color=sportsNight) {
+            Column(Modifier.fillMaxSize().padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                DetailCommand(onClick=close) { Text("← Back") }
+                AthleteBanner(name,provider,photo,true)
                 val source = if (provider==BOXER) root?.field("url")?.let(Boxerbook::sourceLink) else null
                 if (source!=null) DetailCommand(onClick={uri.openUri(source)}) { Text("Data from $provider") }
                 else Text("Data from $provider",style=MaterialTheme.typography.labelSmall)
@@ -97,11 +99,19 @@ internal fun NativeCombatProfile(provider: String, id: String, name: String, hid
                         }
                     }
                     if (facts.isEmpty()) Text("Verified details unavailable.")
-                    else LazyColumn(Modifier.heightIn(max=290.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                        items(facts) { Text(it,style=MaterialTheme.typography.bodySmall) }
+                    else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                        items(facts.chunked(if(history || !isWide) 1 else 3)) { group ->
+                            Row(Modifier.fillMaxWidth()) {
+                                group.forEach { fact -> Column(Modifier.weight(1f)) {
+                                    if(history) Text(fact) else {
+                                        Text(fact.substringBefore(" · "),color=sportsIce)
+                                        Text(fact.substringAfter(" · "),style=MaterialTheme.typography.headlineSmall)
+                                    }
+                                } }
+                            }
+                        }
                     }
                 }
-                DetailCommand(onClick=close) { Text("Back") }
             }
         }
     }

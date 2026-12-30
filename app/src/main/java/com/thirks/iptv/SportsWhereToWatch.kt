@@ -1,6 +1,7 @@
 package com.thirks.iptv
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -168,13 +169,26 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
         onDismissRequest = close,
         modifier = if(tv) Modifier.widthIn(max=720.dp).fillMaxWidth(.86f) else Modifier,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=!tv),
-        containerColor = Theme.panel,
-        title = { Text("Where to watch") },
+        containerColor = sportsNight,
+        title = {
+            Row(Modifier.fillMaxWidth().scoreGlass(event).padding(10.dp),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                if(event.kind=="football") {
+                    Crest(event.home,event.homeBadge,32.dp)
+                    Crest(event.away,event.awayBadge,32.dp)
+                }
+                Column {
+                    Text("Where to watch",style=MaterialTheme.typography.titleLarge)
+                    Text(if(event.kind=="football") "${event.home} v ${event.away}" else event.title,style=MaterialTheme.typography.labelMedium)
+                }
+            }
+        },
         text = {
             LazyColumn(Modifier.heightIn(max=440.dp),verticalArrangement=Arrangement.spacedBy(sportsDp(tv,8,4))) {
-                item {
-                    Text(if (event.kind=="football") "${event.home} v ${event.away}" else event.title,
-                        style=MaterialTheme.typography.titleSmall)
+                if(matches.isNotEmpty()) item {
+                    DetailCommand(onClick={comparison=!comparison}) {
+                        Text(if(comparison) "Hide quality comparison" else "Compare channel quality")
+                    }
                 }
                 if (recommended!=null) item {
                     Text("Recommended",fontWeight=FontWeight.Bold,color=Theme.accent)
@@ -204,11 +218,6 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
                 }
                 if (event.kind=="football" && event.phase!="post") item {
                     DetailCommand(onClick={ linking=true }) { Text("Link channel to match or club") }
-                }
-                if (matches.isNotEmpty()) item {
-                    DetailCommand(onClick={ comparison=!comparison }) {
-                        Text(if (comparison) "Hide quality comparison" else "Compare channel quality")
-                    }
                 }
                 if (local.isNotEmpty()) {
                     item { Text("Alternative channels",fontWeight=FontWeight.Bold,color=Theme.accent) }

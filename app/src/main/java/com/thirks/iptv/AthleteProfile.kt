@@ -50,25 +50,20 @@ internal fun AthleteProfile(reference: AthleteReference, close: () -> Unit, open
     }
     val portrait = profile?.field("strCutout").orEmpty().ifBlank { profile?.field("strThumb").orEmpty() }.ifBlank { reference.photo }
     val biography = profile?.field("strDescriptionEN").orEmpty()
+    val hidden = ctx.getSharedPreferences("sports_ui",0).getBoolean("hideScores",false)
     val facts = listOf("Nationality" to profile?.field("strNationality").orEmpty(),
         "Born" to profile?.field("dateBorn").orEmpty(), "Shirt number" to profile?.field("strNumber").orEmpty(), "Position" to profile?.field("strPosition").orEmpty(),
         "Height" to profile?.field("strHeight").orEmpty(), "Weight" to profile?.field("strWeight").orEmpty(),
         "Reach" to profile?.field("strReach").orEmpty(), "Record" to profile?.field("strRecord").orEmpty(),
-        "Honours" to profile?.field("strHonours").orEmpty())
+        "Honours" to profile?.field("strHonours").orEmpty()).filterNot { hidden && it.first in listOf("Record","Honours") }
     val tabs = if (reference.sport=="football") listOf("Overview","Statistics","Career","Recent matches","Biography")
         else listOf("Overview","Statistics","Fight history","Upcoming fights","Biography")
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize().padding(10.dp), shape = RoundedCornerShape(14.dp), color = if(tv) Theme.panel else Color(0xFF20262C)) {
+        Surface(Modifier.fillMaxSize().padding(10.dp), shape = RoundedCornerShape(14.dp), color = sportsNight) {
             Column(Modifier.fillMaxSize().padding(sportsDp(tv,12,8)), verticalArrangement = Arrangement.spacedBy(sportsDp(tv,10,5))) {
                 DetailCommand(onClick = close) { Text("← Back") }
-                Row(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(Color(0xFF30424A),Color(0xFF20262C))),RoundedCornerShape(12.dp)).padding(sportsDp(tv,16,8)),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    AsyncImage(portrait, reference.name, Modifier.size(sportsDp(tv,96,64)).clip(CircleShape), contentScale = ContentScale.Crop)
-                    Column { Text(reference.name,style=if(tv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
-                        Text(reference.team)
-                        facts.filter { it.second.isNotBlank() }.take(2).forEach { (key,value) -> Text("$key · $value") }
-                    }
-                }
+                AthleteBanner(reference.name,(listOf(reference.team) + facts.filter { it.second.isNotBlank() }.take(2).map { it.second })
+                    .filter(String::isNotBlank).joinToString("  ·  "),portrait,reference.sport!="football")
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     tabs.forEach { name -> if(tv) DetailCommand(onClick={tab=name},selected=tab==name){Text(name)} else FilterChip(tab==name,{tab=name},label={Text(name)}) }
                 }
@@ -89,7 +84,7 @@ internal fun AthleteProfile(reference: AthleteReference, close: () -> Unit, open
                                 }
                             } else facts.filter { it.second.isNotBlank() }.forEach { (key,value) -> item(key) { Text("$key · $value") } }
                             if (biography.isNotBlank()) item { Text(biography.take(480)) }
-                            item { TextButton(onClick = { openTeam(reference.team); close() }) { Text(reference.team) } }
+                            if(reference.team.isNotBlank()) item { TextButton(onClick = { openTeam(reference.team); close() }) { Text(reference.team) } }
                         }
                         "Statistics" -> {
                             if (reference.rating!=null) item { Column { Text("Match rating · ${reference.rating}"); LinearProgressIndicator(progress = { (reference.rating.toFloat()/10f).coerceIn(0f,1f) }, modifier=Modifier.fillMaxWidth()) } }
