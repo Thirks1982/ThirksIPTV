@@ -1,5 +1,14 @@
 # ThirksIPTV — Active backlog
 
+## Planned · Dynamic streaming collections
+
+The fixed title lists in `HubServices.kt` cap collection coverage even when search finds the title. The 0.24.30 Marvel expansion still requires manual additions.
+
+- [ ] Audit cached metadata and permitted TMDB Discover filters separately for films and TV. Measure coverage and request cost with Disney+ Marvel and Pixar before extending to Disney, Star Wars, National Geographic, HBO Max (HBO, Max, Warner Bros., DC), Apple TV (Apple Originals and its film and TV rows) and Paramount+ (Paramount Originals, Showtime, Star Trek, Nickelodeon).
+- [ ] Build one shared classifier using verified company, network, collection and keyword IDs where reliable. Require explicit evidence for Originals. Keep reviewed title IDs as fallbacks for gaps and document incomplete coverage. Intersect every result with confirmed UK direct subscription membership in `serviceBuckets`. Exclude unknown availability, rentals and unrelated channels.
+- [ ] Cache evidence locally by TMDB media type and ID. Reuse existing metadata, artwork and in-flight requests. Bound any bulk lookups within the enabled services’ weekly refresh. Avoid per-title scans, per-row jobs and focus requests. Recompute affected rows off the main thread and publish atomically. Preserve cached rows on partial failures within existing Fire TV memory limits.
+- [ ] Test a new film and show outside the lists appearing automatically, false positives, cross-service reuse, deduplication, confirmed removals and offline recovery. Verify collection grids against search on mobile and Fire TV. Check focus, playback, Netflix and standard rows remain unchanged.
+
 ## Streaming Service Hubs · 0.24.30
 
 - [ ] Check the expanded Marvel film selection against cached Disney+ UK movies on upgrade.
