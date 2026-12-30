@@ -37,7 +37,15 @@ private object AppUpdates {
     }
     suspend fun check():Release?=withContext(Dispatchers.IO) {
         val c=connection("https://api.github.com/repos/$repo/releases?per_page=30")
-        try {
+        suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { SharedHttp.cleanup.execute { c.close() } }
+            Dispatchers.IO.asExecutor().execute {
+                continuation.resumeWith(runCatching { readRelease(c) })
+            }
+        }
+    }
+    private fun readRelease(c:HttpExchange):Release? {
+        return try {
             c.header("Accept","application/vnd.github+json")
             check(c.status==200){"GitHub returned HTTP ${c.status}. Try again later."}
             val rows=c.inputStream.bufferedReader().use{JsonParser.parseReader(it).asJsonArray}
@@ -177,31 +185,49 @@ private object AppUpdates {
 }
 
 
-/** One asynchronous check per app composition; never interrupts playback or installs automatically. */
-@Composable fun StartupUpdatePrompt(canShow:Boolean) {
+// Only the automatic lookup has a deadline. Reviewing or installing is user paced.
+internal suspend fun <T> startupRelease(timeoutMs:Long=1500L, lookup:suspend ()->T?):T? =
+    try { withTimeoutOrNull(timeoutMs) { lookup() } }
+    catch (cancel:CancellationException) { throw cancel }
+    catch (_:Exception) { null }
+
+internal enum class StartupStep { Check, Offer, Review, Library }
+internal fun initialStartupStep(cold:Boolean,recoverySettings:Boolean) =
+    if(cold && !recoverySettings) StartupStep.Check else StartupStep.Library
+
+internal fun StartupStep.advance(affirmative:Boolean)=when(this) {
+    StartupStep.Check -> if(affirmative) StartupStep.Offer else StartupStep.Library
+    StartupStep.Offer -> if(affirmative) StartupStep.Review else StartupStep.Library
+    StartupStep.Review, StartupStep.Library -> StartupStep.Library
+}
+
+@Composable internal fun StartupUpdatePrompt(step:StartupStep,change:(StartupStep)->Unit) {
     val ctx=LocalContext.current
     var pending by remember { mutableStateOf<AppUpdates.Release?>(null) }
-    var review by remember { mutableStateOf(false) }
+    val onContinue:()->Unit={ change(step.advance(false)) }
     LaunchedEffect(Unit) {
-        delay(2000)
-        try {
-            val next=WorkloadCoordinator.deferred { AppUpdates.check() }
-            if(next!=null && next.code>AppUpdates.installedCode(ctx)) pending=next
-        } catch(e:CancellationException) { throw e } catch(_:Exception) { /* Manual checks remain available. */ }
+        val release=startupRelease {
+            withContext(Dispatchers.IO) {
+                if(ctx.getSystemService(android.net.ConnectivityManager::class.java)?.activeNetwork==null) null
+                else AppUpdates.check()?.takeIf { it.code>AppUpdates.installedCode(ctx) }
+            }
+        }
+        pending=release
+        change(step.advance(release!=null))
     }
     val next=pending
-    if(canShow && next!=null) {
-        if(review) AlertDialog(onDismissRequest={review=false;pending=null},title={Text("App update")},text={
+    if(next!=null) {
+        if(step==StartupStep.Review) AlertDialog(onDismissRequest=onContinue,title={Text("App update")},text={
             Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 UpdateScreen(next)
             }
-        },confirmButton={TextButton(onClick={review=false;pending=null}){Text("Close")}})
-        else AlertDialog(onDismissRequest={pending=null},title={Text("Update available")},text={
+        },confirmButton={TextButton(onClick=onContinue){Text("Close")}})
+        else AlertDialog(onDismissRequest=onContinue,title={Text("Update available")},text={
             Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 Text("ThirksIPTV v${next.version} · Build ${next.build}")
                 Text("${"%.1f".format(java.util.Locale.UK,next.size/1000000.0)} MB")
                 Text("Your library and settings are retained.")
             }
-        },confirmButton={RemoteButton(onClick={review=true}){Text("View update")}},dismissButton={RemoteButton(onClick={pending=null}){Text("Later")}})
+        },confirmButton={RemoteButton(onClick={change(step.advance(true))}){Text("View update")}},dismissButton={RemoteButton(onClick=onContinue){Text("Later")}})
     }
 }

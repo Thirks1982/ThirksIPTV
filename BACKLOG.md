@@ -1,5 +1,11 @@
 # ThirksIPTV — Active backlog
 
+## Launch and streaming hubs · 0.24.32
+
+- [ ] First verify signed in-place launch on SM-F971B API 37 and Android 9 Fire TV, including recovery to Home and Settings. Build 585001 overwrote the Home string register with the inspection flag in the optimised App method at DEX offset 0x184e, then failed verification at 0x1910. Check Back, details, playback, VPN and focus after the session state extraction.
+- [ ] Check cold, warm, offline, slow and failed update lookup, Later, review, install and cancellation. Confirm no Home refresh while reviewing. Measure Cube Gen 3 startup against the 1,500 ms target, inspect frame pacing, reduced motion, three-second quotes, cached rows and focus through delayed refresh.
+- [ ] Check nine standard posters across two full shelves at 1080p and supported native 4K, including rank labels, progress, large density, horizontal scroll, rapid vertical navigation and return from details. Confirm touch grids in portrait and unfolded landscape.
+
 ## VOD details and playback · 0.24.31
 
 - [ ] Owner acceptance on Android 9 Fire TV, Cube, phone and unfolded display. Check hero cropping, logo fallback, cached entertainment videos, long metadata scrolling, focus return and memory. Verify hub details and episode-specific external links.

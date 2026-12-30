@@ -107,12 +107,12 @@ internal fun paneHeight(height:Int,width:Int,tv:Boolean):Int = when {
 
 @Composable
 internal fun CatalogueBanner(title:TvTitle, modifier:Modifier=Modifier, active:Boolean=true, extra:String="",
-    actions:(@Composable ()->Unit)?=null) {
+    preferredHeight:androidx.compose.ui.unit.Dp?=null,actions:(@Composable ()->Unit)?=null) {
     val config=androidx.compose.ui.platform.LocalConfiguration.current
     val tv=compactHomeTv()
-    val height=paneHeight(config.screenHeightDp,config.screenWidthDp,tv)
-    val small=height<145
-    val size=modifier.fillMaxWidth().height(height.dp)
+    val height=preferredHeight ?: paneHeight(config.screenHeightDp,config.screenWidthDp,tv).dp
+    val small=height<145.dp
+    val size=modifier.fillMaxWidth().height(height)
     val c = title.card
     val context = LocalContext.current
     var settled by remember(title) { mutableStateOf(false) }

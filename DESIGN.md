@@ -7,7 +7,11 @@ Apple TV-inspired, premium and understated. Medium-dark charcoal rather than pur
 
 ## Cold launch
 
-Use ThirksIPTV typography on dark blue glass with a restrained light sweep, a short reveal and an indeterminate line. Show “Getting your entertainment ready for you...” and a local film line with title and year. Keep the line stable for the launch. Disable motion with system animations disabled and on the smallest worker tier. Remove the presentation as Home becomes usable. Never hold the user for a quote or animation. Warm resumes retain their current screen.
+Use dark blue glass, a static gradient and a small indeterminate line. Keep “Getting your entertainment ready for you...” and reserve fixed lines for the local quote and its title and year. Rotate every three seconds without repeating during launch. Disable transitions and strip motion when system animations are off or the smallest worker tier is active. Reveal Home once the cached rows have stable measurements and focus targets. Never hold for quotes, artwork downloads or animation. Warm resumes retain their screen.
+
+## Streaming hubs on TV
+
+The approved standard hub shelf fits nine portrait posters and two complete rows under the featured pane. At 1080p the reference artwork is 176 × 264 pixels with an ice-blue focus outline and transparent unfocused tiles. Keep the banner actions visible and align vertical remote movement to whole shelves. Retain landscape progress cards and external chart numbers. Larger size preferences may reduce the number visible. Touch layouts stay adaptive.
 
 ## Home and discovery
 Five-second featured carousel pauses during navigation. Include My Teams fixtures scheduled for today: kickoff before, live score/minute during, final result after, respecting spoiler-free preferences. Watch Live only when a channel is available. ESPN standard data. Home rows reorderable/hideable: Continue Watching, Next Up, recent live channels, Watchlist, recommendations, trending. View all opens dedicated collection pages; optional Watchlist navigation hidden by default. Separate available next episodes from Coming Soon. Adaptive watchlist row fills width with fewer items using appropriate landscape artwork, compact portrait cards for larger collections, capped card sizes and preserved aspect ratios.

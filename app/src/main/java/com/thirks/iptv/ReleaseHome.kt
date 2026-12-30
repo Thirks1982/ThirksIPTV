@@ -79,10 +79,10 @@ internal fun visibleReleases(rows: Map<HomeRow,List<ReleaseCard>>, visibility: R
 
 @Composable
 internal fun rememberReleaseRows(state: ReleaseState, movies: CatalogueState, shows: CatalogueState,
-                                 watch: List<Channel>, recent: List<Channel>, layout: HomeLayout): Map<HomeRow,List<ReleaseCard>> {
+                                 watch: List<Channel>, recent: List<Channel>, layout: HomeLayout): CachedRows<ReleaseCard> {
     val visible = remember(layout.hidden) { setOf(HomeRow.NewMovies, HomeRow.NewShows, HomeRow.Returning,
         HomeRow.ComingSoon, HomeRow.NewEpisodes).filter(layout::visible).toSet() }
-    if (visible.isEmpty()) return emptyMap()
+    if (visible.isEmpty()) return CachedRows(emptyMap(),true)
     val options = state.options.withoutVisibility()
     val now = state.clock
     val today = Instant.ofEpochMilli(now).atZone(ukZone).toLocalDate()
@@ -90,12 +90,17 @@ internal fun rememberReleaseRows(state: ReleaseState, movies: CatalogueState, sh
     val services = state.services
     val movieGroups = movies.knownGroups
     val showGroups = shows.knownGroups
+    var preparedOnce by remember(state) { mutableStateOf(false) }
     var rows by remember(state, options) { mutableStateOf(emptyMap<HomeRow,List<ReleaseCard>>()) }
     LaunchedEffect(options, today, batches, services, movieGroups, showGroups, watch, recent,
         Library.progressRevision.intValue, visible, state.ready, state.busy) {
         val cards = batches.filter { (feed,batch) -> options.enabled(feed) && batch.usable(now) }
             .values.flatMap { it.cards }
-        if (cards.isEmpty()) { if (state.ready && !state.busy) rows = emptyMap(); return@LaunchedEffect }
+        if (cards.isEmpty()) {
+            if (state.ready && !state.busy) rows = emptyMap()
+            preparedOnce=state.ready
+            return@LaunchedEffect
+        }
         val prepared = homeRow<Map<HomeRow,List<ReleaseCard>>?>(Refresh.Releases, null) { withContext(Dispatchers.Default) {
             val matches = ReleaseMatches(cards)
             val history = watch + recent + Library.progress().map { it.item }
@@ -109,12 +114,13 @@ internal fun rememberReleaseRows(state: ReleaseState, movies: CatalogueState, sh
             }
             releaseRows(cards, today, options, services, matches, now, visible)
         } }
-        while (HomeDiagnostics.navigating()) delay(250)
+        while (preparedOnce && HomeDiagnostics.navigating()) delay(250)
         ensureActive()
         if (prepared != null) rows = prepared
+        preparedOnce=state.ready
     }
     val visibility = state.options.visibility
-    return remember(rows, visibility, visible) { visibleReleases(rows, visibility).filterKeys { it in visible } }
+    return CachedRows(remember(rows, visibility, visible) { visibleReleases(rows, visibility).filterKeys { it in visible } },preparedOnce)
 }
 
 @Composable

@@ -20,6 +20,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -218,19 +220,29 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
         return
     }
     val size=remember { HomeLayout.load(ctx).defaultSize }
+    if(state.status.success==0L && state.message.isNotBlank()) Text(state.message,style=MaterialTheme.typography.bodySmall)
     CompositionLocalProvider(LocalHomeSize provides size) {
-        val width=if(tv) homeTvPosterWidth else (Theme.posterWidth*size.scale).dp
-        if(state.status.success==0L && state.message.isNotBlank()) Text(state.message,style=MaterialTheme.typography.bodySmall)
+      BoxWithConstraints(Modifier.fillMaxSize()) {
+        val density=LocalDensity.current
+        val heading=with(density) { MaterialTheme.typography.titleMedium.lineHeight.roundToPx() }
+        val geometry=if(tv) hubGeometry(constraints.maxWidth,constraints.maxHeight,density.density,heading,
+            Theme.tvScale*size.scale*(if(Theme.posterWidth>128) 1.12f else 1f)) else null
+        val width=with(density) { geometry?.card?.toDp() ?: (Theme.posterWidth*size.scale).dp }
+        val heroHeight=with(density) { geometry?.hero?.toDp() }
+        val shelfHeight=with(density) { geometry?.shelf?.toDp() }
+        val capacity=if(geometry!=null && constraints.maxHeight-geometry.hero>=2*geometry.shelf+with(density){9.dp.roundToPx()}) 2 else 1
+        Column {
+
         if(grid) {
             if(results.isEmpty() && state.status.success==0L && state.busy) Text("More titles will appear as the catalogue downloads.")
             val first by remember(browse.grid) { derivedStateOf { browse.grid.firstVisibleItemIndex } }
             val selected=(if(tv) nav.selection else results.getOrNull(first)) ?: results.firstOrNull()
             if(selected!=null) HubBanner(selected,active)
             Text("${results.size} titles · UK availability via JustWatch",style=MaterialTheme.typography.labelMedium)
-            LazyVerticalGrid(GridCells.Adaptive(width),state=browse.grid,modifier=Modifier.fillMaxSize(),
+            LazyVerticalGrid(geometry?.let { GridCells.Fixed(it.columns) } ?: GridCells.Adaptive(width),state=browse.grid,modifier=Modifier.fillMaxSize(),
                 horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 gridItems(results,key={ it.key }) { e ->
-                    HubPoster(e,nav,"grid",null,true) { select(e,"grid/"+e.key) }
+                    HubPoster(e,nav,"grid",null,true,width) { select(e,"grid/"+e.key) }
                 }
             }
         } else {
@@ -244,7 +256,7 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
             }
             val entries=if(featured) rows.getValue(HubRow.Featured) else display.firstOrNull()?.let { rows[it] }.orEmpty()
             if(entries.isNotEmpty()) {
-                        HubHero(nav,entries,active,featured,personal.watch,{ t ->
+                        HubHero(nav,entries,active,featured,heroHeight,personal.watch,{ t ->
                             val match=groups[t.key]
                             val sources=match?.listings.orEmpty().map { it.channel }+t.channel()
                             val saved=sources.distinctBy(Library::id).filter { Library.inWatch(watch,it) }
@@ -253,17 +265,27 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
                         }) { select(it,"hero") }
             }
             LazyColumn(Modifier.fillMaxSize(),state=nav.vertical[tab],verticalArrangement=Arrangement.spacedBy(9.dp)) {
-                items(display.filterNot { it==HubRow.Featured },key={ it.name }) { row ->
+                itemsIndexed(display.filterNot { it==HubRow.Featured },key={ _,row -> row.name }) { index,row ->
                     val entries=rows.getValue(row)
                     key(row) {
-                        Column {
+                        val vertical=nav.vertical[tab]
+                        val shelfModifier=if(shelfHeight==null) Modifier else Modifier.heightIn(min=shelfHeight)
+                            .onFocusChanged { focus ->
+                                if(focus.hasFocus) {
+                                    val top=vertical.firstVisibleItemIndex
+                                    val anchor=hubAnchor(top,index,capacity)
+                                    if(anchor!=top || vertical.firstVisibleItemScrollOffset!=0)
+                                        vertical.requestScrollToItem(anchor)
+                                }
+                            }.focusGroup()
+                        Column(shelfModifier) {
                             val week=entries.first().rank?.week
                             Text(row.label+(week?.let { "  ·  Week ending $it" } ?: ""),style=MaterialTheme.typography.titleMedium)
                             LazyRow(state=nav.shelves.getOrPut(tab to row) { LazyListState() },
                                 contentPadding=PaddingValues(vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
                                 items(entries,key={ it.key }) { e ->
                                     val p=personal.progress[e.title.key]?.takeIf { row==HubRow.Continue }
-                                    HubPoster(e,nav,row.name,p,false) { select(e,row.name+"/"+e.key) }
+                                    HubPoster(e,nav,row.name,p,false,width) { select(e,row.name+"/"+e.key) }
                                 }
                             }
                         }
@@ -275,17 +297,19 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
                 }
             }
         }
+        }
+      }
     }
 }
 
-@Composable private fun HubBanner(e:HubEntry,active:Boolean,actions:(@Composable ()->Unit)?=null) {
+@Composable private fun HubBanner(e:HubEntry,active:Boolean,heroHeight:Dp?=null,actions:(@Composable ()->Unit)?=null) {
     val title=e.title
     val card=remember(title) { title.channel().copy(type=title.type) }
-    CatalogueBanner(TvTitle(card,title.backdrop,!title.movie),active=active,
+    CatalogueBanner(TvTitle(card,title.backdrop,!title.movie),active=active,preferredHeight=heroHeight,
         extra=if(title.unknown) "UK status unknown" else e.rank?.edition.orEmpty(),actions=actions)
 }
 
-@Composable private fun HubHero(nav:HubNavigation,entries:List<HubEntry>,active:Boolean,featured:Boolean,
+@Composable private fun HubHero(nav:HubNavigation,entries:List<HubEntry>,active:Boolean,featured:Boolean,heroHeight:Dp?,
     watch:List<HubEntry>,toggle:(HubTitle)->Unit,open:(HubEntry)->Unit) {
     val focus=remember { FocusRequester() }
     val entry=nav.selection?.takeIf { nav.snapshot?.index?.byKey?.containsKey(it.title.key)==true } ?: entries[nav.slide%entries.size]
@@ -297,7 +321,7 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
             if(!HomeDiagnostics.navigating()) nav.slide=(nav.slide+1)%entries.size
         }
     }
-    HubBanner(entry,active) {
+    HubBanner(entry,active,heroHeight) {
         Row(Modifier.onFocusChanged { focused=it.hasFocus }.focusGroup().horizontalScroll(rememberScrollState()),
             horizontalArrangement=Arrangement.spacedBy(5.dp)) {
             HomeCommand({ open(entry) },Modifier.focusRequester(focus)) { Text("View details") }
@@ -315,14 +339,14 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
     }
 }
 
-@Composable private fun HubPoster(entry:HubEntry,nav:HubNavigation,row:String,p:WatchProgress?,grid:Boolean,open:()->Unit) {
+@Composable private fun HubPoster(entry:HubEntry,nav:HubNavigation,row:String,p:WatchProgress?,grid:Boolean,posterWidth:Dp,open:()->Unit) {
     val tv=compactHomeTv()
     val title=entry.title
     val rank=entry.rank
     val focus=remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     val wide=p!=null && title.backdrop.isNotEmpty()
-    val width=if(tv) (if(wide) homeTvLandscapeWidth else homeTvPosterWidth) else (if(wide) 205.dp else Theme.posterWidth.dp)*LocalHomeSize.current.scale
+    val width=if(!wide) posterWidth else if(tv) homeTvLandscapeWidth else 205.dp*LocalHomeSize.current.scale
     Row(verticalAlignment=Alignment.CenterVertically) {
         if(!grid && rank!=null) Text(rank.rank.toString(),fontSize=(width.value*.64f).sp,fontWeight=FontWeight.Black,
             color=if(focused) Theme.focusOutline else Color(0xFF91AECB))
@@ -335,7 +359,7 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
                 HomeCardArtwork(if(wide) title.backdrop else title.poster,Modifier.matchParentSize(),ContentScale.Crop)
                 if(p!=null && p.dur>0) HomeProgress({ (p.pos.toFloat()/p.dur).coerceIn(0f,1f) },Modifier.align(Alignment.BottomCenter))
             }
-            if(title.unknown || !rank?.edition.isNullOrBlank() || wide)
+            if(wide || ((!tv || grid) && (title.unknown || !rank?.edition.isNullOrBlank())))
                 Text(if(title.unknown) "UK status unknown" else rank?.edition ?: title.name,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     }

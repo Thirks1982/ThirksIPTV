@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity() {
     }
     private var startupMs by mutableStateOf(0L)
     // Coil disk caches must have a single owner across Activity recreation.
-    private companion object { var launched=false; var imageLoader:coil.ImageLoader?=null }
+    private companion object { var launched=false; @Volatile var imageLoader:coil.ImageLoader?=null }
     private fun configureArtwork() {
         if(imageLoader!=null) return
         val diskMiB=getSharedPreferences("storage_limits",0).getInt("image_mb",250).coerceIn(100,1000)
@@ -203,26 +203,35 @@ class MainActivity : ComponentActivity() {
         var openSettings by remember { mutableStateOf(settings) }
         val prefs=remember { getSharedPreferences("theme",0) }
         val cinematic=remember { showCinema(cold,settings,prefs.getBoolean("cinematic",true)) }
-        val quote=remember { if(cinematic && prefs.getBoolean("startupQuotes",true)) LaunchQuote.read(this) else null }
-        var expired by remember(attempt) { mutableStateOf(false) }
-        LaunchedEffect(attempt,ready) {
-            delay(if(ready) 6000L else 20000L)
-            if(ready) expired=true else failed=true
+        val quotes=remember { prefs.getBoolean("startupQuotes",true) }
+        var step by remember { mutableStateOf(initialStartupStep(cold,settings)) }
+        val proceed=step==StartupStep.Library
+        if(!proceed) MaterialTheme(colorScheme=darkColorScheme(primary=Theme.accent)) {
+            StartupUpdatePrompt(step) { step=it }
         }
-        val overlay=cinematic && !homeReady && !expired && !failed && !openSettings
+        val overlay=cold && !homeReady && !failed && !openSettings
+        LaunchedEffect(proceed,attempt,ready,overlay) {
+            if(proceed && (!ready || overlay)) {
+                delay(20000L)
+                failed=true
+            }
+        }
         if(overlay) DisposableEffect(Unit) {
             val start=android.os.SystemClock.elapsedRealtime()
             onDispose { HomeDiagnostics.marker("startup_screen_duration",android.os.SystemClock.elapsedRealtime()-start) }
         }
-        LaunchedEffect(attempt) {
+        LaunchedEffect(attempt,proceed) {
+            if(!proceed) return@LaunchedEffect
             val started=android.os.SystemClock.elapsedRealtime()
             try {
-                withContext(Dispatchers.IO) { recovery.begin() }
-                configureArtwork()
-                Addons.init(this@MainActivity)
-                Stremio.initHiding(this@MainActivity)
-                Stremio.ensureDefault(this@MainActivity)
-                Ratings.init(this@MainActivity)
+                withContext(Dispatchers.IO) {
+                    recovery.begin()
+                    synchronized(MainActivity::class.java) { configureArtwork() }
+                    Addons.init(applicationContext)
+                    Stremio.initHiding(applicationContext)
+                    Stremio.ensureDefault(applicationContext)
+                    Ratings.init(applicationContext)
+                }
                 Theme.init(this@MainActivity)
 
                 withContext(Dispatchers.IO) {
@@ -246,18 +255,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         if(failed) {
-            StartupRecoveryScreen { openSettings=it; failed=false; attempt++ }
-        } else if(!ready && !overlay) {
-            MaterialTheme(colorScheme=darkColorScheme(primary=Theme.accent,background=Theme.base,onBackground=Color.White)) {
-                Box(Modifier.fillMaxSize().glassBackdrop(),contentAlignment=Alignment.Center) {
-                    Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark),contentDescription="ThirksIPTV",modifier=Modifier.size(76.dp))
-                        Text("ThirksIPTV",style=MaterialTheme.typography.headlineSmall,color=Color.White,fontWeight=FontWeight.SemiBold)
-                        LinearProgressIndicator(modifier=Modifier.width(160.dp).height(3.dp),color=Theme.accent,trackColor=Theme.panel)
-                        Text("Loading your library…",style=MaterialTheme.typography.bodySmall,color=homeMuted)
-                    }
-                }
-            }
+            StartupRecoveryScreen { openSettings=it; ready=false; failed=false; attempt++ }
         } else if(ready) {
             MaterialTheme(typography=(if(isTelevision(this)) Theme.tvTypography() else Typography()).withTypeface(Theme.typeface),colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Theme.accent, onSecondary=navy, secondaryContainer=if(Theme.midnight) Theme.midnightSelection else Theme.accent.copy(alpha=0.35f), onSecondaryContainer=Color.White, background=Theme.base, onBackground=Color.White, surface=Theme.panel, onSurface=Color.White, surfaceVariant=Theme.panel.copy(alpha=1f), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=Theme.base, contentColor=Color.White) {
                 App(startupMs,openSettings)
@@ -271,7 +269,19 @@ class MainActivity : ComponentActivity() {
                 }
             } }
         }
-        if(overlay) Cinema(quote)
+        if(overlay && cinematic) Cinema(quotes)
+        else if(!failed && (!ready || overlay)) {
+            MaterialTheme(colorScheme=darkColorScheme(primary=Theme.accent,background=Theme.base,onBackground=Color.White)) {
+                Box(Modifier.fillMaxSize().glassBackdrop(),contentAlignment=Alignment.Center) {
+                    Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark),contentDescription="ThirksIPTV",modifier=Modifier.size(76.dp))
+                        Text("ThirksIPTV",style=MaterialTheme.typography.headlineSmall,color=Color.White,fontWeight=FontWeight.SemiBold)
+                        StartupProgress()
+                        Text("Loading your library…",style=MaterialTheme.typography.bodySmall,color=homeMuted)
+                    }
+                }
+            }
+        }
     }
 }
 @Composable private fun PlayerVpnShield() {
@@ -388,24 +398,93 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
     }
 }
 @Composable fun App(startupMs:Long=0L,openSettings:Boolean=false) {
+    remember { AppSession(openSettings) }.Content(startupMs)
+}
+
+// Build 585001 generated an invalid DEX register at the probe flag / Home
+// comparison in App. Keep unkeyed session state behind a single receiver.
+// Player-, tab- and source-keyed remembers must retain their shorter lifetimes.
+internal class AppSession(openSettings:Boolean) {
+    var groupType by mutableStateOf("live")
+    var groupQuery by mutableStateOf("")
+    var groupReturn by mutableStateOf("Settings")
+    var streamInfo by mutableStateOf("")
+    var audioFormats by mutableStateOf(emptyList<String>())
+    var avBadges by mutableStateOf<List<String>>(emptyList())
+    var category by mutableStateOf<String?>(null)
+    var more by mutableStateOf(false)
+    var focusPlayback by mutableStateOf<FocusPlaybackConfig?>(null)
+    var openSportsMyTeams by mutableStateOf(false)
+    var homeGuideVisible by mutableStateOf(false)
+    var tab by mutableStateOf(if(openSettings) "Settings" else "Home")
+    var tick by mutableStateOf(0)
+    var status by mutableStateOf("")
+    var busy by mutableStateOf(false)
+    var homeMatch by mutableStateOf<SportEvent?>(null)
+    var playing by mutableStateOf<Channel?>(null)
+    var full by mutableStateOf(false)
+    var resumedFrom by mutableStateOf(0L)
+    var episodes by mutableStateOf<List<Channel>?>(null)
+    var query by mutableStateOf("")
+    var requestDiagnostic by mutableStateOf("")
+    var standardBuffer by mutableStateOf(true)
+    var fallbackReason by mutableStateOf<String?>(null)
+    var allowRecovery by mutableStateOf(true)
+    var engine by mutableStateOf("exo")
+    var preferredEngine by mutableStateOf("exo")
+    var playbackError by mutableStateOf("")
+    var playbackForbidden by mutableStateOf(false)
+    var lastPlaybackDiagnostic by mutableStateOf("Not tested this session")
+    var connectionReport by mutableStateOf("")
+    var providerReport by mutableStateOf("")
+    var providerCheckId by mutableStateOf(0)
+    var timedOut by mutableStateOf(false)
+    var locations by mutableStateOf(false)
+    var directAllowed by mutableStateOf(false)
+    var episodeContext by mutableStateOf<EpisodePlaybackContext?>(null)
+    var onSuccessfulSource by mutableStateOf<(() -> Unit)?>(null)
+    var changeStream by mutableStateOf(false)
+    var transitionCancelled by mutableStateOf(false)
+    var rollback by mutableStateOf<Triple<Channel,Long,EpisodePlaybackContext?>?>(null)
+    var switchAudio by mutableStateOf<String?>(null)
+    var switchText by mutableStateOf<String?>(null)
+    var focusDrain by mutableStateOf(false)
+    var autoRetries by mutableStateOf(0)
+    var recoveryNotice by mutableStateOf("")
+    var connectionRevision by mutableIntStateOf(0)
+    var playbackConnectionReport by mutableStateOf("")
+    var liveGrp by mutableStateOf<String?>(null)
+    var liveChan by mutableStateOf<Channel?>(null)
+    var playerChannels by mutableStateOf(false)
+    var returnHomeFromCatalogue by mutableStateOf(false)
+    var movieDetails by mutableStateOf<Channel?>(null)
+    var resumeEpisode by mutableStateOf<Channel?>(null)
+    var homeDetailOrigin by mutableStateOf(false)
+    var addonOrigin by mutableStateOf<Channel?>(null)
+    var stremioOpen by mutableStateOf<Channel?>(null)
+    var closeAppPrompt by mutableStateOf(false)
+    var trailerKey by mutableStateOf<Pair<String,String>?>(null)
+    var openItem by mutableStateOf<Channel?>(null)
+    var liveRecent by mutableStateOf(true)
+    var focusSetup by mutableStateOf(false)
+    var focusWatch by mutableStateOf<Pair<SportEvent, Boolean>?>(null)
+    var focusLink by mutableStateOf<SportEvent?>(null)
+    var focusMainAttempt by mutableStateOf<Pair<SportEvent, Channel>?>(null)
+    var focusError by mutableStateOf(false)
+    var liveMenu by mutableStateOf<LiveChannelMenu?>(null)
+    var guideTarget by mutableStateOf<String?>(null)
+    var liveReturnFocus by mutableStateOf<String?>(null)
+    var mergeQuery by mutableStateOf("")
+}
+
+@Composable private fun AppSession.Content(startupMs:Long) {
     AlertMonitor()
     val ctx=LocalContext.current; val scope=rememberCoroutineScope()
     remember(ctx){PlayerOptions.init(ctx)}
-    var groupType by remember { mutableStateOf("live") }; var groupQuery by remember { mutableStateOf("") }; var groupReturn by remember { mutableStateOf("Settings") }
-    var streamInfo by remember { mutableStateOf("") }
-    var audioFormats by remember { mutableStateOf(emptyList<String>()) }
-    var avBadges by remember { mutableStateOf<List<String>>(emptyList()) }
-    var category by remember { mutableStateOf<String?>(null) }; var more by remember { mutableStateOf(false) }
     val liveQuality = remember(CloudSync.applied) { LiveQuality(ctx) }
     val footballFocus = remember { FootballFocusSession(ctx) }
     val focusLinks=remember(ctx){FocusChannelLinks(ctx)}
-    var focusPlayback by remember { mutableStateOf<FocusPlaybackConfig?>(null) }
     val homeNavigation = remember { HomeNavigation() }
-    var openSportsMyTeams by remember { mutableStateOf(false) }
-    var homeGuideVisible by remember { mutableStateOf(false) }
-    var tab by remember { mutableStateOf(if(openSettings) "Settings" else "Home") }; var tick by remember { mutableStateOf(0) }
-    var status by remember { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }
-    var homeMatch by remember { mutableStateOf<SportEvent?>(null) }
     val prefs=remember { ctx.getSharedPreferences("favourites",0) }; var fav by remember(CloudSync.applied) { mutableStateOf(prefs.getStringSet("names",emptySet()).orEmpty().toSet()) }
     val sourceRows=Store.state.channels
     val liveVisible=remember(tick,HomeInputKey(sourceRows)){Store.visible("live")}
@@ -433,7 +512,6 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
     }
     val legacyFavouriteKeys=liveIndex.legacy
     val startup=rememberHomeStartup { tick++ }
-    var playing by remember { mutableStateOf<Channel?>(null) }; var full by remember { mutableStateOf(false) }
     LaunchedEffect(playing!=null) { CloudSync.playback(playing!=null) }
     var showAllQuality by remember(tab) { mutableStateOf(false) }
     val qualityRules = MovieQuality.rules
@@ -443,8 +521,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
         val source=visibleMovies
         value=if(showAllQuality) source else withContext(Dispatchers.Default) { MovieQuality.filter(source,qualityRules) }
     }
-    var resumedFrom by remember { mutableStateOf(0L) }
-    var episodes by remember { mutableStateOf<List<Channel>?>(null) }; var query by remember { mutableStateOf("") }; var searchOpen by remember(tab) { mutableStateOf(false) }
+    var searchOpen by remember(tab) { mutableStateOf(false) }
     val cachePrefs=remember { ctx.getSharedPreferences("video_cache",0) }
     var cacheEnabled by remember { mutableStateOf(cachePrefs.getBoolean("enabled",false)) }
     val http = remember { DefaultHttpDataSource.Factory().setConnectTimeoutMs(8000).setReadTimeoutMs(20000).setAllowCrossProtocolRedirects(true) }
@@ -462,7 +539,6 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
     var streamAgent by remember { mutableStateOf(cachePrefs.getString("stream_agent","") ?: "") }
     var liveFormat by remember { mutableStateOf(if(cachePrefs.getBoolean("exo_only_migrated",false)) cachePrefs.getString("live_format","m3u8") ?: "m3u8" else "m3u8") }
     LaunchedEffect(Unit) { if(!cachePrefs.getBoolean("hls_default_migrated",false)) cachePrefs.edit().putString("live_format","m3u8").putBoolean("hls_default_migrated",true).apply() }
-    var requestDiagnostic by remember { mutableStateOf("") }
     val playerMigrated = cachePrefs.getBoolean("exo_only_migrated", false)
     var textureMode by remember { mutableStateOf(playerMigrated && cachePrefs.getBoolean("texture", false)) }
     LaunchedEffect(Unit) {
@@ -473,15 +549,12 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
     var audioLanguage by remember { mutableStateOf(cachePrefs.getString("audio_language","en") ?: "en") }
     val fireTv=remember(ctx) { ctx.packageManager.hasSystemFeature("amazon.hardware.fire_tv") || android.os.Build.MODEL.startsWith("AFT",true) }
     var silentTest by remember { mutableStateOf(cachePrefs.getBoolean("silent_test",false)) }
-    var standardBuffer by remember { mutableStateOf(true) }
     var pendingBufferChange by remember { mutableStateOf<BufferChange?>(null) }
     val player=remember(standardBuffer) {
         val load = if (standardBuffer) DefaultLoadControl.Builder().build() else PlayerMemory.loadControl(ctx)
         ExoPlayer.Builder(ctx, androidx.media3.exoplayer.DefaultRenderersFactory(ctx).setEnableDecoderFallback(true)).setMediaSourceFactory(DefaultMediaSourceFactory(ctx).setDataSourceFactory(http)).setLoadControl(load).build()
     }
     var audioFallback by remember { mutableStateOf(cachePrefs.getBoolean("native_audio_fallback",true)) }
-    var fallbackReason by remember { mutableStateOf<String?>(null) }
-    var allowRecovery by remember { mutableStateOf(true) }
     // Audio recovery starts on SurfaceView but can still be compared with TextureView.
     var recoveryTexture by remember(fallbackReason) { mutableStateOf<Boolean?>(null) }
     val useTexture=if(fallbackReason==null) focusPlayback?.texture ?: textureMode else recoveryTexture ?: false
@@ -510,21 +583,13 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
         if (activeView[0] === view) activeView[0] = null
         view.player = null
     }
-    var engine by remember { mutableStateOf("exo") }
-    var preferredEngine by remember { mutableStateOf("exo") }
     val engineLabel = "ExoPlayer"
     val mediaHandoff = remember { MediaHandoff() }
     val native = remember { NativePlayback(ctx,mediaHandoff) }
     val nativeActive = engine=="native"
     val exoTransport = remember(player) { ExoTransport(player) }
     val transport:PlaybackTransport = if (nativeActive) native else exoTransport
-    var playbackError by remember { mutableStateOf("") }
-    var playbackForbidden by remember { mutableStateOf(false) }
-    var lastPlaybackDiagnostic by remember { mutableStateOf("Not tested this session") }
-    var connectionReport by remember { mutableStateOf("") }
-    var providerReport by remember { mutableStateOf("") }
     var providerHistory by remember { mutableStateOf(ProviderStatus.history(ctx)) }
-    var providerCheckId by remember { mutableStateOf(0) }
     fun checkProvider(outcome: String, show: Boolean, account: Xtream? = Store.state.xtream) {
         if (account == null) { if(show) providerReport="No Xtream account configured"; return }
         val id = ++providerCheckId
@@ -537,7 +602,6 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
     }
     var wantsPlay by remember { mutableStateOf(player.playWhenReady) }
     var playbackState by remember { mutableStateOf(player.playbackState) }
-    var timedOut by remember { mutableStateOf(false) }
     fun liveRows(rows: List<Channel> = Store.visible("live"), byGroup: Boolean = false): List<Channel> =
         rows.distinctBy { (if (byGroup) it.group else "") to liveQuality.key(it) }
     fun eligible(c: Channel) = liveQuality.variants(c, Store.visible("live"))
@@ -594,17 +658,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
     class VpnWait(val channel: Channel, val position: Long?, val autoplay:Boolean,
                   val location:String?=null, val lost:Boolean=false)
     var vpnWait by remember { mutableStateOf<VpnWait?>(null) }
-    var locations by remember { mutableStateOf(false) }
-    var directAllowed by remember { mutableStateOf(false) }
 
-    var episodeContext by remember { mutableStateOf<EpisodePlaybackContext?>(null) }
-    var onSuccessfulSource by remember { mutableStateOf<(() -> Unit)?>(null) }
-    var changeStream by remember { mutableStateOf(false) }
-    var transitionCancelled by remember { mutableStateOf(false) }
-    var rollback by remember { mutableStateOf<Triple<Channel,Long,EpisodePlaybackContext?>?>(null) }
-    var switchAudio by remember { mutableStateOf<String?>(null) }
-    var switchText by remember { mutableStateOf<String?>(null) }
-    var focusDrain by remember { mutableStateOf(false) }
     fun holdForVpn(wait:VpnWait) {
         mediaHandoff.retire(focusDrain)
         pendingPrepare = null
@@ -744,17 +798,13 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
         }
         }
     }
-    var autoRetries by remember { mutableStateOf(0) }
     LaunchedEffect(playing?.url) { autoRetries = 0 }
-    var recoveryNotice by remember { mutableStateOf("") }
     var showTracks by remember(playing,engine,full) { mutableStateOf(false) }
     if(showTracks) {
         TrackPicker(player) { showTracks=false }
     }
     val failedStreamUrl = player.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
     val failedAccount = Store.state.xtream?.takeIf { playbackForbidden && StreamUrl.matchesAccount(failedStreamUrl, it) }
-    var connectionRevision by remember { mutableIntStateOf(0) }
-    var playbackConnectionReport by remember { mutableStateOf("") }
     LaunchedEffect(playbackForbidden, failedAccount, playing, connectionRevision) {
         playbackConnectionReport = ""
         val account = failedAccount ?: return@LaunchedEffect
@@ -850,11 +900,8 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
         }
     }
     val owner = ctx as? MainActivity
-    var liveGrp by remember { mutableStateOf<String?>(null) }
-    var liveChan by remember { mutableStateOf<Channel?>(null) }
     fun resetLiveNav() { /* Keep browsing selection when returning from playback. */ }
     fun savePosNow() { val c = playing; if (c != null && c.type != "live" && transport.duration > 0) try { Library.savePos(c, if(playbackState==Player.STATE_ENDED) transport.duration else transport.currentPosition, transport.duration,episodeContext?.shuffled!=null) } catch (e: Exception) { CrashDiagnostics.record("Save playback position", e) } }
-    var playerChannels by remember { mutableStateOf(false) }
     fun openPlayerChannels() {
         full = false
         playerChannels = true
@@ -1055,15 +1102,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
         CrashDiagnostics.event(CrashDiagnostics.screen)
 
     }
-    var returnHomeFromCatalogue by remember { mutableStateOf(false) }
-    var movieDetails by remember { mutableStateOf<Channel?>(null) }
-    var resumeEpisode by remember { mutableStateOf<Channel?>(null) }
-    var homeDetailOrigin by remember { mutableStateOf(false) }
-    var addonOrigin by remember { mutableStateOf<Channel?>(null) }
-    var stremioOpen by remember { mutableStateOf<Channel?>(null) }   // a Stremio title opened from the Home watchlist
     var playbackMenu by remember(playing) { mutableStateOf(false) }
-    var closeAppPrompt by remember { mutableStateOf(false) }
-    var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }  // youtube id, title
     val youtube = rememberYouTube(startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && trailerKey==null && !full)
     SideEffect { youtube.stop = { if (playing != null) stopPlayback() } }
     val hubs = rememberHubs(startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && trailerKey==null && !full)
@@ -1072,7 +1111,6 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
     DisposableEffect(hubNav) { onDispose { hubNav?.releaseCatalogue() } }
     val libraryBrowse=remember { TvBrowseState() }
     val releases = rememberReleases(startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && trailerKey==null && !full, tab=="Settings")
-    val canInspect = MovieProbe.foreground.value && playing==null && trailerKey==null && !full && VpnGuard.canProbe()
     LaunchedEffect(playbackState) {
         if(playbackState==Player.STATE_ENDED) savePosNow()
         if (playbackState==Player.STATE_ENDED) playing?.takeIf { it.type=="movie" }?.let { Library.setWatched(it,true) }
@@ -1093,7 +1131,6 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
         }
     }
     DisposableEffect(owner) { onDispose { owner?.playbackRemote=null } }
-    var openItem by remember { mutableStateOf<Channel?>(null) }
     data class DetailOrigin(
         val tab: String, val movie: Channel?, val series: Channel?, val episodes: List<Channel>?,
         val resume: Channel?, val query: String, val fromHome: Boolean,val details:TitleDetails?
@@ -1141,7 +1178,6 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
         else if (tab == "Manage Groups") tab = groupReturn else tab = "Home"
     }
     var guideMode by remember { mutableStateOf(isTelevision(ctx)) }
-    var liveRecent by remember { mutableStateOf(true) }
     var watch by remember(CloudSync.applied) { mutableStateOf(Library.watch()) }
     val account = Store.state.xtream
     var acct by remember(account) { mutableStateOf<Map<String, String>?>(null) }
@@ -1156,11 +1192,6 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
         liveQuality.setFavourite(c, !isLiveFavourite(c))
         tick++
     }
-    var focusSetup by remember { mutableStateOf(false) }
-    var focusWatch by remember { mutableStateOf<Pair<SportEvent, Boolean>?>(null) }
-    var focusLink by remember { mutableStateOf<SportEvent?>(null) }
-    var focusMainAttempt by remember { mutableStateOf<Pair<SportEvent, Channel>?>(null) }
-    var focusError by remember { mutableStateOf(false) }
     val focusForeground = MovieProbe.foreground.value
     val focusPlaying by rememberUpdatedState(playing != null)
     LaunchedEffect(focusForeground, footballFocus.active, footballFocus.selection) {
@@ -1326,12 +1357,8 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
         }
         if (playing!=null || footballFocus.active) TvCommand(onClick = { focusSetup = true }) { Text("Football Focus") }
     }
-    var liveMenu by remember { mutableStateOf<LiveChannelMenu?>(null) }
 
     var voiceSeekNote by remember(playing) { mutableStateOf("") }
-    var guideTarget by remember { mutableStateOf<String?>(null) }
-    var liveReturnFocus by remember { mutableStateOf<String?>(null) }
-    var mergeQuery by remember { mutableStateOf("") }
     val recentLive = remember(tick, playing) {
         val visible = Store.visible("live").groupBy(liveQuality::key)
         Library.recent().filter { it.type == "live" }.mapNotNull { old ->
@@ -1719,7 +1746,6 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
             }
         }
     }
-    StartupUpdatePrompt(canShow=tab=="Home" && playing==null && !full && !more && trailerKey==null && movieDetails==null && episodes==null)
     trailerKey?.let { (key,title) -> TrailerPlayer(key, title) { trailerKey = null } }
     @OptIn(ExperimentalLayoutApi::class)
     @Composable fun FullScreenPlayer() {
@@ -2120,7 +2146,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                     Text("Poster size",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Small","Medium","Large").forEach { size -> SettingsChip(selected=Theme.posterSize==size,onClick={Theme.changePosterSize(size)},label={Text(size)}) } }
                     Text("TV clock size",color=blue); Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { Theme.clockSizes.forEach { size -> SettingsChip(selected=Theme.clockSize==size,onClick={Theme.changeClockSize(size)},label={Text(size)}) } }
                     val cinemaPrefs=remember { ctx.getSharedPreferences("theme",0) }
-                    for((key,label) in listOf("cinematic" to "Cinematic startup screen","startupQuotes" to "Movie quotes on startup")) {
+                    for((key,label) in listOf("cinematic" to "Cinematic startup screen","startupQuotes" to "Movie and TV quotes on startup")) {
                         var enabled by remember(key,CloudSync.applied) { mutableStateOf(cinemaPrefs.getBoolean(key,true)) }
                         SettingsCheckRow(label,enabled) { enabled=it; cinemaPrefs.edit().putBoolean(key,it).apply() }
                     }
@@ -2419,7 +2445,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                             }
                             UnifiedDetails(details,playing==null,streamAgent,::closeDetails,{detailArt=it},{watch=Library.watch()},::openRelated,
                                 {id,name->trailerKey=id to name}) { item,pos,session -> play(item,position=pos,nextContext=session) }
-                        } else key(movie) { MovieDetailsScreen(movie, ::closeDetails, { play(movie); full=true }, { watch = Library.watch() }, { k -> trailerKey = k to movie.name }, onArtworkChanged={detailArt=it},openTitle=::openRelated, playVideo={id,name -> trailerKey=id to name}, canInspect=canInspect, agent=streamAgent, onStartOver={play(movie,true);full=true}) }
+                        } else key(movie) { MovieDetailsScreen(movie, ::closeDetails, { play(movie); full=true }, { watch = Library.watch() }, { k -> trailerKey = k to movie.name }, onArtworkChanged={detailArt=it},openTitle=::openRelated, playVideo={id,name -> trailerKey=id to name}, canInspect=MovieProbe.foreground.value && playing==null && trailerKey==null && !full && VpnGuard.canProbe(), agent=streamAgent, onStartOver={play(movie,true);full=true}) }
                     }
                     "Settings" -> appSettings()
                     "Sports Centre" -> SportsCentre(remember(tick) { Store.visible("live") }, startInMyTeams = openSportsMyTeams, picker = sportsPicker, setPicker = { sportsPicker=it }, onFootballFocus = { focusSetup = true }) { play(it) }

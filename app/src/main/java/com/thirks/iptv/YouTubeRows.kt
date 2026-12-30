@@ -59,19 +59,22 @@ internal fun matchesVideo(title: String, terms: List<String>, season: Int?, any:
 }
 
 @Composable
-internal fun rememberVideoRows(layout: HomeLayout): Map<HomeRow,List<YouTubeVideo>> {
-    val state = LocalYouTube.current ?: return emptyMap()
+internal fun rememberVideoRows(layout: HomeLayout): CachedRows<YouTubeVideo> {
+    val state = LocalYouTube.current ?: return CachedRows(emptyMap(),true)
     val visible = remember(layout.hidden) { setOf(HomeRow.TeamVideos, HomeRow.FootballVideos,
         HomeRow.FightVideos, HomeRow.FightPreviews, HomeRow.MovieTrailers, HomeRow.TvTrailers).filter(layout::visible).toSet() }
-    if (!state.enabled || !state.ready || visible.isEmpty()) return emptyMap()
+    if (visible.isEmpty() || (state.ready && !state.enabled)) return CachedRows(emptyMap(),true)
+    if (!state.ready) return CachedRows(emptyMap(),false)
     val videos = state.videos
     val options = state.options
     // An options change is intentional; a new video snapshot is an ordinary refresh.
+    var prepared by remember(state) { mutableStateOf(false) }
     var result by remember(state, options) { mutableStateOf(emptyMap<HomeRow,List<YouTubeVideo>>()) }
     LaunchedEffect(videos, options, visible) {
         result = withContext(Dispatchers.Default) { videoRows(videos, options, visible) }
+        prepared=true
     }
-    return remember(result, visible) { result.filterKeys { it in visible } }
+    return CachedRows(remember(result, visible) { result.filterKeys { it in visible } },prepared)
 }
 
 // Filtering stays local. Only the separate external search action shares the query with YouTube.

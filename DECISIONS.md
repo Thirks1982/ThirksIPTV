@@ -77,7 +77,8 @@ AGENTS.md is the authoritative delivery workflow: requested changes go directly 
 
 ## UI
 
-- The owner approved Cinematic startup screen and Movie quotes on startup in Appearance. Both default on and follow the UI sync category. Recent quote indices, timing history and performance logs stay local.
+- The owner approved Cinematic startup screen and Movie and TV quotes on startup in Appearance. Both default on and follow the UI sync category. Recent quote indices, timing history and performance logs stay local.
+- On cold startup, offer a newer signed build before library and catalogue work. Limit the automatic release lookup to 1.5 seconds. Continue on decline, offline, error or timeout. Keep preparation paused during review and installation. Preserve direct recovery access to Settings.
 - Prioritise cached Home and active playback. Defer automatic maintenance during navigation. Keep manual actions, configured Football Focus alerts, VPN checks, single-stream handoff and paid-request safeguards. The Cube Gen 3 cached Home target is 1,500 ms including the presentation.
 
 - **D055** — Customisable cinematic Home, 5s carousel paused during navigation, landscape Continue Watching, separate recent live channels, adaptive artwork, rounded corners.

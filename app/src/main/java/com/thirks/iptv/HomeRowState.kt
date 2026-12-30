@@ -57,3 +57,12 @@ internal fun hasDisplayedCache(slots:List<String>,featured:Boolean,cards:Map<Str
             else -> row in populated || row in external
         }
     }
+
+/** Distinguish an empty local snapshot from a read still in progress. */
+internal data class CachedRows<T>(val rows:Map<HomeRow,List<T>>,val prepared:Boolean)
+
+internal data class MeasuredHomeRow(val index:Int,val key:Any,val offset:Int,val height:Int)
+
+internal fun homeFrameReady(keys:List<String>,count:Int,previous:List<MeasuredHomeRow>,current:List<MeasuredHomeRow>) =
+    keys.size==count && current.isNotEmpty() && previous==current &&
+        current.all { it.height>0 && keys.getOrNull(it.index)==it.key }

@@ -381,7 +381,11 @@ internal fun homeCardKeys(cards:List<Channel>):List<String> {
     } else ((if (poster) 146 else 170) * LocalHomeSize.current.scale).dp
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         repeat(2) {
-            Column(Modifier.width(width).padding(3.dp).clip(RoundedCornerShape(12.dp))
+            if(compact && poster) Column(Modifier.width(width).padding(5.dp)) {
+                Box(Modifier.fillMaxWidth().aspectRatio(2f/3f).background(Theme.panel,RoundedCornerShape(10.dp)))
+                Text(" ",style=MaterialTheme.typography.labelLarge,minLines=2,modifier=Modifier.padding(top=3.dp))
+                Text(" ",style=MaterialTheme.typography.labelSmall,minLines=2)
+            } else Column(Modifier.width(width).padding(3.dp).clip(RoundedCornerShape(12.dp))
                 .background(homeGlass).padding(6.dp)) {
                 Box(Modifier.fillMaxWidth().then(if (poster) Modifier.aspectRatio(2f / 3f) else Modifier.height(48.dp))
                     .clip(RoundedCornerShape(10.dp)).background(Theme.panel))
@@ -484,7 +488,7 @@ private object HomeCache {
 }
 @Composable internal fun HomeScreen(count: Int, recent: List<Channel>, cont: List<WatchProgress>, watch: List<Channel>, live: List<Channel>, libraryMovies: List<Channel>, series: List<Channel>,
                            onPlay: (Channel) -> Unit, onOpen: (Channel) -> Unit, go: (String) -> Unit, wide:Boolean=false, onHomeArt: (List<String>) -> Unit, onFixturePlay: (SportEvent,Channel) -> Unit, active: Boolean, navigationFocused: Boolean, catalogueLoading: Boolean,
-    navigation: HomeNavigation, liveQuality: LiveQuality, playing: Channel?, guideRevision: Int, releaseRowsFor: @Composable (HomeLayout) -> Map<HomeRow,List<ReleaseCard>>,
+    navigation: HomeNavigation, liveQuality: LiveQuality, playing: Channel?, guideRevision: Int, releaseRowsFor: @Composable (HomeLayout) -> CachedRows<ReleaseCard>,
     openRelease: (ReleaseCard) -> Unit, hideRelease: (Release) -> Unit,
     guideSources: (Channel) -> List<Channel>, onGuideVisible: (Boolean) -> Unit,
     homeSources:HomeSources, favouriteLive:List<Channel>, onPinOpen:(HomePin)->Unit, openMyTeams: () -> Unit
@@ -502,16 +506,18 @@ private object HomeCache {
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    val releaseRows = releaseRowsFor(layout)
+    val (releaseRows,releasesPrepared) = releaseRowsFor(layout)
     val showFeatured = layout.visible(HomeRow.Featured)
     val showFeaturedSport = layout.visible(HomeRow.Sport)
     val showSports = showFeaturedSport || layout.visible(HomeRow.Teams) || layout.visible(HomeRow.Ufc)
     val showFeaturedFights = showFeaturedSport && layout.featuredFightsEnabled
+    var sportsPrepared by remember(showSports,showFeaturedFights) { mutableStateOf(!showSports) }
     val sportsCache by produceState(HomeSportsSnapshot(Sports.events, Sports.myTeams), showSports, showFeaturedFights) {
         if (showSports) {
             val cached = homeRow(Refresh.Sports, value) { withContext(Dispatchers.IO) { readHomeSportsCache(context) } }
             value = cached
             if (showFeaturedFights) value = cached.copy(boxing = homeRow(Refresh.Sports, cached.boxing) { withContext(Dispatchers.IO) { readHomeBoxingCache(context) } })
+            sportsPrepared=true
         }
     }
     val needMovieTrending = layout.visible(HomeRow.TrendingMovies) ||
@@ -600,6 +606,7 @@ private object HomeCache {
     val catalogueTitles = remember(showFeatured, mode, sourceId, homeScope) {
         mutableStateOf<List<Channel>?>(null)
     }
+    var titlesPrepared by remember(catalogueTitles) { mutableStateOf(!showFeatured || mode!=HomeCarousel.Featured) }
     LaunchedEffect(catalogueTitles, HomeInputKey(homeSources.catalogues), HomeInputKey(homeSources.movies), catalogueLoading) {
         if (showFeatured && mode == HomeCarousel.Featured) {
             val update = withContext(Dispatchers.Default) {
@@ -609,6 +616,7 @@ private object HomeCache {
             }
             ensureActive()
             update.items?.let { catalogueTitles.value = it }
+            titlesPrepared=true
         }
     }
     val currentFeatured = remember(mode, content, catalogueTitles.value) {
@@ -630,13 +638,15 @@ private object HomeCache {
     }
     val carouselLoading = catalogueLoading || if (mode == HomeCarousel.Featured) catalogueTitles.value == null else snapshot == null
     var held by remember(cachedFeaturedState) { mutableStateOf(true) }
-    LaunchedEffect(cachedFeaturedState,candidates,carouselLoading) {
+    var featuredPrepared by remember(cachedFeaturedState,HomeInputKey(candidates)) { mutableStateOf(!showFeatured) }
+    LaunchedEffect(cachedFeaturedState,HomeInputKey(candidates),carouselLoading) {
         if(!showFeatured) return@LaunchedEffect
         val restored=withContext(Dispatchers.Default) {
             homeRow(Refresh.Catalogue, emptyList()) { FeaturedLineup.restore(context,mode,sourceId,candidates,watched) }
         }
         if(restored.isNotEmpty()) HomeDiagnostics.hit()
         if (restored.isNotEmpty()) cachedFeaturedState.value=restored
+        featuredPrepared=true
         if(!carouselLoading) {
             kotlinx.coroutines.delay(1200)
             while(HomeDiagnostics.navigating()) kotlinx.coroutines.delay(300)
@@ -863,6 +873,7 @@ private object HomeCache {
     val addedShows = remember(homeScope, layout.visible(HomeRow.AddedShows)) {
         mutableStateOf(emptyList<Channel>())
     }
+    var showsPrepared by remember(addedShows,HomeInputKey(series)) { mutableStateOf(!layout.visible(HomeRow.AddedShows)) }
     LaunchedEffect(addedShows, HomeInputKey(series), catalogueLoading) {
         if (layout.visible(HomeRow.AddedShows)) {
             val prepared = withContext(Dispatchers.Default) {
@@ -871,9 +882,10 @@ private object HomeCache {
             }
             ensureActive()
             if (prepared.isNotEmpty() || !catalogueLoading) addedShows.value = prepared
+            showsPrepared=true
         }
     }
-    val videoRows = rememberVideoRows(layout)
+    val (videoRows,videosPrepared) = rememberVideoRows(layout)
     val rowsWithContent = remember(videoRows.keys, releaseRows.keys, unfinished.isNotEmpty(), recentLive.isNotEmpty(), favouriteLive.isNotEmpty(), homeWatchlist.isNotEmpty(),
         trendingMovieCards.isNotEmpty(), trendingSeriesCards.isNotEmpty(), addedCards.isNotEmpty(),
         addedShows.value.isNotEmpty(), recentMovies.isNotEmpty(), recentSeries.isNotEmpty(),
@@ -913,21 +925,38 @@ private object HomeCache {
     val hasContent=hasDisplayedCache(displaySlots,previewFeatured.isNotEmpty(),previewRows,
         rowsWithContent,releaseRows.keys+videoRows.keys)
     val activity=context as? MainActivity
-    val usable=homeUsable(snapshot!=null,activity?.indexReady!=false,hasContent,catalogueLoading,count)
-    LaunchedEffect(usable) {
-        if (usable && !measured) {
-            withFrameNanos { }
-            activity?.homeReady=true
-            withFrameNanos { }
-            withFrameNanos { HomeDiagnostics.interactive(hasContent); HomeDiagnostics.rendered(start,context) }
-            measured = true
-        }
-    }
     HomePreview.RememberRows(active && !catalogueLoading && cachedContent.value!=null,
         previewFeatured, previewRows, displaySlots)
     val rowKeys by rememberUpdatedState(
         displaySlots + (if (count == 0) listOf("connect") else emptyList()) + "customise"
     )
+    val usable=homeUsable(snapshot!=null,activity?.indexReady!=false,hasContent,catalogueLoading,count) &&
+        titlesPrepared && featuredPrepared && showsPrepared && sportsPrepared && releasesPrepared && videosPrepared
+    LaunchedEffect(usable,rowKeys) {
+        if (!usable || measured) return@LaunchedEffect
+        var previous=emptyList<MeasuredHomeRow>()
+        while(true) {
+            withFrameNanos { }
+            val info=scroll.layoutInfo
+            val current=info.visibleItemsInfo.map { MeasuredHomeRow(it.index,it.key,it.offset,it.size) }
+            if(homeFrameReady(rowKeys,info.totalItemsCount,previous,current)) {
+                if(activity?.homeReady==false && isTelevision(context) && !navigationFocused &&
+                    navigation.lastFocus==null && active) {
+                    val targets=navigation.requesters
+                    val first=current.firstNotNullOfOrNull { row ->
+                        targets.entries.firstOrNull { it.key.row==row.key }?.value
+                    }
+                    if(first!=null) runCatching { first.requestFocus() }
+                }
+                break
+            }
+            previous=current
+        }
+        activity?.homeReady=true
+        measured=true
+        HomeDiagnostics.interactive(hasContent)
+        withFrameNanos { HomeDiagnostics.rendered(start,context) }
+    }
     val focusScope = rememberCoroutineScope()
     val restoreTarget = remember { navigation.lastFocus }
     LaunchedEffect(restoreTarget) {

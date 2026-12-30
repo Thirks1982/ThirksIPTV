@@ -1,6 +1,9 @@
 package com.thirks.iptv
 
-import android.content.Context
+import androidx.compose.animation.Crossfade
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import kotlinx.coroutines.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -28,42 +31,104 @@ internal val filmLines by lazy {
         film("Sherlock Jr. (1924)","Follow your man closely.")
         film("Charade (1963)","Do we know each other?","Why do people have to tell lies?","How do you shave in there?")
         film("His Girl Friday (1940)","I’m getting married tomorrow.","You’re a newspaper man.")
+        // Short spoken phrases, by title and year of the film or episode.
+        // Append only: local history stores indices into this list.
+        film("Jaws (1975)","You’re gonna need a bigger boat.")
+        film("Star Wars (1977)","May the Force be with you.")
+        film("Happy Days (1976)","Sit on it!")
+        film("Taxi Driver (1976)","You talkin’ to me?")
+        film("The Terminator (1984)","I’ll be back.")
+        film("E.T. the Extra-Terrestrial (1982)","E.T. phone home.")
+        film("The Princess Bride (1987)","As you wish.")
+        film("Star Trek: The Next Generation (1987)","Make it so.")
+        film("The A-Team (1983)","I love it when a plan comes together.")
+        film("Home Alone (1990)","I made my family disappear.")
+        film("The Matrix (1999)","There is no spoon.")
+        film("The Sixth Sense (1999)","I see dead people.")
+        film("Friends (1999)","Pivot!")
+        film("The Simpsons (1993)","Dental plan!")
+        film("Finding Nemo (2003)","Fish are friends, not food.")
+        film("Gladiator (2000)","Are you not entertained?")
+        film("The Dark Knight (2008)","Why so serious?")
+        film("Lost (2007)","We have to go back!")
+        film("Heroes (2006)","Save the cheerleader, save the world.")
+        film("Game of Thrones (2011)","Winter is coming.")
+        film("Stranger Things (2016)","Friends don’t lie.")
+        film("The Mandalorian (2019)","This is the way.")
+        film("Black Panther (2018)","Wakanda forever!")
+        film("Avengers: Endgame (2019)","I love you 3000.")
+        film("Ted Lasso (2020)","Be a goldfish.")
+        film("The Bear (2022)","Yes, Chef!")
+        film("Severance (2022)","The work is mysterious and important.")
+        film("Barbie (2023)","Hi, Barbie!")
+        film("Dune: Part Two (2024)","As written.")
     }
 }
-internal fun pickLine(recent:List<Int>):Int =
-    filmLines.indices.filterNot { it in recent.takeLast(8) }.random()
 
-internal object LaunchQuote {
-    private var selected:FilmLine?=null
-    fun read(ctx:Context):FilmLine = selected ?: run {
-        val prefs=ctx.getSharedPreferences("local_cinema",0)
-        val past=prefs.getString("seen","").orEmpty().split(',').mapNotNull(String::toIntOrNull)
-        val next=pickLine(past)
-        prefs.edit().putString("seen",(past+next).takeLast(8).joinToString(",")).apply()
-        filmLines[next].also { selected=it }
+// One draw per era before starting a new round. Keep the large classic
+// collection without letting its size determine the first quote.
+internal fun quoteDeck(recent:List<Int>):List<Int> {
+    val buckets=filmLines.indices.filterNot { it in recent.takeLast(8) }
+        .groupBy { filmLines[it].film.substringAfterLast('(').take(3).toInt().coerceAtLeast(196) }
+        .values.map { it.shuffled().iterator() }
+    return buildList {
+        while(buckets.any { it.hasNext() }) buckets.shuffled().forEach { if(it.hasNext()) add(it.next()) }
     }
 }
+internal fun pickLine(recent:List<Int>)=quoteDeck(recent).first()
 
-@Composable internal fun Cinema(quote:FilmLine?) {
-    val motion=android.animation.ValueAnimator.areAnimatorsEnabled() && DeviceMemory.budget.workers>1
-    val reveal=remember { Animatable(if(motion) 0.45f else 1f) }
-    if(motion) LaunchedEffect(Unit) { reveal.animateTo(1f,tween(550)) }
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xff102846),Color(0xff040914)))),contentAlignment=Alignment.Center) {
-        if(motion) {
-            val light=rememberInfiniteTransition(label="light").animateFloat(-.2f,1.2f,infiniteRepeatable(tween(4300),RepeatMode.Reverse),label="sweep")
-            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-                drawRect(Brush.radialGradient(listOf(Color(0x3845B9FF),Color.Transparent),
-                    androidx.compose.ui.geometry.Offset(size.width*light.value,size.height*.38f),size.width*.48f))
+@Composable private fun StartupQuotes(motion:Boolean) {
+    val context=LocalContext.current
+    val quote by produceState<FilmLine?>(null,context) {
+        withContext(Dispatchers.IO) {
+            val prefs=context.getSharedPreferences("local_cinema",0)
+            var history=prefs.getString("seen","").orEmpty().split(',').mapNotNull(String::toIntOrNull)
+            for(index in quoteDeck(history)) {
+                ensureActive()
+                value=filmLines[index]
+                history=(history+index).takeLast(8)
+                prefs.edit().putString("seen",history.joinToString(",")).apply()
+                delay(3000)
             }
         }
+    }
+    Crossfade(quote,animationSpec=tween(if(motion) 180 else 0),label="Startup quote") { line ->
+        Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {
+            Text(line?.let { "“${it.line}”" }.orEmpty(),color=Color.White,textAlign=TextAlign.Center,
+                minLines=3,maxLines=3)
+            Text(line?.film.orEmpty(),color=Color(0xffafd4ee),style=MaterialTheme.typography.bodySmall,
+                textAlign=TextAlign.Center,minLines=2,maxLines=2)
+        }
+    }
+}
+
+@Composable internal fun StartupProgress():Boolean {
+    val motion=remember { android.os.Build.VERSION.SDK_INT>=26 &&
+        android.animation.ValueAnimator.areAnimatorsEnabled() && DeviceMemory.budget.workers>1 }
+    val track=Color(0xff294361)
+    // Animate only this small strip. Read progress during drawing, never in composition.
+    BoxWithConstraints(Modifier.width(164.dp).height(3.dp).background(track)) {
+        if(motion) {
+            val offset=rememberInfiniteTransition(label="Startup").animateFloat(0f,1f,
+                infiniteRepeatable(tween(1200,easing=FastOutSlowInEasing),RepeatMode.Reverse),label="Progress")
+            val travel=constraints.maxWidth*.7f
+            Box(Modifier.fillMaxHeight().fillMaxWidth(.3f).graphicsLayer { translationX=travel*offset.value }
+                .background(Color(0xff71ccff)))
+        }
+    }
+    return motion
+}
+
+@Composable internal fun Cinema(quotes:Boolean) {
+    val brush=remember { Brush.verticalGradient(listOf(Color(0xff102846),Color(0xff040914))) }
+    Box(Modifier.fillMaxSize().background(brush),contentAlignment=Alignment.Center) {
         Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp),modifier=Modifier.padding(24.dp)) {
-            Text("ThirksIPTV",color=Color.White,style=MaterialTheme.typography.headlineLarge,modifier=Modifier.graphicsLayer { alpha=reveal.value })
+            Text("ThirksIPTV",color=Color.White,style=MaterialTheme.typography.headlineLarge)
             Text("Getting your entertainment ready for you...",color=Color.White)
-            if(motion) LinearProgressIndicator(Modifier.width(164.dp).height(2.dp),color=Color(0xff71ccff))
-            quote?.let {
+            val motion=StartupProgress()
+            if(quotes) {
                 Spacer(Modifier.height(16.dp))
-                Text("“${it.line}”",color=Color.White)
-                Text(it.film,color=Color(0xffafd4ee),style=MaterialTheme.typography.bodySmall)
+                StartupQuotes(motion)
             }
         }
     }
