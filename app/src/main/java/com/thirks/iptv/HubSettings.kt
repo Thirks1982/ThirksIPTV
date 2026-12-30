@@ -59,7 +59,7 @@ internal class HubState(val service:HubService) {
                             withContext(Dispatchers.IO) {
                                 HubStore.refresh(state.service,state.manual) { label,preview ->
                                     state.message=label
-                                    if(preview) state.version++
+                                    if(preview) { state.readStatus();state.version++ }
                                 }
                             }
                             state.readStatus()
@@ -72,9 +72,10 @@ internal class HubState(val service:HubService) {
                     state.nextAttempt=System.currentTimeMillis()+DAY_MS
                     state.message="No verified GB subscription provider for ${e.media}. Cached listings retained."
                 }
-                catch(_:Exception) {
+                catch(e:Exception) {
                     state.nextAttempt=System.currentTimeMillis()+60*60*1000L
-                    state.message="Incomplete refresh · previous catalogue retained"
+                    state.message=hubFailure(state.message,e,state.status.success>0)
+                    runCatching { state.readStatus() }
                 } finally { state.busy=false }
                 if(state.manual) { state.manual=false;return@LaunchedEffect }
                 delay(300000)
@@ -127,6 +128,7 @@ internal class HubState(val service:HubService) {
     val s=state.status
     val last=if(s.success==0L) "Never" else Instant.ofEpochMilli(s.success).atZone(ukZone).format(DateTimeFormatter.ofPattern("dd MMM yyyy HH:mm"))
     Text("Last success · $last · ${state.freshness}\nJustWatch via TMDB · ${s.count} titles · ${s.unknown} unknown",style=MaterialTheme.typography.bodySmall)
+    if(s.staged>0) Text("${s.staged} downloaded · awaiting complete catalogue",style=MaterialTheme.typography.bodySmall)
     if(state.message.isNotBlank()) Text(state.message,color=Theme.accent)
     if(state.service==netflix) {
         val week=s.week

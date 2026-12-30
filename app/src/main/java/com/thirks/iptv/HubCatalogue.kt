@@ -160,3 +160,19 @@ internal fun hubSeed(cards:List<Release>,now:Long,service:HubService):List<HubTi
 
 internal fun completeHubPart(expected:Int,distinct:Int,pages:Int)=
     expected in 1..10000 && distinct==expected && pages in 1..500 && pages==(expected+19)/20
+
+// Discover is a live list. A title moving across a page boundary may appear twice.
+// Allow a small overlap only after every requested page has returned valid rows.
+internal fun usableHubScan(total:Int,distinct:Int,pages:Int):Boolean =
+    completeHubPart(total,total,pages) && distinct>0 && distinct<=pages*20 &&
+        (distinct==total || pages>1 && kotlin.math.abs(total-distinct)<=minOf(20,maxOf(1,total/100)))
+
+internal fun hubFailure(step:String,error:Exception,hasSnapshot:Boolean):String {
+    val reason=when {
+        error is IllegalArgumentException -> "catalogue changed or invalid page"
+        error is java.io.IOException -> "connection interrupted"
+        error.message?.matches(Regex("HTTP [0-9]{3}"))==true -> error.message
+        else -> "refresh incomplete"
+    }
+    return "$step · $reason · "+if(hasSnapshot) "last complete catalogue retained" else "no complete catalogue yet"
+}

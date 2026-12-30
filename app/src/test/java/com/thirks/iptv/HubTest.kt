@@ -79,6 +79,21 @@ class HubTest {
         for(raw in listOf(chart().trim().substringBeforeLast('\n'),chart().replace("TV\t4","TV\t5"),"bad header"))
             assertTrue(runCatching { ukChart(raw.reader().buffered(),today) }.isFailure)
     }
+    @Test fun livePagesAllowSmallOverlapButRejectMissingPages() {
+        assertTrue(usableHubScan(1203,1202,61))
+        assertTrue(usableHubScan(1203,1204,61))
+        assertFalse(usableHubScan(1203,1183,61))
+        assertFalse(usableHubScan(1203,1203,60))
+        assertFalse(usableHubScan(1,0,1))
+        assertFalse(usableHubScan(0,0,1))
+    }
+    @Test fun failureReportsStepWithoutSensitiveErrorText() {
+        val result=hubFailure("TV shows · page 1",java.io.IOException("secret URL"),false)
+        assertTrue(result.contains("TV shows") && result.contains("no complete"))
+        assertFalse(result.contains("secret"))
+        assertTrue(hubFailure("Movies",IllegalStateException("HTTP 429"),true).contains("HTTP 429"))
+    }
+
     @Test fun completeDistinctCoverageBeforePublish() {
         assertTrue(completeHubPart(21,21,2))
         assertFalse(completeHubPart(21,20,2))

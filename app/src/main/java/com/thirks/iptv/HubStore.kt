@@ -10,7 +10,7 @@ private inline fun SQLiteDatabase.atomicHub(write:()->Unit) {
     try { write();setTransactionSuccessful() } finally { endTransaction() }
 }
 
-internal data class HubStatus(val success:Long=0,val count:Int=0,val unknown:Int=0,val week:String="")
+internal data class HubStatus(val success:Long=0,val count:Int=0,val unknown:Int=0,val week:String="",val staged:Int=0)
 internal data class HubSnapshot(val index:HubIndex,val chart:List<HubRank>)
 
 // Only one writer, including across Activity recreation. Never hold a SQLite transaction during HTTP.
@@ -64,8 +64,10 @@ internal object HubStore {
         val args=arrayOf(service.key)
         val time=db.rawQuery("SELECT success FROM hubSync WHERE service=?",args).use { if(it.moveToFirst()) it.getLong(0) else 0L }
         val week=db.rawQuery("SELECT week FROM hubRank WHERE service=? LIMIT 1",args).use { if(it.moveToFirst()) it.getString(0) else "" }
+        val staged=db.rawQuery("SELECT count(*) FROM hubStage WHERE service=? AND updated>?",
+            arrayOf(service.key,(System.currentTimeMillis()-DAY_MS).toString())).use { it.moveToFirst();it.getInt(0) }
         return db.rawQuery("SELECT count(*),sum(uncertain) FROM hubMember WHERE service=?",args).use {
-            it.moveToFirst();HubStatus(time,it.getInt(0),it.getInt(1),week)
+            it.moveToFirst();HubStatus(time,it.getInt(0),it.getInt(1),week,staged)
         }
     }
     fun load(service:HubService):HubSnapshot {
@@ -79,8 +81,10 @@ internal object HubStore {
         }
         // First installation only. Never mix staged rows into a published catalogue.
         if(titles.isEmpty()) for(media in listOf("movie","tv")) {
-            db.rawQuery("SELECT id,name,day,poster,art,genres,popularity,overview,score FROM hubStage WHERE service=? AND id LIKE ? AND EXISTS (SELECT 1 FROM hubCursor WHERE service=? AND media=? AND started>?) ORDER BY rowid LIMIT 80",
-                arrayOf(service.key,"$media/%",service.key,media,(System.currentTimeMillis()-DAY_MS).toString())).use { c ->
+            val complete=db.rawQuery("SELECT page=pages FROM hubCursor WHERE service=? AND media=?",arrayOf(service.key,media))
+                .use { it.moveToFirst() && it.getInt(0)==1 }
+            db.rawQuery("SELECT id,name,day,poster,art,genres,popularity,overview,score FROM hubStage WHERE service=? AND id LIKE ? AND EXISTS (SELECT 1 FROM hubCursor WHERE service=? AND media=? AND started>?) ORDER BY rowid LIMIT ?",
+                arrayOf(service.key,"$media/%",service.key,media,(System.currentTimeMillis()-DAY_MS).toString(),if(complete) "10000" else "80")).use { c ->
                 while(c.moveToNext()) titles.add(HubTitle(c.getString(0),c.getString(1),c.getString(2),c.getString(3),c.getString(4),c.getString(5),c.getDouble(6),overview=c.getString(7),score=c.getString(8)))
             }
         }
@@ -110,7 +114,7 @@ internal object HubStore {
         }
     }
 
-    suspend fun refresh(service:HubService,force:Boolean,progress:(String,Boolean)->Unit) {
+    suspend fun refresh(service:HubService,force:Boolean,progress:suspend (String,Boolean)->Unit) {
         flights.join(service.key) { writer.withLock { refreshLocked(service,force,progress) } }
     }
 
@@ -129,7 +133,7 @@ internal object HubStore {
     }
     internal class MissingProvider(val media:String):Exception()
 
-    private suspend fun refreshLocked(service:HubService,force:Boolean,progress:(String,Boolean)->Unit) {
+    private suspend fun refreshLocked(service:HubService,force:Boolean,progress:suspend (String,Boolean)->Unit) {
         val db=database()
         val prior=status(service)
         val now=System.currentTimeMillis()
@@ -149,8 +153,13 @@ internal object HubStore {
             saved.clear()
         }
         val started=saved.values.minOfOrNull { it.started } ?: now
+        var part:String?=null
+        var exact=true
         try {
             for(media in listOf("movie","tv")) {
+                part=media
+                val label=if(media=="tv") "TV shows" else "Movies"
+                progress("$label · checking UK provider",false)
                 val provider=verified(service,media,key,now)
                 val stage=mutableSetOf<String>()
                 db.rawQuery("SELECT id FROM hubStage WHERE service=? AND id LIKE ?",arrayOf(service.key,"$media/%")).use {
@@ -172,25 +181,33 @@ internal object HubStore {
                         total=data.number("total_results")
                         require(pages in 1..500 && total in 1..10000)
                     }
-                    require(pages==data.number("total_pages") && total==data.number("total_results"))
+                    val reported=data.number("total_results")
+                    require(pages==data.number("total_pages") && completeHubPart(reported,reported,pages))
+                    total=reported
                     val rows=data.getAsJsonArray("results").map { hubTitle(media,it.asJsonObject) }
                     require(rows.isNotEmpty() && rows.size<=20)
+                    require(page==pages || rows.any { it.key !in stage })
                     db.atomicHub {
                         for(t in rows) if(stage.add(t.key)) db.execSQL("INSERT INTO hubStage(id,name,day,poster,art,genres,popularity,overview,updated,service,score) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                             arrayOf(t.key,t.name,t.day,t.poster,t.backdrop,t.genres,t.popularity,t.overview,now,service.key,t.score))
                         db.execSQL("INSERT OR REPLACE INTO hubCursor VALUES(?,?,?,?,?,?)",arrayOf(service.key,media,page,pages,total,started))
                     }
-                    if(prior.success==0L && page in listOf(1,4)) progress("Initial catalogue · $media $page/$pages",true)
+                    if(prior.success==0L && page<pages && page in listOf(1,4)) progress("Initial catalogue · $media $page/$pages",true)
                     page++
                 }
-                require(completeHubPart(total,stage.size,pages))
+                progress("$label · checking ${stage.size} unique titles of $total",false)
+                require(usableHubScan(total,stage.size,pages))
+                if(stage.size!=total) exact=false
+                if(prior.success==0L && media=="movie" && cursor?.page!=pages) progress("$label · ${stage.size} downloaded",true)
+                part=null
             }
+            progress("Checking service membership",false)
             val missing=mutableListOf<String>()
             db.rawQuery("SELECT id FROM hubMember WHERE service=? AND id NOT IN (SELECT id FROM hubStage WHERE service=?) ORDER BY seen LIMIT 15",arrayOf(service.key,service.key)).use {
                 while(it.moveToNext()) missing.add(it.getString(0))
             }
             val removed=mutableListOf<String>()
-            for(id in missing) {
+            if(exact) for(id in missing) {
                 val offers=WorkloadCoordinator.deferred {
                     ensureHubActive(service,key)
                     Ratings.releaseQuery("$id/watch/providers","",key)
@@ -198,6 +215,7 @@ internal object HubStore {
                 if(verified(service,id.substringBefore('/'),key,now).subscription(offers)==false) removed.add(id)
             }
             ensureHubActive(service,key)
+            progress("Saving catalogue",false)
             val added=hubAdded(null,prior.success==0L,now)
             db.atomicHub {
                 db.execSQL("INSERT OR REPLACE INTO hubTitle SELECT id,name,day,poster,art,genres,popularity,overview,updated,score FROM hubStage WHERE service=?",arrayOf(service.key))
@@ -211,8 +229,11 @@ internal object HubStore {
                 clearStage()
             }
         } catch(e:IllegalArgumentException) {
-            // A shifted page count or duplicate invalidates the scan, never the published baseline.
-            db.atomicHub { clearStage() }
+            // Discard only an invalid partition. Transport failures keep their last committed page.
+            part?.let { failed -> db.atomicHub {
+                db.execSQL("DELETE FROM hubStage WHERE service=? AND id LIKE ?",arrayOf(service.key,"$failed/%"))
+                db.execSQL("DELETE FROM hubCursor WHERE service=? AND media=?",arrayOf(service.key,failed))
+            } }
             throw e
         }
     }
