@@ -23,7 +23,7 @@ internal enum class SourceMode(val label:String) {
 internal data class Observation(
     val lines:Int=0,val description:String="",val detected:Long=0,val verified:Boolean=false,
     val supported:Boolean?=null,val responseMs:Long=0,val success:Int=0,val stalls:Int=0,val errors:Int=0,
-    val attempted:Long=0
+    val attempted:Long=0,val audioLanguages:Set<String>?=null,val unavailableLink:String?=null
 ) {
     fun label():String {
         val evidence=when {
@@ -103,14 +103,34 @@ internal object SourceQuality {
             .putInt("mode",mode.ordinal).putInt("timeout",timeout).putInt("days",days).apply()
     }
     private fun key(c:Channel)=qualityKey(c)
+    fun readAudio(c:Channel):Set<String>? = read(c).audioLanguages
+
+    fun recordAudio(c:Channel,languages:List<String>) {
+        if(!::prefs.isInitialized || languages.isEmpty() || languages.any { it.isBlank() || it=="und" }) return
+        val labels=languages.flatMap { code ->
+            val normalized=code.substringBefore('-').substringBefore('_')
+            audioEvidence(normalized,"",null).languages.ifEmpty {
+                setOf(java.util.Locale.forLanguageTag(code).getDisplayLanguage(java.util.Locale.ENGLISH).ifBlank { code })
+            }
+        }.toSet()
+        if(readAudio(c)!=labels) update(c) { it.copy(audioLanguages=labels) }
+    }
+
+    fun unavailable(c:Channel)=read(c).unavailableLink==streamKey(c.url)
+
+    fun markUnavailable(c:Channel,value:Boolean) {
+        if(unavailable(c)!=value) update(c) { it.copy(unavailableLink=streamKey(c.url).takeIf { value }) }
+    }
+
     fun read(c:Channel):Observation {
+        if(!::prefs.isInitialized) return Observation()
         val raw=prefs.getString(key(c),null)
             ?: prefs.getString(streamKey(c.type+"|"+c.url),null) ?: return Observation()
         return runCatching { gson.fromJson(raw,Observation::class.java) }.getOrNull() ?: Observation()
     }
     fun fresh(q:Observation,now:Long=System.currentTimeMillis())=
         !stale(q.detected,now,days*86400000L) || !stale(q.attempted,now,15*60000L)
-    fun update(c:Channel,change:(Observation)->Observation) {
+    @Synchronized fun update(c:Channel,change:(Observation)->Observation) {
         prefs.edit().putString(key(c),gson.toJson(change(read(c)))).apply()
         revision++
     }
@@ -148,7 +168,8 @@ internal object SourceQuality {
             val now=System.currentTimeMillis()
             if(result==null || old.verified && !result.verified)
                 old.copy(attempted=now)
-            else result.copy(success=old.success,errors=old.errors,stalls=old.stalls,attempted=now)
+            else result.copy(success=old.success,errors=old.errors,stalls=old.stalls,attempted=now,
+                audioLanguages=old.audioLanguages,unavailableLink=old.unavailableLink)
         }
     }
 }

@@ -13,7 +13,7 @@ android {
         val run = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
         val attempt = System.getenv("GITHUB_RUN_ATTEMPT")?.toIntOrNull() ?: 1
         versionCode = if (run != null) 100000 + run * 1000 + attempt else 104
-        versionName = "0.24.35"
+        versionName = "0.24.36"
     }
     buildTypes {
         getByName("release") {

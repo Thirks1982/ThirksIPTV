@@ -138,7 +138,7 @@ object Library {
         }
         val now=System.currentTimeMillis()
         val episode=c.type=="episode" || c.type=="addon" && c.streamId.startsWith("series:")
-        val cleared=(pos < 30_000 && !done) || (done && !episode)
+        val cleared=(pos < (if(c.type=="addon" && c.playedAt!=null) 1L else 30_000L) && !done) || (done && !episode)
         if(randomView && cleared) return
         if(cleared && !done && rows.size==rest.size) return
         val normal=if(randomView) rows.firstOrNull { id(it.item)==id(c) }?.sequential() else null

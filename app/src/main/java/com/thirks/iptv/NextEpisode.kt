@@ -124,16 +124,18 @@ internal fun autoChoice(rows:List<VodRow>,filters:VodFilters,preferred:String?,l
                         mode:SourceMode=SourceQuality.mode):StreamChoice? {
     val candidates=rows.filter { (last==null || sameFamily(it.item,last)) &&
         it.lines<=2160 && (mode!=SourceMode.HD || it.lines<=1080) }
-    val eligible=preferredRows(ranked(candidates,filters),last)
+    val ranked=ranked(candidates,filters)
+    val playable=ranked.filter { SourceQuality.read(it.item).supported!=false }
+    val bestLanguage=playable.firstOrNull()?.languageRank(filters.language)
+    val eligible=preferredRows(playable.filter { it.languageRank(filters.language)==bestLanguage },last)
     if(eligible.isEmpty() || mode==SourceMode.ASK) return null
     val variants=eligible.map { row ->
         val q=SourceQuality.read(row.item)
         Variant(row.item,if(q.verified) q else q.copy(lines=row.lines,description=row.summary))
     }
-    val ordered=filters.sort!="Provider order" || eligible.map { filters.language.removePrefix("Prefer ") in it.languages }.distinct().size>1 ||
+    val ordered=filters.sort!="Provider order" ||
         listOf(filters.dv,filters.hdr,filters.atmos).contains("Prefer")
-    val best=if(ordered) variants.firstOrNull { it.quality.supported!=false && it.key==preferred }
-        ?: variants.firstOrNull { it.quality.supported!=false }
+    val best=if(ordered) variants.firstOrNull()
         else recommend(variants,mode,preferred,false)
     return eligible.firstOrNull { it.item==best?.item }?.choice
 }

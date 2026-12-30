@@ -91,6 +91,21 @@ import kotlinx.coroutines.*
     DetailActions { options.forEach { option -> DetailCommand({change(option)},selected=option==value) { Text(option) } } }
 }
 
+@Composable private fun StreamSizeOptions(label:String,value:Double,change:(Double)->Unit) {
+    val presets=listOf(5,10,15,20,30,50,75,100).associate { "$it GB" to it.toDouble() } + ("Unlimited" to 0.0)
+    var custom by remember { mutableStateOf(value !in presets.values) }
+    var input by remember { mutableStateOf(value.toString()) }
+    val selected=if(custom) "Custom" else presets.entries.firstOrNull { it.value==value }?.key.orEmpty()
+    FilterOptions(label,presets.keys.toList()+"Custom",selected) {
+        custom=it=="Custom"
+        presets[it]?.let(change)
+    }
+    if(custom) {
+        ProviderField(input,{ input=it;parseLimit(it)?.takeIf { size -> size>0 }?.let(change) },"Custom maximum in GB",compact=true)
+        if(parseLimit(input)?.let { it>0 }!=true) Text("Enter a positive GB value. The previous limit still applies.")
+    }
+}
+
 @Composable internal fun FindStreams(target:VodTarget,initial:VodFilters,current:Channel?=null,verified:String="",
     message:String="",close:()->Unit,select:(StreamChoice,VodFilters)->Unit) = key(target) {
     val ctx=LocalContext.current
@@ -127,6 +142,14 @@ import kotlinx.coroutines.*
         if(editing) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 FilterOptions("Audio language",audioModes,filters.language) { filters=filters.copy(language=it) }
+                SettingsCheckRow("Include inferred English in English only",filters.includeInferredEnglish) {
+                    filters=filters.copy(includeInferredEnglish=it)
+                }
+                StreamSizeOptions("Maximum movie file size",filters.movieMaxGb) { filters=filters.copy(movieMaxGb=it) }
+                StreamSizeOptions("Maximum episode file size",filters.episodeMaxGb) { filters=filters.copy(episodeMaxGb=it) }
+                SettingsCheckRow("Allow unknown file sizes with a maximum",filters.allowUnknownSize) {
+                    filters=filters.copy(allowUnknownSize=it)
+                }
                 FilterOptions("Resolution",resolutions,filters.resolution) { filters=filters.copy(resolution=it) }
                 SettingsCheckRow("Strict resolution only",filters.strictResolution) { filters=filters.copy(strictResolution=it) }
                 FilterOptions("HDR",priorities,filters.hdr) { filters=filters.copy(hdr=it) }
@@ -154,7 +177,7 @@ import kotlinx.coroutines.*
             if(message.isNotBlank()) Text(message,style=MaterialTheme.typography.bodySmall)
             if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             if(errors>0) Text("Some Add ons were unavailable.")
-            if(!loading && rows.none { it.item.url!=current?.url }) Text("No other matching streams. Review filters or refresh.")
+            if(!loading && rows.none { it.item.url!=current?.url }) Text("No streams meet the current filters. Open Filters to adjust language, quality or file size.")
             LazyColumn(Modifier.weight(1f),state=list,verticalArrangement=Arrangement.spacedBy(4.dp)) {
                 items(rows,key={it.item.url}) { row ->
                     val playing=row.item.url==current?.url

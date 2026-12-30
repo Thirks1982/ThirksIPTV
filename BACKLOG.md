@@ -1,5 +1,11 @@
 # ThirksIPTV — Active backlog
 
+## Football Focus and VOD selection · 0.24.36
+
+- [ ] Force-stop with a live pin and independent alerts configured. Reopen, check Football Focus diagnostics, retry after provider failure, and verify scorer alerts over Live TV, movies and episodes. Check flip and return with VPN loss and a single-connection account.
+- [ ] On Fire TV, follow Continue Watching into Add-on movie and episode details, activate Resume last link, and check exact episode and position after restart. Check expired links, failed replacements, and equivalent entry points from the library, catalogues and service hubs.
+- [ ] Verify remote focus, English evidence labels and opt-in inferred English, separate custom size limits, episode packs and unknown sizes. Check Change stream, autoplay, Surprise Me and encrypted Services/Progress sync on a paired device.
+
 ## Live TV and EPG · 0.24.35
 
 - [ ] Fire TV 1080p and supported 4K, portrait and unfolded. Test navigation across time, Now, dates, search, group order, favourites, empty EPG, return focus, synopsis scrolling and archive eligibility. Check merged and separated variants and shared recent history across refresh and Dropbox restore.

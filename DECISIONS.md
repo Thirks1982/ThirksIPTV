@@ -144,6 +144,11 @@ Home can become interactive while the live index finishes. Keep the worker mount
 - **D103** — One EPG/favourite/history per merged channel; preserve existing data; sync merges and preferences, not device performance.
 - **D104** — Learn quality from normal viewing, no mass background channel scans.
 
+- **D105** — Football Focus restores active alert subscriptions and a current pinned fixture after process restart. Pins and alert subscriptions are independent. Score polling uses the existing ESPN gate, with a fresh incident baseline on restart and local session diagnostics.
+- **D106** — Unified details show Resume last link from successful Add-on history for the matched movie or episode. A stale link leaves progress available to Find streams. Resume uses the normal playback protection and handoff.
+- **D107** — Stream language evidence is ordered playback verified, advertised, inferred and unknown. English only accepts inferred English through explicit opt-in. MULTi alone supplies no language.
+- **D108** — Unified stream filters default to a maximum of 30 GB for movies and 10 GB per episode. Unlimited and custom limits are independent by media type. An enforced maximum excludes unknown individual sizes by default, including uncertain pack sizes. Defaults use the existing Services sync field.
+
 ## Final defaults (owner approved)
 
 - VPN: connect on opening; reconnect on drop; resume after verified reconnect; disconnect on leaving (do not interrupt active protected PiP/recording; never disconnect another app's VPN); remember last successful location; no VPN status indicator beside clock; revalidate network changes; manual location switching enabled; automatic alternative location selection disabled; optional encrypted WireGuard sharing enabled; diagnostics enabled; session-only Watch anyway; Strict Require available.

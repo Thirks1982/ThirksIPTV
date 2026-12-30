@@ -15,9 +15,11 @@ internal val resolutions = listOf("Any","2160p","1080p","720p")
 internal data class VodFilters(
     val family:String="All", val resolution:String="Any", val language:String="Any",
     val hdr:String="Any", val dv:String="Any", val atmos:String="Any",
-    val format:String="Any",val sort:String="Provider order",val remember:Boolean=true,val strictResolution:Boolean=false
+    val format:String="Any",val sort:String="Provider order",val remember:Boolean=true,val strictResolution:Boolean=false,
+    val movieMaxGb:Double=30.0,val episodeMaxGb:Double=10.0,val allowUnknownSize:Boolean=false,
+    val includeInferredEnglish:Boolean=false
 ) {
-    fun encode()=listOf(family,resolution,language,hdr,dv,atmos,format,sort,remember,strictResolution).joinToString("|")
+    fun encode()=listOf(family,resolution,language,hdr,dv,atmos,format,sort,remember,strictResolution,movieMaxGb,episodeMaxGb,allowUnknownSize,includeInferredEnglish).joinToString("|")
     companion object {
         fun decode(raw:String?,audio:String):VodFilters {
             val fields=raw.orEmpty().split('|')
@@ -25,7 +27,9 @@ internal data class VodFilters(
             return VodFilters(read(0,listOf("All","IPTV","Add ons")),read(1,resolutions),
                 read(2,audioModes,audioNames[audio]?.let { "Prefer $it" } ?: "Any"),
                 read(3,priorities),read(4,priorities),read(5,priorities),read(6,audioFormats),read(7,streamSorts),
-                fields.getOrNull(8)!="false",fields.getOrNull(9)=="true")
+                fields.getOrNull(8)!="false",fields.getOrNull(9)=="true",
+                parseLimit(fields.getOrNull(10)) ?: 30.0,parseLimit(fields.getOrNull(11)) ?: 10.0,
+                fields.getOrNull(12)=="true",fields.getOrNull(13)=="true")
         }
         fun load(ctx:Context)=ctx.getSharedPreferences("video_cache",0).let {
             decode(it.getString("vod_filters",null),it.getString("audio_language","en").orEmpty())
@@ -41,9 +45,11 @@ data class ReleaseInfo(
 private val languageTags = listOf("en|eng|english","it|ita|italian","fr|fra|fre|french","de|deu|ger|german",
     "es|spa|spanish","pt|por|portuguese","hi|hin|hindi","ar|ara|arabic").zip(audioNames.values)
     .map { (codes,label)->Regex("""(?i)\b($codes)\b""") to label }
+internal fun parseLimit(value:String?)=value?.toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..9_000_000_000.0 }
+
 private val langLine=Regex("""(?im)(?:^|[\s|·])(?:audio(?: languages?)?)\s*[:=-]\s*([^\n|;]+)""")
 private val subLine=Regex("""(?im)\b(?:subtitles?|subs?)\s*[:=-]\s*([^\n|;]+)""")
-private val sizePattern=Regex("""(?i)\b(\d+(?:[.,]\d+)?)\s*(GiB|MiB|GB|MB|TB)\b""")
+private val sizePattern=Regex("""(?i)(?<![\d.,])(\d[\d.,]*)\s*(GiB|MiB|GB|MB|TB)\b""")
 private val episodeTag=Regex("""(?i)(?<![a-z0-9])S(\d{1,3})[ ._-]*E(\d{1,4})(?!\d)""")
 private val videoCodec=Regex("""(?i)\b(HEVC|AVC|AV1|VP9|[hx][ .-]?26[45])\b""")
 private val releaseType=Regex("""(?i)\b(WEB[ .-]?DL|WEBRip|Blu[ .-]?Ray|REMUX|HDTV|CAM|DVD(?:Rip)?)\b""")
@@ -61,7 +67,7 @@ internal fun consistentRelease(text:String,episode:EpisodeNumber?):Boolean =
 internal class VodRow(val choice:StreamChoice) {
     val item=choice.item
     val family=if(item.type=="addon") "Add ons" else "IPTV"
-    val info=choice.info
+    val info=item.releaseInfo ?: choice.info
     val text=listOf(choice.label,choice.advertised,info.file,info.description,info.rawTitle).distinct().joinToString("\n")
     val lines=MovieQuality.titleLines(text)
     val recording=MovieQuality.recording(text)
@@ -74,19 +80,77 @@ internal class VodRow(val choice:StreamChoice) {
     val fps=fpsPattern.find(text)?.value.orEmpty()
     val channels=channelPattern.find(text)?.value.orEmpty()
     val subs=info.subtitles.ifBlank { subLine.find(text)?.groupValues?.get(1).orEmpty() }
-    private val audio=info.audio.ifBlank { langLine.find(text)?.groupValues?.get(1).orEmpty().split(Regex("(?i)\\bsub(?:title)?s?\\b")).first() }
-    val languages=languageTags.filter { it.first.containsMatchIn(audio) }.map { it.second }
-    val language=if(audio.isBlank()) "Unknown" else if(languages.isEmpty()) audio else
-        languages.joinToString(", ")+if(audio.equals(languages.joinToString(", "),true)) "" else " · "+audio
-    val bytes=item.fileSize ?: sizePattern.find(text)?.let {
-        val scale=when(it.groupValues[2].lowercase()) { "gib"->1073741824L;"mib"->1048576L;"gb"->1000000000L;"tb"->1000000000000L;else->1000000L }
-        it.groupValues[1].replace(',','.').toDoubleOrNull()?.times(scale)?.toLong()
-    }
+    val audioEvidence=audioEvidence(info.audio,text,SourceQuality.readAudio(item),info.provider)
+    val languages=audioEvidence.languages
+    val language=if(languages.isEmpty()) "Unknown" else languages.joinToString(", ")+" · "+audioEvidence.level.label
+    val episode=item.type=="episode" || item.streamId.startsWith("series:")
+    val bytes=if(episode && seasonPack(text)) null else item.fileSize?.takeIf { it>0 } ?: releaseBytes(text)
     val size=bytes?.let { "%.2f GiB".format(Locale.ROOT,it/1073741824.0) }.orEmpty()
     val resolution=if(lines>0) "${lines}p" else ""
     val summary=listOf(resolution,video,hdr,if(dv)"Dolby Vision" else "",codec,channels,if(atmos)"Atmos" else "",size,release)
         .filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Format unknown" }
 }
+
+private val groupedSize=Regex("""\d{1,3}(,\d{3})+(\.\d+)?""")
+internal fun releaseBytes(text:String):Long? {
+    val sizes=sizePattern.findAll(text).map { match ->
+        val scale=when(match.groupValues[2].lowercase()) {
+            "gib" -> 1073741824L
+            "mib" -> 1048576L
+            "gb" -> 1000000000L
+            "tb" -> 1000000000000L
+            else -> 1000000L
+        }
+        val raw=match.groupValues[1]
+        val number=if(groupedSize.matches(raw)) raw.replace(",","") else raw.replace(',','.')
+        number.toDoubleOrNull()?.times(scale)?.takeIf { it.isFinite() && it in 1.0..Long.MAX_VALUE.toDouble() }
+            ?.let { kotlin.math.ceil(it).toLong() }
+    }.toList()
+    return if(sizes.any { it==null }) null else sizes.filterNotNull().maxOrNull()
+}
+
+private val packTag=Regex(
+    """(?i)\b(?:season[ .-]*(?:\d+[ .-]*)?(?:complete|pack)|complete[ .-]*(?:season|series)|S\d+E\d+(?:[ .-]*E\d+|[ .]*-[ .]*(?:E|S\d+E)?\d+))\b"""
+)
+private val seasonTag=Regex("""(?i)\b(?:S\d{1,3}(?![ .-]*E\d)|season[ .-]+\d{1,3})\b""")
+internal fun seasonPack(text:String):Boolean {
+    val release=text.replace('_',' ')
+    return packTag.containsMatchIn(release) ||
+        seasonTag.containsMatchIn(release) && !episodeTag.containsMatchIn(release)
+}
+
+internal enum class AudioEvidenceLevel(val label:String) {
+    Unknown("Unknown"), Inferred("Inferred audio"), Advertised("Advertised audio"), Verified("Playback verified")
+}
+
+internal data class AudioEvidence(val languages:Set<String>,val level:AudioEvidenceLevel)
+
+private val flagAudio=mapOf("🇬🇧" to "English","🇺🇸" to "English","🇦🇺" to "English","🇮🇹" to "Italian",
+    "🇫🇷" to "French","🇩🇪" to "German","🇪🇸" to "Spanish","🇵🇹" to "Portuguese","🇧🇷" to "Portuguese",
+    "🇮🇳" to "Hindi","🇸🇦" to "Arabic")
+private val nonAudioLine=Regex("""(?im)\b(?:subtitles?|subs?|region|country|provider|uploader|release[ ._-]*region)(?:\b|(?=\W))[^\n|;]*""")
+private val audioSuffix=Regex("""(?im)\b(english|eng|en)[ ._-]+(?:dub(?:bed)?|audio|AAC|DDP|DTS|AC3)\b""")
+private fun languageLabels(text:String):Set<String> {
+    val normalized=text.replace('_',' ')
+    return languageTags.filter { it.first.containsMatchIn(normalized) }.map { it.second }.toSet()
+}
+internal fun audioEvidence(structured:String,text:String,verified:Set<String>?,provider:String=""):AudioEvidence {
+    if(verified!=null) return AudioEvidence(verified,AudioEvidenceLevel.Verified)
+    val clean=nonAudioLine.replace(if(provider.isBlank()) text else text.replace(provider,"",ignoreCase=true),"")
+    val explicit=languageLabels(structured.ifBlank { langLine.findAll(clean).joinToString(" ") { it.groupValues[1] } })
+    if(explicit.isNotEmpty() || structured.isNotBlank()) return AudioEvidence(explicit,AudioEvidenceLevel.Advertised)
+    if(audioSuffix.containsMatchIn(clean)) return AudioEvidence(setOf("English"),AudioEvidenceLevel.Advertised)
+    val inferred=languageLabels(clean)+flagAudio.filterKeys { it in clean }.values
+    return AudioEvidence(inferred,if(inferred.isEmpty()) AudioEvidenceLevel.Unknown else AudioEvidenceLevel.Inferred)
+}
+
+internal fun VodRow.languageRank(mode:String):Int {
+    val wanted=mode.removePrefix("Prefer ").removeSuffix(" only")
+    return if(wanted in languages) audioEvidence.level.ordinal+1
+        else if(mode!="Any" && languages.isEmpty()) 1 else 0
+}
+
+internal fun VodFilters.maxGb(episode:Boolean)=if(episode) episodeMaxGb else movieMaxGb
 
 internal fun ranked(rows:List<VodRow>,f:VodFilters,rules:QualityRules=MovieQuality.rules):List<VodRow> {
     val language=f.language.removePrefix("Prefer ").removeSuffix(" only")
@@ -95,12 +159,17 @@ internal fun ranked(rows:List<VodRow>,f:VodFilters,rules:QualityRules=MovieQuali
         (f.family=="All" || it.family==f.family) &&
         rules.accepts(it.lines,it.recording) && (f.hdr!="Require" || it.hdr.isNotBlank()) &&
         (f.dv!="Require" || it.dv) && (f.atmos!="Require" || it.atmos) &&
-        (f.format=="Any" || it.codec==f.format) && (!f.language.endsWith(" only") || language in it.languages)
+        (f.format=="Any" || it.codec==f.format) &&
+        (!f.language.endsWith(" only") || language in it.languages &&
+            (it.audioEvidence.level>=AudioEvidenceLevel.Advertised || language=="English" && f.includeInferredEnglish)) &&
+        f.maxGb(it.episode).let { max -> max==0.0 ||
+            (it.bytes?.let { size -> size<=max*1_000_000_000 } ?: f.allowUnknownSize) }
     }
     val requested=f.resolution.removeSuffix("p").toIntOrNull()
-    val effective=if(requested==null || f.strictResolution) requested else
-        allowed.asSequence().map { it.lines }.filter { it in 1..requested }.maxOrNull() ?: return emptyList()
-    return allowed.filter { effective==null || it.lines==effective }.sortedWith(compareByDescending<VodRow> { language in it.languages }.thenByDescending { score(it) }.thenBy {
+    val effective=if(requested==null || f.strictResolution) emptyMap() else
+        allowed.filter { it.lines in 1..requested }.groupBy { it.languageRank(f.language) }
+            .mapValues { (_,group) -> group.maxOf { it.lines } }
+    return allowed.filter { requested==null || it.lines==if(f.strictResolution) requested else effective[it.languageRank(f.language)] }.sortedWith(compareByDescending<VodRow> { it.languageRank(f.language) }.thenByDescending { score(it) }.thenBy {
         when(f.sort) { "Largest" -> -(it.bytes ?: -1L); "Smallest" -> it.bytes ?: Long.MAX_VALUE
             "Quality" -> -it.lines.toLong(); else -> 0L }
     })
@@ -117,8 +186,8 @@ internal data class VodTarget(val title:Channel,val number:EpisodeNumber?,val lo
         } catch(e:CancellationException) { throw e } catch(_:Exception) { StreamResults(emptyList(),1) }
         else StreamResults(emptyList(),0)
         val localRows=local.filter { it.url.isNotBlank() }.map { StreamChoice(it,it.name,MovieQuality.summary(it,true)) }
-        val last=previous?.takeIf { it.type=="addon" && reusableLink(it.url) }?.let { StreamChoice(it,"Resume last link") }
-        (localRows+found.choices+listOfNotNull(last)).distinctBy { it.item.url }.map { VodRow(it) } to found.failures
+        val last=previous?.takeIf { it.type=="addon" && reusableLink(it.url) && !SourceQuality.unavailable(it) }?.let { StreamChoice(it,"Resume last link") }
+        (localRows+found.choices.filterNot { SourceQuality.unavailable(it.item) }+listOfNotNull(last)).distinctBy { it.item.url }.map { VodRow(it) } to found.failures
     }
 }
 

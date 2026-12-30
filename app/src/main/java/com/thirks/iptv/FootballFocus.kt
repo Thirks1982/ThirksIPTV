@@ -51,6 +51,21 @@ internal data class FocusSelection(
             teams.any { Sports.forTeam(event, it) })
 }
 
+internal fun restorableFocusFixture(event:SportEvent,now:Long):Boolean =
+    event.kind=="football" && event.id.isNotBlank() && event.start>0 &&
+        event.start>=now-4*60*60_000L && event.phase !in setOf("post","cancelled","postponed")
+
+internal data class SavedFocus(val active:Boolean,val selection:FocusSelection,val pinned:SportEvent?,val boundSource:String?=null) {
+    fun restored(now:Long):SavedFocus {
+        val current=selection.copy(matches=selection.matches.filter { restorableFocusFixture(it,now) }
+            .distinctBy(::footballFocusMatchId))
+        val fixture=pinned?.takeIf { restorableFocusFixture(it,now) }
+        return copy(active=active && !current.empty,selection=current,pinned=fixture,boundSource=boundSource?.takeIf { fixture!=null })
+    }
+}
+
+internal data class FocusPollStatus(val success:Long=0,val next:Long=0,val failure:String="")
+
 private const val MINUTE = 60_000L
 internal fun focusLiveWindow(event: SportEvent, now: Long): Boolean =
     event.startTimeKnown != false && event.phase !in setOf("post", "cancelled") &&

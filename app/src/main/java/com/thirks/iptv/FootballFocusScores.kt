@@ -70,6 +70,7 @@ internal object FootballFocusScores {
 
     suspend fun monitor(
         ctx: Context, selection: FocusSelection, interval: () -> Int,
+        status:(FocusPollStatus)->Unit,
         update: (matches: List<FocusMatch>, waiting: Boolean) -> Unit
     ) {
         if (selection.empty) {
@@ -83,6 +84,8 @@ internal object FootballFocusScores {
         var nextPoll = 0L
         var previousInterval = interval()
         var lastPoll = 0L
+        var lastSuccess=0L
+        var lastFailure=""
         var activeMatches = emptyList<FocusMatch>()
         while (currentCoroutineContext().isActive) {
             val now = System.currentTimeMillis()
@@ -90,6 +93,7 @@ internal object FootballFocusScores {
             if (requested != previousInterval) {
                 if (failures == 0) nextPoll = lastPoll + focusPollDelay(requested, activeMatches, 0)
                 previousInterval = requested
+                status(FocusPollStatus(lastSuccess,nextPoll,lastFailure))
             }
             if (now < nextPoll) {
                 delay(minOf(1000L, nextPoll - now))
@@ -121,14 +125,17 @@ internal object FootballFocusScores {
                 activeMatches = emptyList()
                 update(emptyList(), false)
                 nextPoll = now + 15_000L
+                status(FocusPollStatus(lastSuccess,nextPoll,lastFailure))
                 continue
             }
 
             val current = mutableListOf<FocusMatch>()
             var failed = false
+            var succeeded = false
             for ((slug, date) in targets) {
                 val (matches, ok) = read(slug, date, requested)
                 if (ok) {
+                    succeeded=true
                     if (date == today) discovered += slug to date
                     val relevant = matches.filter { selection.follows(it.event) }
                     relevant.forEach { row ->
@@ -146,6 +153,9 @@ internal object FootballFocusScores {
             lastPoll = System.currentTimeMillis()
             update(current.distinctBy { footballFocusMatchId(it.event) }, failed)
             nextPoll = lastPoll + focusPollDelay(requested, activeMatches, failures)
+            if(succeeded) lastSuccess=lastPoll
+            if(failed) lastFailure="ESPN request unavailable or retry delayed"
+            status(FocusPollStatus(lastSuccess,nextPoll,lastFailure))
         }
     }
 }

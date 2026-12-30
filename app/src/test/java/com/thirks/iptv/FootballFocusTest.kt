@@ -12,6 +12,26 @@ class FootballFocusTest {
     private val goal = FocusPlay("g1", FocusIncident.Goal, "17'", "1", "Scorer")
     private val red = FocusPlay("r1", FocusIncident.Red, "19'", "2", "Defender")
 
+    @Test fun processRestartRestoresPinAndIndependentSubscriptionsWithoutHistoricalAlerts() {
+        val other=event.copy(id="espn:456",home="Chelsea")
+        val expired=event.copy(id="espn:789",start=1)
+        val now=start+4*60*60_000L
+        val saved=SavedFocus(true,FocusSelection(listOf(other,expired,other)),event,"opaque-source")
+        val gson=com.google.gson.Gson()
+        val restored=gson.fromJson(gson.toJson(saved),SavedFocus::class.java).restored(now)
+        assertTrue(restored.active)
+        assertEquals(listOf(other),restored.selection.matches)
+        assertEquals(event,restored.pinned)
+        assertEquals("opaque-source",restored.boundSource)
+        assertTrue(restored.copy(pinned=null).restored(now).active)
+        assertFalse(restored.copy(selection=FocusSelection()).restored(now).active)
+        val ledger=FocusIncidentLedger()
+        assertTrue(ledger.update(FocusMatch(other.copy(score="1 - 0"),listOf(goal),false),options).isEmpty())
+        val next=FocusMatch(other.copy(score="2 - 0"),listOf(goal,goal.copy(id="g2",minute="22'",actor="Second")),false)
+        assertEquals("Second",ledger.update(next,options).single().actor)
+        assertTrue(ledger.update(next,options).isEmpty())
+    }
+
     @Test fun fixtureAlertsAreIndividuallySelectedAndPreserveBroaderFollows() {
         val selection = FocusSelection(teams=setOf("Chelsea"),leagues=setOf("eng.2"))
         val updated = selection.withMatchAlerts(event,true)

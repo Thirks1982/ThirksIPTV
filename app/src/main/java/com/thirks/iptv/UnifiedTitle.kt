@@ -43,6 +43,21 @@ internal fun reusableLink(url:String,now:Long=System.currentTimeMillis()):Boolea
     }
 }
 
+internal fun savedEpisode(item:Channel):EpisodeNumber? =
+    item.catalogueEpisode?.let(::episodeNumber) ?: Regex(""":(\d+):(\d+)$""").find(item.streamId)?.let {
+        episodeNumber("S"+it.groupValues[1]+"E"+it.groupValues[2])
+    }
+
+internal fun matchesSavedAddon(item:Channel,kind:String,number:EpisodeNumber?,aliases:List<String>,ids:Set<String>):Boolean {
+    if(item.type!="addon" || !item.streamId.startsWith("$kind:") || savedEpisode(item)!=number ||
+        kind=="series" && number==null) return false
+    val id=item.streamId.substringAfter(':').let {
+        if(number==null) it else it.substringBeforeLast(':').substringBeforeLast(':')
+    }
+    return id in ids || item.imdbId in ids || item.tmdbId?.let { "tmdb:$it" in ids }==true ||
+        item.catalogueAliases.orEmpty().any { it in aliases }
+}
+
 internal fun listingKeys(group:TitleGroup):List<String> = group.listings.flatMap { listing ->
     val c=listing.channel
     val i=listing.identity
@@ -171,7 +186,7 @@ internal object TitleStreams {
                             }.map { stream ->
                                 val size=stream.advertisedSize?.let { "%.2f GiB".format(java.util.Locale.ROOT,it/1073741824.0) }
                                 StreamChoice(Channel(title.name,stream.url,"Stremio",title.logo,type="addon",streamId="$type:$id",
-                                    fileSize=stream.advertisedSize, addonProvider=stream.providerKey, sourceVariant=streamKey(listOf(addon.name,type,id,stream.name,stream.detail,stream.info.file,stream.providerKey,stream.advertisedSize).joinToString("|"))),
+                                    fileSize=stream.advertisedSize, releaseInfo=stream.info, imdbId=title.imdbId, tmdbId=title.tmdbId, releaseYear=title.releaseYear, addonProvider=stream.providerKey, sourceVariant=streamKey(listOf(addon.name,type,id,stream.name,stream.detail,stream.info.file,stream.providerKey,stream.advertisedSize).joinToString("|"))),
                                     "${stream.addon} · ${stream.name}",listOfNotNull(stream.detail.takeIf { it.isNotBlank() },size).joinToString(" · "),stream.info)
                             }
                         } catch(e:CancellationException) { throw e }
@@ -228,7 +243,22 @@ internal fun streamMatches(filter:String,text:String,playable:Boolean=true):Bool
 
 internal fun deduplicateChoices(rows:List<StreamChoice>):List<StreamChoice> {
     val seen=hashSetOf<List<Any?>>()
-    return rows.distinctBy { it.item.url }.filter { row ->
+    val merged=LinkedHashMap<String,StreamChoice>()
+    for(row in rows) {
+        val old=merged[row.item.url]
+        if(old==null) merged[row.item.url]=row
+        else {
+            val info=old.info.copy(
+                file=old.info.file.ifBlank { row.info.file },
+                audio=old.info.audio.ifBlank { row.info.audio },
+                subtitles=old.info.subtitles.ifBlank { row.info.subtitles },
+                description=listOf(old.info.description,row.info.description,row.advertised)
+                    .filter(String::isNotBlank).distinct().joinToString("\n"))
+            val size=listOfNotNull(old.item.fileSize,row.item.fileSize).maxOrNull()
+            merged[row.item.url]=old.copy(info=info,item=old.item.copy(releaseInfo=info,fileSize=size))
+        }
+    }
+    return merged.values.filter { row ->
         val c=row.item
         row.info.file.isBlank() || seen.add(listOf(c.addonProvider,c.streamId,row.info.file,c.fileSize,row.label,row.advertised,row.info))
     }

@@ -142,18 +142,26 @@ internal fun UnifiedDetails(
     val videos by produceState(emptyMap<EpisodeNumber,List<StVideo>>(),metas) {
         value=withContext(Dispatchers.Default) { metas.flatMap { it.videos }.groupBy { EpisodeNumber(it.season,it.episode) } }
     }
-    val episodeNumbers=remember(episodes,videos) { (episodes.keys.filterNotNull()+videos.keys).distinct().sorted() }
     val progress=remember(details,Library.progressRevision.intValue) { Library.progress() }
+    val history=remember(details,Library.historyRevision.intValue) { Library.recent().filter { it.playedAt!=null } }
+    val titleIds=remember(group,metas,title) {
+        (group.listings.mapNotNull { it.identity.imdb } + metas.map { it.id } +
+            listOfNotNull(title.imdbId,title.tmdbId?.let { "tmdb:$it" })).toSet()
+    }
+    fun matches(item:Channel,number:EpisodeNumber?)=matchesSavedAddon(item,kind,number,aliases,titleIds)
+    val savedNumbers=remember(progress,history,titleIds,aliases) {
+        if(!details.series) emptyList() else (progress.map { it.item }+history).mapNotNull { item ->
+            savedEpisode(item)?.takeIf { matches(item,it) }
+        }
+    }
+    val episodeNumbers=remember(episodes,videos,savedNumbers) {
+        (episodes.keys.filterNotNull()+videos.keys+savedNumbers).distinct().sorted()
+    }
     fun targets(number:EpisodeNumber?)=streamTargets(group,details.metadata,number)
     fun previous(number:EpisodeNumber?):WatchProgress? {
         val originals=if(details.series) episodes[number].orEmpty() else details.iptv.map { it.channel }
-        val ids=if(number==null) targets(null) else videos[number].orEmpty().map { it.id }+
-            group.listings.mapNotNull { it.identity.imdb?.let { imdb -> "$imdb:${number.season}:${number.episode}" } }
-        val addonIds=ids.map { "$kind:$it" }
         return progress.firstOrNull { entry ->
-            originals.any { Library.id(it)==Library.id(entry.item) } ||
-                entry.item.type=="addon" && (entry.item.streamId in addonIds ||
-                    entry.item.catalogueEpisode==number?.label() && entry.item.catalogueAliases.orEmpty().any { it in aliases })
+            originals.any { Library.id(it)==Library.id(entry.item) } || matches(entry.item,number)
         }
     }
     val lastEpisode=remember(details,episodeNumbers,progress,episodes,metas) { if(details.series) episodeNumbers.mapNotNull { number ->
@@ -168,15 +176,15 @@ internal fun UnifiedDetails(
     var chooser by remember(details,selected) { mutableStateOf(false) }
     var where by remember { mutableStateOf(false) }
     var surprise by remember(details) { mutableStateOf(false) }
-    val filters=remember(details,chooser,surprise) { VodFilters.load(ctx) }
+    val filters=remember(details,chooser,surprise,CloudSync.applied) { VodFilters.load(ctx) }
     val currentTargets=targets(selected)
     val preferred=remember(details,selected,chooser) { preferredSource(ctx,group) }
-    val rememberedLink=remember(details,selected,old,currentTargets,preferred) {
-        (listOfNotNull(old?.item)+Library.recent()).firstOrNull {
-            it.type=="addon" && reusableLink(it.url) && (it.streamId in currentTargets.map { id -> "$kind:$id" } ||
-                it.catalogueEpisode==selected?.label() && it.catalogueAliases.orEmpty().any { alias -> alias in aliases }) &&
-                (playbackKey(it)==preferred || it==old?.item)
-        }
+    val lastAddon=remember(selected,progress,history,titleIds,aliases) {
+        (history+progress.map { it.item }).filter { matches(it,selected) }
+            .maxByOrNull { it.playedAt ?: 0L }
+    }
+    val rememberedLink=remember(lastAddon,SourceQuality.revision) {
+        lastAddon?.takeIf { reusableLink(it.url) && !SourceQuality.unavailable(it) }
     }
     val target=remember(details,selected,local,currentTargets,rememberedLink) {
         VodTarget(title,selected,local,currentTargets,aliases,rememberedLink)
@@ -184,12 +192,12 @@ internal fun UnifiedDetails(
     val immediate by key(target) {
         produceState<StreamChoice?>(null,filters,preferred,MovieQuality.revision) {
             value=withContext(Dispatchers.IO) {
-                val rows=target.resolve(discover=false).first
+                val rows=target.copy(previous=null).resolve(discover=false).first
                 autoChoice(rows,filters,old?.item?.let(::playbackKey) ?: preferred,null)
             }
         }
     }
-    val best=immediate?.takeIf { it.item in local || it.item==rememberedLink }
+    val best=immediate?.takeIf { it.item in local }
     val canSelect=!details.series || selected!=null
     LaunchedEffect(details.alternatives,details.loaded,idle) {
         if(details.alternatives && idle && details.loaded) { chooser=canSelect;details.alternatives=false }
@@ -273,10 +281,13 @@ internal fun UnifiedDetails(
                 Box(Modifier.widthIn(max=400.dp)) { Column { DetailSynopsis(synopsis) } }
                 DetailActions {
                     val resume=old?.takeIf { it.pos>0 && it.pos<it.dur*.95 }
+                    if(rememberedLink!=null) DetailCommand({
+                        start(StreamChoice(rememberedLink,"Resume last link"),resume?.pos ?: 0L,filters)
+                    }) { Text("Resume last link"+(resume?.let { " · "+fmtTime(it.pos) } ?: "")) }
+                    if(lastAddon!=null && rememberedLink==null) Text("Last link unavailable · Find streams")
                     if(best!=null) {
                         DetailCommand({start(best,resume?.pos ?: 0L,filters)}) {
                             Text(when {
-                                best.item==rememberedLink -> "Resume last link"+(resume?.let { " · "+fmtTime(it.pos) } ?: "")
                                 resume!=null -> "Resume · "+fmtTime(resume.pos)
                                 else -> "Watch now"
                             })

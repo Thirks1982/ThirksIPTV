@@ -5,11 +5,46 @@ import androidx.compose.runtime.*
 
 internal class FootballFocusSession(context: Context) {
     private val prefs = context.getSharedPreferences("football_focus", Context.MODE_PRIVATE)
-    var active by mutableStateOf(false)
+    private val gson=com.google.gson.Gson()
+    private val restored=runCatching {
+        gson.fromJson(prefs.getString("session",null),SavedFocus::class.java)?.restored(System.currentTimeMillis())
+    }.getOrNull()
+    var active by mutableStateOf(restored?.active==true)
         private set
-    var selection by mutableStateOf(FocusSelection(leagues = prefs.getStringSet("leagues", emptySet()).orEmpty().toSet()))
+    var selection by mutableStateOf(restored?.selection ?:
+        FocusSelection(leagues = prefs.getStringSet("leagues", emptySet()).orEmpty().toSet()))
         private set
-    var main by mutableStateOf<FocusMainGame?>(null)
+    var boundSource=restored?.boundSource
+        private set
+    private var pinned by mutableStateOf(restored?.pinned?.let { FocusMainGame(it) })
+    var main:FocusMainGame?
+        get()=pinned
+        set(value) {
+            val old=pinned
+            val source=value?.channel?.let(LiveIdentity::source) ?:
+                boundSource?.takeIf { value!=null && old?.event?.let { sameFocusMatch(it,value.event) }==true }
+            if(old?.event!=value?.event || boundSource!=source) {
+                boundSource=source
+                pinned=value
+                persistSession()
+            } else pinned=value
+        }
+    var pollStatus by mutableStateOf(FocusPollStatus())
+
+    fun diagnostics():String {
+        fun time(value:Long)=if(value<=0) "—" else java.text.DateFormat.getTimeInstance().format(java.util.Date(value))
+        return "Football Focus · "+(if(active) "Alerts active" else "Alerts off")+
+            "\nPinned fixture · "+(main?.event?.title ?: "—")+
+            "\nSubscriptions · ${selection.matches.size} fixtures, ${selection.teams.size} teams, ${selection.leagues.size} competitions"+
+            "\nLast successful poll · ${time(pollStatus.success)} · Next poll · ${time(pollStatus.next)}"+
+            "\nLast failure · "+pollStatus.failure.ifBlank { "—" }
+    }
+
+    private fun persistSession() {
+        val subscriptions=if(active) selection else FocusSelection(leagues=if(rememberLeagues) selection.leagues else emptySet())
+        prefs.edit().putString("session",gson.toJson(SavedFocus(active,subscriptions,pinned?.event,boundSource))).apply()
+    }
+
     var seconds by mutableIntStateOf(footballFocusInterval(prefs.getInt("interval", 30)))
         private set
     var incidents by mutableStateOf(FocusIncident.entries.filter {
@@ -27,6 +62,8 @@ internal class FootballFocusSession(context: Context) {
     fun saveAutoFlip(value:Boolean){autoFlip=value;prefs.edit().putBoolean("auto_flip",value).apply()}
     fun updateMatches(rows:List<FocusMatch>,failed:Boolean){
         val cutoff=System.currentTimeMillis()-4*60*60_000L
+        if(main?.event?.let { event -> !restorableFocusFixture(event,System.currentTimeMillis()) ||
+            rows.any { sameFocusMatch(event,it.event) && it.event.phase=="post" } }==true) main=null
         matches=(rows+matches.filter { old -> old.event.start>=cutoff && (failed || old.event.phase=="post") && rows.none{sameFocusMatch(old.event,it.event)} }).distinctBy{footballFocusMatchId(it.event)}
     }
     var waiting by mutableStateOf(false)
@@ -56,6 +93,7 @@ internal class FootballFocusSession(context: Context) {
     fun setRemember(value: Boolean) {
         rememberLeagues = value
         persistLeagues()
+        persistSession()
     }
 
     private fun persistLeagues() {
@@ -67,7 +105,8 @@ internal class FootballFocusSession(context: Context) {
         if (selection != value) {clearAlerts();matches=emptyList()}
         selection = value
         persistLeagues()
-        active = true
+        active = !value.empty
+        persistSession()
     }
 
     fun stop() {
@@ -77,7 +116,9 @@ internal class FootballFocusSession(context: Context) {
         liveCount = 0
         matches=emptyList()
         waiting = false
+        pollStatus=FocusPollStatus()
         clearAlerts()
+        persistSession()
     }
 
     fun clearAlerts() {

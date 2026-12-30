@@ -75,7 +75,7 @@ class ReleasePersistenceTest {
         }
         for (root in """State Prog WatchProgress HomePin Archive SyncBase SyncItem StCat CataloguePage
             LiveQuality${'$'}Result Observation Rating Ratings${'$'}TrendingTitle HomeArtworkCache${'$'}Entry FeaturedLineup${'$'}Entry
-            AlertState SportEvent Sports${'$'}MatchDetails Standing FeaturedStandings${'$'}Snapshot ReleaseBatch
+            AlertState SavedFocus SportEvent Sports${'$'}MatchDetails Standing FeaturedStandings${'$'}Snapshot ReleaseBatch
             ReleaseOptions VideoOptions YouTubeVideo AiBook AiActivity""".split(Regex("\\s+"))) {
             visit(Class.forName("com.thirks.iptv.$root",false,javaClass.classLoader))
         }

@@ -426,7 +426,9 @@ object Sports {
             }
             FocusPlay(play.s("id"), kind, play.obj("clock")?.s("displayValue").orEmpty(),
                 play.obj("team")?.s("id").orEmpty(),
-                incidentActor(play))
+                incidentActor(play).ifBlank { play.list("participants").firstNotNullOfOrNull {
+                    it.obj("athlete")?.s("displayName")?.takeIf(String::isNotBlank)
+                }.orEmpty() })
         }
         val shootout = state?.s("name").orEmpty().contains("shootout", true) ||
             state?.s("description").orEmpty().contains("shootout", true)

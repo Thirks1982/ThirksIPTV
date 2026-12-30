@@ -23,7 +23,7 @@ class PlaybackStartupTest {
         assertFalse(protectionNeeded("Optional",false))
     }
     @Test fun fallbackOnlyUsesEligibleKnownResolutions() {
-        val f=VodFilters(resolution="2160p",language="English only",hdr="Require")
+        val f=VodFilters(resolution="2160p",language="English only",hdr="Require",allowUnknownSize=true)
         val good=row("1080p HDR Audio: English")
         val lower=row("720p HDR Audio: English")
         val sd=row("480p HDR Audio: English")

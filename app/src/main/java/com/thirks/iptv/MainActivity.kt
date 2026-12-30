@@ -456,6 +456,7 @@ internal class AppSession(openSettings:Boolean) {
     var locations by mutableStateOf(false)
     var directAllowed by mutableStateOf(false)
     var episodeContext by mutableStateOf<EpisodePlaybackContext?>(null)
+    var successfulAddon by mutableStateOf<Channel?>(null)
     var onSuccessfulSource by mutableStateOf<(() -> Unit)?>(null)
     var changeStream by mutableStateOf(false)
     var transitionCancelled by mutableStateOf(false)
@@ -662,6 +663,9 @@ internal class AppSession(openSettings:Boolean) {
                 val trace = redirectTrace.joinToString(" > ")
                 val details = requestDiagnostic + " | Headers: " + headers.ifBlank { "none" } + " | Trace: " + trace.ifBlank { "not available" }
                 requestDiagnostic = details
+                if(http?.responseCode in listOf(404,410)) playing?.takeIf { it.type=="addon" }?.let {
+                    SourceQuality.markUnavailable(it,true)
+                }
                 playbackForbidden = http?.responseCode == 403
                 playbackError = when (http?.responseCode) {
                     403 -> "The server refused this stream (HTTP 403)."
@@ -933,7 +937,7 @@ internal class AppSession(openSettings:Boolean) {
     }
     val owner = ctx as? MainActivity
     fun resetLiveNav() { /* Keep browsing selection when returning from playback. */ }
-    fun savePosNow() { val c = playing; if (c != null && c.type != "live" && transport.duration > 0) try { Library.savePos(c, if(playbackState==Player.STATE_ENDED) transport.duration else transport.currentPosition, transport.duration,episodeContext?.shuffled!=null) } catch (e: Exception) { CrashDiagnostics.record("Save playback position", e) } }
+    fun savePosNow() { val c = playing; if (c != null && c.type != "live" && (c.type!="addon" || successfulAddon!=null) && transport.duration > 0) try { Library.savePos(successfulAddon ?: c, if(playbackState==Player.STATE_ENDED) transport.duration else transport.currentPosition, transport.duration,episodeContext?.shuffled!=null) } catch (e: Exception) { CrashDiagnostics.record("Save playback position", e) } }
     val guidePosition=remember { GuidePosition() }
     val browserPosition=remember { GuidePosition() }
     val pickerPosition=remember { GuidePosition() }
@@ -945,7 +949,7 @@ internal class AppSession(openSettings:Boolean) {
         playerChannels = true
         resetLiveNav()
     }
-    fun stopPlayback() { onSuccessfulSource=null;transitionCancelled=true;changeStream=false;rollback=null;playerChannels=false; mediaHandoff.retire(focusDrain); focusPlayback=null; startingOnTexture=false; pendingPrepare=null; liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); SharedHttp.cancelPlayback(okClient); native.stop(); player.stop(); player.clearMediaItems(); playing=null; episodeContext=null; engine=preferredEngine; fallbackReason=null; full=false; playbackForbidden=false; playbackError=""; timedOut=false; resetLiveNav() }
+    fun stopPlayback() { onSuccessfulSource=null;transitionCancelled=true;changeStream=false;rollback=null;playerChannels=false; mediaHandoff.retire(focusDrain); focusPlayback=null; startingOnTexture=false; pendingPrepare=null; liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); successfulAddon=null; SharedHttp.cancelPlayback(okClient); native.stop(); player.stop(); player.clearMediaItems(); playing=null; episodeContext=null; engine=preferredEngine; fallbackReason=null; full=false; playbackForbidden=false; playbackError=""; timedOut=false; resetLiveNav() }
     val latestSave by rememberUpdatedState(newValue={ savePosNow() })
     LaunchedEffect(wantsPlay,playbackState) {
         if(!wantsPlay || playbackState==Player.STATE_ENDED) latestSave()
@@ -981,15 +985,28 @@ internal class AppSession(openSettings:Boolean) {
         onDispose { owner?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
 
-    LaunchedEffect(playing,playbackState,playbackError,onSuccessfulSource) {
-        val save=onSuccessfulSource ?: return@LaunchedEffect
-        if(playbackState==Player.STATE_READY && playbackError.isEmpty() && vpnWait==null) {
+    LaunchedEffect(playing,playbackState,playbackError,vpnWait,engine) {
+        val source=playing ?: return@LaunchedEffect
+        if(playbackState!=Player.STATE_READY || playbackError.isNotEmpty() || vpnWait!=null) return@LaunchedEffect
+        if(source.type!="addon" && onSuccessfulSource==null) return@LaunchedEffect
+        do {
+            while(!transport.isPlaying) delay(250)
             delay(1500)
-            if(transport.isPlaying) {
-                save()
-                onSuccessfulSource=null
+        } while(!transport.isPlaying)
+        if(source.type=="addon") {
+            if(successfulAddon==null) {
+                val confirmed=source.copy(playedAt=System.currentTimeMillis())
+                successfulAddon=confirmed
+                Library.addRecent(confirmed)
+                SourceQuality.markUnavailable(source,false)
             }
+            val languages=if(nativeActive) native.tracks.filter { it.audio }.map { it.language }
+                else player.currentTracks.groups.filter { it.type==androidx.media3.common.C.TRACK_TYPE_AUDIO }
+                    .flatMap { group -> (0 until group.length).map { group.getTrackFormat(it).language.orEmpty() } }
+            SourceQuality.recordAudio(source,languages)
         }
+        onSuccessfulSource?.invoke()
+        onSuccessfulSource=null
     }
 
     fun play(requested: Channel, startOver:Boolean=false, position:Long?=null, exact:Boolean=false, focusConfig: FocusPlaybackConfig?=null, focusTransfer: Boolean=false, nextContext: EpisodePlaybackContext?=null, switching:Boolean=false) {
@@ -1010,6 +1027,7 @@ internal class AppSession(openSettings:Boolean) {
         }
         homeMatch=null
         savePosNow()
+        successfulAddon=null
         episodeContext=nextContext
         onSuccessfulSource=if(nextContext?.filters?.remember==true && nextContext.details!=null)
             ({rememberSource(ctx,nextContext.details.group,playbackKey(c))}) else null
@@ -1025,7 +1043,7 @@ internal class AppSession(openSettings:Boolean) {
         playing=c
         playbackState=Player.STATE_IDLE
         retryPlayback(position ?: if(startOver) 0L else null)
-        Library.addRecent(c)
+        if(c.type!="addon") Library.addRecent(c)
         if(c.type!="live") full=true
     }
     fun suspendStream(c:Channel,location:String?=null) {
@@ -1237,10 +1255,11 @@ internal class AppSession(openSettings:Boolean) {
     LaunchedEffect(focusForeground, footballFocus.active, footballFocus.selection) {
         if (!focusForeground || !footballFocus.active) {
             footballFocus.clearAlerts()
+            footballFocus.pollStatus=footballFocus.pollStatus.copy(next=0)
             return@LaunchedEffect
         }
         val ledger = FocusIncidentLedger()
-        FootballFocusScores.monitor(ctx.applicationContext, footballFocus.selection, { footballFocus.seconds }) { matches, waiting ->
+        FootballFocusScores.monitor(ctx.applicationContext, footballFocus.selection, { footballFocus.seconds }, { footballFocus.pollStatus=it }) { matches, waiting ->
             footballFocus.waiting = waiting
             footballFocus.updateMatches(matches,waiting)
             footballFocus.liveCount = matches.count { it.event.phase == "in" }
@@ -1279,7 +1298,9 @@ internal class AppSession(openSettings:Boolean) {
     }
     fun returnToFocusMain() {
         val main = footballFocus.main ?: return
-        val channel = main.channel?.let { saved -> Store.visible("live").firstOrNull { liveQuality.sameSource(saved, it) } }
+        val visible=Store.visible("live")
+        val channel = main.channel?.let { saved -> visible.firstOrNull { liveQuality.sameSource(saved, it) } }
+            ?: footballFocus.boundSource?.let { liveQuality.linkedSource(visible,it) }
         val failedMain = channel != null && playing?.let { liveQuality.sameSource(it, channel) } == true &&
             (timedOut || playbackError.isNotBlank()) && vpnWait == null
         if (channel == null || failedMain) focusWatch = main.event to true
@@ -1355,12 +1376,15 @@ internal class AppSession(openSettings:Boolean) {
                 focusMainAttempt = null
             }, bind = {
                 renderedLive?.let { current ->
-                    footballFocus.main = footballFocus.main?.copy(channel = current, config = focusConfig())
+                    footballFocus.main?.let { main ->
+                        footballFocus.main = main.copy(channel = current, config = focusConfig())
+                    }
                     focusMainAttempt = null
                 }
             }, pinCurrentChannel = { event ->
                 renderedLive?.takeIf { event.phase=="in" }?.let { current ->
-                    focusLinks.save(event,null,current,liveQuality,exact=true)
+                    footballFocus.main=FocusMainGame(event,current,focusConfig())
+                    focusMainAttempt=null
                     LiveIdentity.displayName(current)
                 }
             }, findMain = { footballFocus.main?.let { focusWatch = it.event to true } },
@@ -1386,7 +1410,7 @@ internal class AppSession(openSettings:Boolean) {
         footballFocus.alert?.let { FootballFocusBanner(it, footballFocus.showScorer) }
     }
     @Composable fun FocusPlayerCommands() {
-        if (footballFocus.active && footballFocus.main != null) {
+        if (footballFocus.main != null) {
             TvCommand(onClick = ::returnToFocusMain) { Text("Return to main game") }
         }
         if (footballFocus.active) {
@@ -1739,7 +1763,7 @@ internal class AppSession(openSettings:Boolean) {
                     }
                     val favourite = if (live) isLiveFavourite(c) else c.name in fav
                     PlaybackRailAction(if (favourite) "★ Favourite" else "☆ Favourite") { playerFavourite(c) }
-                    if (footballFocus.active && footballFocus.main!=null) PlaybackRailAction("Return to main game") {
+                    if (footballFocus.main!=null) PlaybackRailAction("Return to main game") {
                         playbackMenu=false;returnToFocusMain()
                     }
                     if (footballFocus.active && footballFocus.flipEvent!=null) PlaybackRailAction("Flip to game") {
@@ -1900,6 +1924,9 @@ internal class AppSession(openSettings:Boolean) {
                         DetailCommand({changeStream=true}) { Text("Find streams") }
                     }
                     val channel=playing
+                    if(channel?.type=="addon" && oldStream==null && playbackError.isNotBlank()) {
+                        DetailCommand({changeStream=true}) { Text("Find streams") }
+                    }
                     val live=channel?.type=="live"
                     val liveTime=if(live) guideClock() else 0L
                     val schedule=if(live && channel!=null) guideWindow(listOf(channel),tick,::eligible)[channel].orEmpty() else emptyList()
@@ -2240,6 +2267,7 @@ internal class AppSession(openSettings:Boolean) {
                     if(section=="Sports") AlertList()
                     if(section=="Diagnostics") {
                         Text(HomeDiagnostics.describe())
+                        Text(footballFocus.diagnostics())
                     Text("Diagnostics & testing",style=MaterialTheme.typography.titleLarge,color=blue)
                     var diagnostic by remember { mutableStateOf("Crash log") }
                     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Crash log","Streaming services","Network").forEach { name -> SettingsChip(selected=diagnostic==name,onClick={diagnostic=name},label={Text(name)}) } }

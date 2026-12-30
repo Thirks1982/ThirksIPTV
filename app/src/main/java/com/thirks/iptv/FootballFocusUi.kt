@@ -43,7 +43,7 @@ internal fun FootballFocusSetup(
     var refreshingScores by remember { mutableStateOf(false) }
     var scoreRefresh by remember { mutableIntStateOf(0) }
     val latestFixtures by rememberUpdatedState(fixtures)
-    LaunchedEffect(page,scoreRefresh) {
+    LaunchedEffect(page,scoreRefresh,fixtures) {
         if (page!="Live scores") return@LaunchedEffect
         refreshingScores=true
         try {
@@ -78,7 +78,7 @@ internal fun FootballFocusSetup(
                 if (main != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (canBind) TvCommand(onClick = bind) { Text("Use current channel for main game") }
                     TvCommand(onClick = findMain) { Text("Where to watch main game") }
-                    if(main.channel!=null) TvCommand(onClick=returnMain){Text("Return to main game")}
+                    TvCommand(onClick=returnMain){Text("Return to main game")}
                     TvCommand(onClick = { pin(null) }) { Text("Unpin") }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -128,6 +128,10 @@ internal fun FootballFocusSetup(
                                             if (e.phase!="cancelled" && (!active || !selection.follows(e))) DetailCommand({
                                                 setFixtureAlerts(e,true)
                                             }) { Text("Get alerts") }
+                                            val pinned=main?.event?.let { sameFocusMatch(it,e) }==true
+                                            if(restorableFocusFixture(e,System.currentTimeMillis())) DetailCommand({ pin(e) },enabled=!pinned) {
+                                                Text(if(pinned) "Pinned" else "Pin main")
+                                            }
                                             if(e.phase=="in")DetailCommand({flip(e)}){Text("Flip to game")}
                                             if(e.phase=="in" && canBind) DetailCommand({
                                                 pinCurrentChannel(e)?.let { savedChannel=footballFocusMatchId(e) to it }
@@ -142,7 +146,7 @@ internal fun FootballFocusSetup(
                             }
                         }
                         "Matches" -> {
-                            val matches = (draft.matches + listOfNotNull(main?.event) + fixtures)
+                            val matches = (scores.map { it.event } + preview.map { it.event } + draft.matches + listOfNotNull(main?.event) + fixtures)
                                 .distinctBy(::footballFocusMatchId).filter {
                                     it.title.contains(query, true) || it.league.contains(query, true)
                                 }.sortedWith(compareBy<SportEvent> { it.phase != "in" }.thenBy(SportEvent::start))
@@ -163,7 +167,7 @@ internal fun FootballFocusSetup(
                                             Text(if (alertsOn && explicit) "Stop alerts" else if (alertsOn) "Alerts on" else "Get alerts")
                                         }
                                         if(draft.follows(event)) DetailCommand({link(event)}){Text(if(linked(event))"Linked" else "Link")}
-                                        TvCommand(onClick = { pin(event) }, enabled = !pinned) { Text(if (pinned) "Pinned" else "Pin main") }
+                                        TvCommand(onClick = { pin(event) }, enabled = !pinned && restorableFocusFixture(event,System.currentTimeMillis())) { Text(if (pinned) "Pinned" else "Pin main") }
                                     }
                                 }
                             }
