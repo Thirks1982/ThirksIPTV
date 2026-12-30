@@ -46,15 +46,17 @@ fun installedVersion(ctx: Context):String = runCatching {
 }
 
 /** Keep foreground posters readable and preserve the same background treatment across details. */
-@Composable fun DetailArtworkPanel(title:String,poster:String,backdrop:String,posterWidth:Dp,metadata:String="",chosen:String?=null,content:@Composable ColumnScope.()->Unit) {
+@Composable fun DetailArtworkPanel(title:String,poster:String,backdrop:String,posterWidth:Dp,metadata:String="",chosen:String?=null,titleLogo:String?=null,content:@Composable ColumnScope.()->Unit) {
     val ctx=LocalContext.current
     val art=backdrop.takeIf{it.startsWith("http")} ?: poster.takeIf{it.startsWith("http")}.orEmpty()
     val tv=isTelevision(ctx)
     Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(if(tv) 10.dp else 18.dp),tint=if(tv) Theme.base.copy(alpha=0.18f) else Theme.panel)) {
-        if(!tv && art.isNotBlank()) {
-            AsyncImage(model=ImageRequest.Builder(ctx).data(art).crossfade(220).build(),contentDescription=null,modifier=Modifier.matchParentSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
-            Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Theme.base.copy(alpha=0.66f),Theme.base.copy(alpha=0.78f),Theme.base.copy(alpha=0.57f)))))
+        if(art.isNotBlank() && (!tv || backdrop.isNotBlank())) {
+            AsyncImage(model=ImageRequest.Builder(ctx).data(art).crossfade(220).build(),contentDescription=null,modifier=Modifier.matchParentSize().padding(start=if(tv) 260.dp else 0.dp),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
+            Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Theme.base,Theme.base.copy(alpha=.97f),Theme.base.copy(alpha=.78f),Theme.base.copy(alpha=if(tv).14f else .65f)))))
         }
+        val narrow=androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp<600
+        Column {
         Row(Modifier.fillMaxWidth().padding(if(tv) 6.dp else 10.dp),horizontalArrangement=Arrangement.spacedBy(if(tv) 8.dp else 12.dp),verticalAlignment=if(tv) Alignment.Top else Alignment.CenterVertically) {
             Box(Modifier.width(posterWidth).aspectRatio(2f/3f).clip(RoundedCornerShape(10.dp)).background(Theme.panel),contentAlignment=Alignment.Center) {
                 var loaded by remember(poster,backdrop){mutableStateOf(false)}
@@ -65,16 +67,22 @@ fun installedVersion(ctx: Context):String = runCatching {
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(if(tv) 3.dp else 5.dp)) {
                 val titleStyle=if(tv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall
                 val metadataStyle=MaterialTheme.typography.labelLarge
+                var logoReady by remember(titleLogo) { mutableStateOf(false) }
+                if(!titleLogo.isNullOrBlank()) AsyncImage(titleLogo,title,
+                    Modifier.widthIn(max=172.dp).heightIn(max=58.dp),contentScale=ContentScale.Fit,
+                    onSuccess={logoReady=true},onError={logoReady=false})
                 Text(androidx.compose.ui.text.buildAnnotatedString {
-                    append(title)
+                    if(!logoReady) append(title)
                     if(metadata.isNotBlank()) {
                         pushStyle(androidx.compose.ui.text.SpanStyle(color=Theme.accent,fontSize=metadataStyle.fontSize,fontWeight=FontWeight.Medium))
-                        append("  ·  "+metadata)
+                        append((if(logoReady) "" else "  ·  ")+metadata)
                         pop()
                     }
                 },style=titleStyle,fontWeight=FontWeight.SemiBold,color=Color.White,maxLines=if(tv) 3 else 4,overflow=TextOverflow.Ellipsis)
-                content()
+                if(!narrow) content()
             }
+        }
+        if(narrow) Column(Modifier.fillMaxWidth().padding(8.dp)) { content() }
         }
     }
 }

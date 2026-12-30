@@ -4,8 +4,14 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.google.gson.Gson
 
-data class WatchProgress(val item: Channel, val pos: Long, val dur: Long, val ts: Long, val hidden: Boolean = false) {
-    fun showOnHome() = !hidden && (dur <= 0 || dur - pos >= 600_000L)
+data class WatchProgress(val item: Channel, val pos: Long, val dur: Long, val ts: Long, val hidden: Boolean = false,val randomView:Boolean=false,
+    val regularPos:Long=0,val regularDuration:Long=0,val regularTime:Long=0) {
+    fun sequential():WatchProgress?=when {
+        !randomView -> this
+        regularTime==0L -> null
+        else -> WatchProgress(item,regularPos,regularDuration,regularTime,hidden)
+    }
+    fun showOnHome() = !randomView && !hidden && (dur <= 0 || dur - pos >= 600_000L)
 }
 
 fun fmtTime(ms: Long): String {
@@ -115,11 +121,12 @@ object Library {
     }
 
     /** Items you stopped part-way through, newest first. */
+    fun continuing()=progress().mapNotNull { it.sequential() }.sortedByDescending { it.ts }
     fun progress(): List<WatchProgress> = storedProgress().take(30)
     private fun storedProgress(): List<WatchProgress> = if (::p.isInitialized)
         runCatching { gson.fromJson(p.getString("progress", "[]"), Array<WatchProgress>::class.java).filterNotNull() }.getOrDefault(emptyList()) else emptyList()
-    /** Remembers where you got to. Under 30 seconds or fully played counts as not started or finished, so it is cleared. */
-    @Synchronized fun savePos(c: Channel, pos: Long, dur: Long) {
+    /** Completed episodes retain their watched marker. Shuffle history preserves the sequential cursor. */
+    @Synchronized fun savePos(c: Channel, pos: Long, dur: Long, randomView:Boolean=false) {
         if (!::p.isInitialized || c.type == "live" || c.url.isBlank() || dur <= 0) return
         val rows = storedProgress()
         if(rows.firstOrNull()?.let { it.item==c && it.pos==pos && it.dur==dur }==true) return
@@ -130,15 +137,19 @@ object Library {
             setWatched(c,true)
         }
         val now=System.currentTimeMillis()
-        val cleared=pos < 30_000 || done
+        val episode=c.type=="episode" || c.type=="addon" && c.streamId.startsWith("series:")
+        val cleared=(pos < 30_000 && !done) || (done && !episode)
+        if(randomView && cleared) return
         if(cleared && !done && rows.size==rest.size) return
-        val list = if (cleared) rest else listOf(WatchProgress(c, pos, dur, now, hidden)) + rest
-        if (rows.filter { it.showOnHome() }.map { id(it.item) } != list.filter { it.showOnHome() }.map { id(it.item) }) progressRevision.intValue++
+        val normal=if(randomView) rows.firstOrNull { id(it.item)==id(c) }?.sequential() else null
+        val list = if (cleared) rest else listOf(WatchProgress(c,pos,dur,now,hidden,randomView,
+            normal?.pos ?: 0,normal?.dur ?: 0,normal?.ts ?: 0)) + rest
+        if (done || rows.filter { it.showOnHome() }.map { id(it.item) } != list.filter { it.showOnHome() }.map { id(it.item) }) progressRevision.intValue++
         val ordered=list.sortedByDescending { it.ts }
         val key=RESET+syncId("library","progress",id(c))
         val edit=p.edit()
         if(cleared) edit.putLong(key,now) else edit.remove(key)
         edit.putString("progress",gson.toJson(if(CloudSync.retaining(Part.PROGRESS)) ordered else ordered.take(30))).apply()
     }
-    fun resumeFrom(c: Channel): Long = progress().firstOrNull { id(it.item) == id(c) }?.pos ?: 0L
+    fun resumeFrom(c: Channel): Long = progress().firstOrNull { id(it.item) == id(c) && it.pos<it.dur }?.pos ?: 0L
 }

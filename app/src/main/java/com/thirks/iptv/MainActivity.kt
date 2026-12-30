@@ -230,6 +230,7 @@ class MainActivity : ComponentActivity() {
                     Store.init(applicationContext)
                     listOf("live","movie","series").forEach { Store.visible(it) }
                     MovieQuality.init(applicationContext)
+                    SourceQuality.init(applicationContext)
                     recovery.stage("Composing Home")
                 }
                 CrashDiagnostics.event("Local cache ready")
@@ -512,7 +513,8 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
     var engine by remember { mutableStateOf("exo") }
     var preferredEngine by remember { mutableStateOf("exo") }
     val engineLabel = "ExoPlayer"
-    val native = remember { NativePlayback(ctx) }
+    val mediaHandoff = remember { MediaHandoff() }
+    val native = remember { NativePlayback(ctx,mediaHandoff) }
     val nativeActive = engine=="native"
     val exoTransport = remember(player) { ExoTransport(player) }
     val transport:PlaybackTransport = if (nativeActive) native else exoTransport
@@ -594,14 +596,21 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
     var vpnWait by remember { mutableStateOf<VpnWait?>(null) }
     var locations by remember { mutableStateOf(false) }
     var directAllowed by remember { mutableStateOf(false) }
-    val mediaHandoff = remember { MediaHandoff() }
+
+    var episodeContext by remember { mutableStateOf<EpisodePlaybackContext?>(null) }
+    var onSuccessfulSource by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var changeStream by remember { mutableStateOf(false) }
+    var transitionCancelled by remember { mutableStateOf(false) }
+    var rollback by remember { mutableStateOf<Triple<Channel,Long,EpisodePlaybackContext?>?>(null) }
+    var switchAudio by remember { mutableStateOf<String?>(null) }
+    var switchText by remember { mutableStateOf<String?>(null) }
     var focusDrain by remember { mutableStateOf(false) }
     fun holdForVpn(wait:VpnWait) {
         mediaHandoff.retire(focusDrain)
         pendingPrepare = null
         startingOnTexture = false
         liveQuality.finish()
-        okClient.dispatcher.cancelAll()
+        SharedHttp.cancelPlayback(okClient)
         native.stop()
         player.stop()
         player.clearMediaItems()
@@ -619,7 +628,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
             holdForVpn(VpnWait(c,position,autoplay))
             return
         }
-        okClient.dispatcher.cancelAll()
+        SharedHttp.cancelPlayback(okClient)
         playbackForbidden = false
         playbackError = ""; timedOut = false; providerReport=""; providerCheckId++
         pendingPrepare = null
@@ -642,7 +651,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                     requestDiagnostic="Android Native | ${c.type}"; playbackState=Player.STATE_BUFFERING; wantsPlay=autoplay
                     val onState:(Int,Boolean)->Unit={ state,active -> playbackState=state; wantsPlay=active }
                     val onError:(String)->Unit={ message -> liveQuality.finish(failed = true); playbackError=message; lastPlaybackDiagnostic=message }
-                    native.open(url,streamAgent,silentTest,audioLanguage,start,autoplay,onState,onError)
+                    native.open(url,streamAgent,silentTest,switchAudio ?: audioLanguage,start,autoplay,onState,onError,switchText)
                     return
                 }
                 redirectTrace.clear()
@@ -652,7 +661,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                 val upstream: androidx.media3.datasource.DataSource.Factory = if(networkClient=="okhttp") androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(okClient).setUserAgent(streamAgent.trim().ifBlank { null }) else http
                 val item=MediaItem.fromUri(url)
                 val sourceFactory=DefaultMediaSourceFactory(ctx).setDataSourceFactory(mediaHandoff.track(if(cacheEnabled && c.type!="live") PlayerMemory.cachedFactory(ctx,upstream) else upstream, ticket))
-                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(audioLanguage.ifBlank { null }).setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,silentTest).build()
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage((switchAudio ?: audioLanguage).ifBlank { null }).apply { switchText?.let { setPreferredTextLanguage(it) } }.setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,silentTest).build()
                 player.setMediaSource(sourceFactory.createMediaSource(item), start)
                 player.playWhenReady = autoplay
                 startingOnTexture = fireTv && !(focusPlayback?.texture ?: textureMode)
@@ -665,7 +674,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                 } else player.prepare()
             } catch (e: Exception) { CrashDiagnostics.record("Playback setup", e); liveQuality.finish(failed = true); playbackError = "Playback setup failed (${e.javaClass.simpleName})." }
         }
-        if (!focusDrain) {
+        if (!focusDrain && mediaHandoff.clear()) {
             prepare()
         } else {
             liveQuality.finish()
@@ -675,8 +684,8 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                 val released = mediaHandoff.awaitRelease(ticket)
                 if (!mediaHandoff.current(ticket) || playing != c) return@launch
                 when {
-                    !released -> playbackError = "Previous stream did not close in time. Retry or return to the main game."
-                    needsVpn && !VpnGuard.ready() -> holdForVpn(VpnWait(c, position, autoplay))
+                    !released -> playbackError = "Previous stream did not close in time. Retry or choose another stream."
+                    !canPrepareReplacement(released,needsVpn,!needsVpn || VpnGuard.ready()) -> holdForVpn(VpnWait(c, position, autoplay))
                     else -> {
                         focusDrain = false
                         prepare()
@@ -797,7 +806,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
         streamInfo = ""
         var savedFormat=""
         while (playing != null) {
-            if(playerDiagnostics || diagnostics) {
+            if(playerDiagnostics || diagnostics || changeStream) {
             streamInfo = try { StreamStats.describe(player) } catch (e: Exception) { CrashDiagnostics.record("Stream statistics", e); "Stream statistics unavailable"; }
             fallbackReason?.let { reason ->
                 val audio=player.currentTracks.groups.filter { it.type==androidx.media3.common.C.TRACK_TYPE_AUDIO }
@@ -828,10 +837,12 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                         ?.joinToString(" · ").orEmpty(), StreamStats.droppedFrames())
             }
 
-            if(title!=null && title.type=="movie" && video!=null && video.width>0 && video.height>0 && avBadges.isNotEmpty()) {
+            if(title!=null && !nativeActive && playbackState==Player.STATE_READY && title.type in listOf("movie","episode","addon") && video!=null && video.width>0 && video.height>0 && avBadges.isNotEmpty()) {
                 val signature=avBadges.joinToString()
                 if(signature!=savedFormat) {
                     MovieQuality.save(title,MovieQuality.lines(video.width,video.height),avBadges.drop(1),true)
+                    val audioFormat=player.audioFormat
+                    withContext(Dispatchers.IO) { SourceQuality.record(title,SourceQuality.measured(video,audioFormat,true)) }
                     savedFormat=signature
                 }
             }
@@ -842,14 +853,14 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
     var liveGrp by remember { mutableStateOf<String?>(null) }
     var liveChan by remember { mutableStateOf<Channel?>(null) }
     fun resetLiveNav() { /* Keep browsing selection when returning from playback. */ }
-    fun savePosNow() { val c = playing; if (c != null && c.type != "live" && transport.duration > 0) try { Library.savePos(c, transport.currentPosition, transport.duration) } catch (e: Exception) { CrashDiagnostics.record("Save playback position", e) } }
+    fun savePosNow() { val c = playing; if (c != null && c.type != "live" && transport.duration > 0) try { Library.savePos(c, if(playbackState==Player.STATE_ENDED) transport.duration else transport.currentPosition, transport.duration,episodeContext?.shuffled!=null) } catch (e: Exception) { CrashDiagnostics.record("Save playback position", e) } }
     var playerChannels by remember { mutableStateOf(false) }
     fun openPlayerChannels() {
         full = false
         playerChannels = true
         resetLiveNav()
     }
-    fun stopPlayback() { playerChannels=false; mediaHandoff.retire(focusDrain); focusPlayback=null; startingOnTexture=false; pendingPrepare=null; liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); okClient.dispatcher.cancelAll(); native.stop(); player.stop(); player.clearMediaItems(); playing=null; engine=preferredEngine; fallbackReason=null; full=false; playbackForbidden=false; playbackError=""; timedOut=false; resetLiveNav() }
+    fun stopPlayback() { onSuccessfulSource=null;transitionCancelled=true;changeStream=false;rollback=null;playerChannels=false; mediaHandoff.retire(focusDrain); focusPlayback=null; startingOnTexture=false; pendingPrepare=null; liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); SharedHttp.cancelPlayback(okClient); native.stop(); player.stop(); player.clearMediaItems(); playing=null; episodeContext=null; engine=preferredEngine; fallbackReason=null; full=false; playbackForbidden=false; playbackError=""; timedOut=false; resetLiveNav() }
     val latestSave by rememberUpdatedState(newValue={ savePosNow() })
     LaunchedEffect(wantsPlay,playbackState) {
         if(!wantsPlay || playbackState==Player.STATE_ENDED) latestSave()
@@ -865,7 +876,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
             pendingPrepare = null
             owner?.stopPlayback=null
             activeView[0]?.let { detachView(it) }
-            okClient.dispatcher.cancelAll()
+            SharedHttp.cancelPlayback(okClient)
             StreamStats.detach(player)
             player.release()
         }
@@ -884,7 +895,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
         if (playing != null) owner?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { owner?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
-    var onSuccessfulSource by remember { mutableStateOf<(() -> Unit)?>(null) }
+
     LaunchedEffect(playing,playbackState,playbackError,onSuccessfulSource) {
         val save=onSuccessfulSource ?: return@LaunchedEffect
         if(playbackState==Player.STATE_READY && playbackError.isEmpty() && vpnWait==null) {
@@ -895,12 +906,43 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
             }
         }
     }
-    var episodeContext by remember { mutableStateOf<EpisodePlaybackContext?>(null) }
-    fun play(requested: Channel, startOver:Boolean=false, position:Long?=null, exact:Boolean=false, focusConfig: FocusPlaybackConfig?=null, focusTransfer: Boolean=false, nextContext: EpisodePlaybackContext?=null) {
+
+    fun play(requested: Channel, startOver:Boolean=false, position:Long?=null, exact:Boolean=false, focusConfig: FocusPlaybackConfig?=null, focusTransfer: Boolean=false, nextContext: EpisodePlaybackContext?=null, switching:Boolean=false) {
         val visible = if(requested.type=="live") Store.visible("live") else emptyList()
-        val c = if(!exact && liveQuality.containsUrl(visible,requested.url)) liveQuality.preferred(requested, eligible(requested)) else requested
+        val c = if(requested.type=="live" && !exact && liveQuality.containsUrl(visible,requested.url)) liveQuality.preferred(requested, eligible(requested)) else requested
         if (c.type == "live" && c.url.isNotBlank() && Library.showRecentLive(liveQuality.key(c))) tick++
-        if(c.url.isNotBlank()) { if(c.type!="live") playerChannels=false; episodeContext=nextContext; homeMatch=null; if(c.type=="live" && playing?.let { liveQuality.sameSource(it, c) } == true && playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING) && playbackError.isEmpty() && !timedOut) { full=true; return }; onSuccessfulSource=null; savePosNow(); player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).build(); PlayerOptions.setSpeed(player, 1f); focusDrain=focusDrain || focusTransfer; focusPlayback=focusConfig; engine=focusConfig?.engine ?: preferredEngine; fallbackReason=null; allowRecovery=true; vpnWait=null; directAllowed=false; playing=c; playbackState=Player.STATE_IDLE; retryPlayback(position ?: if(startOver) 0L else null); Library.addRecent(c); if(c.type!="live") full=true } }
+        if(c.url.isBlank()) return
+        if(c.type=="live" && playing?.let { liveQuality.sameSource(it,c) }==true &&
+            playbackState in listOf(Player.STATE_READY,Player.STATE_BUFFERING) && playbackError.isEmpty()) { full=true;return }
+        if(c.type!="live") playerChannels=false
+        changeStream=false
+        transitionCancelled=false
+        if(!switching) {
+            rollback=null
+            switchAudio=null
+            switchText=null
+            PlayerOptions.setSpeed(player,1f)
+        }
+        homeMatch=null
+        savePosNow()
+        episodeContext=nextContext
+        onSuccessfulSource=if(nextContext?.filters?.remember==true && nextContext.details!=null)
+            ({rememberSource(ctx,nextContext.details.group,playbackKey(c))}) else null
+        player.trackSelectionParameters=player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).build()
+        focusDrain=focusDrain || focusTransfer || switching || playing!=null && c.type!="live"
+        focusPlayback=focusConfig
+        if(!switching) engine=focusConfig?.engine ?: preferredEngine
+        fallbackReason=null
+        allowRecovery=true
+        vpnWait=null
+        directAllowed=false
+        playing=c
+        playbackState=Player.STATE_IDLE
+        retryPlayback(position ?: if(startOver) 0L else null)
+        Library.addRecent(c)
+        if(c.type!="live") full=true
+    }
     fun suspendStream(c:Channel,location:String?=null) {
         val pos=if(c.type=="live") 0L else transport.currentPosition.takeIf { it>0 } ?: resumedFrom
         savePosNow()
@@ -1032,6 +1074,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
     val releases = rememberReleases(startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && trailerKey==null && !full, tab=="Settings")
     val canInspect = MovieProbe.foreground.value && playing==null && trailerKey==null && !full && VpnGuard.canProbe()
     LaunchedEffect(playbackState) {
+        if(playbackState==Player.STATE_ENDED) savePosNow()
         if (playbackState==Player.STATE_ENDED) playing?.takeIf { it.type=="movie" }?.let { Library.setWatched(it,true) }
     }
     LaunchedEffect(player,playing,engine) { val c = playing; if (c != null && c.type != "live") { while (true) { delay(15000); if (transport.isPlaying) savePosNow() } } }
@@ -1053,42 +1096,29 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
     var openItem by remember { mutableStateOf<Channel?>(null) }
     data class DetailOrigin(
         val tab: String, val movie: Channel?, val series: Channel?, val episodes: List<Channel>?,
-        val resume: Channel?, val query: String, val fromHome: Boolean
+        val resume: Channel?, val query: String, val fromHome: Boolean,val details:TitleDetails?
     )
     val detailTrail = remember { mutableStateListOf<DetailOrigin>() }
-    var pendingSeries by remember { mutableStateOf<Channel?>(null) }
+
     fun openRelated(item: Channel) {
-        if (pendingSeries != null) return
-        detailTrail.add(DetailOrigin(tab, movieDetails, openItem, episodes, resumeEpisode, query, homeDetailOrigin))
+
+        detailTrail.add(DetailOrigin(tab, movieDetails, openItem, episodes, resumeEpisode, query, homeDetailOrigin,embedded))
         if (detailTrail.size > 8) detailTrail.removeAt(0)
-        if (item.type == "movie") {
-            movieDetails = item
-        } else {
-            tab = "Series"
-            movieDetails = null
-            openItem = item
-            episodes = emptyList()
-            query = ""
-            resumeEpisode = null
-            homeDetailOrigin = false
-            pendingSeries = item
-        }
-    }
-    LaunchedEffect(pendingSeries) {
-        val item = pendingSeries ?: return@LaunchedEffect
-        val result = withContext(Dispatchers.IO) { runCatching { Store.client()?.episodes(item.seriesId).orEmpty() } }
-        if (pendingSeries == item) {
-            episodes = result.getOrDefault(emptyList())
-            pendingSeries = null
-            if (result.isFailure) status = "Could not load episodes"
-        }
+        val group=libraryGroup(item) ?: groupTitles(listOf(homeListing(item))).single()
+        val dest=if(group.listings.first().identity.type=="series") "Series" else "Movies"
+        catalogue.detail=null
+        tab=dest
+        movieDetails=null
+        episodes=null
+        catalogues.getValue(dest).detail=TitleDetails(group,group.listings.first())
     }
     fun closeDetails() {
-        pendingSeries = null
+
         if (movieDetails?.type == "episode") movieDetails = null
         else if (detailTrail.isNotEmpty()) {
             val origin = detailTrail.removeAt(detailTrail.lastIndex)
             tab = origin.tab
+            (catalogues[origin.tab] ?: otherCatalogue).detail=origin.details
             movieDetails = origin.movie
             openItem = origin.series
             episodes = origin.episodes
@@ -1497,7 +1527,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
     }
     val canVoiceSeek=playing?.type!="live" && (if(nativeActive) native.duration>0 else PlayerControls.canSeek(player,playing?.type))
     @Composable fun PlaybackVoiceControls() {
-        val voiceEpisodeList=episodes.orEmpty()
+        val voiceEpisodeList=remember(playing,episodeContext) { episodeContext?.details?.episodes?.values?.flatten()?.filter { it.seriesId==playing?.seriesId } ?: episodes.orEmpty() }
         val voiceEpisodeIndex=voiceEpisodeList.indexOfFirst{it.type=="episode" && it.url==playing?.url}
         val previousVoiceEpisode=if(voiceEpisodeIndex>0) voiceEpisodeList.getOrNull(voiceEpisodeIndex-1)?.takeIf{it.type=="episode"} else null
         val nextVoiceEpisode=if(voiceEpisodeIndex>=0) voiceEpisodeList.getOrNull(voiceEpisodeIndex+1)?.takeIf{it.type=="episode"} else null
@@ -1515,9 +1545,37 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
         playbackState==Player.STATE_ENDED && playbackError.isBlank() && !timedOut &&
             (it.type=="episode" || it.type=="addon" && it.streamId.startsWith("series:"))
     }
-    if (endedEpisode!=null) {
-        NextEpisodePrompt(endedEpisode,episodeContext,episodes.orEmpty()) { next,context ->
-            play(next,nextContext=context)
+    val activeVod=playing?.takeIf { it.type in listOf("movie","episode","addon") }
+    if(!full && changeStream) LaunchedEffect(Unit) { changeStream=false }
+    if(!full && endedEpisode!=null) LaunchedEffect(endedEpisode) { transitionCancelled=true }
+    if(endedEpisode!=null && full && !transitionCancelled && !changeStream && vpnWait==null) key(endedEpisode,episodeContext?.shuffled) {
+        EpisodeTransition(endedEpisode,episodeContext ?: EpisodePlaybackContext(filters=VodFilters.load(ctx)),
+            episodes.orEmpty(),cachePrefs.getBoolean("vod_autoplay",true),{transitionCancelled=true}) { next,session ->
+            if(canAdvanceEpisode(playing==endedEpisode,full,playbackState==Player.STATE_ENDED,transitionCancelled))
+                play(next,startOver=true,exact=true,nextContext=session)
+        }
+    }
+    if(changeStream && full && activeVod!=null) {
+        val current=activeVod
+        val session=episodeContext
+        val target=remember(current,session) {
+            session?.target ?: fallbackTarget(current,libraryGroup(current),episodes.orEmpty())
+        }
+        if(target==null) AlertDialog(onDismissRequest={changeStream=false},title={Text("Episode identity unavailable")},
+            text={Text("Open the exact episode from TV shows to find alternatives.")},
+            confirmButton={DetailCommand({changeStream=false}) { Text("Close") }})
+        else FindStreams(target,session?.filters ?: VodFilters.load(ctx),current,
+            if(playbackState!=Player.STATE_READY) "" else if(nativeActive) native.observation()?.description.orEmpty() else streamInfo,close={changeStream=false}) { replacement,f ->
+            val pos=replacementPosition(transport.currentPosition,rollback?.second,playbackError.isNotBlank() || timedOut)
+            rollback=Triple(current,pos,session)
+            switchAudio=if(nativeActive) native.tracks.firstOrNull { it.audio && it.selected }?.language else player.audioFormat?.language
+            switchText=if(nativeActive) native.tracks.firstOrNull { !it.audio && it.selected }?.language
+                else player.currentTracks.groups.firstNotNullOfOrNull { group ->
+                    if(group.type!=androidx.media3.common.C.TRACK_TYPE_TEXT) null
+                    else (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let { group.getTrackFormat(it).language }
+                }
+            val updated=(session ?: EpisodePlaybackContext()).copy(target=target,filters=f,choice=replacement)
+            play(target.bind(replacement.item),position=pos,exact=true,nextContext=updated,switching=true)
         }
     }
 
@@ -1669,7 +1727,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
         var controls by remember { mutableStateOf(true) }
         var interaction by remember { mutableStateOf(0) }
 
-        val dialogOpen=playbackMenu || playerDiagnostics || playerChannels || locations || showTracks || liveMenu!=null || focusSetup || focusWatch!=null || focusLink!=null || vpnWait!=null
+        val dialogOpen=changeStream || playbackMenu || playerDiagnostics || playerChannels || locations || showTracks || liveMenu!=null || focusSetup || focusWatch!=null || focusLink!=null || vpnWait!=null
         var focusLabel by remember { mutableStateOf("") }
         var lastControl by remember { mutableStateOf("play") }
         val iconFocus=remember { mutableMapOf<String,FocusRequester>() }
@@ -1703,7 +1761,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                 else -> { val handled = PlayerControls.mediaKey(transport, code, seekableNow, rep) { seekNote = it }; if (handled) { controls = true; interaction++ }; handled }
             }
         }
-        LaunchedEffect(controls,dialogOpen,PlayerOptions.minimalControls) { if(!dialogOpen){ delay(200); runCatching { if (controls) { val target=if(seekMode && seekableNow) seekFocus else if(PlayerOptions.minimalControls && lastControl !in listOf("play","options","close")) exitFocus else iconFocus[lastControl] ?: exitFocus; runCatching{target.requestFocus()}.onFailure{runCatching{exitFocus.requestFocus()}} } else rootFocus.requestFocus() } } }
+        LaunchedEffect(controls,dialogOpen,PlayerOptions.minimalControls) { if(!dialogOpen){ delay(200); runCatching { if (controls) { val target=if(seekMode && seekableNow) seekFocus else if(PlayerOptions.minimalControls && lastControl !in listOf("play","streams","options","close")) exitFocus else iconFocus[lastControl] ?: exitFocus; runCatching{target.requestFocus()}.onFailure{runCatching{exitFocus.requestFocus()}} } else rootFocus.requestFocus() } } }
 
         LaunchedEffect(interaction,controls,playbackError,timedOut,playbackState,wantsPlay,dialogOpen) {
             if(controls && wantsPlay && !dialogOpen && playbackError.isEmpty() && !timedOut && playbackState==Player.STATE_READY) {delay(6500);controls=false}
@@ -1756,6 +1814,14 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                 if(showOverlay) Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(12.dp),tint=Theme.base.copy(alpha=.90f))
                     .padding(horizontal=8.dp,vertical=5.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                     PlaybackStatus()
+                    if(episodeContext?.shuffled!=null) DetailCommand({episodeContext=episodeContext?.copy(shuffled=null)},selected=true) {
+                        Text("Shuffle mode · Return to sequential")
+                    }
+                    val oldStream=rollback
+                    if(oldStream!=null && vpnWait==null && (playbackError.isNotEmpty() || timedOut)) DetailActions {
+                        DetailCommand({rollback=null;play(oldStream.first,position=oldStream.second,exact=true,nextContext=oldStream.third,switching=true)}) { Text("Previous stream") }
+                        DetailCommand({changeStream=true}) { Text("Find streams") }
+                    }
                     val channel=playing
                     val live=channel?.type=="live"
                     if(live && channel!=null) Text("Now: ${liveNow(channel)?.title ?: "No guide data"} · Next: ${Epg.next(channel)?.title ?: "-"}",
@@ -1774,6 +1840,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                             MediaIcon("channels",Icons.Filled.List,"Channel Lists"){openPlayerChannels()}
                             MediaIcon("quality",Icons.Filled.HighQuality,"Choose quality"){channel?.let{liveMenu=LiveChannelMenu(it,LiveChannelPage.Quality,true)}}
                         }
+                        if(!live && activeVod!=null) MediaIcon("streams",Icons.Filled.SwapHoriz,"Change stream"){changeStream=true}
                         if(!minimal) MediaIcon("football",Icons.Filled.SportsSoccer,"Football Focus"){focusSetup=true}
                     }
                     @Composable fun SecondaryIcons() {
@@ -1801,7 +1868,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
         val tvLayout=isTelevision(ctx)
         val wide=tvLayout || maxWidth>=720.dp
         @Composable fun LiveSwitch(recentFocus: Modifier = Modifier) { Row(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalAlignment=Alignment.CenterVertically) { BrowseChip(modifier=recentFocus,selected=liveRecent,onClick={liveRecent=true},label={Text("Continue Watching")}); BrowseChip(selected=!guideMode && !liveRecent,onClick={liveRecent=false;guideMode=false},label={Text("Channels")}); BrowseChip(selected=guideMode && !liveRecent,onClick={liveRecent=false;guideMode=true},label={Text("Guide")}) } }
-        fun select(t:String) { openSportsMyTeams=false; catalogue.detail=null; catalogues[t]?.detail=null; returnHomeFromCatalogue=false; homeMatch=null; detailTrail.clear(); pendingSeries=null; if(t=="Live TV") liveRecent=true; homeDetailOrigin=false; resumeEpisode=null; movieDetails=null; tab=t; episodes=null; query=""; category=null; more=false }
+        fun select(t:String) { openSportsMyTeams=false; catalogue.detail=null; catalogues[t]?.detail=null; returnHomeFromCatalogue=false; homeMatch=null; detailTrail.clear();  if(t=="Live TV") liveRecent=true; homeDetailOrigin=false; resumeEpisode=null; movieDetails=null; tab=t; episodes=null; query=""; category=null; more=false }
         val artworkBrowse=embedded==null && tvLayout && tab in listOf("Movies","Series") && movieDetails==null && episodes==null
         var addonBrowsing by remember(tab) { mutableStateOf(true) }
         val detailChannel=movieDetails ?: openItem.takeIf{tab=="Series" && episodes!=null}
@@ -1953,6 +2020,12 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                     }
                     Text("Prefers the selected language when a matching audio track is available. You can still choose a different track during playback.",color=muted)
                     QualitySettings()
+                    ScanningSettings()
+                    var autoNext by remember { mutableStateOf(cachePrefs.getBoolean("vod_autoplay",true)) }
+                    SettingsCheckRow("Autoplay next episode after 10 seconds",autoNext) {
+                        autoNext=it
+                        cachePrefs.edit().putBoolean("vod_autoplay",it).apply()
+                    }
                     Text("Playback compatibility", style=MaterialTheme.typography.titleLarge, color=blue)
                      Text("Network client",color=muted)
                     Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -2198,7 +2271,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                 HomeScreen(Store.state.channels.size, remember(liveIndex,movieState.byId,seriesState.byId){
                     liveIndex.recent.distinctBy { if(it.type=="live") liveQuality.key(it) else libraryGroup(it) ?: watchTitleKey(it) }
                 }, if (!showContinue) emptyList() else remember(tick,playing,Library.progressRevision.intValue,movieState.byId,seriesState.byId){
-                    Library.progress().filter { it.showOnHome() }.sortedByDescending { it.ts }.distinctBy { libraryGroup(it.item) ?: watchTitleKey(it.item) }
+                    Library.continuing().filter { it.showOnHome() }.sortedByDescending { it.ts }.distinctBy { libraryGroup(it.item) ?: watchTitleKey(it.item) }
                 }, remember(watch,movieState.byId,seriesState.byId) {
                     watch.distinctBy { libraryGroup(it) ?: Library.id(it) }.map { c ->
                         libraryGroup(c)?.let { it.card(it.listings.first()) } ?: c
@@ -2275,7 +2348,13 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                 if(tab=="Home" && watch.isNotEmpty()) { Text("Watchlist",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold); androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(watch) { c -> Box(Modifier.width(120.dp)) { MediaCard(c,true) { select(if(c.type=="series") "Series" else "Movies"); category="＋" } } } } } }
                 if(!artworkBrowse) Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) { if(tab!="Home" && !(tvLayout && tab in listOf("Movies","Series"))) Text(navLabel(tab), style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold); Spacer(Modifier.weight(1f)); IconButton(onClick={searchOpen=!searchOpen; if(!searchOpen) query=""}) { Icon(if(searchOpen) Icons.Filled.Close else Icons.Filled.Search, contentDescription=if(searchOpen) "Close search" else "Search", tint=blue) }; if(tab in listOf("Movies","Series") && episodes==null) IconButton(onClick={groupType=if(tab=="Movies") "movie" else "series";groupQuery="";groupReturn=tab;tab="Manage Groups"}) { Icon(Icons.Filled.Settings,contentDescription="Manage groups",tint=blue) } }
                 if(searchOpen && !artworkBrowse) ProviderField(query,{query=it},"Search channels and titles")
-                fun open(c:Channel) { if(c.type=="movie" || c.type=="episode") movieDetails=c else if(c.type=="series") scope.launch { resumeEpisode=null;openItem=c; try { episodes=withContext(Dispatchers.IO){Store.client()?.episodes(c.seriesId).orEmpty()} } catch(e:Exception){status="Could not load episodes"} } else play(c) }
+                fun open(c:Channel) {
+                    when(c.type) {
+                        "movie","series","stremio" -> openRelated(c)
+                        "episode" -> movieDetails=c
+                        else -> play(c)
+                    }
+                }
                 if(episodes==null && (tab=="Movies" || tab=="Series")) {
                     val kind=if(tab=="Movies") "movie" else "series"
                     key(kind) { CatalogueGrid(catalogue,catalogueIndex,kind,if(kind=="movie") movieCatalogue else visibleSeries,
@@ -2292,53 +2371,6 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                 if(tab=="Live TV") LiveSwitch()
                 if(tab=="Live TV" && episodes==null) OutlinedButton(onClick={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"}) { Text("⚙  Manage groups") }
                 val episodeList = androidx.compose.foundation.lazy.rememberLazyListState()
-                val seasonsFocus = remember { FocusRequester() }
-                var detailsSeriesInfo by remember(openItem) { mutableStateOf<Map<String,String>>(emptyMap()) }
-                var detailsSeriesTrailer by remember(openItem) { mutableStateOf("") }
-                var showEpisodes by remember(openItem) { mutableStateOf(true) }
-                @Composable fun SeriesHeader(s: Channel) {
-                    var streamingDialog by remember(s) { mutableStateOf(false) }
-                    var seriesRating by remember(s) { mutableStateOf<Rating?>(null) }
-                    var seriesInfo by remember(s) { mutableStateOf<Map<String,String>>(emptyMap()) }
-                    var fallbackArt by remember(s) { mutableStateOf("") }
-                    LaunchedEffect(s) { if(Ratings.enabled) seriesRating = withContext(Dispatchers.IO) { runCatching { Ratings.lookup(s.name,true) }.getOrNull() } }
-                    LaunchedEffect(s) {
-                        seriesInfo=withContext(Dispatchers.IO){runCatching{Store.client()?.seriesInfo(s.seriesId).orEmpty()}.getOrDefault(emptyMap())}
-                        if(!seriesInfo["backdrop"].orEmpty().startsWith("http")) fallbackArt=withContext(Dispatchers.IO){Ratings.backdrop(s.name,true)}
-                    }
-                    val providerTrailer = extractYoutubeId(seriesInfo["youtube_trailer"].orEmpty())
-                    val seriesTrailer = seriesRating?.trailer.orEmpty().ifBlank { providerTrailer }
-                    val poster=s.logo.takeIf{it.startsWith("http")} ?: seriesInfo["cover"].orEmpty()
-                    val backdrop=seriesInfo["backdrop"].orEmpty().takeIf{it.startsWith("http")} ?: fallbackArt
-                    SideEffect {
-                        detailArt=backdrop.takeIf{it.startsWith("http")} ?: poster
-                        detailsSeriesInfo=seriesInfo
-                        detailsSeriesTrailer=seriesTrailer
-                    }
-                    DetailActions {
-                        DetailCommand({closeDetails()}) { Text(if(detailTrail.isNotEmpty()) "‹ Back" else if(homeDetailOrigin) "Back to Home" else "Back to TV shows") }
-                        DetailCommand({fav=if(s.name in fav)fav-s.name else fav+s.name;prefs.edit().putStringSet("names",fav).apply()}){Text(if(s.name in fav) "★ Favourited" else "☆ Favourite")}
-                        DetailCommand({Library.toggleWatch(s);watch=Library.watch()}){Text(if(Library.inWatch(watch,s)) "✓ Watchlist" else "＋ Watchlist")}
-                        seriesTrailer.takeIf{ youtubeKey.matches(it) }?.let{k->DetailCommand({trailerKey=k to s.name}){Text("▶ Trailer")}}
-                    }
-                    val meta=listOf(detailsYear(seriesInfo["releaseDate"].orEmpty()),detailsScore(seriesRating?.imdb.orEmpty()).takeIf{it.isNotBlank()}?.let{"IMDb $it"}.orEmpty(),detailsScore(seriesRating?.tmdb.orEmpty()).takeIf{it.isNotBlank()}?.let{"TMDB $it"}.orEmpty()).filter{it.isNotBlank()}.joinToString(" · ")
-                    val artKey="title|"+s.type+"|"+s.name+"|"+s.releaseYear
-                    val chosen=selectedArtwork(artKey)
-                    AiAction(AiTask.TV,artKey,selected=chosen) {
-                        movieLookup(s.name,detailsYear(seriesInfo["releaseDate"].orEmpty().ifBlank { s.releaseYear.orEmpty() }),true)
-                    }
-                    DetailArtworkPanel(cleanPosterTitle(s.name),poster,backdrop,80.dp,metadata=meta,chosen=chosen.value) {
-                        DetailActions {
-                            resumeEpisode?.takeIf{it.seriesId==s.seriesId}?.let { ep -> DetailCommand({play(ep);full=true}){Text("Resume "+ep.name+" · "+fmtTime(Library.resumeFrom(ep)))} }
-                            DetailCommand({streamingDialog=true}){Text("Where to watch")}
-                        }
-                        seriesInfo["genre"]?.takeIf{it.isNotBlank()}?.let{Text(it,color=Theme.accent,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)}
-                        DetailSynopsis(seriesInfo["plot"].orEmpty().ifBlank{seriesRating?.overview.orEmpty()}.ifBlank{s.plot}.ifBlank{"Synopsis unavailable."})
-                    }
-                    if(streamingDialog) AlertDialog(onDismissRequest={streamingDialog=false},modifier=if(tvLayout) Modifier.fillMaxWidth(0.78f).widthIn(max=720.dp) else Modifier,properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=!tvLayout),containerColor=Color(0xFF142333),title={Text("Where to watch")},text={
-                        Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())) { WhereToWatchCard(s.name,series=true,initiallyExpanded=true) }
-                    },confirmButton={TextButton(onClick={streamingDialog=false}){Text("Close")}})
-                }
                 val categories=remember(list,tick){ val present=list.map{it.group}.toSet(); Store.allGroups("live").filter{it in present} }
                 if(episodes==null && tab=="Live TV") {
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -2348,34 +2380,14 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                         categories.forEach { g -> FilterChip(selected=category==g,onClick={category=g},label={Text(g.ifBlank{"Uncategorised"})}) }
                     }
                 }
-                var seasonFilter by remember(episodes) { mutableStateOf<String?>(null) }
-                val shown=if(episodes!=null) list.filter { seasonFilter==null || it.name.startsWith("S${seasonFilter}E") } else if(category=="★") list.filter{if(it.type=="live") isLiveFavourite(it) else it.name in fav} else if(category==null || category !in categories) list else list.filter{it.group==category}
+                val shown=if(category=="★") list.filter{if(it.type=="live") isLiveFavourite(it) else it.name in fav} else if(category==null || category !in categories) list else list.filter{it.group==category}
 
-                if (episodes != null) {
-                    LaunchedEffect(openItem) { episodeList.scrollToItem(0) }
-                } else Text("${shown.size} results",color=muted,style=MaterialTheme.typography.labelSmall)
+                Text("${shown.size} results",color=muted,style=MaterialTheme.typography.labelSmall)
                 if(tab=="Home") {
 
                     LazyVerticalGrid(columns=GridCells.Adaptive(155.dp),modifier=Modifier.weight(1f),contentPadding=PaddingValues(vertical=6.dp)) { items(shown){c->MediaCard(c,false){open(c)}} }
                 } else LazyColumn(Modifier.weight(1f), state = episodeList) {
-                    if (episodes != null) {
-                        item { openItem?.let { s -> Column { SeriesHeader(s) } } }
-                        item { DetailActions { Text("Episodes",style=MaterialTheme.typography.titleMedium); DetailCommand({showEpisodes=!showEpisodes}){Text(if(showEpisodes) "Hide" else "Show")} } }
-                        if(showEpisodes) {
-                            item { DetailActions { DetailCommand({seasonFilter=null},modifier=Modifier.focusRequester(seasonsFocus),selected=seasonFilter==null){Text("All seasons")}; list.mapNotNull { Regex("""^S(\d+)E""").find(it.name)?.groupValues?.get(1) }.distinct().forEach { n -> DetailCommand({seasonFilter=n},selected=seasonFilter==n){Text("Season $n")} } } }
-                            if (pendingSeries != null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                            else if (shown.isEmpty()) item { Text("No matching episodes", color = muted) }
-                            else item {
-                                val progress=remember(shown,Library.progressRevision.intValue){Library.progress()}
-                                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                                    items(shown) { c ->
-                                        DetailEpisodeCard(episodeNumber(c.name)?.label() ?: "Episode", c.name.replace(episodePrefix,""),c.logo,detailsRuntime(c.episodeRuntime.orEmpty()),progress.firstOrNull{it.item.name==c.name && it.item.seriesId==c.seriesId}){open(c)}
-                                    }
-                                }
-                            }
-                        }
-                        item { openItem?.let { s -> DiscoveryRows(s,detailsSeriesInfo["cast"].orEmpty(),detailsSeriesTrailer,{id,name->trailerKey=id to name},::openRelated,providerDirector=detailsSeriesInfo["director"].orEmpty(),trailerInHeader=youtubeKey.matches(detailsSeriesTrailer)) } }
-                    } else items(shown) { c ->
+                    items(shown) { c ->
                         Tile(c.name + if(tab=="Live TV") "  |  ${liveNow(c)?.title ?: "No guide data"}" else "") { open(c) }
                     }
                 }
@@ -2391,19 +2403,23 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                     "CatalogueDetails" -> embedded?.let { details ->
                         UnifiedDetails(details,playing==null && trailerKey==null && !full,streamAgent,close={
                             catalogue.detail=null
-                            if(returnHomeFromCatalogue) { returnHomeFromCatalogue=false; tab="Home" }
-                        },artwork={addonArt=it},changed={watch=Library.watch()},openRelated={
-                            catalogue.detail=null
-                            openRelated(it)
-                        },video={id,name->trailerKey=id to name}) { item,pos,success ->
+                            if(detailTrail.isNotEmpty()) closeDetails()
+                            else if(returnHomeFromCatalogue) { returnHomeFromCatalogue=false; tab="Home" }
+                        },artwork={addonArt=it},changed={watch=Library.watch()},openRelated=::openRelated,video={id,name->trailerKey=id to name}) { item,pos,session ->
                             addonOrigin=null
-                            play(item,position=pos,nextContext=EpisodePlaybackContext(details=details))
-                            onSuccessfulSource=success
+                            play(item,position=pos,nextContext=session)
                         }
                     }
                     "MovieDetails" -> {
                         val movie = movieDetails!!
-                        key(movie) { MovieDetailsScreen(movie, ::closeDetails, { play(movie); full=true }, { watch = Library.watch() }, { k -> trailerKey = k to movie.name }, onArtworkChanged={detailArt=it},openTitle=::openRelated, playVideo={id,name -> trailerKey=id to name}, canInspect=canInspect, agent=streamAgent, onStartOver={play(movie,true);full=true}) }
+                        if(movie.type=="movie") {
+                            val details=remember(movie) {
+                                val group=libraryGroup(movie) ?: groupTitles(listOf(Listing(movie))).single()
+                                TitleDetails(group,group.listings.first())
+                            }
+                            UnifiedDetails(details,playing==null,streamAgent,::closeDetails,{detailArt=it},{watch=Library.watch()},::openRelated,
+                                {id,name->trailerKey=id to name}) { item,pos,session -> play(item,position=pos,nextContext=session) }
+                        } else key(movie) { MovieDetailsScreen(movie, ::closeDetails, { play(movie); full=true }, { watch = Library.watch() }, { k -> trailerKey = k to movie.name }, onArtworkChanged={detailArt=it},openTitle=::openRelated, playVideo={id,name -> trailerKey=id to name}, canInspect=canInspect, agent=streamAgent, onStartOver={play(movie,true);full=true}) }
                     }
                     "Settings" -> appSettings()
                     "Sports Centre" -> SportsCentre(remember(tick) { Store.visible("live") }, startInMyTeams = openSportsMyTeams, picker = sportsPicker, setPicker = { sportsPicker=it }, onFootballFocus = { focusSetup = true }) { play(it) }
@@ -2451,7 +2467,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                             catalogue.detail=it
                         }
                     } }
-                    "Add-ons" -> StremioScreen(addonBrowseState, {addonBrowsing=it}, { watch = Library.watch() }, stremioOpen, { stremioOpen = null }, onPlaybackOrigin={addonOrigin=it},onArtworkChanged={art,isDetails->addonArt=art;addonDetail=isDetails},openRelated=::openRelated) { item,meta -> play(item,nextContext=EpisodePlaybackContext(meta=meta)); full = true }
+                    "Add-ons" -> StremioScreen(addonBrowseState, {addonBrowsing=it}, { watch = Library.watch() }, stremioOpen, { stremioOpen = null }, onPlaybackOrigin={addonOrigin=it},onArtworkChanged={art,isDetails->addonArt=art;addonDetail=isDetails},openRelated=::openRelated,resolve=::libraryGroup) { item,pos,session -> play(item,position=pos,nextContext=session); full = true }
                     "Recordings" -> Text("Recording support is planned for a future build.")
                     else -> browsePane()
                 }
@@ -2642,7 +2658,7 @@ private fun NativeVideo(native:NativePlayback) {
     }
 }
 
-private class NativePlayback(private val context: android.content.Context): PlaybackTransport {
+private class NativePlayback(private val context: android.content.Context,private val handoff:MediaHandoff): PlaybackTransport {
     private var media: android.media.MediaPlayer? = null
     private var view: android.view.SurfaceView? = null
     private var ready = false
@@ -2793,7 +2809,7 @@ private class NativePlayback(private val context: android.content.Context): Play
         tracks=emptyList(); caption=""; captionIndex=-1; captionEnd=Long.MAX_VALUE
         rejectedAudio.clear(); nativeAudioIndex=-1; audioRejected=false; lastAudioAttempt=null
         preparedMs=null; startup=StartupTiming(); audioChecks=0; resolution=null; videoRatio=0f; audioMime=null; videoMime=null; muted=false
-        val old=media; media=null; ready=false; state=null; bufferPercent=null;buffering=false; runCatching { old?.release() } }
+        val old=media; media=null; ready=false; state=null; bufferPercent=null;buffering=false; if(old!=null) handoff.releaseNative { runCatching { old.release() } } }
     override val currentPosition:Long get() = if(ready) runCatching { media?.currentPosition?.toLong() }.getOrNull() ?: 0L else 0L
     override val duration:Long get() = if(ready) runCatching { media?.duration?.toLong() }.getOrNull() ?: 0L else 0L
     override val isPlaying:Boolean get() = ready && runCatching { media?.isPlaying==true }.getOrDefault(false)
@@ -2810,7 +2826,7 @@ private class NativePlayback(private val context: android.content.Context): Play
     }
     override fun play() { if(!desired) toggle() }
     override fun pause() { if(desired) toggle() }
-    fun open(url:String,agent:String,silent:Boolean,language:String,start:Long,autoplay:Boolean,onState:(Int,Boolean)->Unit,onError:(String)->Unit) {
+    fun open(url:String,agent:String,silent:Boolean,language:String,start:Long,autoplay:Boolean,onState:(Int,Boolean)->Unit,onError:(String)->Unit,textLanguage:String?=null) {
         stop()
         val p=android.media.MediaPlayer()
         media=p; desired=autoplay; state=onState;buffering=true
@@ -2845,6 +2861,7 @@ private class NativePlayback(private val context: android.content.Context): Play
                     refreshTracks(p)
                     if(audioRejected) recoverNativeTrack()
                     else preferredSound(tracks,language)?.takeUnless { it.selected }?.let { select(it) }
+                    if(textLanguage!=null) tracks.firstOrNull { !it.audio && it.readable && it.language==textLanguage }?.let { select(it) }
                     nextAudioCheck=nowMs()+1500L
                     if(start>0 && start<duration) {
                         startup.seeking(nowMs())

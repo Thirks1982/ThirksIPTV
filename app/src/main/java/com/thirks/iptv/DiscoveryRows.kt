@@ -57,11 +57,11 @@ private fun Artwork(url: String, label: String, modifier: Modifier, shape: Shape
 internal fun Highlight(modifier: Modifier, action: () -> Unit, content: @Composable (Color, Color) -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val tv=isTelevision(LocalContext.current)
-    val surface by animateColorAsState(if (focused) pearl else if(Theme.midnight) Theme.panel else Color(0x40121E31), label = "Card focus")
+    val surface by animateColorAsState(if(Theme.midnight) Color.Transparent else if (focused) pearl else Color(0x40121E31), label = "Card focus")
     Box(modifier.onFocusChanged { focused = it.isFocused }.focusLift(focused && !tv, 1.015f).clip(rounded).background(surface)
-        .border(if (focused) 2.dp else 1.dp, if (focused) Color.White else Color(0x24FFFFFF), rounded)
+        .border(if (focused) 2.dp else 1.dp, if (focused) Theme.focusOutline else if(Theme.midnight) Color.Transparent else Color(0x24FFFFFF), rounded)
         .clickable(onClick = action).padding(if(tv) 3.dp else 6.dp)) {
-        content(if (focused) ink else pearl, if (focused) Color(0xFF425069) else secondaryText)
+        content(if (focused && !Theme.midnight) ink else pearl, if (focused && !Theme.midnight) Color(0xFF425069) else secondaryText)
     }
 }
 
@@ -211,15 +211,15 @@ internal fun DiscoveryRows(
             Heading("Cast & Crew")
             LazyRow(horizontalArrangement = Arrangement.spacedBy(if(tv) 4.dp else 8.dp)) {
                 if(directors.isEmpty()) items(fallbackDirectors) { name ->
-                    Row(Modifier.width(if(tv) (130*Theme.tvScale).dp else 198.dp).clip(rounded).background(Theme.panel).padding(4.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Artwork("",name,Modifier.size(if(tv) 34.dp else 48.dp),CircleShape)
+                    Row(Modifier.width(if(tv) ((if(channel.type=="series") 176 else 222)*Theme.tvScale).dp else 208.dp).clip(rounded).background(Theme.panel).padding(4.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Artwork("",name,Modifier.size(if(tv) 58.dp else 56.dp),CircleShape)
                         Caption(name,"Director",pearl,secondaryText)
                     }
                 }
                 items((directors+data.cast).distinctBy{it.id to it.role},key={it.id.toString()+":"+it.role}) { person ->
-                    Highlight(Modifier.width(if(tv) (130*Theme.tvScale).dp else 198.dp), { actor = person }) { primary, secondary ->
+                    Highlight(Modifier.width(if(tv) ((if(channel.type=="series") 176 else 222)*Theme.tvScale).dp else 208.dp), { actor = person }) { primary, secondary ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Artwork(person.photo, person.name, Modifier.size(if(tv) (34*Theme.tvScale).dp else 48.dp), CircleShape)
+                            Artwork(person.photo, person.name, Modifier.size(if(tv) (58*Theme.tvScale).dp else 56.dp), CircleShape)
                             Caption(person.name, person.role, primary, secondary)
                         }
                     }
@@ -229,17 +229,26 @@ internal fun DiscoveryRows(
                 Text(providerCast,color=pearl,style=MaterialTheme.typography.bodySmall)
             }
         }
-        key(channel.tmdbId,channel.streamId) {
-            VideoFilter(VideoGroup.Entertainment,listOf(Ratings.clean(channel.name).first),videoSeason)
+        val youtube=LocalYouTube.current
+        val cached by produceState(emptyList<YouTubeVideo>(),youtube?.videos,youtube?.options,videoSeason,youtube?.enabled,youtube?.ready) {
+            if(youtube==null || !youtube.ready || !youtube.enabled) { value=emptyList();return@produceState }
+            val ids=youtube.options.channels.filter { it.enabled && it.group==VideoGroup.Entertainment }.map { it.id }.toSet()
+            val uploads=youtube.videos
+            value=withContext(Dispatchers.Default) {
+                val terms=listOf(Ratings.clean(channel.name).first)
+                uploads.filter { it.channel in ids && matchesVideo(it.title,terms,videoSeason,false) && it.current(System.currentTimeMillis()) && it.region==videoRegion() }
+                    .sortedByDescending { it.published }.distinctBy { it.id }
+            }
         }
         val allVideos = data.videos + if (youtubeKey.matches(trailer) && data.videos.none { it.key == trailer })
             listOf(Extra(trailer, "Trailer", "Trailer")) else emptyList()
         val videos=if(trailerInHeader && allVideos.size==1 && allVideos.single().key==trailer) emptyList() else allVideos
-        if (videos.isNotEmpty()) {
+        val extras=cached.filterNot { it.id==trailer || allVideos.any { v -> v.key==it.id } }
+        if (videos.isNotEmpty() || extras.isNotEmpty()) {
             Heading("Videos")
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(videos, key = { it.key }) { video ->
-                    Highlight(Modifier.width(if(tv) (118*Theme.tvScale).dp else 210.dp), { playVideo(video.key, video.title) }) { primary, secondary ->
+            val leading:androidx.compose.foundation.lazy.LazyListScope.()->Unit={
+                items(videos.distinctBy { it.key }, key = { it.key }) { video ->
+                    Highlight(Modifier.width(if(tv) (216*Theme.tvScale).dp else 210.dp), { playVideo(video.key, video.title) }) { primary, secondary ->
                         Column {
                             Box(contentAlignment = Alignment.Center) {
                                 Artwork("https://i.ytimg.com/vi/" + video.key + "/mqdefault.jpg", "",
@@ -252,6 +261,8 @@ internal fun DiscoveryRows(
                     }
                 }
             }
+            if(extras.isEmpty()) LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp),content=leading)
+            else VideoRow(extras,false,true,leading)
         }
         if (data.titles.isNotEmpty()) Posters("Recommendations", data.titles, ::select,compact=tv)
         else Posters("More in " + channel.group, related, ::select,compact=tv)

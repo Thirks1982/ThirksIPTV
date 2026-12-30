@@ -43,7 +43,7 @@ internal fun libraryCards(watch:List<Channel>,history:List<WatchProgress>,movies
     val filmIds=movies.byId
     val showIds=shows.byId
     val cards by produceState<List<LibraryCard>?>(null,HomeInputKey(filmIds),HomeInputKey(showIds),watch,Library.progressRevision.intValue) {
-        value=withContext(Dispatchers.Default) { libraryCards(watch,Library.progress(),filmIds,showIds) }
+        value=withContext(Dispatchers.Default) { libraryCards(watch,Library.continuing(),filmIds,showIds) }
     }
     Text("My Library · Continue Watching and Watchlist")
     val rows=cards ?: return

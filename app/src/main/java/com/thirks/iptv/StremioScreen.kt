@@ -64,7 +64,7 @@ private fun typeLabel(t: String) = when (t) { "movie" -> "Movies"; "series" -> "
 /** A Stremio title stored as a Channel so it can live in the same watchlist as your Xtream movies and series. */
 internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group = m.type, logo = m.poster, type = "stremio", streamId = m.id, plot = m.description, rating = m.rating, imdbId=m.imdbId, tmdbId=m.tmdbId, releaseYear=m.year.take(4))
 
-@Composable internal fun StremioScreen(browse:TvBrowseState, onBrowsing:(Boolean)->Unit, onWatchChanged: () -> Unit = {}, initial: Channel? = null, onInitialConsumed: () -> Unit = {}, onPlaybackOrigin: (Channel) -> Unit = {}, onArtworkChanged: (String,Boolean) -> Unit = {_,_->}, openRelated:(Channel)->Unit={}, play: (Channel,StMeta?) -> Unit) {
+@Composable internal fun StremioScreen(browse:TvBrowseState, onBrowsing:(Boolean)->Unit, onWatchChanged: () -> Unit = {}, initial: Channel? = null, onInitialConsumed: () -> Unit = {}, onPlaybackOrigin: (Channel) -> Unit = {}, onArtworkChanged: (String,Boolean) -> Unit = {_,_->}, openRelated:(Channel)->Unit={}, resolve:(Channel)->TitleGroup?={null},play: (Channel,Long?,EpisodePlaybackContext) -> Unit) {
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
     remember(ctx) { Stremio.initHiding(ctx) }   // synchronous, so hidden and reordered catalogues apply from the first frame
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }
@@ -87,15 +87,11 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
     var detail by remember { mutableStateOf<StMeta?>(null) }
     var showWatch by remember { mutableStateOf(tv && browse.category=="watch") }
     val watchMetas = remember(showWatch, detail) { Library.watch().filter { it.type == "stremio" }.map { StMeta(it.streamId, it.group, it.name, poster = it.logo, description = it.plot, rating = it.rating) } }
-    var picked by remember { mutableStateOf<String?>(null) }
-    var pickedId by remember { mutableStateOf("") }
-    var pickedType by remember { mutableStateOf("") }
-    var detailRequest by remember { mutableStateOf(0) }
     var pageRequest by remember { mutableStateOf(0) }
     var offset by remember { mutableStateOf(0) }
     var ended by remember { mutableStateOf(false) }
     var refresh by remember { mutableStateOf(0) }
-    var found by remember { mutableStateOf<Pair<List<StSource>, Int>?>(null) }
+
 
     LaunchedEffect(cat, active, searchCats, showWatch,refresh) {
         pageRequest++
@@ -115,17 +111,12 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
     }
     fun open(m: StMeta) {
         detail = m
-        val request = ++detailRequest
-        scope.launch {
-            val full = withContext(Dispatchers.IO) { runCatching { Stremio.fullMeta(m, addons, cat?.addonUrl) }.getOrNull() }
-            if (full != null && request == detailRequest && detail?.id == m.id && detail?.type == m.type) detail = full
-        }
     }
     // Opened from the Home watchlist: jump straight to that title's page once the add-ons have loaded.
     LaunchedEffect(initial, addons) {
         val c = initial
         if (c != null && !loadingAddons) {
-            tab = "Discover"; picked=null
+            tab = "Discover"
             val kind=if(c.type=="addon") c.streamId.substringBefore(':') else c.group
             val id=if(c.type=="addon") c.streamId.substringAfter(':') else c.streamId
             val parent=if(kind=="series") id.substringBefore(':') else id
@@ -134,30 +125,13 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
             onInitialConsumed()
         }
     }
-    fun openStreams(type: String, id: String, title: String) {
-        pickedId = id; pickedType = type; picked = title; found = null
-    }
-    LaunchedEffect(picked, pickedId, pickedType, addons, tab) {
-        if (picked == null || tab != "Discover") return@LaunchedEffect
-        found = null
-        val result = runCatching { Stremio.streams(pickedType, pickedId, addons) }
-        result.onFailure { if (it is CancellationException) throw it }
-        found = result.getOrDefault(emptyList<StSource>() to 0)
-    }
-    BackHandler(enabled = tab == "Discover" && (picked != null || detail != null)) { if (picked != null) picked = null else detail=null }
-
-    val artworkBrowse=isTelevision(ctx) && tab=="Discover" && detail==null && picked==null
-    val artworkDetail=isTelevision(ctx) && tab=="Discover" && detail!=null
-    val detailMeta=detail
-    var detailArt by remember(detailMeta?.id,detailMeta?.type){mutableStateOf("")}
-    LaunchedEffect(artworkDetail,detailMeta?.id,detailMeta?.type,detailMeta?.background,detailMeta?.poster){
-        val m=detailMeta ?: return@LaunchedEffect
-        if(artworkDetail) detailArt=m.background.takeIf{it.startsWith("http")} ?: withContext(Dispatchers.IO){runCatching{Ratings.backdrop(m.name,m.type=="series")}.getOrDefault("")}.ifBlank{m.poster}
-    }
+    val artworkBrowse=tv && tab=="Discover" && detail==null
+    val artworkDetail=tv && tab=="Discover" && detail!=null
+    var detailArt by remember(detail) { mutableStateOf("") }
     val displayed=if(showWatch) watchMetas else metas
     SideEffect {
         onBrowsing(artworkBrowse)
-        onArtworkChanged(if(artworkDetail) detailArt.ifBlank { detailMeta?.background.orEmpty().ifBlank { detailMeta?.poster.orEmpty() } } else "",artworkDetail)
+        onArtworkChanged(if(artworkDetail) detailArt.ifBlank { detail?.poster.orEmpty() } else "",artworkDetail)
     }
     if (artworkBrowse) {
         fun change(value:String="", watch:Boolean=false) {
@@ -236,123 +210,18 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
                     TextButton(onClick = { Stremio.clearCatalogues();rev++;refresh++ }) { Text("Refresh add-ons") }
                 }
             }
-            picked != null -> Column(Modifier.fillMaxSize()) {
-                TextButton(onClick = { picked = null }) { Text("‹ Back") }
-                Text(picked.orEmpty(), style = MaterialTheme.typography.titleLarge, color = Color.White)
-                val f = found
-                var sort by remember(pickedId) { mutableStateOf("Default") }
-                var filter by remember(pickedId) { mutableStateOf("All") }
-                fun sizeMb(source: StSource): Double? {
-                    val match = Regex("""(?i)\b(\d+(?:[.,]\d+)?)\s*(GiB|MiB|GB|MB|TB)\b""").find(source.name + " " + source.detail) ?: return null
-                    val n = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
-                    return n * when (match.groupValues[2].uppercase()) { "TB" -> 1000000.0; "GB" -> 1000.0; "GIB" -> 1073.741824; "MIB" -> 1.048576; else -> 1.0 }
-                }
-                fun resolution(source: StSource): Int {
-                    val t = source.name + " " + source.detail
-                    return when { Regex("2160p|4k|uhd", RegexOption.IGNORE_CASE).containsMatchIn(t) -> 2160; t.contains("1080", true) -> 1080; t.contains("720", true) -> 720; else -> 0 }
-                }
-                val atmosPattern = Regex("""\b(atmos|joc)\b""", RegexOption.IGNORE_CASE)
-                val filtered = f?.first.orEmpty().distinctBy { Triple(it.url, it.name, it.detail) }.filter {
-                    streamMatches(filter,it.name+" "+it.detail,it.playable)
-                }
-                val shown = when(sort) {
-                    "Smallest" -> filtered.sortedBy { sizeMb(it) ?: Double.MAX_VALUE }
-                    "Largest" -> filtered.sortedByDescending { sizeMb(it) ?: -1.0 }
-                    "Quality" -> filtered.sortedByDescending { resolution(it) }
-                    else -> filtered
-                }
-                if (f != null && f.first.isNotEmpty()) {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        streamFilters.forEach { option -> BrowseChip(selected = filter == option, onClick = { filter = option }, label = { Text(option) }) }
-                    }
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Default", "Smallest", "Largest", "Quality").forEach { option -> BrowseChip(selected = sort == option, onClick = { sort = option }, label = { Text(option) }) }
-                    }
-                    Text("${shown.size} streams · format labels from add-on text", color = muted, style = MaterialTheme.typography.labelSmall)
-                }
-                if (f == null) Text("Searching your stream add-ons...", color = muted)
-                else if (f.second == 0) Text("No stream add-on is installed for this title. Install one (for example Torrentio with your Real-Debrid key) under Add-ons.", color = muted)
-                else if (f.first.isEmpty()) Text("No streams found." + Stremio.lastErrors.joinToString("") { "\n$it" }, color = muted)
-                if (f != null && f.first.isNotEmpty() && shown.isEmpty()) Text(if (filter == "Atmos") "No streams labelled Atmos or JOC by your add-ons." else "No streams match this filter.", color = muted)
-                LazyColumn(Modifier.weight(1f)) {
-                    val show = detail
-                    val episode = show?.videos?.firstOrNull { it.id == pickedId }
-                    if (pickedType == "series" && show != null && episode != null) {
-                        item { EpisodeStreamingOptions(show.name, show.id, episode.season, episode.episode) }
-                    }
-                    items(shown) { s ->
-                        SRow(enabled = s.playable, onClick = { detail?.let { onPlaybackOrigin(stremioChannel(it)) }; play(Channel(name = picked.orEmpty(), url = s.url, group = "Stremio", logo = detail?.poster.orEmpty(), type = "addon", streamId = "$pickedType:$pickedId", addonProvider=s.providerKey),detail) }) {
-                            Text(s.name, color = if (s.playable) Color.White else muted, fontWeight = FontWeight.SemiBold)
-                            val sizeLabel = Regex("""(?i)\b\d+(?:[.,]\d+)?\s*(?:GiB|MiB|GB|MB|TB)\b""").find(s.name + " " + s.detail)?.value
-                            val raw = s.name + " " + s.detail
-                            val badges = listOf("4K" to "2160p|\\b4k\\b", "1080p" to "1080p", "Dolby Vision" to "Dolby[ ._-]?Vision|\\bDV\\b", "HDR10+" to "HDR10\\+", "HDR" to "\\bHDR10?\\b", "Atmos" to atmosPattern.pattern, "HEVC" to "HEVC|[xh]265", "5.1" to "\\b5[.]1\\b").filter { Regex(it.second, RegexOption.IGNORE_CASE).containsMatchIn(raw) }.map { it.first }
-                            Text((listOf(sizeLabel ?: "Size not supplied") + badges).joinToString("  ·  "), color = blue, style = MaterialTheme.typography.labelMedium)
-                            if (s.detail.isNotBlank()) Text(s.detail, color = muted, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                            if (!s.playable) Text(s.note, color = Color(0xFFFFB3B3), style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                }
-            }
             detail != null -> {
-                val m = detail!!
-                var season by remember(m.id) { mutableStateOf<Int?>(null) }
-                val seasons = remember(m) { m.videos.map { it.season }.distinct() }
-                val sel = season ?: seasons.firstOrNull { it > 0 } ?: seasons.firstOrNull()
-                val dScroll = rememberScrollState()
-                var onList by remember(m.id){mutableStateOf(Library.inWatch(Library.watch(),stremioChannel(m)))}
-                var where by remember(m.id){mutableStateOf(false)}
-                var expanded by remember(m.id){mutableStateOf(true)}
-                val marker=stremioChannel(m).copy(type=m.type,name=m.name+detailsYear(m.year).takeIf{it.isNotBlank()}?.let{" ($it)"}.orEmpty())
-                val trailer=extractYoutubeId(m.trailer)
-                val meta=listOf(detailsYear(m.year),detailsScore(m.rating).takeIf{it.isNotBlank()}?.let{"★ $it"}.orEmpty(),if(m.type=="movie")detailsRuntime(m.runtime.orEmpty()) else "").filter{it.isNotBlank()}.joinToString(" · ")
-                if(where) AlertDialog(onDismissRequest={where=false},title={Text("Where to Watch")},text={
-                    Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())){WhereToWatchCard(m.name,m.type=="series",m.id,m.year,initiallyExpanded=true)}
-                },confirmButton={TextButton(onClick={where=false}){Text("Close")}})
-                Column(Modifier.fillMaxSize().tvScroll(dScroll).verticalScroll(dScroll), verticalArrangement = Arrangement.spacedBy(if(tv) 4.dp else 10.dp)) {
-                    DetailActions {
-                        DetailCommand({detail=null}){Text("‹ Back")}
-                        DetailCommand({Library.toggleWatch(stremioChannel(m));onList=Library.inWatch(Library.watch(),stremioChannel(m));onWatchChanged()}){Text(if(onList) "✓ On watchlist" else "Add to watchlist")}
-                        if(m.type=="movie") {
-                            val watched=Library.isWatched(marker)
-                            DetailCommand({Library.setWatched(marker,!watched)}){Text(if(watched) "Mark as unwatched" else "Mark as watched")}
-                        }
-                        if(trailer.isNotBlank())DetailCommand({trailerKey=trailer to m.name}){Text("▶ Trailer")}
-                    }
-                    var fallbackArt by remember(m.id,m.type){mutableStateOf("")}
-                    LaunchedEffect(m.id,m.type,m.background){if(!tv && !m.background.startsWith("http"))fallbackArt=withContext(Dispatchers.IO){Ratings.backdrop(m.name,m.type=="series")}}
-                    DetailArtworkPanel(m.name,m.poster,m.background.takeIf{it.startsWith("http")} ?: if(tv) detailArt else fallbackArt,if(tv) (104*Theme.tvScale).dp else 100.dp,metadata=meta) {
-                        Text("Add ons",color=Theme.accent,style=MaterialTheme.typography.labelSmall)
-                        DetailSynopsis(m.description.ifBlank{"No description available."})
-                        val previous=(Library.progress().map{it.item}+Library.recent()).firstOrNull { c ->
-                            c.type=="addon" && c.url.isNotBlank() && (c.streamId==m.type+":"+m.id || (m.type=="series" && c.streamId.startsWith("series:"+m.id+":")))
-                        }
-                        DetailActions {
-                            if(previous!=null) {
-                                DetailCommand({onPlaybackOrigin(stremioChannel(m));play(previous,m)}){Text("Previous link"+Library.resumeFrom(previous).takeIf{it>0}?.let{" · "+fmtTime(it)}.orEmpty())}
-                                if(m.type=="series")DetailCommand({openStreams("series",previous.streamId.substringAfter(':'),previous.name)}){Text("Streams for previous episode")}
-                            }
-                            if(m.type!="series")DetailCommand({openStreams(m.type,m.id,m.name)}){Text("Find streams")}
-                            DetailCommand({where=true}){Text("Where to Watch")}
-                        }
-                    }
-                    if (m.type == "series") {
-                        if (m.videos.isEmpty()) Text("No episode list from your Add ons yet.", color = muted)
-                        DetailActions {
-                            Text("Episodes",style=MaterialTheme.typography.titleMedium)
-                            DetailCommand({expanded=!expanded}){Text(if(expanded) "Hide episodes" else "Show episodes")}
-                            if(expanded) seasons.forEach { s -> DetailCommand({season=s},selected=s==sel){Text(if(s==0) "Specials" else "Season $s")} }
-                        }
-                        val episodeProgress=remember(m.id,Library.progressRevision.intValue){Library.progress()}
-                        if(expanded) LazyRow(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                            items(m.videos.filter{it.season==sel},key={it.id}){v->
-                                val progress=episodeProgress.firstOrNull{it.item.type=="addon" && it.item.streamId=="series:"+v.id}
-                                DetailEpisodeCard(EpisodeNumber(v.season,v.episode).label(),v.title,v.thumbnail.orEmpty(),detailsRuntime(v.runtime.orEmpty()),progress) {
-                                    openStreams("series",v.id,"${m.name} S${v.season}E${v.episode}")
-                                }
-                            }
-                        }
-                    }
-                    DiscoveryRows(marker,"",trailer,{id,name->trailerKey=id to name},openRelated,providerDirector=m.director.orEmpty(),trailerInHeader=trailer.isNotBlank())
+                val m=detail!!
+                val details=remember(m) {
+                    val c=stremioChannel(m)
+                    val listing=Listing(c,cat,m)
+                    val group=resolve(c) ?: groupTitles(listOf(listing)).single()
+                    TitleDetails(group,group.listings.firstOrNull { it.meta?.id==m.id } ?: group.listings.first())
+                }
+                UnifiedDetails(details,true,"",close={detail=null},artwork={detailArt=it},changed=onWatchChanged,
+                    openRelated=openRelated,video={id,name->trailerKey=id to name}) { item,pos,session ->
+                    onPlaybackOrigin(stremioChannel(m))
+                    play(item,pos,session)
                 }
             }
             else -> Column(Modifier.fillMaxSize()) {

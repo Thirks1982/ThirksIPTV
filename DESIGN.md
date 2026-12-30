@@ -196,3 +196,12 @@ Use whole available width with compact buttons and possibly two fully visible ro
 - TV line-ups rotate every ten seconds between the interactive pitch, each team and the combined formation. Focusing the pitch suspends rotation. Manual page selection pauses it until Rotate is selected. Narrow screens stack the two pitches. Missing portraits fall back to shirt numbers.
 - Overview limits combat listings to the next eligible UFC event and verified boxing headliners. Open the event for its full supplied card. Fighter comparisons and profiles omit unavailable facts.
 - Physical TV and mobile acceptance remains pending.
+
+
+## Movie and TV details · 0.24.31
+
+The approved second preview supersedes the earlier goal of squeezing all recommendations onto one screen. Keep playback near the synopsis. Use the right side of the hero for the cropped backdrop and fit the title logo above the metadata. At standard TV density use a 120 dp movie or 106 dp series poster, 58 dp portraits, 216 dp video cards, and 124 dp episode cards. Keep the season row above the cast. Recommendations follow videos with vertical scrolling. Merge relevant local entertainment uploads into Videos and retain their publisher and playback controls.
+
+Find streams serves details, Change stream and episode transitions. Focus uses the fixed ice outline independently of selection. Info opens a wide inspector with grouped advertised fields, wrapping filename and description, and separate playback evidence. Use Up and Down to scroll and Back to return to the stream. Filters apply to the current choice unless saved. Prefer English allows unknown languages at lower priority. English only requires positive audio evidence.
+
+Surprise Me starts a local shuffle for one show. The player indicator returns to sequential play. The 10-second transition starts after natural completion with an eligible candidate. Cancel or Back stops it. An unsatisfied selection requires explicit input.

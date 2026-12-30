@@ -24,7 +24,7 @@ internal object MovieProbe {
         SharedHttp.client().newBuilder().callTimeout(7, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false).build()
 
-    fun stop() { active.get()?.cancel() }
+    fun stop() { active.get()?.let { SharedHttp.cleanup.execute(it::cancel) } }
 
     fun supports(movie: Channel): Boolean {
         val url = movie.url.substringBefore('?').lowercase()

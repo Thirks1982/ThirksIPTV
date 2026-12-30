@@ -1,5 +1,9 @@
 # ThirksIPTV
 
+## 0.24.31 · Details and VOD playback
+
+Movie and TV details share a larger artwork panel, cast portraits and video thumbnails. Matching cached entertainment uploads appear in Videos. Open Find streams from details or Change stream in the player. Use Info to inspect release text, and Filters to save defaults. English only requires declared audio. TV episodes offer a cancellable 10-second transition and session-only Surprise Me shuffle.
+
 ## 0.22.2 · Live TV list quality details
 
 Hold Select on a channel, or touch and hold, to compare advertised and confirmed quality for its sources. The list summarizes the default source and displays a warning if its latest attempt failed within 24 hours. Opening quality details leaves playback untouched.

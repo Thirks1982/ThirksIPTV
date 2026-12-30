@@ -20,6 +20,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -632,5 +633,21 @@ fun EpisodeStreamingOptions(show: String, imdb: String, season: Int, episode: In
             }
             Text("Episode data: Watchmode. Series availability does not confirm this episode.", color = wtwMuted)
         }
+    }
+}
+
+@Composable internal fun CachedServiceMarks(title:Channel,series:Boolean,refresh:Boolean) {
+    val ctx=LocalContext.current
+    val marks by produceState(emptyMap<String,String>(),title,refresh) {
+        val region=Locale.getDefault().country.ifBlank { "GB" }.uppercase(Locale.ROOT)
+        val key=listOf(title.name,series,title.imdbId.orEmpty(),title.releaseYear.orEmpty()).joinToString("|")+":"+region
+        value=withContext(Dispatchers.IO) {
+            val cached=readAvailability(ctx,key)?.availability ?: return@withContext emptyMap()
+            (cached.subscription+cached.free).mapNotNull { WhereToWatch.serviceLabel(it) }.distinct()
+                .filter { NativeStreaming.available(ctx,it) }.mapNotNull { name -> cached.logos[name]?.let { name to it } }.toMap()
+        }
+    }
+    marks.entries.take(4).forEach { (name,url) ->
+        coil.compose.AsyncImage(model=url,contentDescription=name,modifier=Modifier.size(24.dp))
     }
 }

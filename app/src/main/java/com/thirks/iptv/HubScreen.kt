@@ -74,7 +74,7 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
     for((key,g) in groups) for(l in g.listings) aliases[watchTitleKey(l.channel)]=key
     fun title(c:Channel)=aliases[watchTitleKey(c)]?.let(index.byKey::get) ?: index.match(Identity(c))
     val continuing=linkedMapOf<String,WatchProgress>()
-    val history=Library.progress()
+    val history=Library.continuing()
     for(p in history) if(p.showOnHome() && p.pos>0) title(p.item)?.let { continuing.putIfAbsent(it.key,p) }
     val saved=watch.mapNotNull(::title).distinctBy { it.key }.map { HubEntry(it) }
     val suggested=Discover.cachedRecommendations(history.map { it.item }+Library.recent()).mapNotNull {

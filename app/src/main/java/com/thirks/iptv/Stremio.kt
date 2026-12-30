@@ -15,8 +15,8 @@ data class StCat(val addonUrl: String, val addon: String, val type: String, val 
 data class StVideo(val id: String, val title: String, val season: Int, val episode: Int, val thumbnail:String?=null, val runtime:String?=null,val released:String?=null)
 data class StMeta(val id: String, val type: String, val name: String, val poster: String = "", val background: String = "",
                   val description: String = "", val rating: String = "", val year: String = "", val genres: String = "",
-                  val videos: List<StVideo> = emptyList(), val trailer: String = "", val imdbId:String = "", val tmdbId:String = "", val runtime:String?=null, val director:String?=null)
-data class StSource(val addon: String, val name: String, val detail: String, val url: String, val playable: Boolean, val note: String, val advertisedSize:Long?=null,val providerKey:String?=null)
+                  val videos: List<StVideo> = emptyList(), val trailer: String = "", val imdbId:String = "", val tmdbId:String = "", val runtime:String?=null, val director:String?=null,val titleLogo:String?=null,val certification:String?=null)
+data class StSource(val addon: String, val name: String, val detail: String, val url: String, val playable: Boolean, val note: String, val advertisedSize:Long?=null,val providerKey:String?=null,val info:ReleaseInfo=ReleaseInfo())
 
 /** Stremio add-on client. Reuses Addons for storage and the hardened HTTPS-only fetch (no redirects, 200 only). */
 object Stremio {
@@ -154,7 +154,8 @@ object Stremio {
             Addons.str(o, "imdbRating"), Addons.str(o, "releaseInfo").ifBlank { Addons.str(o, "year") }, strs(o, "genres").joinToString(", "), vids,
             Addons.rows(o, "trailers").firstOrNull { Addons.str(it, "type").equals("Trailer", true) }?.let { Addons.str(it, "source") }.orEmpty()
                 .ifBlank { Addons.rows(o, "trailerStreams").firstOrNull()?.let { Addons.str(it, "ytId") }.orEmpty() },
-            Addons.str(o,"imdb_id").ifBlank { id.removePrefix("imdb:") }, Addons.str(o,"tmdb_id").ifBlank { if(id.startsWith("tmdb:")) id.substringAfter(":") else "" },Addons.str(o,"runtime").takeIf{it.isNotBlank()},strs(o,"director").joinToString(", ").ifBlank{Addons.str(o,"director")}.takeIf{it.isNotBlank()})
+            Addons.str(o,"imdb_id").ifBlank { id.removePrefix("imdb:") }, Addons.str(o,"tmdb_id").ifBlank { if(id.startsWith("tmdb:")) id.substringAfter(":") else "" },Addons.str(o,"runtime").takeIf{it.isNotBlank()},strs(o,"director").joinToString(", ").ifBlank{Addons.str(o,"director")}.takeIf{it.isNotBlank()},
+            Addons.str(o,"logo").takeIf { it.startsWith("https://") },Addons.str(o,"certification").takeIf { it.isNotBlank() })
     }
     data class Browse(val titles:List<StMeta>,val offset:Int,val ended:Boolean,val time:Long=android.os.SystemClock.elapsedRealtime())
     private val browse=object:LinkedHashMap<String,Browse>(16,0.75f,true){
@@ -210,9 +211,20 @@ object Stremio {
             Addons.str(s, "externalUrl").isNotBlank() -> false to "Opens in a browser (not supported)"
             Addons.str(s, "ytId").isNotBlank() -> false to "YouTube (not supported)"
             else -> false to "Unsupported stream" }
+        val hints=s.get("behaviorHints")?.takeIf { it.isJsonObject }?.asJsonObject
+        fun field(key:String):String {
+            val v=s.get(key) ?: hints?.get(key) ?: return ""
+            return when {
+                v.isJsonArray -> v.asJsonArray.mapNotNull { if(it.isJsonPrimitive) it.asString else if(it.isJsonObject) Addons.str(it.asJsonObject,"lang") else null }.joinToString(", ")
+                v.isJsonPrimitive -> v.asString
+                else -> ""
+            }
+        }
         StSource(a.name, Addons.str(s, "name").replace("\n", " · ").ifBlank { a.name },
             Addons.str(s, "title").ifBlank { Addons.str(s, "description") }.trim(), url, ok, note, s.get("behaviorHints")?.takeIf { it.isJsonObject }?.asJsonObject
-                ?.let { Addons.str(it,"videoSize").toLongOrNull() }?.takeIf { it>0 },streamKey(a.url))
+                ?.let { Addons.str(it,"videoSize").toLongOrNull() }?.takeIf { it>0 },streamKey(a.url),
+            ReleaseInfo(a.name,field("filename"),field("description"),field("title"),field("cached"),
+                field("audioLanguages").ifBlank { field("audioLanguage") },field("subtitleLanguages").ifBlank { field("subtitles") }))
     }
     internal fun streamsFrom(addon:StAddon,type:String,id:String):List<StSource> =
         sources(addon,fetch(base(addon.url)+"stream/${enc(type)}/${enc(id)}.json"))

@@ -28,6 +28,12 @@ internal object SharedHttp {
         if(Thread.currentThread()===ui) cleanup.execute { response.close() } else response.close()
     }
 
+    // Snapshot now so delayed cleanup cannot cancel the replacement stream.
+    internal fun cancelPlayback(client:OkHttpClient) {
+        val calls=client.dispatcher.runningCalls()+client.dispatcher.queuedCalls()
+        if(calls.isNotEmpty()) cleanup.execute { calls.forEach { it.cancel() } }
+    }
+
     private fun retire(pool: ConnectionPool?) {
         if (pool != null) cleanup.execute { pool.evictAll() }
     }

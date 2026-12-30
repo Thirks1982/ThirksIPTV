@@ -6,12 +6,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal data class EpisodePlaybackContext(val details: TitleDetails? = null, val meta: StMeta? = null)
+internal data class EpisodePlaybackContext(val details: TitleDetails? = null, val meta: StMeta? = null,
+    val target:VodTarget?=null,val filters:VodFilters=VodFilters(),val shuffled:Set<EpisodeNumber>?=null,
+    val choice:StreamChoice?=null)
 
 private data class EpisodeSuggestion(
     val number: EpisodeNumber,
@@ -28,6 +31,16 @@ private suspend fun suggestEpisode(
     current: Channel, context: EpisodePlaybackContext?, cachedEpisodes: List<Channel>
 ): EpisodeSuggestion? {
     val details = context?.details
+    context?.target?.number?.let { n ->
+        if(details!=null) {
+            val numbers=details.availableEpisodes()
+            val next=if(context.shuffled==null) nextEpisodeNumber(n,numbers)
+                else shufflePool(numbers,context.shuffled).firstOrNull()
+            if(next==null) return null
+            val t=details.target(next)
+            return EpisodeSuggestion(next,t.title,t.local,t.ids,t.aliases)
+        }
+    }
     val episodeId = current.streamId.removePrefix("series:")
     val detailsMeta = details?.let { d -> d.group.listings.mapNotNull { d.metadata[it] ?: it.meta } }.orEmpty()
     val currentNumber = episodeNumber(current.catalogueEpisode.orEmpty()) ?: episodeNumber(current.name)
@@ -82,54 +95,110 @@ private suspend fun suggestEpisode(
         details?.let { listingKeys(it.group) } ?: current.catalogueAliases.orEmpty())
 }
 
+internal fun shufflePool(numbers:List<EpisodeNumber>,seen:Set<EpisodeNumber>)=
+    numbers.distinct().filter { it.season>0 && it.episode>0 && it !in seen }.shuffled()
+
+internal fun releasedEpisode(date:String?,today:java.time.LocalDate=java.time.LocalDate.now()):Boolean {
+    if(date.isNullOrBlank()) return true
+    return runCatching { !java.time.Instant.parse(date).isAfter(java.time.Instant.now()) }.getOrElse {
+        runCatching { !java.time.LocalDate.parse(date.take(10)).isAfter(today) }.getOrDefault(true)
+    }
+}
+
+internal fun TitleDetails.availableEpisodes():List<EpisodeNumber> {
+    val local=episodes.values.flatten().filter { it.url.isNotBlank() }.mapNotNull { episodeNumber(it.name) }
+    val videos=group.listings.flatMap { (metadata[it] ?: it.meta)?.videos.orEmpty() }
+        .filter { releasedEpisode(it.released) }.map { EpisodeNumber(it.season,it.episode) }
+    return (local+videos).distinct().sorted()
+}
+
+internal fun sameFamily(c:Channel,last:Channel)= (c.type=="addon")==(last.type=="addon")
+internal fun preferredRows(rows:List<VodRow>,last:Channel?):List<VodRow> {
+    if(last==null) return rows
+    val family=rows.filter { sameFamily(it.item,last) }
+    return family.filter { if(last.type=="addon") last.addonProvider!=null && it.item.addonProvider==last.addonProvider
+        else it.item.seriesId==last.seriesId }.ifEmpty { family }
+}
+
+internal fun autoChoice(rows:List<VodRow>,filters:VodFilters,preferred:String?,last:Channel?,
+                        mode:SourceMode=SourceQuality.mode):StreamChoice? {
+    val eligible=preferredRows(ranked(rows,filters).filter { it.lines<=2160 && (mode!=SourceMode.HD || it.lines<=1080) },last)
+    if(eligible.isEmpty() || mode==SourceMode.ASK) return null
+    val variants=eligible.map { row ->
+        val q=SourceQuality.read(row.item)
+        Variant(row.item,if(q.verified) q else q.copy(lines=row.lines,description=row.summary))
+    }
+    val ordered=filters.sort!="Provider order" || eligible.map { filters.language.removePrefix("Prefer ") in it.languages }.distinct().size>1 ||
+        listOf(filters.dv,filters.hdr,filters.atmos).contains("Prefer")
+    val best=if(ordered) variants.firstOrNull { it.quality.supported!=false && it.key==preferred }
+        ?: variants.firstOrNull { it.quality.supported!=false }
+        else recommend(variants,mode,preferred,false)
+    return eligible.firstOrNull { it.item==best?.item }?.choice
+}
+
 @Composable
-internal fun NextEpisodePrompt(
-    current: Channel, context: EpisodePlaybackContext?, cachedEpisodes: List<Channel>,
-    play: (Channel,EpisodePlaybackContext?) -> Unit
-) {
-    var dismissed by remember(current) { mutableStateOf(false) }
-    if (dismissed) return
-    val suggestion by produceState<EpisodeSuggestion?>(null,current,context) {
-        value = suggestEpisode(current,context,cachedEpisodes)
-    }
-    val next = suggestion ?: return
-    var showStreams by remember(current,next.number) { mutableStateOf(current.type=="addon" && next.streamIds.isNotEmpty()) }
-    val choices by produceState<StreamResults?>(null,current,next,showStreams) {
-        if (showStreams) value = try {
-            TitleStreams.find(next.title,"series",next.streamIds,next.number,refresh=false)
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { StreamResults(emptyList(),1) }
-    }
-    val preferredLocal = next.local.firstOrNull()
-    fun playNext(channel: Channel) {
-        dismissed = true
-        play(channel,context)
-    }
-    AlertDialog(
-        onDismissRequest={dismissed=true},
-        title={Text("Next episode · ${next.number.label()}")},
-        text={
-            LazyColumn(Modifier.heightIn(max=300.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                if (current.type=="addon" && next.title.type!="episode") item { Text(next.title.name) }
-                if (preferredLocal!=null) item {
-                    DetailCommand({ playNext(preferredLocal) }) { Text("Play · ${preferredLocal.name}") }
-                }
-                val streams = choices?.choices.orEmpty().sortedByDescending {
-                    current.addonProvider!=null && it.item.addonProvider==current.addonProvider
-                }
-                items(streams,key={it.item.url}) { choice ->
-                    DetailCommand({ playNext(choice.item.copy(catalogueEpisode=next.number.label(), catalogueAliases=next.aliases)) }) {
-                        Text(choice.label,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    }
-                }
-                if (showStreams && choices==null) item { Text("Finding streams…") }
-                if (showStreams && choices!=null && streams.isEmpty()) item { Text("No playable Add on streams found.") }
+internal fun EpisodeTransition(current:Channel?,context:EpisodePlaybackContext,cached:List<Channel>,
+    autoplay:Boolean,close:()->Unit,play:(Channel,EpisodePlaybackContext)->Unit) {
+    val ctx=androidx.compose.ui.platform.LocalContext.current
+    var target by remember { mutableStateOf<VodTarget?>(null) }
+    var choice by remember { mutableStateOf<StreamChoice?>(null) }
+    var selector by remember { mutableStateOf(false) }
+    var done by remember { mutableStateOf(false) }
+    var remaining by remember { mutableIntStateOf(10) }
+    val shuffle=context.shuffled
+    LaunchedEffect(Unit) {
+        val next=if(current==null) context.details?.let { d ->
+            shufflePool(d.availableEpisodes(),emptySet()).firstOrNull()?.let { d.target(it) }
+        } else suggestEpisode(current,context,cached)?.let {
+            VodTarget(it.title,it.number,it.local,it.streamIds,it.aliases)
+        }
+        if(next!=null) {
+            target=next
+            val preferred=context.details?.let { preferredSource(ctx,it.group) }
+            choice=withContext(Dispatchers.IO) {
+                autoChoice(next.resolve(discover=current?.type!="episode").first,context.filters,preferred,current)
             }
-        },
-        confirmButton={
-            if (!showStreams && next.streamIds.isNotEmpty())
-                DetailCommand({showStreams=true}) { Text("Find streams") }
-        },
-        dismissButton={DetailCommand({dismissed=true}) { Text("Close") }}
-    )
+            selector=choice==null
+        }
+        done=true
+    }
+    val t=target
+    fun start(source:StreamChoice,f:VodFilters) {
+        val next=t ?: return
+        val n=next.number ?: return
+        if(shuffle==null) context.details?.let { it.season=n.season;it.episode=n }
+        play(next.bind(source.item),context.copy(target=next,filters=f,shuffled=shuffle?.plus(n),choice=source))
+    }
+    val selected=choice
+    if(!done) {
+        AlertDialog(onDismissRequest=close,title={Text(if(shuffle==null)"Finding next episode…" else "Choosing a random episode…")},
+            confirmButton={ DetailCommand(close) { Text("Cancel") } })
+    } else if(t==null) {
+        if(shuffle==null) LaunchedEffect(Unit) { close() }
+        else AlertDialog(onDismissRequest=close,title={Text("No more available episodes in this shuffle.")},
+            confirmButton={ DetailCommand(close) { Text("Close") } })
+    } else if(selector || selected==null) {
+        FindStreams(t,context.filters,message="Choose a stream for "+t.label,close=close,select=::start)
+    } else if(current==null) {
+        LaunchedEffect(Unit) { start(selected,context.filters) }
+    } else {
+        val timer=autoplay || shuffle!=null
+        val focus=remember { androidx.compose.ui.focus.FocusRequester() }
+        AlertDialog(onDismissRequest=close,title={Text((if(shuffle==null)"Next episode" else "Next random episode")+" · "+t.number?.label())},
+            text={Column {
+                Text(t.title.name)
+                Text(selected.label,maxLines=2)
+                if(timer) Text("Playing in "+remaining+" seconds")
+            }},confirmButton={
+                DetailCommand({start(selected,context.filters)}) { Text("Play now") }
+                DetailCommand({selector=true}) { Text("Find streams") }
+            },dismissButton={DetailCommand(close,Modifier.focusRequester(focus)) { Text("Cancel") }})
+        LaunchedEffect(timer) {
+            focus.requestFocus()
+            if(timer) {
+                while(remaining>0) { kotlinx.coroutines.delay(1000);remaining-- }
+                start(selected,context.filters)
+            }
+        }
+    }
 }

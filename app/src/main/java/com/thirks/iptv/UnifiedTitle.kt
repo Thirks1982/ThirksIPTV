@@ -85,7 +85,7 @@ internal fun streamTargets(group:TitleGroup,metas:Map<Listing,StMeta>,episode:Ep
         }
     }.distinct()
 
-internal data class StreamChoice(val item:Channel,val label:String,val advertised:String="")
+internal data class StreamChoice(val item:Channel,val label:String,val advertised:String="",val info:ReleaseInfo=ReleaseInfo())
 internal data class StreamResults(val choices:List<StreamChoice>,val failures:Int)
 
 internal object TitleStreams {
@@ -117,7 +117,20 @@ internal object TitleStreams {
             .distinct().ifEmpty { Identity(stremioChannel(hit)).imdb?.let { listOf("$it:${episode.season}:${episode.episode}") }.orEmpty() }
     }
 
-    suspend fun find(title:Channel,type:String,targets:List<String>,episode:EpisodeNumber?,refresh:Boolean):StreamResults =
+    private val requests=mutableMapOf<List<Any>,CompletableDeferred<StreamResults>>()
+    suspend fun find(title:Channel,type:String,targets:List<String>,episode:EpisodeNumber?,refresh:Boolean):StreamResults {
+        val key=listOf<Any>(type,title.name,title.releaseYear.orEmpty(),title.imdbId.orEmpty(),title.tmdbId.orEmpty(),targets.sorted(),episode?.label().orEmpty(),Addons.saved())
+        val pending=CompletableDeferred<StreamResults>()
+        synchronized(requests) { requests.putIfAbsent(key,pending) }?.let { return it.await() }
+        try {
+            return discover(title,type,targets,episode,refresh).also { pending.complete(it) }
+        } catch(e:Throwable) {
+            pending.completeExceptionally(e)
+            throw e
+        } finally { synchronized(requests) { requests.remove(key) } }
+    }
+
+    private suspend fun discover(title:Channel,type:String,targets:List<String>,episode:EpisodeNumber?,refresh:Boolean):StreamResults =
         kotlinx.coroutines.coroutineScope {
             val manifests=Addons.saved()
             val key=streamKey((listOf(type,title.tmdbId.orEmpty(),title.name,title.releaseYear.orEmpty(),episode?.label().orEmpty())+targets.sorted()+manifests).joinToString("\u0000"))
@@ -145,18 +158,21 @@ internal object TitleStreams {
                     catch(e:CancellationException) { throw e }
                     catch(e:Exception) { emptyList() }
                 }
-            } }.awaitAll().flatten() else emptyList()
-            val targetsForStreams=(ids+resolved).distinct()
-            val all=addons.map { addon -> async {
+            } }.awaitAll() else emptyList()
+
+            val all=addons.mapIndexed { index,addon -> async {
+                val targetsForStreams=(ids+resolved.getOrNull(index).orEmpty()).distinct()
                 slots.withPermit {
                     var failures=0
                     val choices=targetsForStreams.filter { Stremio.supports(addon,"stream",type,it) }.flatMap { id ->
                         try {
-                            runInterruptible(Dispatchers.IO) { Stremio.streamsFrom(addon,type,id) }.filter { it.playable }.map { stream ->
+                            runInterruptible(Dispatchers.IO) { Stremio.streamsFrom(addon,type,id) }.filter { it.playable &&
+                                matchesRelease(title,episode,it)
+                            }.map { stream ->
                                 val size=stream.advertisedSize?.let { "%.2f GiB".format(java.util.Locale.ROOT,it/1073741824.0) }
                                 StreamChoice(Channel(title.name,stream.url,"Stremio",title.logo,type="addon",streamId="$type:$id",
-                                    fileSize=stream.advertisedSize, addonProvider=stream.providerKey, sourceVariant=streamKey(listOf(addon.name,type,id,stream.name,stream.detail,stream.advertisedSize).joinToString("|"))),
-                                    "${stream.addon} · ${stream.name}",listOfNotNull(stream.detail.takeIf { it.isNotBlank() },size).joinToString(" · "))
+                                    fileSize=stream.advertisedSize, addonProvider=stream.providerKey, sourceVariant=streamKey(listOf(addon.name,type,id,stream.name,stream.detail,stream.info.file,stream.providerKey,stream.advertisedSize).joinToString("|"))),
+                                    "${stream.addon} · ${stream.name}",listOfNotNull(stream.detail.takeIf { it.isNotBlank() },size).joinToString(" · "),stream.info)
                             }
                         } catch(e:CancellationException) { throw e }
                         catch(e:Exception) { failures++; emptyList() }
@@ -164,7 +180,7 @@ internal object TitleStreams {
                     StreamResults(choices,failures)
                 }
             } }.awaitAll()
-            val result=StreamResults(all.flatMap { it.choices }.distinctBy { it.item.url },all.sumOf { it.failures }+loaded.count { it==null })
+            val result=StreamResults(deduplicateChoices(all.flatMap { it.choices }),all.sumOf { it.failures }+loaded.count { it==null })
             synchronized(cache) { cache[key]=android.os.SystemClock.elapsedRealtime() to result }
             result
         }
@@ -208,4 +224,12 @@ internal fun streamMatches(filter:String,text:String,playable:Boolean=true):Bool
     "Atmos" -> Regex("""(?i)\b(atmos|joc)\b""").containsMatchIn(text)
     "Playable" -> playable
     else -> true
+}
+
+internal fun deduplicateChoices(rows:List<StreamChoice>):List<StreamChoice> {
+    val seen=hashSetOf<List<Any?>>()
+    return rows.distinctBy { it.item.url }.filter { row ->
+        val c=row.item
+        row.info.file.isBlank() || seen.add(listOf(c.addonProvider,c.streamId,row.info.file,c.fileSize,row.label,row.advertised,row.info))
+    }
 }

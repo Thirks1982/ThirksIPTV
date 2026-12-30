@@ -1,5 +1,11 @@
 # ThirksIPTV — Active backlog
 
+## VOD details and playback · 0.24.31
+
+- [ ] Owner acceptance on Android 9 Fire TV, Cube, phone and unfolded display. Check hero cropping, logo fallback, cached entertainment videos, long metadata scrolling, focus return and memory. Verify hub details and episode-specific external links.
+- [ ] On a single-connection account, verify active stream dismissal, VPN loss, handoff, failed replacement recovery, resume and compatible tracks on both engines. Check StrictMode for network cleanup.
+- [ ] Check signed upgrade, encrypted Services and Progress sync, mandatory language filters, season rollover, cancelled countdown and shuffle history. Verify real provider release labels against title and episode IDs.
+
 ## Planned · Dynamic streaming collections
 
 The fixed title lists in `HubServices.kt` cap collection coverage even when search finds the title. The 0.24.30 Marvel expansion still requires manual additions.

@@ -69,6 +69,11 @@ internal class MediaHandoff(private val clock:()->Long={System.nanoTime()/1_000_
         current(ticket)
     } ?: false
 
+    fun releaseNative(release:()->Unit) {
+        synchronized(this) { pending++ }
+        SharedHttp.cleanup.execute { try { release() } finally { released() } }
+    }
+
     fun track(factory:DataSource.Factory,ticket:Long)=DataSource.Factory {
         val source=factory.createDataSource()
         object:DataSource by source {

@@ -121,7 +121,8 @@ internal fun maskVideo(sport: Boolean, protect: Boolean, scoresHidden: Boolean, 
     sport && (protect || scoresHidden) && !revealed
 
 @Composable
-internal fun VideoRow(items: List<YouTubeVideo>, sport: Boolean) {
+internal fun VideoRow(items: List<YouTubeVideo>, sport: Boolean,details:Boolean=false,
+    leading:androidx.compose.foundation.lazy.LazyListScope.()->Unit={}) {
     val state = LocalYouTube.current ?: return
     val ctx = LocalContext.current
     val protected = state.options.protect
@@ -130,13 +131,14 @@ internal fun VideoRow(items: List<YouTubeVideo>, sport: Boolean) {
     var embed by remember { mutableStateOf(false) }
     var rejected by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    val width = if (compactHomeTv()) homeTvLandscapeWidth else 202.dp * LocalHomeSize.current.scale
+    val width = if(details) (216*Theme.tvScale).dp else if (compactHomeTv()) homeTvLandscapeWidth else 202.dp * LocalHomeSize.current.scale
     val px = with(LocalDensity.current) { width.roundToPx() }
     LazyRow(state=homeRowState(),horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+        leading()
         items(items.take(30),key={it.id}) { v ->
             var revealed by remember(v.id,protected,hide) { mutableStateOf(false) }
             val masked = maskVideo(sport,protected,hide,revealed)
-            Highlight(homeFocus(v.id).width(width),{
+            Highlight((if(details) Modifier else homeFocus(v.id)).width(width),{
                 if (masked) revealed=true else { selected=v; failed=false; rejected=false }
             }) { primary, secondary ->
                 Column {
