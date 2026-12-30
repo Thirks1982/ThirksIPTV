@@ -117,36 +117,38 @@ internal fun PlaybackRailAction(
 
 /** Channel browsing alongside the current mini-player surface. */
 @Composable internal fun PlayerChannelPicker(
-    channels: List<Channel>, playing: Channel, quality: LiveQuality, favourite: (Channel) -> Boolean,
-    currentProgramme: (Channel) -> String?, select: (Channel) -> Unit, close: () -> Unit,
+    index: LiveChannelIndex, playing: Channel, quality: LiveQuality, initialMode:String,
+    sources: (Channel) -> List<Channel>, select: (Channel) -> Unit, close: () -> Unit,
     modifier: Modifier = Modifier,
     guide: @Composable (List<Channel>, @Composable () -> Unit) -> Unit
 ) {
-    var mode by remember { mutableStateOf("Groups") }
+    var mode by remember { mutableStateOf(initialMode) }
     var group by remember { mutableStateOf<String?>(null) }
-    val groups = remember(channels) { channels.map { it.group }.distinct() }
+    val groups=index.groups
     var epgGroup by remember { mutableStateOf(playing.group.takeIf { it in groups } ?: groups.firstOrNull()) }
     var epgGroupsOpen by remember { mutableStateOf(false) }
-    val epgChannels = remember(channels,epgGroup) { channels.filter { it.group==epgGroup } }
+    val epgChannels=index.filterGroup(epgGroup)
     val epgGroupFocus = remember { FocusRequester() }
     val backToGuideFocus = remember { FocusRequester() }
     var restoreGuideFocus by remember { mutableStateOf(false) }
-    val rows = remember(channels,mode,group,favourite) {
-        when (mode) {
-            "Favourites" -> channels.filter(favourite).distinctBy(quality::key)
-            "Groups" -> channels.filter { it.group==group }.distinctBy(quality::key)
-            else -> emptyList()
-        }
+    val rows=when(mode) {
+        "Favourites" -> index.favourites
+        "Groups" -> index.byGroup[group].orEmpty()
+        else -> emptyList()
     }
-    val state = rememberLazyListState()
+    val state=rememberLazyListState()
+    val first by remember { derivedStateOf { state.firstVisibleItemIndex/8*8 } }
+    val window=remember(HomeInputKey(rows),first) { channelWindow(rows,first) }
+    val schedules=guideWindow(window,Unit,sources)
+    val now=guideClock()
     val focus = remember { FocusRequester() }
     Column(modifier.glass(RoundedCornerShape(14.dp),tint=Theme.panel.copy(alpha=1f)).padding(10.dp),
         verticalArrangement=Arrangement.spacedBy(5.dp)) {
         Text("Channel Lists",style=MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-            DetailCommand({mode="EPG";epgGroupsOpen=false},selected=mode=="EPG") { Text("EPG") }
+            DetailCommand({mode="EPG";epgGroupsOpen=false},modifier=if(initialMode=="EPG") Modifier.focusRequester(focus) else Modifier,selected=mode=="EPG") { Text("EPG") }
             DetailCommand({mode="Favourites"},selected=mode=="Favourites") { Text("Favourites") }
-            DetailCommand({mode="Groups"; group=null},modifier=Modifier.focusRequester(focus),selected=mode=="Groups") { Text("Groups") }
+            DetailCommand({mode="Groups"; group=null},modifier=if(initialMode!="EPG") Modifier.focusRequester(focus) else Modifier,selected=mode=="Groups") { Text("Groups") }
         }
         when {
             mode=="EPG" && epgGroupsOpen -> {
@@ -198,7 +200,7 @@ internal fun PlaybackRailAction(
                             ChannelLogo(c,Modifier.size(31.dp))
                             Column(Modifier.weight(1f).padding(start=6.dp)) {
                                 Text(LiveIdentity.displayName(c),fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
-                                Text(currentProgramme(c).orEmpty().ifBlank{"No guide data"},style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                Text(schedules[c]?.firstOrNull { now in it.start until it.stop }?.title.orEmpty().ifBlank{"No guide data"},style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
                             }
                             if (current) Text("Playing",color=Theme.accent,style=MaterialTheme.typography.labelSmall)
                         }

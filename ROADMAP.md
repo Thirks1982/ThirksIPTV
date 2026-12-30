@@ -1,5 +1,9 @@
 # Approved development roadmap
 
+## Owner priority · Live TV and EPG · 0.24.35
+
+Refine the existing Continue Watching, Channels and Guide screens together with the playback picker and quality controls. Reuse the v0.24.34 worker index, local EPG batches, channel learning and protected playback path. Keep active navigation local. Device acceptance is pending. Programme reminders remain a separate item pending a working scheduling path. No recording changes.
+
 ## 0.24.17 — startup and playback integration
 
 The cold launch now presents local content while preparing Home. The release adds foreground work coordination, asynchronous Live snapshots, Guide batches, event-driven AV updates and incremental catalogue persistence. See [Cube checks](docs/FIRE_TV_HOME.md). Device acceptance and the 1,500 ms target remain open. Keep the existing memory and paid AI limits.

@@ -1,5 +1,11 @@
 # ThirksIPTV — Active backlog
 
+## Live TV and EPG · 0.24.35
+
+- [ ] Fire TV 1080p and supported 4K, portrait and unfolded. Test navigation across time, Now, dates, search, group order, favourites, empty EPG, return focus, synopsis scrolling and archive eligibility. Check merged and separated variants and shared recent history across refresh and Dropbox restore.
+- [ ] Test both engines with VPN loss, rapid changes, mini/full return, AV evidence, Football Focus alerts and game return. Verify no simultaneous requests, focus-triggered network discovery, UI-thread network cleanup or repeated opens on layout changes.
+- [ ] Compare large catalogue cold startup and settled navigation with 0.24.34. Owner reported responsive navigation and no further random crashes during testing. One cached cold launch logged 2,914 ms live indexing and 15,182 ms to interactive Home.
+
 ## Live channel preparation · 0.24.34
 
 - [ ] On Android 9 Fire TV compare first launch after update with a process restart on the same large catalogue. Record ThirksPerf live_prepare_ms or live_restore_ms, live_build_ms, live_index_ms and home_interactive. Check remote navigation during preparation, Live TV counts, Settings to Home, stable focus when live rows arrive and absence of spurious recovery.

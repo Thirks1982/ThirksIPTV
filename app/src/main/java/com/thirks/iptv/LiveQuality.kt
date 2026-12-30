@@ -210,7 +210,7 @@ internal class LiveQuality(context: Context,private val usePublishedIndex:Boolea
             }
         return LiveChannelIndex(rows,merged,rows.distinctBy { it.group to key(it) },
             merged.filter { favourite(it,key(it) in legacy) },legacy,recent,index,
-            merged.mapIndexed { i,c -> key(c) to i }.toMap(),recent.filter { it.type=="live" }.associateWith(::key))
+            merged.mapIndexed { i,c -> key(c) to i }.toMap(),recent.filter { it.type=="live" }.associateWith(::key),Store.groupOrder("live"))
     }
 
     private var preparedRows:List<Channel>?=null
@@ -437,8 +437,14 @@ internal class LiveChannelIndex(
     val recent:List<Channel>,
     val variants:Map<String,List<Channel>>,
     val positions:Map<String,Int>,
-    val recentKeys:Map<Channel,String> = emptyMap()
+    val recentKeys:Map<Channel,String> = emptyMap(),
+    order:List<String> = emptyList()
 ) {
+    // Built once by the index worker for the browser, Guide and playback picker.
+    val byGroup=grouped.groupBy(Channel::group)
+    val groups=order.withIndex().associate { it.value to it.index }.let { ranks ->
+        byGroup.keys.sortedWith(compareBy<String> { ranks[it] ?: Int.MAX_VALUE }.thenBy { it })
+    }
     companion object {
         val Empty=LiveChannelIndex(emptyList(),emptyList(),emptyList(),emptyList(),emptySet(),emptyList(),emptyMap(),emptyMap())
     }

@@ -32,8 +32,8 @@ internal data class LiveChannelMenu(
 internal fun LiveChannelDialog(title: String, onDismiss: () -> Unit,
                                content: @Composable ColumnScope.(Modifier) -> Unit) {
     val firstAction = remember { FocusRequester() }
-    Dialog(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().heightIn(max = 480.dp)
+    Dialog(onDismissRequest = onDismiss, properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
+        Column(Modifier.widthIn(max=620.dp).fillMaxWidth(.94f).heightIn(max = 480.dp)
             .glass(RoundedCornerShape(14.dp), tint = Theme.panel.copy(alpha = 1f)).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White)

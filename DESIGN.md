@@ -213,3 +213,7 @@ Surprise Me starts a local shuffle for one show. The player indicator returns to
 ## Slow live catalogues · 0.24.34
 
 Show completed and total channels for each matching and indexing phase. After six seconds of live preparation, allow cached Home to open as soon as its other content and measured layout are stable. Faster catalogues have no added delay. Live TV shows preparation status until the first index arrives. Recovery identifies the installed version and labels historical diagnostics separately.
+
+## Live TV and Guide refinement · 0.24.35
+
+Continue Watching opens first. Keep Groups, Favourites and channel search within reach. Wide Channels pairs the list with the highlighted schedule or the playing video. Only Full screen and Close sit under live previews. The full guide keeps the channel column fixed and marks time along the header and row edges. Use a three-hour guide window and allow horizontal touch scrolling on narrow devices. OK previews current TV programmes, Info opens the synopsis and holding opens channel options. The playback picker opens on EPG from the fullscreen list icon. The settings rail retains channel controls, stream format warnings, VPN and AV diagnostics.
