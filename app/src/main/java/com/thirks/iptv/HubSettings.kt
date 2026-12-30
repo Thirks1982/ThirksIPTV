@@ -26,8 +26,8 @@ internal class HubState(val service:HubService) {
     var nextAttempt=0L
     val freshness get()=when {
         status.success==0L -> "No completed refresh"
-        stale(status.success,now,DAY_MS) -> "Stale"
-        else -> "Updated within 24 hours"
+        stale(status.success,now,HUB_INTERVAL) -> "Stale"
+        else -> "Updated within 7 days"
     }
     suspend fun readStatus() {
         status=withContext(Dispatchers.IO) { HubStore.status(service) }
@@ -51,7 +51,7 @@ internal class HubState(val service:HubService) {
                         state.readStatus()
                         state.version++
                     }
-                    if(enabled && (state.manual || state.now>=state.nextAttempt && stale(state.status.success,state.now,DAY_MS))) {
+                    if(enabled && (state.manual || state.now>=state.nextAttempt && stale(state.status.success,state.now,HUB_INTERVAL))) {
                         if(Ratings.tmdbKey.isBlank()) state.message="Set your TMDB key in API settings."
                         else {
                             state.busy=true
@@ -74,7 +74,8 @@ internal class HubState(val service:HubService) {
                 }
                 catch(e:Exception) {
                     state.nextAttempt=System.currentTimeMillis()+60*60*1000L
-                    state.message=hubFailure(state.message,e,state.status.success>0)
+                    state.message=if(e is HubScanFailure) hubFailure(e.step,e.error,state.status.success>0)
+                        else hubFailure(state.message,e,state.status.success>0)
                     runCatching { state.readStatus() }
                 } finally { state.busy=false }
                 if(state.manual) { state.manual=false;return@LaunchedEffect }
@@ -117,7 +118,7 @@ internal class HubState(val service:HubService) {
         }
     }
     Text(state.service.name,style=MaterialTheme.typography.titleMedium)
-    SettingsCheckRow("Show in sidebar and refresh daily",prefs.enabled) { Theme.saveHub(state.service,prefs.copy(enabled=it)) }
+    SettingsCheckRow("Show in sidebar and refresh weekly",prefs.enabled) { Theme.saveHub(state.service,prefs.copy(enabled=it)) }
     val i=Theme.menuOrder.indexOf(state.service.name)
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically) {
         Text("Position ${i+1}")

@@ -1,8 +1,8 @@
 # ThirksIPTV — Active backlog
 
-## Streaming Service Hubs · 0.24.28
+## Streaming Service Hubs · 0.24.29
 
-- [ ] Recheck HBO Max movie-to-TV transition and resume on device. Confirm staged title counts and failure location.
+- [ ] Recheck Disney+ overlap, concurrent movie and TV refreshes and resume on device. Confirm staged title counts and failure location.
 
 - [ ] Verify independent service visibility, live GB provider coverage, editorial collections, sync and Netflix checkpoint upgrade on devices.
 - [ ] Test pinned pane, My Library, remote focus, mobile rotation, low-memory artwork, installed app links and protected resume on signed upgrade.

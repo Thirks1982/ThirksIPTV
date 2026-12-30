@@ -79,6 +79,40 @@ class HubTest {
         for(raw in listOf(chart().trim().substringBeforeLast('\n'),chart().replace("TV\t4","TV\t5"),"bad header"))
             assertTrue(runCatching { ukChart(raw.reader().buffered(),today) }.isFailure)
     }
+    @Test fun disneyOverlapAndWeeklyCadence() {
+        assertTrue(usableHubScan(2634,2608,132))
+        assertFalse(usableHubScan(2634,2608,131))
+        assertFalse(stale(now-6*DAY_MS,now,HUB_INTERVAL))
+        assertTrue(stale(now-7*DAY_MS,now,HUB_INTERVAL))
+        assertFalse(HubCheckpoint(-132,132,2634,now).usable(now))
+    }
+
+    @Test fun bothMediaStartAndFailureDoesNotCancelSibling()=runBlocking {
+        val movie=CompletableDeferred<Unit>()
+        val tv=CompletableDeferred<Unit>()
+        var finished=false
+        val failure=runCatching {
+            withTimeout(3000) {
+                scanHubMedia { media ->
+                    if(media=="movie") {
+                        movie.complete(Unit)
+                        tv.await()
+                        error("movie unavailable")
+                    }
+                    tv.complete(Unit)
+                    movie.await()
+                    yield()
+                    finished=true
+                    true
+                }
+            }
+        }
+        assertEquals("movie unavailable",failure.exceptionOrNull()?.message)
+        assertTrue(finished)
+        assertFalse(scanHubMedia { it=="tv" })
+        assertTrue(scanHubMedia { true })
+    }
+
     @Test fun livePagesAllowSmallOverlapButRejectMissingPages() {
         assertTrue(usableHubScan(1203,1202,61))
         assertTrue(usableHubScan(1203,1204,61))

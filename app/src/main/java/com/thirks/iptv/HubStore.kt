@@ -34,6 +34,21 @@ internal data class HubCheckpoint(val page:Int,val pages:Int,val total:Int,val s
         completeHubPart(total,total,pages)
 }
 
+// Keep successful checkpoints even when the sibling request fails. Parent cancellation
+// (playback, lost foreground or disabled hub) still cancels both children.
+internal suspend fun scanHubMedia(scan:suspend (String)->Boolean):Boolean=coroutineScope {
+    val results=listOf("movie","tv").map { media ->
+        async {
+            try { Result.success(scan(media)) }
+            catch(e:CancellationException) { throw e }
+            catch(e:Exception) { Result.failure<Boolean>(e) }
+        }
+    }.awaitAll()
+    results.map { it.getOrThrow() }.all { it }
+}
+
+internal class HubScanFailure(val step:String,val error:Exception):Exception()
+
 internal object HubStore {
     private val flights=HubFlights()
     private val writer=Mutex()
@@ -81,7 +96,7 @@ internal object HubStore {
         }
         // First installation only. Never mix staged rows into a published catalogue.
         if(titles.isEmpty()) for(media in listOf("movie","tv")) {
-            val complete=db.rawQuery("SELECT page=pages FROM hubCursor WHERE service=? AND media=?",arrayOf(service.key,media))
+            val complete=db.rawQuery("SELECT abs(page)=pages FROM hubCursor WHERE service=? AND media=?",arrayOf(service.key,media))
                 .use { it.moveToFirst() && it.getInt(0)==1 }
             db.rawQuery("SELECT id,name,day,poster,art,genres,popularity,overview,score FROM hubStage WHERE service=? AND id LIKE ? AND EXISTS (SELECT 1 FROM hubCursor WHERE service=? AND media=? AND started>?) ORDER BY rowid LIMIT ?",
                 arrayOf(service.key,"$media/%",service.key,media,(System.currentTimeMillis()-DAY_MS).toString(),if(complete) "10000" else "80")).use { c ->
@@ -119,7 +134,7 @@ internal object HubStore {
     }
 
     // The writer serialises catalogue scans. All services share two daily directories.
-    private val directories=mutableMapOf<String,Pair<Long,com.google.gson.JsonObject>>()
+    private val directories=java.util.concurrent.ConcurrentHashMap<String,Pair<Long,com.google.gson.JsonObject>>()
     private suspend fun verified(service:HubService,media:String,key:String,now:Long):HubService {
         val path="watch/providers/$media"
         val data=directories[path]?.takeUnless { stale(it.first,now,DAY_MS) }?.second ?:
@@ -137,7 +152,7 @@ internal object HubStore {
         val db=database()
         val prior=status(service)
         val now=System.currentTimeMillis()
-        if(!force && !stale(prior.success,now,DAY_MS)) return
+        if(!force && !stale(prior.success,now,HUB_INTERVAL)) return
         val key=Ratings.tmdbKey
         check(key.isNotBlank())
         fun clearStage() {
@@ -148,29 +163,32 @@ internal object HubStore {
         db.rawQuery("SELECT media,page,pages,total,started FROM hubCursor WHERE service=?",arrayOf(service.key)).use {
             while(it.moveToNext()) saved[it.getString(0)]=HubCheckpoint(it.getInt(1),it.getInt(2),it.getInt(3),it.getLong(4))
         }
-        if(saved.isEmpty() || saved.values.any { !it.usable(now) }) {
-            db.atomicHub { clearStage() }
-            saved.clear()
-        }
-        val started=saved.values.minOfOrNull { it.started } ?: now
-        var part:String?=null
-        var exact=true
-        try {
-            for(media in listOf("movie","tv")) {
-                part=media
-                val label=if(media=="tv") "TV shows" else "Movies"
-                progress("$label · checking UK provider",false)
+        val updates=Mutex()
+        val labels=linkedMapOf<String,String>()
+        val exact=scanHubMedia { media ->
+            val label=if(media=="tv") "TV shows" else "Movies"
+            var step=label
+            suspend fun report(text:String,preview:Boolean=false) {
+                step="$label · $text"
+                updates.withLock {
+                    labels[media]=step
+                    progress(labels.values.joinToString("   /   "),preview)
+                }
+            }
+            try {
+                report("checking UK provider")
                 val provider=verified(service,media,key,now)
+                val cursor=saved[media]?.takeIf { it.usable(now) }
+                val started=cursor?.started ?: now
                 val stage=mutableSetOf<String>()
-                db.rawQuery("SELECT id FROM hubStage WHERE service=? AND id LIKE ?",arrayOf(service.key,"$media/%")).use {
+                if(cursor!=null) db.rawQuery("SELECT id FROM hubStage WHERE service=? AND id LIKE ?",arrayOf(service.key,"$media/%")).use {
                     while(it.moveToNext()) stage.add(it.getString(0))
                 }
-                val cursor=saved[media]
                 var page=(cursor?.page ?: 0)+1
                 var pages=cursor?.pages ?: 1
                 var total=cursor?.total ?: 0
                 while(page<=pages) {
-                    progress("${if(media=="tv") "TV shows" else "Movies"} · page $page"+if(page>1) " of $pages" else "",false)
+                    report("page $page"+if(page>1) " of $pages" else "")
                     val data=WorkloadCoordinator.deferred {
                         ensureHubActive(service,key)
                         Ratings.releaseQuery("discover/$media",provider.discover(page),key)
@@ -188,53 +206,54 @@ internal object HubStore {
                     require(rows.isNotEmpty() && rows.size<=20)
                     require(page==pages || rows.any { it.key !in stage })
                     db.atomicHub {
+                        // Replace a rejected or expired stage only once new data is available.
+                        if(page==1) db.execSQL("DELETE FROM hubStage WHERE service=? AND id LIKE ?",arrayOf(service.key,"$media/%"))
                         for(t in rows) if(stage.add(t.key)) db.execSQL("INSERT INTO hubStage(id,name,day,poster,art,genres,popularity,overview,updated,service,score) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                             arrayOf(t.key,t.name,t.day,t.poster,t.backdrop,t.genres,t.popularity,t.overview,now,service.key,t.score))
                         db.execSQL("INSERT OR REPLACE INTO hubCursor VALUES(?,?,?,?,?,?)",arrayOf(service.key,media,page,pages,total,started))
                     }
-                    if(prior.success==0L && page<pages && page in listOf(1,4)) progress("Initial catalogue · $media $page/$pages",true)
+                    if(prior.success==0L && page<pages && page in listOf(1,4)) report("$page/$pages",true)
                     page++
                 }
-                progress("$label · checking ${stage.size} unique titles of $total",false)
+                report("${stage.size} unique of $total",prior.success==0L && cursor?.page!=pages)
                 require(usableHubScan(total,stage.size,pages))
-                if(stage.size!=total) exact=false
-                if(prior.success==0L && media=="movie" && cursor?.page!=pages) progress("$label · ${stage.size} downloaded",true)
-                part=null
-            }
-            progress("Checking service membership",false)
-            val missing=mutableListOf<String>()
-            db.rawQuery("SELECT id FROM hubMember WHERE service=? AND id NOT IN (SELECT id FROM hubStage WHERE service=?) ORDER BY seen LIMIT 15",arrayOf(service.key,service.key)).use {
-                while(it.moveToNext()) missing.add(it.getString(0))
-            }
-            val removed=mutableListOf<String>()
-            if(exact) for(id in missing) {
-                val offers=WorkloadCoordinator.deferred {
-                    ensureHubActive(service,key)
-                    Ratings.releaseQuery("$id/watch/providers","",key)
+                stage.size==total
+            } catch(e:CancellationException) { throw e }
+            catch(e:MissingProvider) { throw e }
+            catch(e:Exception) {
+                if(e is IllegalArgumentException) {
+                    // A negative checkpoint stays readable but cannot be resumed as a valid scan.
+                    db.execSQL("UPDATE hubCursor SET page=-abs(page) WHERE service=? AND media=?",arrayOf(service.key,media))
                 }
-                if(verified(service,id.substringBefore('/'),key,now).subscription(offers)==false) removed.add(id)
+                throw HubScanFailure(step,e)
             }
-            ensureHubActive(service,key)
-            progress("Saving catalogue",false)
-            val added=hubAdded(null,prior.success==0L,now)
-            db.atomicHub {
-                db.execSQL("INSERT OR REPLACE INTO hubTitle SELECT id,name,day,poster,art,genres,popularity,overview,updated,score FROM hubStage WHERE service=?",arrayOf(service.key))
-                db.execSQL("UPDATE hubMember SET uncertain=1 WHERE service=? AND id NOT IN (SELECT id FROM hubStage WHERE service=?)",arrayOf(service.key,service.key))
-                for(id in removed) db.execSQL("DELETE FROM hubMember WHERE service=? AND id=?",arrayOf(service.key,id))
-                db.execSQL("INSERT OR IGNORE INTO hubMember SELECT ?,id,?,?,0 FROM hubStage WHERE service=?",arrayOf(service.key,added,now,service.key))
-                db.execSQL("UPDATE hubMember SET uncertain=0,seen=? WHERE service=? AND id IN (SELECT id FROM hubStage WHERE service=?)",arrayOf(now,service.key,service.key))
-                db.execSQL("DELETE FROM hubMember WHERE seen<?",arrayOf(now-retention))
-                db.execSQL("DELETE FROM hubTitle WHERE updated<?",arrayOf(now-retention))
-                db.execSQL("INSERT OR REPLACE INTO hubSync VALUES(?,?)",arrayOf(service.key,System.currentTimeMillis()))
-                clearStage()
+        }
+        progress("Checking service membership",false)
+        val missing=mutableListOf<String>()
+        db.rawQuery("SELECT id FROM hubMember WHERE service=? AND id NOT IN (SELECT id FROM hubStage WHERE service=?) ORDER BY seen LIMIT 15",arrayOf(service.key,service.key)).use {
+            while(it.moveToNext()) missing.add(it.getString(0))
+        }
+        val removed=mutableListOf<String>()
+        if(exact) for(id in missing) {
+            val offers=WorkloadCoordinator.deferred {
+                ensureHubActive(service,key)
+                Ratings.releaseQuery("$id/watch/providers","",key)
             }
-        } catch(e:IllegalArgumentException) {
-            // Discard only an invalid partition. Transport failures keep their last committed page.
-            part?.let { failed -> db.atomicHub {
-                db.execSQL("DELETE FROM hubStage WHERE service=? AND id LIKE ?",arrayOf(service.key,"$failed/%"))
-                db.execSQL("DELETE FROM hubCursor WHERE service=? AND media=?",arrayOf(service.key,failed))
-            } }
-            throw e
+            if(verified(service,id.substringBefore('/'),key,now).subscription(offers)==false) removed.add(id)
+        }
+        ensureHubActive(service,key)
+        progress("Saving catalogue",false)
+        val added=hubAdded(null,prior.success==0L,now)
+        db.atomicHub {
+            db.execSQL("INSERT OR REPLACE INTO hubTitle SELECT id,name,day,poster,art,genres,popularity,overview,updated,score FROM hubStage WHERE service=?",arrayOf(service.key))
+            db.execSQL("UPDATE hubMember SET uncertain=1 WHERE service=? AND id NOT IN (SELECT id FROM hubStage WHERE service=?)",arrayOf(service.key,service.key))
+            for(id in removed) db.execSQL("DELETE FROM hubMember WHERE service=? AND id=?",arrayOf(service.key,id))
+            db.execSQL("INSERT OR IGNORE INTO hubMember SELECT ?,id,?,?,0 FROM hubStage WHERE service=?",arrayOf(service.key,added,now,service.key))
+            db.execSQL("UPDATE hubMember SET uncertain=0,seen=? WHERE service=? AND id IN (SELECT id FROM hubStage WHERE service=?)",arrayOf(now,service.key,service.key))
+            db.execSQL("DELETE FROM hubMember WHERE seen<?",arrayOf(now-retention))
+            db.execSQL("DELETE FROM hubTitle WHERE updated<?",arrayOf(now-retention))
+            db.execSQL("INSERT OR REPLACE INTO hubSync VALUES(?,?)",arrayOf(service.key,System.currentTimeMillis()))
+            clearStage()
         }
     }
 

@@ -161,11 +161,13 @@ internal fun hubSeed(cards:List<Release>,now:Long,service:HubService):List<HubTi
 internal fun completeHubPart(expected:Int,distinct:Int,pages:Int)=
     expected in 1..10000 && distinct==expected && pages in 1..500 && pages==(expected+19)/20
 
+internal const val HUB_INTERVAL=7*DAY_MS
+
 // Discover is a live list. A title moving across a page boundary may appear twice.
 // Allow a small overlap only after every requested page has returned valid rows.
 internal fun usableHubScan(total:Int,distinct:Int,pages:Int):Boolean =
     completeHubPart(total,total,pages) && distinct>0 && distinct<=pages*20 &&
-        (distinct==total || pages>1 && kotlin.math.abs(total-distinct)<=minOf(20,maxOf(1,total/100)))
+        (distinct==total || pages>1 && kotlin.math.abs(total-distinct)<=maxOf(1,total/100))
 
 internal fun hubFailure(step:String,error:Exception,hasSnapshot:Boolean):String {
     val reason=when {
