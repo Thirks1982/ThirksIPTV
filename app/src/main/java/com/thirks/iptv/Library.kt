@@ -5,11 +5,12 @@ import android.content.SharedPreferences
 import com.google.gson.Gson
 
 data class WatchProgress(val item: Channel, val pos: Long, val dur: Long, val ts: Long, val hidden: Boolean = false,val randomView:Boolean=false,
-    val regularPos:Long=0,val regularDuration:Long=0,val regularTime:Long=0) {
+    val regularPos:Long=0,val regularDuration:Long=0,val regularTime:Long=0,
+                         val next:String?=null) {
     fun sequential():WatchProgress?=when {
         !randomView -> this
         regularTime==0L -> null
-        else -> WatchProgress(item,regularPos,regularDuration,regularTime,hidden)
+        else -> WatchProgress(item,regularPos,regularDuration,regularTime,hidden,next=next)
     }
     fun showOnHome() = !randomView && !hidden && (dur <= 0 || dur - pos >= 600_000L)
 }
@@ -31,8 +32,12 @@ object Library {
         val (title,year)=Ratings.clean(c.name)
         return if (title.isBlank()) id(c) else title.lowercase(java.util.Locale.ROOT)+"|"+year.orEmpty()
     }
-    fun isWatched(c:Channel) = c.type=="movie" && movieKey(c) in watchedMovies
-    fun completedMovie(c:Channel,pos:Long,dur:Long) = c.type=="movie" && dur>0 &&
+    fun isWatched(c:Channel):Boolean {
+        if(libraryEpisode(c)!=null) return episodeMark(c) in watchedMovies
+        return libraryKind(c)=="movie" && movieKey(c) in watchedMovies
+    }
+    private fun episodeMark(c:Channel)="episode/"+streamKey(libraryIdentity(c)+"#"+libraryEpisode(c)?.label())
+    fun completedMovie(c:Channel,pos:Long,dur:Long) = libraryKind(c)=="movie" && dur>0 &&
         (pos>=dur || (pos>=30000L && dur-pos<600000L))
 
     fun init(ctx: Context) {
@@ -46,9 +51,13 @@ object Library {
         }
     }
 
-    fun setWatched(c:Channel, value:Boolean) {
-        if (c.type!="movie" || !::p.isInitialized) return
-        val key=movieKey(c)
+    @Synchronized fun setWatched(c:Channel, value:Boolean) {
+        if(!::p.isInitialized) return
+        val key=when {
+            libraryEpisode(c)!=null -> episodeMark(c)
+            libraryKind(c)=="movie" -> movieKey(c)
+            else -> return
+        }
         if ((key in watchedMovies)==value) return
         val updated=if (value) watchedMovies+key else watchedMovies-key
         p.edit().putStringSet("watchedMovies",updated).apply()
@@ -75,10 +84,10 @@ object Library {
     }
 
     val progressRevision = androidx.compose.runtime.mutableIntStateOf(0)
-    fun hideFromContinue(c: Channel, hidden: Boolean = true) {
+    @Synchronized fun hideFromContinue(c: Channel, hidden: Boolean = true) {
         val rows = storedProgress()
-        if (rows.none { id(it.item) == id(c) && it.hidden != hidden }) return
-        val updated = rows.map { if (id(it.item) == id(c)) it.copy(hidden = hidden) else it }
+        if(rows.none { sameLibraryItem(it.item,c,true) && it.hidden!=hidden }) return
+        val updated=rows.map { if(sameLibraryItem(it.item,c,true)) it.copy(hidden=hidden) else it }
         p.edit().putString("progress", gson.toJson(updated)).apply()
         progressRevision.intValue++
     }
@@ -114,10 +123,43 @@ object Library {
         p.edit().putString("recent", gson.toJson(if(CloudSync.retaining(Part.HISTORY)) recent else recent.take(20))).apply()
     }
     fun watch(): List<Channel> = if (::p.isInitialized) read("watch") else emptyList()
-    fun inWatch(w: List<Channel>, c: Channel) = w.any { id(it) == id(c) }
-    fun toggleWatch(c: Channel) {
-        val l = watch()
-        p.edit().putString("watch", gson.toJson(if (inWatch(l, c)) l.filter { id(it) != id(c) } else listOf(c) + l)).apply()
+    fun inWatch(w:List<Channel>,c:Channel)=w.any { sameLibraryItem(it,c,false) }
+
+    @Synchronized fun setWatch(c:Channel,enabled:Boolean,aliases:List<Channel> = emptyList()) {
+        val current=watch()
+        val matches=current.filter { saved -> sameLibraryItem(saved,c,false) || aliases.any { sameLibraryItem(saved,it,false) } }
+        if(enabled && matches.isNotEmpty() || !enabled && matches.isEmpty()) return
+        val next=if(enabled) listOf(librarySafeCopy(c))+current else current-matches.toSet()
+        p.edit().putString("watch",gson.toJson(next)).apply()
+    }
+
+    @Synchronized fun toggleWatch(c:Channel)=setWatch(c,!inWatch(watch(),c))
+
+    @Synchronized internal fun resetProgress(items:List<Channel>) {
+        val rows=storedProgress()
+        val removed=rows.filter { row -> items.any { sameLibraryItem(row.item,it,true) } }
+        if(removed.isEmpty()) return
+        val edit=p.edit()
+        val now=System.currentTimeMillis()
+        for(row in removed) edit.putLong(RESET+syncId("library","progress",id(row.item)),now)
+        edit.putString("progress",gson.toJson(rows-removed.toSet())).apply()
+        progressRevision.intValue++
+    }
+
+    @Synchronized internal fun markLibraryWatched(item:Channel,enabled:Boolean,aliases:List<Channel>) {
+        (listOf(item)+aliases).distinct().forEach { setWatched(it,enabled) }
+        if(!enabled) {
+            val completed=storedProgress().filter { row ->
+                row.dur>0 && row.pos>=row.dur*0.95 && (listOf(item)+aliases).any { sameLibraryItem(row.item,it,true) }
+            }
+            resetProgress(completed.map { it.item })
+        } else if(recent().none { sameLibraryItem(it,item,true) }) {
+            val existing=runCatching { com.google.gson.JsonParser.parseString(p.getString("recent","[]")).asJsonArray.toList() }.getOrDefault(emptyList())
+            val entry=gson.toJsonTree(librarySafeCopy(item)).asJsonObject.apply { addProperty("recentAt",System.currentTimeMillis()) }
+            val next=listOf(entry)+existing
+            p.edit().putString("recent",gson.toJson(if(CloudSync.retaining(Part.HISTORY)) next else next.take(20))).apply()
+            historyRevision.intValue++
+        }
     }
 
     /** Items you stopped part-way through, newest first. */
@@ -126,12 +168,16 @@ object Library {
     private fun storedProgress(): List<WatchProgress> = if (::p.isInitialized)
         runCatching { gson.fromJson(p.getString("progress", "[]"), Array<WatchProgress>::class.java).filterNotNull() }.getOrDefault(emptyList()) else emptyList()
     /** Completed episodes retain their watched marker. Shuffle history preserves the sequential cursor. */
-    @Synchronized fun savePos(c: Channel, pos: Long, dur: Long, randomView:Boolean=false) {
+    @Synchronized fun savePos(c:Channel,pos:Long,dur:Long,randomView:Boolean=false) =
+        saveLibraryPosition(c,pos,dur,randomView,null)
+
+    @Synchronized internal fun saveLibraryPosition(c:Channel,pos:Long,dur:Long,randomView:Boolean,next:EpisodeNumber?) {
         if (!::p.isInitialized || c.type == "live" || c.url.isBlank() || dur <= 0) return
         val rows = storedProgress()
-        if(rows.firstOrNull()?.let { it.item==c && it.pos==pos && it.dur==dur }==true) return
-        val hidden = rows.any { id(it.item) == id(c) && it.hidden }
-        val rest = rows.filter { id(it.item) != id(c) }
+        if(rows.firstOrNull()?.let { it.item==c && it.pos==pos && it.dur==dur && it.randomView==randomView && (randomView || it.next==next?.label()) }==true) return
+        val matching=rows.filter { sameLibraryItem(it.item,c,true) }
+        val hidden=matching.any { it.hidden }
+        val rest=rows-matching.toSet()
         val done = pos >= dur
         if (completedMovie(c,pos,dur) && rows.none { id(it.item)==id(c) && completedMovie(it.item,it.pos,it.dur) }) {
             setWatched(c,true)
@@ -141,15 +187,17 @@ object Library {
         val cleared=(pos < (if(c.type=="addon" && c.playedAt!=null) 1L else 30_000L) && !done) || (done && !episode)
         if(randomView && cleared) return
         if(cleared && !done && rows.size==rest.size) return
-        val normal=if(randomView) rows.firstOrNull { id(it.item)==id(c) }?.sequential() else null
+        val normal=if(randomView) matching.mapNotNull { it.sequential() }.maxByOrNull { it.ts } else null
         val list = if (cleared) rest else listOf(WatchProgress(c,pos,dur,now,hidden,randomView,
-            normal?.pos ?: 0,normal?.dur ?: 0,normal?.ts ?: 0)) + rest
+            normal?.pos ?: 0,normal?.dur ?: 0,normal?.ts ?: 0,if(randomView) normal?.next else next?.label() ?: matching.firstOrNull()?.next)) + rest
         if (done || rows.filter { it.showOnHome() }.map { id(it.item) } != list.filter { it.showOnHome() }.map { id(it.item) }) progressRevision.intValue++
         val ordered=list.sortedByDescending { it.ts }
         val key=RESET+syncId("library","progress",id(c))
         val edit=p.edit()
+        for(prior in matching) if(id(prior.item)!=id(c))
+            edit.putLong(RESET+syncId("library","progress",id(prior.item)),now)
         if(cleared) edit.putLong(key,now) else edit.remove(key)
         edit.putString("progress",gson.toJson(if(CloudSync.retaining(Part.PROGRESS)) ordered else ordered.take(30))).apply()
     }
-    fun resumeFrom(c: Channel): Long = progress().firstOrNull { id(it.item) == id(c) && it.pos<it.dur }?.pos ?: 0L
+    fun resumeFrom(c: Channel): Long = progress().firstOrNull { sameLibraryItem(it.item,c,true) && it.pos<it.dur }?.pos ?: 0L
 }

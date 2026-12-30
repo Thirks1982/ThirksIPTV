@@ -122,7 +122,7 @@ private fun Spotlight(close: () -> Unit, content: @Composable ColumnScope.() -> 
 }
 
 @Composable
-private fun Profile(actor: Performer, channel: Channel, apiKey: String, close: () -> Unit, select: (Suggestion) -> Unit) {
+internal fun Profile(actor: Performer, channel: Channel, apiKey: String, close: () -> Unit, select: (Suggestion) -> Unit) {
     var profile by remember(actor) { mutableStateOf<Discovery?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var failed by remember { mutableStateOf(false) }

@@ -36,7 +36,10 @@ internal class HubState(val service:HubService) {
 }
 
 @Composable internal fun rememberHubs(ready:Boolean):Map<String,HubState> {
-    val hubs=remember { servicesByName.mapValues { HubState(it.value) } }
+    val ukOnly=Theme.hubUkOnly
+    val hubs=remember(ukOnly) {
+        servicesByName.mapValues { (_,service) -> HubState(if(ukOnly) service else service.copy(region="WW")) }
+    }
     hubs.values.forEachIndexed { index,state -> key(state.service.key) {
         val enabled=Theme.prefs(state.service).enabled
         LaunchedEffect(ready,enabled,state.manual,CloudSync.applied) {
@@ -51,7 +54,8 @@ internal class HubState(val service:HubService) {
                         state.readStatus()
                         state.version++
                     }
-                    if(enabled && (state.manual || state.now>=state.nextAttempt && stale(state.status.success,state.now,HUB_INTERVAL))) {
+                    if(enabled && (state.manual || state.now>=state.nextAttempt && (stale(state.status.success,state.now,HUB_INTERVAL) ||
+                        !state.service.isNetflix && stale(state.status.collectionSuccess,state.now,HUB_INTERVAL)))) {
                         if(Ratings.tmdbKey.isBlank()) state.message="Set your TMDB key in API settings."
                         else {
                             state.busy=true
@@ -64,13 +68,13 @@ internal class HubState(val service:HubService) {
                             }
                             state.readStatus()
                             state.version++
-                            state.message=""
+                            if(state.service.isNetflix) state.message=""
                         }
                     }
                 } catch(e:CancellationException) { throw e }
                 catch(e:HubStore.MissingProvider) {
                     state.nextAttempt=System.currentTimeMillis()+DAY_MS
-                    state.message="No verified GB subscription provider for ${e.media}. Cached listings retained."
+                    state.message="No verified subscription provider for ${e.media}. Cached listings retained."
                 }
                 catch(e:Exception) {
                     state.nextAttempt=System.currentTimeMillis()+60*60*1000L
@@ -88,6 +92,7 @@ internal class HubState(val service:HubService) {
 
 @Composable internal fun HubSettings(hubs:Map<String,HubState>) {
     var selected by remember { mutableStateOf(netflix.name) }
+    SettingsCheckRow("UK only",Theme.hubUkOnly,Theme::setHubUkOnly)
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
         hubs.keys.forEach { name -> SettingsChip(name==selected,{selected=name}) { Text(name) } }
     }
@@ -108,7 +113,7 @@ internal class HubState(val service:HubService) {
                     val chart=checkNotNull(ctx.contentResolver.openInputStream(uri)).bufferedReader().use {
                         ukChart(it,LocalDate.now(ukZone))
                     }
-                    HubStore.importChart(state.service,chart)
+                    HubStore.importChart(netflix,chart)
                 }
                 state.readStatus()
                 state.version++
@@ -118,28 +123,25 @@ internal class HubState(val service:HubService) {
         }
     }
     Text(state.service.name,style=MaterialTheme.typography.titleMedium)
-    SettingsCheckRow("Show in sidebar and refresh weekly",prefs.enabled) { Theme.saveHub(state.service,prefs.copy(enabled=it)) }
-    val i=Theme.menuOrder.indexOf(state.service.name)
-    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically) {
-        Text("Position ${i+1}")
-        SettingsButton({ Theme.moveMenu(state.service.name,-1) },enabled=i>0) { Text("Up") }
-        SettingsButton({ Theme.moveMenu(state.service.name,1) },enabled=i<Theme.menuOrder.lastIndex) { Text("Down") }
-        SettingsButton({ state.manual=true },enabled=prefs.enabled && !state.busy && !state.manual) { Text("Refresh catalogue") }
-    }
+    SettingsCheckRow("Show in Streaming Hub and refresh weekly",prefs.enabled) { Theme.saveHub(state.service,prefs.copy(enabled=it)) }
+    SettingsButton({ state.manual=true },enabled=prefs.enabled && !state.busy && !state.manual) { Text("Refresh catalogue and collections") }
     val s=state.status
     val last=if(s.success==0L) "Never" else Instant.ofEpochMilli(s.success).atZone(ukZone).format(DateTimeFormatter.ofPattern("dd MMM yyyy HH:mm"))
     Text("Last success · $last · ${state.freshness}\nJustWatch via TMDB · ${s.count} titles · ${s.unknown} unknown",style=MaterialTheme.typography.bodySmall)
     if(s.staged>0) Text("${s.staged} downloaded · awaiting complete catalogue",style=MaterialTheme.typography.bodySmall)
     if(state.message.isNotBlank()) Text(state.message,color=Theme.accent)
-    if(state.service==netflix) {
-        val week=s.week
+    if(state.service.isNetflix) {
+        var week by remember { mutableStateOf(s.week) }
+        LaunchedEffect(state.version) { week=withContext(Dispatchers.IO) { HubStore.status(netflix).week } }
         Text(if(week.isBlank()) "Netflix UK weekly charts · no import" else "Week ending $week"+if(LocalDate.parse(week).plusDays(7)<LocalDate.now(ukZone)) " · stale" else "")
         SettingsButton({ runCatching { picker.launch(arrayOf("*/*")) }.onFailure { importStatus="No document picker installed" } },enabled=!state.busy) {
             Text("Import Netflix country TSV")
         }
         if(importStatus.isNotEmpty()) Text(importStatus)
         Text("Use Netflix Top 10 → Download → all-weeks-countries.tsv. Weekly import is manual. Only unambiguous matches appear. Originals, future UK releases and exact episode coverage are unverified and hidden.",style=MaterialTheme.typography.bodySmall)
-    } else Text("GB direct subscription · collections are selected titles only. Official UK rankings, exact episodes and upcoming releases unavailable.",style=MaterialTheme.typography.bodySmall)
+    } else Text(if(state.service.worldwide)
+        "Worldwide combines catalogue samples from multiple markets with collection evidence. Where to Watch shows local subscription, channel and purchase options."
+        else "UK catalogue and collections use verified UK availability. Where to Watch shows offer types.",style=MaterialTheme.typography.bodySmall)
     Text("Categories",style=MaterialTheme.typography.titleMedium)
     prefs.order.forEachIndexed { index,row -> key(row) {
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically) {

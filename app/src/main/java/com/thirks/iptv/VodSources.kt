@@ -179,7 +179,8 @@ internal data class VodTarget(val title:Channel,val number:EpisodeNumber?,val lo
     val ids:List<String>,val aliases:List<String>,val previous:Channel?=null) {
     val kind=if(number!=null) "series" else "movie"
     val label=title.name+" "+number?.label().orEmpty()
-    fun bind(c:Channel)=c.copy(catalogueAliases=aliases,catalogueEpisode=number?.label())
+    fun bind(c:Channel)=c.copy(catalogueAliases=aliases,catalogueEpisode=number?.label(),
+        imdbId=c.imdbId ?: title.imdbId,tmdbId=c.tmdbId ?: title.tmdbId,releaseYear=c.releaseYear ?: title.releaseYear,catalogueTitle=title.name)
     suspend fun resolve(refresh:Boolean=false,discover:Boolean=true):Pair<List<VodRow>,Int> = withContext(Dispatchers.IO) {
         val found=if(discover && Addons.saved().isNotEmpty()) try {
             TitleStreams.find(title,kind,ids,number,refresh)

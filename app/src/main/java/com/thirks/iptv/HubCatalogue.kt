@@ -6,8 +6,15 @@ import java.time.LocalDate
 
 internal data class HubService(val name:String,val region:String,val providers:Set<Int>) {
     val key get()="$name/$region"
-    fun discover(page:Int)="watch_region=$region&with_watch_providers=${providers.sorted().joinToString("%7C")}" +
-        "&with_watch_monetization_types=flatrate&include_adult=false&sort_by=popularity.desc&page=$page"
+    val worldwide get()=region=="WW"
+    val isNetflix get()=name=="Netflix"
+    val marketLabel get()=if(worldwide) "Worldwide" else "UK"
+    val offerRegion get()=if(worldwide) java.util.Locale.getDefault().country.ifBlank { "GB" } else region
+    fun discover(page:Int):String {
+        val selection=if(worldwide) "" else "watch_region=$region&with_watch_providers=${providers.sorted().joinToString("%7C")}&"
+        val offers=if(worldwide) "" else "with_watch_monetization_types=flatrate&"
+        return selection+offers+"include_adult=false&sort_by=popularity.desc&page=$page"
+    }
 
     // Missing regional data does not establish withdrawal.
     fun subscription(response:JsonObject):Boolean? {
@@ -29,7 +36,7 @@ internal enum class HubRow(val label:String,vararg val genres:Int) {
     Hbo("HBO Originals"), Max("Max Originals"), Warner("Warner Bros."), DC("DC"),
     Disney("Disney"), Pixar("Pixar"), Marvel("Marvel"), StarWars("Star Wars"), NatGeo("National Geographic"),
     Family("Family favourites"), Apple("Apple Originals"), OriginalFilms("Original movies"), OriginalShows("Original TV shows"),
-    Paramount("Paramount Originals"), Showtime("Showtime"), Trek("Star Trek"), Nick("Nickelodeon")
+    OriginalDocs("Original documentaries"), Paramount("Paramount Originals"), Showtime("Showtime"), Trek("Star Trek"), Nick("Nickelodeon")
 }
 internal data class HubPrefs(val enabled:Boolean=true,val order:List<HubRow> = standardRows,val hidden:Set<HubRow> = emptySet()) {
     fun encode()=order.joinToString("|") { (if(it in hidden) "-" else "")+it.name }

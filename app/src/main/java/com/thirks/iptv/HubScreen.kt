@@ -39,6 +39,7 @@ internal class HubNavigation {
     val vertical=List(4) { LazyListState() }
     val shelves=mutableMapOf<Pair<Int,HubRow>,LazyListState>()
     var search by mutableStateOf(false)
+    var collectionType by mutableIntStateOf(0)
     var restore by mutableStateOf<String?>(null)
     var slide by mutableIntStateOf(0)
     var selection by mutableStateOf<HubEntry?>(null)
@@ -58,6 +59,7 @@ internal class HubNavigation {
         version=-1
     }
     fun clearFilter() {
+        collectionType=0
         browse.query=""
         browse.category=null
         search=false
@@ -68,8 +70,29 @@ internal class HubNavigation {
 }
 
 @Composable internal fun ServiceGlyph(service:HubService) {
-    Text(service.mark,Modifier.width(40.dp).semantics { contentDescription=service.name },color=Color(service.tint),
-        fontWeight=FontWeight.Black,fontSize=if(service.mark.length==3) 12.sp else 18.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+    val resource=when(service.name) {
+        "Disney+" -> R.drawable.service_disney
+        "HBO Max" -> R.drawable.service_hbo
+        "Apple TV" -> R.drawable.service_apple
+        "Paramount+" -> R.drawable.service_paramount
+        else -> R.drawable.service_netflix
+    }
+    Image(androidx.compose.ui.res.painterResource(resource),null,Modifier.size(29.dp,22.dp),
+        contentScale=ContentScale.Fit)
+}
+
+@Composable internal fun ServiceSelector(services:List<HubService>,selected:String,choose:(String)->Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical=3.dp),
+        horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+        services.forEach { service ->
+            SettingsChip(service.name==selected,{choose(service.name)}) {
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                    ServiceGlyph(service)
+                    Text(service.name,maxLines=1)
+                }
+            }
+        }
+    }
 }
 
 internal data class PersonalRows(val watch:List<HubEntry>,val progress:Map<String,WatchProgress>,val suggested:List<HubEntry>,val resume:List<HubEntry> = emptyList())
@@ -96,7 +119,7 @@ private object ShelfScroll : BringIntoViewSpec {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable internal fun HubScreen(state:HubState,nav:HubNavigation,movies:CatalogueState,shows:CatalogueState,
-    watch:List<Channel>,changed:()->Unit,releases:ReleaseState,active:Boolean,open:(TitleDetails)->Unit) {
+    watch:List<Channel>,changed:()->Unit,releases:ReleaseState,active:Boolean,openSearch:()->Unit,open:(TitleDetails)->Unit) {
     val tv=compactHomeTv()
     val ctx=LocalContext.current
     val prefs=Theme.prefs(state.service)
@@ -110,8 +133,9 @@ private object ShelfScroll : BringIntoViewSpec {
                 val version=state.version
                 nav.snapshot=withContext(Dispatchers.IO) {
                     val saved=HubStore.load(service)
-                    if(service!=netflix || saved.index.titles.isNotEmpty()) saved else saved.copy(index=HubIndex(
-                        hubSeed(batches.values.flatMap { it.cards },System.currentTimeMillis(),service)))
+                    if(saved.index.titles.isNotEmpty()) saved else saved.copy(index=HubIndex(
+                        hubSeed(batches.values.flatMap { it.cards },System.currentTimeMillis(),
+                            if(service.worldwide) service.copy(region="GB") else service)))
                 }
                 nav.version=version
             } catch(e:CancellationException) { throw e }
@@ -124,7 +148,7 @@ private object ShelfScroll : BringIntoViewSpec {
     val filter=browse.category
     val grid=nav.search || filter!=null || tab==1 || tab==2
     val search=nav.search
-    val query=browse.query.trim()
+    val format=nav.collectionType
     val snapshot=nav.snapshot
     val index=snapshot?.index
     val mg=movies.knownGroups
@@ -141,7 +165,7 @@ private object ShelfScroll : BringIntoViewSpec {
         val now=state.now
         derived=snapshot.index to withContext(Dispatchers.Default) {
             val ranks=snapshot.index.ranked(snapshot.chart)
-            serviceBuckets(service,hubBuckets(snapshot.index.titles,today,now))+mapOf(
+            serviceBuckets(service,hubBuckets(snapshot.index.titles,today,now),snapshot.evidence)+mapOf(
                 HubRow.Films to ranks.filter { it.title.movie },HubRow.Shows to ranks.filterNot { it.title.movie })
         }
     }
@@ -178,15 +202,18 @@ private object ShelfScroll : BringIntoViewSpec {
     }
     val visible=prefs.order.filter { it !in prefs.hidden && !rows[it].isNullOrEmpty() }
     val display=visible.filter { tab!=3 || it in newRows }
-    val category=visible.firstOrNull { it.name==filter }
+    val category=HubRow.entries.firstOrNull { it.name==filter && it in prefs.order && it !in prefs.hidden }
     val results=nav.results
-    LaunchedEffect(index,grid,tab,filter,query,HomeInputKey(category?.let { rows[it] })) {
-        if(!grid || index==null) return@LaunchedEffect
-        val source=category?.let { rows[it] }
-        if(query.isNotBlank()) delay(160)
+    LaunchedEffect(index,derived?.first,grid,tab,filter,format,HomeInputKey(category?.let { rows[it] })) {
+        if(!grid || index==null || derived?.first!==index) return@LaunchedEffect
+        val source=category?.let { rows[it].orEmpty() }
         nav.results=withContext(Dispatchers.Default) {
             (source?.asSequence() ?: index.titles.asSequence().map { HubEntry(it) }).filter {
-                (search || tab !in 1..2 || it.title.movie==(tab==1)) && it.title.name.contains(query,true)
+                when {
+                    search || category!=null -> format==0 || it.title.movie==(format==1)
+                    tab in 1..2 -> it.title.movie==(tab==1)
+                    else -> true
+                }
             }.toList()
         }
     }
@@ -204,14 +231,15 @@ private object ShelfScroll : BringIntoViewSpec {
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical=5.dp),
         horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically) {
-        ServiceGlyph(service);Text(service.name,style=MaterialTheme.typography.titleMedium,color=if(service==netflix) Color.White else Color(service.tint))
+        ServiceGlyph(service);Text(service.name,style=MaterialTheme.typography.titleMedium,color=if(service.isNetflix) Color.White else Color(service.tint))
         hubTabs.forEachIndexed { i,s ->
             SettingsChip(i==tab && !search,{ nav.clearFilter();nav.tab=i }) {
                 Text(s,modifier=Modifier,style=MaterialTheme.typography.labelLarge)
             }
         }
         HomeCommand({ browse.open=true },Modifier.focusRequester(focus)) { Text(category?.label ?: "Categories") }
-        HomeCommand({ nav.clearFilter();nav.search=true }) { Text("Search "+service.name) }
+        HomeCommand({ nav.clearFilter();nav.search=true }) { Text("Full catalogue") }
+        HomeCommand(openSearch) { Text("Search") }
     }
     CatalogueDrawer(browse,"Categories") {
         item { browse.option("All titles",filter==null) { nav.clearFilter();if(tab !in 1..2) nav.search=true } }
@@ -219,10 +247,24 @@ private object ShelfScroll : BringIntoViewSpec {
             browse.option(row.label,filter==row.name) { nav.clearFilter();browse.category=row.name }
         }
     }
-    if(search) OutlinedTextField(browse.query,{ browse.query=it.take(100);browse.reset();nav.selection=null },
-        Modifier.fillMaxWidth(),singleLine=true,label={ Text("Search ${service.name} UK") },trailingIcon={ TextButton({ nav.clearFilter() }) { Text("Close") } })
+    if(search || category!=null) Row(Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically) {
+        Text(category?.label ?: "Full catalogue",style=MaterialTheme.typography.titleSmall)
+        listOf("All","Movies","TV shows").forEachIndexed { type,label ->
+            SettingsChip(type==format,{ nav.collectionType=type;browse.reset() }) { Text(label) }
+        }
+    }
+    if(!service.isNetflix && !grid) {
+        val collections=visible.filter { it !in standardRows }
+        if(collections.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom=3.dp),
+            horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+            collections.forEach { row ->
+                HomeCommand({ nav.clearFilter();browse.category=row.name }) { Text(row.label) }
+            }
+        }
+    }
     if(index==null || index.titles.isEmpty()) {
-        Text(state.message.ifBlank { "${service.name} UK · Waiting for catalogue. Check API settings or refresh in Streaming Service Hubs." })
+        Text(state.message.ifBlank { "${service.name} ${service.marketLabel} · Waiting for catalogue. Check API settings or refresh in Streaming Service Hubs." })
         return
     }
     if(buckets.isEmpty()) {
@@ -245,10 +287,11 @@ private object ShelfScroll : BringIntoViewSpec {
 
         if(grid) {
             if(results.isEmpty() && state.status.success==0L && state.busy) Text("More titles will appear as the catalogue downloads.")
+            if(results.isEmpty() && !state.busy) Text("No titles available in this view.")
             val first by remember(browse.grid) { derivedStateOf { browse.grid.firstVisibleItemIndex } }
             val selected=(if(tv) nav.selection else results.getOrNull(first)) ?: results.firstOrNull()
             if(selected!=null) HubBanner(selected,active)
-            Text("${results.size} titles · UK availability via JustWatch",style=MaterialTheme.typography.labelMedium)
+            Text("${results.size} titles · ${if(service.worldwide) "Worldwide · Check local availability" else "UK availability via JustWatch"}",style=MaterialTheme.typography.labelMedium)
             LazyVerticalGrid(geometry?.let { GridCells.Fixed(it.columns) } ?: GridCells.Adaptive(width),state=browse.grid,modifier=Modifier.fillMaxSize(),
                 horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 gridItems(results,key={ it.key }) { e ->
@@ -269,8 +312,8 @@ private object ShelfScroll : BringIntoViewSpec {
                         HubHero(nav,entries,active,featured,heroHeight,personal.watch,{ t ->
                             val match=groups[t.key]
                             val sources=match?.listings.orEmpty().map { it.channel }+t.channel()
-                            val saved=sources.distinctBy(Library::id).filter { Library.inWatch(watch,it) }
-                            if(saved.isEmpty()) Library.toggleWatch(sources.first()) else saved.forEach(Library::toggleWatch)
+                            val saved=sources.any { Library.inWatch(watch,it) }
+                            Library.setWatch(sources.first(),!saved,sources)
                             changed()
                         }) { select(it,"hero") }
             }
@@ -308,7 +351,8 @@ private object ShelfScroll : BringIntoViewSpec {
                     }
                 }
                 item {
-                    Text("UK availability via JustWatch · ${state.freshness} · TMDB"+if(service==netflix && state.status.week.isBlank()) " · UK charts require import in Settings" else "",
+                    Text((if(service.worldwide) "Worldwide · Check local availability" else "UK availability via JustWatch")+
+                        " · ${state.freshness} · TMDB"+if(service.isNetflix && state.status.week.isBlank()) " · UK charts require import in Settings" else "",
                         style=MaterialTheme.typography.bodySmall)
                 }
             }
@@ -323,7 +367,7 @@ private object ShelfScroll : BringIntoViewSpec {
     val title=e.title
     val card=remember(title) { title.channel().copy(type=title.type) }
     CatalogueBanner(TvTitle(card,title.backdrop,!title.movie),active=active,preferredHeight=heroHeight,
-        extra=if(title.unknown) "UK status unknown" else e.rank?.edition.orEmpty(),actions=actions)
+        extra=if(title.unknown) "Availability unknown" else e.rank?.edition.orEmpty(),actions=actions)
 }
 
 @Composable private fun HubHero(nav:HubNavigation,entries:List<HubEntry>,active:Boolean,featured:Boolean,heroHeight:Dp?,
@@ -377,7 +421,7 @@ private object ShelfScroll : BringIntoViewSpec {
                 if(p!=null && p.dur>0) HomeProgress({ (p.pos.toFloat()/p.dur).coerceIn(0f,1f) },Modifier.align(Alignment.BottomCenter))
             }
             if(wide || ((!tv || grid) && (title.unknown || !rank?.edition.isNullOrBlank())))
-                Text(if(title.unknown) "UK status unknown" else rank?.edition ?: title.name,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Text(if(title.unknown) "Availability unknown" else rank?.edition ?: title.name,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     }
     RestoreHubFocus(nav,row+"/"+entry.key,focus)
@@ -385,15 +429,15 @@ private object ShelfScroll : BringIntoViewSpec {
 
 @Composable internal fun HubLaunch(service:HubService,title:HubTitle,tv:Boolean) {
     val ctx=LocalContext.current
-    if(!remember(ctx,service,CloudSync.applied) { NativeStreaming.available(ctx,service.nativeLabel) }) return
+    if(title.unknown || !remember(ctx,service,CloudSync.applied) { NativeStreaming.available(ctx,service.nativeLabel) }) return
     var confirm by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     DetailCommand({
-        val links=WhereToWatch.savedLinks(ctx,title.key.substringBefore('/'),title.id,service.region)
+        val links=WhereToWatch.savedLinks(ctx,title.key.substringBefore('/'),title.id,service.offerRegion)
             .filter { WhereToWatch.serviceLabel(it.name)==service.nativeLabel && it.type=="sub" }
             .flatMap { NativeStreaming.links(it,tv) }
         val search="https://www.netflix.com/search?q="+android.net.Uri.encode(title.name)
-        confirm=(if(service==netflix) links+search else links).none { NativeStreaming.open(ctx,service.nativeLabel,it).startsWith("Sent") }
+        confirm=(if(service.isNetflix) links+search else links).none { NativeStreaming.open(ctx,service.nativeLabel,it).startsWith("Sent") }
     }) { Text(if(title.movie) "Open ${service.name}" else "Find show on ${service.name}") }
     if(confirm) AlertDialog(onDismissRequest={ confirm=false },title={ Text("Open ${service.name} home?") },
         text={ Text(error.ifBlank { "No title link or search handler was available. Viewing progress in ${service.name} is separate." }) },

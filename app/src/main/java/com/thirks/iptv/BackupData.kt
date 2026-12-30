@@ -24,7 +24,7 @@ internal class BackupData(private val ctx:Context) {
         fields(Part.SERVICES,RELEASE_STORE,Kind.STRING,"options","movies","tv")
         fields(Part.SERVICES,"where_to_watch",Kind.FLAG,"auto")
         fields(Part.SERVICES,"where_to_watch",Kind.STRING,"services2")
-        fields(Part.FAV,"favourites",Kind.SET,"names")
+        fields(Part.FAV,"favourites",Kind.SET,"names","titles")
         fields(Part.WATCH,"library",Kind.STRING,"watch")
         fields(Part.HISTORY,"library",Kind.STRING,"recent")
         fields(Part.HISTORY,"library",Kind.SET,"watchedMovies")
@@ -39,8 +39,9 @@ internal class BackupData(private val ctx:Context) {
             fields(Part.UI,"theme",Kind.STRING,service.pref+"Rows")
             fields(Part.UI,"theme",Kind.FLAG,service.pref+"Visible")
         }
+        fields(Part.UI,"library_ui",Kind.STRING,*LibraryShelf.entries.filter { it!=LibraryShelf.Overview }.map { it.name }.toTypedArray())
         fields(Part.UI,"theme",Kind.STRING,"mode","clockSize","menuOrder","posterSize")
-        fields(Part.UI,"theme",Kind.FLAG,"hideRecordings","autoHideMenu","fadeHeader","cinematic","startupQuotes")
+        fields(Part.UI,"theme",Kind.FLAG,"hideRecordings","autoHideMenu","fadeHeader","cinematic","startupQuotes","hubUkOnly")
         fields(Part.UI,"home_football",Kind.STRING,"position","league","rows","default_size","pinned_rows","slot_order","carousel_source","carousel_catalogue")
         fields(Part.UI,"home_football",Kind.SET,"competitions","hidden_rows","row_sizes","hidden_pins")
         fields(Part.UI,"home_football",Kind.FLAG,"competition_selection_custom",HomeLayout.FEATURED_FIGHTS_ENABLED)
@@ -96,10 +97,10 @@ internal class BackupData(private val ctx:Context) {
                     if(kept.isEmpty() && items.size()>0) continue
                     listOf(gson.toJson(kept))
                 }
-                store=="addons" -> raw.filterNot(::sessionBearing)
+                store=="addons" || store=="favourites" && key=="titles" -> raw.filterNot(::sessionBearing)
                 else -> raw
             }
-            if(store=="addons") skip(part,raw.size-safe.size)
+            if(store=="addons" || store=="favourites" && key=="titles") skip(part,raw.size-safe.size)
             if(safe.isEmpty() && raw.isNotEmpty()) continue
             rows.add(Entry(part,store,key,safe))
         }

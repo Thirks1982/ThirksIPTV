@@ -104,6 +104,10 @@ internal object Discover {
         }.distinctBy { it.series to it.id }
     }
 
+    internal fun cachedPeople():List<Performer> = synchronized(cache) {
+        cache.values.flatMap { it.directors+it.cast }.distinctBy { it.id }
+    }
+
     fun load(channel: Channel, key: String, actor: Performer? = null): Discovery {
         val series = channel.type == "series"
         val media = if (actor != null) "person" else if (series) "tv" else "movie"

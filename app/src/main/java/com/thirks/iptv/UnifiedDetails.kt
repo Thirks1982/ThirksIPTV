@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.withPermit
 internal class TitleDetails(val group:TitleGroup,val selected:Listing,val discoveryOnly:Boolean=false) {
     var service:HubService=netflix
     var hub:HubTitle?=null
+    var serviceOptions:List<Pair<HubService,HubTitle>> = emptyList()
     val iptv=group.listings.filter { it.meta==null }
     val addons=group.listings.filter { it.meta!=null }
     val series=selected.identity.type=="series"
@@ -161,7 +162,7 @@ internal fun UnifiedDetails(
     fun previous(number:EpisodeNumber?):WatchProgress? {
         val originals=if(details.series) episodes[number].orEmpty() else details.iptv.map { it.channel }
         return progress.firstOrNull { entry ->
-            originals.any { Library.id(it)==Library.id(entry.item) } || matches(entry.item,number)
+            originals.any { sameLibraryItem(it,entry.item,true) } || matches(entry.item,number)
         }
     }
     val lastEpisode=remember(details,episodeNumbers,progress,episodes,metas) { if(details.series) episodeNumbers.mapNotNull { number ->
@@ -228,7 +229,7 @@ internal fun UnifiedDetails(
     SideEffect { artwork(backdrop.ifBlank { title.logo }) }
     val original=details.iptv.firstOrNull()?.channel ?: details.selected.channel
     val watchItems=group.listings.map { it.channel }+listOfNotNull(hub?.channel())
-    var onList by remember(group) { mutableStateOf(watchItems.any { Library.inWatch(Library.watch(),it) }) }
+    var onList by remember(group,CloudSync.applied) { mutableStateOf(watchItems.any { Library.inWatch(Library.watch(),it) }) }
     val trailer=extractYoutubeId(details.info["youtube_trailer"].orEmpty()).ifBlank { rating?.trailer.orEmpty() }.ifBlank {
         metas.firstOrNull { it.trailer.isNotBlank() }?.trailer.orEmpty()
     }
@@ -247,8 +248,8 @@ internal fun UnifiedDetails(
             DetailActions {
                 DetailCommand(close) { Text("‹ Back") }
                 DetailCommand({
-                    if(onList) watchItems.distinctBy(Library::id).forEach { if(Library.inWatch(Library.watch(),it)) Library.toggleWatch(it) }
-                    else Library.toggleWatch(original)
+                    Library.setWatch(original.copy(imdbId=title.imdbId,tmdbId=title.tmdbId,releaseYear=title.releaseYear,
+                        catalogueAliases=aliases),!onList,watchItems)
                     onList=!onList
                     changed()
                 }) { Text(if(onList) "✓ On watchlist" else "Add to watchlist") }
@@ -270,6 +271,8 @@ internal fun UnifiedDetails(
                 val sources=listOfNotNull("IPTV".takeIf { details.iptv.isNotEmpty() },"Add ons".takeIf { !details.discoveryOnly && details.addons.isNotEmpty() })
                 if(sources.isNotEmpty()) Text(sources.joinToString(" · "),style=MaterialTheme.typography.labelSmall,color=Theme.accent)
                 if(hub!=null) Text(when {
+                    details.service.worldwide && hub.unknown -> "${details.service.name} collection · Local availability unknown"
+                    details.service.worldwide -> "${details.service.name} Worldwide · Check local availability"
                     hub.unknown -> "${details.service.name} UK availability unknown"
                     details.series -> "${details.service.name} UK · show listing only · episode availability unknown"
                     else -> "${details.service.name} UK · subscription listing via JustWatch"
@@ -297,7 +300,8 @@ internal fun UnifiedDetails(
                     if(canSelect) DetailCommand({chooser=true}) { Text("Find streams") }
                     if(details.series && details.loaded && episodeNumbers.any { it.season>0 && it.episode>0 })
                         DetailCommand({surprise=true}) { Text("Surprise Me") }
-                    if(hub!=null) HubLaunch(details.service,hub,tv)
+                    val serviceOptions=details.serviceOptions.ifEmpty { listOfNotNull(hub?.let { details.service to it }) }
+                    serviceOptions.forEach { (service,title) -> HubLaunch(service,title,tv) }
                     DetailCommand({ where=true }) { Text("Where to Watch");CachedServiceMarks(title,details.series,where) }
                 }
             }

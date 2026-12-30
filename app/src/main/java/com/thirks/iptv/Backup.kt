@@ -13,7 +13,7 @@ import javax.crypto.spec.SecretKeySpec
 
 internal enum class Part(val title:String) {
     ACCOUNT("IPTV account and playlist"), GROUPS("Group order and visibility"),
-    FAV("Live favourites"), WATCH("Watchlist"), HISTORY("Viewing history"),
+    FAV("Favourites"), WATCH("Watchlist"), HISTORY("Viewing history"),
     PROGRESS("Progress"), ADDONS("Add ons"), KEYS("API keys"),
     TEAMS("Favourite teams"), UI("Appearance and Home"), VPN("Share WireGuard profiles"),
     CHANNELS("Channel merging and preferred sources"), SPORTS("Sports preferences"), SERVICES("Streaming services");

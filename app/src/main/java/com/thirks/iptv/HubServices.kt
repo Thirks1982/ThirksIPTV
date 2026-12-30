@@ -6,7 +6,7 @@ internal val servicesByName=listOf(netflix,HubService("HBO Max","GB",setOf(1899,
     HubService("Disney+","GB",setOf(337)),HubService("Apple TV","GB",setOf(350)),
     HubService("Paramount+","GB",setOf(531,2303,2304))).associateBy { it.name }
 internal val HubService.nativeLabel get()=if(name=="Apple TV") "Apple TV+" else name
-internal val HubService.pref get()=if(this==netflix) "netflix" else "hub"+name.filter { it.isLetter() }
+internal val HubService.pref get()=if(isNetflix) "netflix" else "hub"+name.filter { it.isLetter() }
 internal val HubService.mark get()=when(name) {
     "Netflix" -> "N"
     "Disney+" -> "D+"
@@ -22,7 +22,7 @@ internal val HubService.tint get()=when(name) {
     else -> 0xFFCBACFF
 }
 
-// Check both the ID and an exact direct-service label in the GB directory.
+// Check both the ID and an exact direct-service label in the market directory.
 // A store or channel bundle is never selected by substring.
 internal fun HubService.directoryIds(data:JsonObject):Set<Int> {
     val labels=when(name) {
@@ -42,11 +42,11 @@ internal fun HubService.directoryIds(data:JsonObject):Set<Int> {
 
 internal val standardRows=HubRow.entries.takeWhile { it!=HubRow.Hbo }
 internal fun HubService.rows():List<HubRow> {
-    if(this==netflix) return standardRows
+    if(isNetflix) return standardRows
     val extra=when(name) {
         "HBO Max" -> listOf(HubRow.Hbo,HubRow.Max,HubRow.Warner,HubRow.DC)
         "Disney+" -> listOf(HubRow.Disney,HubRow.Pixar,HubRow.Marvel,HubRow.StarWars,HubRow.NatGeo,HubRow.Family)
-        "Apple TV" -> listOf(HubRow.Apple,HubRow.OriginalFilms,HubRow.OriginalShows)
+        "Apple TV" -> listOf(HubRow.Apple,HubRow.OriginalFilms,HubRow.OriginalShows,HubRow.OriginalDocs)
         else -> listOf(HubRow.Paramount,HubRow.Showtime,HubRow.Trek,HubRow.Nick)
     }
     return standardRows.filterNot { it in listOf(HubRow.Films,HubRow.Shows,HubRow.Originals,HubRow.Episodes,HubRow.Soon) }+extra
@@ -54,7 +54,7 @@ internal fun HubService.rows():List<HubRow> {
 
 // Conservative editorial selections keyed by TMDB media type and ID. These
 // are classification evidence only and are never inserted as catalogue titles.
-private val collections=mapOf(
+internal val reviewedCollections=mapOf(
     HubRow.Hbo to "tv/1399 tv/94997 tv/87108 tv/76331 tv/85552 tv/100088",
     HubRow.Max to "tv/124800",
     HubRow.Warner to "movie/27205 movie/603 movie/671 movie/672 movie/673 movie/346698 movie/438631",
@@ -78,23 +78,25 @@ private val collections=mapOf(
     ).joinToString(" ") { "movie/" + it.replace(" ", " movie/") } + " tv/84958 tv/85271 tv/92749",
     HubRow.StarWars to "movie/11 movie/1891 movie/1892 movie/1893 movie/1894 movie/1895 movie/140607 movie/181808 movie/181812 movie/330459 tv/82856 tv/83867 tv/114461",
     HubRow.NatGeo to "movie/515042",
-    HubRow.Apple to "tv/97546 tv/95396 tv/87917 tv/93740 tv/125988 movie/776503 movie/522402",
+    HubRow.Apple to "tv/97546 tv/95396 tv/87917 tv/93740 tv/125988 movie/776503 movie/522402 movie/541572 movie/653723 movie/664416 movie/811703 movie/441130 movie/727333 movie/591538",
     HubRow.Paramount to "tv/157744 tv/118357",
     HubRow.Showtime to "tv/1405 tv/34307 tv/117488",
     HubRow.Trek to "movie/13475 movie/54138 movie/188927 tv/253 tv/655 tv/580 tv/1855 tv/67198 tv/85949 tv/103516 tv/85948",
     HubRow.Nick to "tv/387 tv/246 tv/384 tv/2808 tv/2394 movie/11836"
 ).mapValues { it.value.split(' ').toSet() }
 
-internal fun serviceBuckets(service:HubService,base:Map<HubRow,List<HubEntry>>):Map<HubRow,List<HubEntry>> {
-    if(service==netflix) return base
-    val members=(base[HubRow.PopularMovies].orEmpty()+base[HubRow.PopularShows].orEmpty()).filterNot { it.title.unknown }
+internal fun serviceBuckets(service:HubService,base:Map<HubRow,List<HubEntry>>,evidence:Map<HubRow,Set<String>> = emptyMap()):Map<HubRow,List<HubEntry>> {
+    if(service.isNetflix) return base
+    val members=(base[HubRow.PopularMovies].orEmpty()+base[HubRow.PopularShows].orEmpty()).filter { service.worldwide || !it.title.unknown }
+    fun belongs(row:HubRow,key:String)=key in evidence[row].orEmpty() || key in reviewedCollections[row].orEmpty()
     return base+service.rows().filterNot { it in standardRows }.associateWith { row ->
         members.filter { e ->
             val title=e.title
             when(row) {
                 HubRow.Family -> "10751" in title.genres.split(',')
-                HubRow.OriginalFilms,HubRow.OriginalShows -> title.key in collections.getValue(HubRow.Apple) && title.movie==(row==HubRow.OriginalFilms)
-                else -> title.key in collections[row].orEmpty()
+                HubRow.OriginalFilms,HubRow.OriginalShows -> belongs(HubRow.Apple,title.key) && title.movie==(row==HubRow.OriginalFilms)
+                HubRow.OriginalDocs -> belongs(HubRow.Apple,title.key) && "99" in title.genres.split(',')
+                else -> belongs(row,title.key)
             }
         }
     }

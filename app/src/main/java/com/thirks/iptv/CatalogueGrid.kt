@@ -43,7 +43,7 @@ internal fun watchTitleKey(c:Channel):String = when(c.type) {
 internal fun ColumnScope.CatalogueGrid(
     state:CatalogueState, index:CatalogueIndex, kind:String, provider:List<Channel>, category:String?, choose:(String?)->Unit,
     query:String, favourites:Set<String>, watch:List<Channel>, showAll:Boolean, toggleQuality:()->Unit,
-    onQuery:(String)->Unit, manageGroups:()->Unit, compactTv:Boolean=false
+    onQuery:(String)->Unit, manageGroups:()->Unit, compactTv:Boolean=false, openSearch:()->Unit={}
 ) {
     val scope=rememberCoroutineScope()
     val context=androidx.compose.ui.platform.LocalContext.current
@@ -124,10 +124,12 @@ internal fun ColumnScope.CatalogueGrid(
     val recent=remember(category,Library.progressRevision.intValue) {
         if(category=="history") Library.recent().map(::watchTitleKey) else emptyList()
     }
-    val visible by produceState(emptyList<Pair<TitleGroup,Listing>>(),groups,source,selected,category,query,favourites,watch,recent,loaded,provider,categories) {
+    val favouriteRevision=if(category=="★") LibraryFavourites.revision.intValue else 0
+    val visible by produceState(emptyList<Pair<TitleGroup,Listing>>(),groups,source,selected,category,query,favourites,favouriteRevision,watch,recent,loaded,provider,categories) {
         if(query.isNotBlank()) delay(180)
         value=withContext(Dispatchers.Default) {
             val watched=watch.mapTo(HashSet(),::watchTitleKey)
+            val saved=if(category=="★") LibraryFavourites.snapshot(context) else null
             val allowed=if(kind=="movie") provider.mapTo(HashSet()) { it.url } else null
             val order=if(source==CatalogueSource.ADDONS || selected!=null) {
                 val positions=HashMap<StCat,Map<String,Int>>()
@@ -143,7 +145,7 @@ internal fun ColumnScope.CatalogueGrid(
                     (allowed==null || item.meta!=null || c.url in allowed) && item.accepts(source) && (selected==null || item.catalog==selected) &&
                         (item.identity.title.contains(term,true) || item.catalog!=null && item.meta in matchesFromAddons[item.catalog].orEmpty()) && when(if(searching && category in categories) null else category) {
                             null -> true
-                            "★" -> group.listings.any { it.channel.name in favourites }
+                            "★" -> saved?.isFavourite(group.card(item),group.listings.map { it.channel })==true
                             "＋" -> group.listings.any { Library.id(it.channel) in watched }
                             "history" -> group.listings.any { Library.id(it.channel) in recent }
                             "new" -> c.addedAt>0
@@ -190,10 +192,9 @@ internal fun ColumnScope.CatalogueGrid(
     val filters = listOf(null to "All","★" to "★ Favourites","＋" to "＋ Watchlist","history" to "History","new" to "Recently added")
     if (compactTv) {
         val browse = state.browse
-        fun search(value:String) { browse.reset(); onQuery(value) }
         CatalogueDrawer(browse, if (kind=="movie") "Movies" else "TV shows") {
-            item { browse.option("Search") { showTvEditor(context,query,"Search channels and titles",false,false,::search) } }
-            if (searching) item { browse.option("Clear search") { search("") } }
+            item { browse.option("Search") { openSearch() } }
+            if (searching) item { browse.option("Clear search") { onQuery("") } }
             item { browse.option("Refresh catalogues",enabled=!index.running) { index.request++ } }
             item { browse.option("Manage groups",action=manageGroups) }
             if (kind=="movie" && source!=CatalogueSource.ADDONS) item {
@@ -214,7 +215,7 @@ internal fun ColumnScope.CatalogueGrid(
                 item { DrawerHeading("Catalogues") }
                 items(cats) { cat ->
                     browse.option("${cat.addon} · ${cat.name}", selected==cat) {
-                        if (searching) search("")
+                        if (searching) onQuery("")
                         select(null,cat)
                     }
                 }
@@ -223,7 +224,7 @@ internal fun ColumnScope.CatalogueGrid(
                 item { DrawerHeading("Provider groups") }
                 items(categories) { group ->
                     browse.option(group.ifBlank { "Uncategorised" },category==group) {
-                        if (searching) search("")
+                        if (searching) onQuery("")
                         select(group)
                     }
                 }

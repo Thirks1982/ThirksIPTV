@@ -10,8 +10,8 @@ private inline fun SQLiteDatabase.atomicHub(write:()->Unit) {
     try { write();setTransactionSuccessful() } finally { endTransaction() }
 }
 
-internal data class HubStatus(val success:Long=0,val count:Int=0,val unknown:Int=0,val week:String="",val staged:Int=0)
-internal data class HubSnapshot(val index:HubIndex,val chart:List<HubRank>)
+internal data class HubStatus(val success:Long=0,val count:Int=0,val unknown:Int=0,val week:String="",val staged:Int=0,val collectionSuccess:Long=0)
+internal data class HubSnapshot(val index:HubIndex,val chart:List<HubRank>,val evidence:Map<HubRow,Set<String>> = emptyMap())
 
 // Only one writer, including across Activity recreation. Never hold a SQLite transaction during HTTP.
 internal class HubFlights {
@@ -71,6 +71,8 @@ internal object HubStore {
             if(!db.rawQuery("SELECT * FROM $table LIMIT 0",null).use { it.getColumnIndex("score")>=0 })
                 db.execSQL("ALTER TABLE $table ADD COLUMN score TEXT NOT NULL DEFAULT ''")
         }
+        db.execSQL("CREATE TABLE IF NOT EXISTS hubCollection(id TEXT,service TEXT,row TEXT,PRIMARY KEY(service,row,id))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS hubCollectionSync(service TEXT PRIMARY KEY,success INTEGER)")
         prepared=db
         return db
     }
@@ -81,8 +83,11 @@ internal object HubStore {
         val week=db.rawQuery("SELECT week FROM hubRank WHERE service=? LIMIT 1",args).use { if(it.moveToFirst()) it.getString(0) else "" }
         val staged=db.rawQuery("SELECT count(*) FROM hubStage WHERE service=? AND updated>?",
             arrayOf(service.key,(System.currentTimeMillis()-DAY_MS).toString())).use { it.moveToFirst();it.getInt(0) }
+        val collectionTime=db.rawQuery("SELECT success FROM hubCollectionSync WHERE service=?",args).use {
+            if(it.moveToFirst()) it.getLong(0) else 0L
+        }
         return db.rawQuery("SELECT count(*),sum(uncertain) FROM hubMember WHERE service=?",args).use {
-            it.moveToFirst();HubStatus(time,it.getInt(0),it.getInt(1),week,staged)
+            it.moveToFirst();HubStatus(time,it.getInt(0),it.getInt(1),week,staged,collectionTime)
         }
     }
     fun load(service:HubService):HubSnapshot {
@@ -106,8 +111,40 @@ internal object HubStore {
         db.rawQuery("SELECT week,movie,position,name,edition FROM hubRank WHERE service=? ORDER BY position",args).use { c ->
             while(c.moveToNext()) chart.add(HubRank(c.getString(0),c.getInt(1)!=0,c.getInt(2),c.getString(3),c.getString(4)))
         }
-        return HubSnapshot(HubIndex(titles),chart)
+        val rows=mutableMapOf<HubRow,MutableSet<String>>()
+        if(service!=netflix) db.rawQuery("SELECT row,id FROM hubCollection WHERE service=?",args).use { c ->
+            while(c.moveToNext()) {
+                val row=HubRow.entries.firstOrNull { it.name==c.getString(0) } ?: continue
+                rows.getOrPut(row) { mutableSetOf() }.add(c.getString(1))
+            }
+        }
+        if(service.worldwide) {
+            val cached=load(servicesByName.getValue(service.name))
+            val worldRows=rows.mapValues { (row,ids) -> ids+cached.evidence[row].orEmpty() }
+            return HubSnapshot(HubIndex((titles+cached.index.titles.filterNot { it.unknown })
+                .distinctBy(HubTitle::key).sortedByDescending(HubTitle::popularity)),cached.chart,cached.evidence+worldRows)
+        }
+        return HubSnapshot(HubIndex(titles),chart,rows)
     }
+    fun search(services:List<HubService>,term:String):List<Pair<HubService,HubTitle>> {
+        if(services.isEmpty()) return emptyList()
+        val db=database()
+        val matches=mutableListOf<Pair<HubService,HubTitle>>()
+        val words=term.lowercase(java.util.Locale.ROOT).split(Regex("\\s+")).filter(String::isNotBlank).take(8)
+        if(words.isEmpty()) return emptyList()
+        val query=words.joinToString(" AND ") { "instr(lower(t.name),?)>0" }
+        for(service in services) {
+            db.rawQuery("SELECT t.id,name,day,poster,art,genres,popularity,added,overview,score,uncertain FROM hubMember m "+
+                "JOIN hubTitle t ON t.id=m.id WHERE service IN (?,?) AND seen>? AND $query ORDER BY uncertain, popularity DESC,t.id LIMIT 50",
+                (listOf(service.key,if(service.worldwide) servicesByName.getValue(service.name).key else service.key,
+                    (System.currentTimeMillis()-retention).toString())+words).toTypedArray()).use { c ->
+                while(c.moveToNext()) if(service.worldwide || c.getInt(10)==0) matches.add(service to HubTitle(c.getString(0),c.getString(1),c.getString(2),c.getString(3),
+                    c.getString(4),c.getString(5),c.getDouble(6),c.getLong(7),unknown=c.getInt(10)!=0,overview=c.getString(8),score=c.getString(9)))
+            }
+        }
+        return matches.distinctBy { (service,title) -> service.key to title.key }
+    }
+
     suspend fun importChart(service:HubService,chart:List<HubRank>)=writer.withLock {
         val db=database()
         require(service==netflix && chart.size==20 && chart.first().week>=status(service).week)
@@ -126,22 +163,30 @@ internal object HubStore {
             db.execSQL("DELETE FROM hubSync WHERE success<?",arrayOf(before))
             db.execSQL("DELETE FROM hubStage WHERE updated<?",arrayOf(before))
             db.execSQL("DELETE FROM hubCursor WHERE started<?",arrayOf(before))
+            db.execSQL("DELETE FROM hubCollection WHERE NOT EXISTS (SELECT 1 FROM hubMember m WHERE m.id=hubCollection.id)")
         }
     }
 
     suspend fun refresh(service:HubService,force:Boolean,progress:suspend (String,Boolean)->Unit) {
-        flights.join(service.key) { writer.withLock { refreshLocked(service,force,progress) } }
+        flights.join(service.key) { writer.withLock {
+            if(service.worldwide) refreshWorldwide(service,force,progress)
+            else {
+                refreshLocked(service,force,progress)
+                refreshCollections(service,force,progress)
+            }
+        } }
     }
 
     // The writer serialises catalogue scans. All services share two daily directories.
     private val directories=java.util.concurrent.ConcurrentHashMap<String,Pair<Long,com.google.gson.JsonObject>>()
     private suspend fun verified(service:HubService,media:String,key:String,now:Long):HubService {
         val path="watch/providers/$media"
-        val data=directories[path]?.takeUnless { stale(it.first,now,DAY_MS) }?.second ?:
+        val directoryKey="$path/${service.region}"
+        val data=directories[directoryKey]?.takeUnless { stale(it.first,now,DAY_MS) }?.second ?:
             WorkloadCoordinator.deferred {
                 ensureHubActive(service,key)
-                Ratings.releaseQuery(path,"watch_region=GB",key)
-            }.also { directories[path]=now to it }
+                Ratings.releaseQuery(path,"watch_region=${service.region}",key)
+            }.also { directories[directoryKey]=now to it }
         val ids=service.directoryIds(data)
         if(ids.isEmpty()) throw MissingProvider(media)
         return service.copy(providers=ids)
@@ -234,7 +279,7 @@ internal object HubStore {
             while(it.moveToNext()) missing.add(it.getString(0))
         }
         val removed=mutableListOf<String>()
-        if(exact) for(id in missing) {
+        if(service==netflix && exact) for(id in missing) {
             val offers=WorkloadCoordinator.deferred {
                 ensureHubActive(service,key)
                 Ratings.releaseQuery("$id/watch/providers","",key)
@@ -246,7 +291,8 @@ internal object HubStore {
         val added=hubAdded(null,prior.success==0L,now)
         db.atomicHub {
             db.execSQL("INSERT OR REPLACE INTO hubTitle SELECT id,name,day,poster,art,genres,popularity,overview,updated,score FROM hubStage WHERE service=?",arrayOf(service.key))
-            db.execSQL("UPDATE hubMember SET uncertain=1 WHERE service=? AND id NOT IN (SELECT id FROM hubStage WHERE service=?)",arrayOf(service.key,service.key))
+            // A small overlap in a live paginated catalogue proves only the positive results.
+            if(exact || service==netflix) db.execSQL("UPDATE hubMember SET uncertain=1 WHERE service=? AND id NOT IN (SELECT id FROM hubStage WHERE service=?)",arrayOf(service.key,service.key))
             for(id in removed) db.execSQL("DELETE FROM hubMember WHERE service=? AND id=?",arrayOf(service.key,id))
             db.execSQL("INSERT OR IGNORE INTO hubMember SELECT ?,id,?,?,0 FROM hubStage WHERE service=?",arrayOf(service.key,added,now,service.key))
             db.execSQL("UPDATE hubMember SET uncertain=0,seen=? WHERE service=? AND id IN (SELECT id FROM hubStage WHERE service=?)",arrayOf(now,service.key,service.key))
@@ -255,6 +301,127 @@ internal object HubStore {
             db.execSQL("INSERT OR REPLACE INTO hubSync VALUES(?,?)",arrayOf(service.key,System.currentTimeMillis()))
             clearStage()
         }
+    }
+
+    private suspend fun refreshCollections(service:HubService,force:Boolean,progress:suspend (String,Boolean)->Unit) {
+        val rules=service.collectionRules()
+        if(rules.isEmpty()) return
+        val now=System.currentTimeMillis()
+        if(!force && !stale(status(service).collectionSuccess,now,HUB_INTERVAL)) return
+        val key=Ratings.tmdbKey
+        val db=database()
+        val providers=rules.map { it.media }.distinct().associateWith { verified(service,it,key,now) }
+        val members=hashSetOf<String>()
+        db.rawQuery("SELECT id FROM hubMember WHERE service=? AND uncertain=0",arrayOf(service.key)).use {
+            while(it.moveToNext()) members.add(it.getString(0))
+        }
+        progress("Checking collection evidence",true)
+        val scan=scanCollections(service,providers,members) { path,query ->
+            WorkloadCoordinator.deferred {
+                ensureHubActive(service,key)
+                Ratings.releaseQuery(path,query,key)
+            }
+        }
+        ensureHubActive(service,key)
+        db.atomicHub { writeEvidence(db,service,scan,now) }
+        progress("${scan.count} verified collection titles · ${scan.requests} requests"+
+            if(scan.deferred>0) " · ${scan.deferred} collections retained" else "",false)
+    }
+
+    // TMDB ignores a provider filter when watch_region is absent. Use bounded
+    // market samples for availability and regionless brand discovery for the
+    // additional catalogue matches. Regionless matches never imply an offer.
+    private suspend fun refreshWorldwide(service:HubService,force:Boolean,progress:suspend (String,Boolean)->Unit) {
+        val now=System.currentTimeMillis()
+        val prior=status(service)
+        if(!force && !stale(prior.success,now,HUB_INTERVAL)) return
+        val db=database()
+        val key=Ratings.tmdbKey
+        val regional=linkedMapOf<String,HubTitle>()
+        val sources=linkedSetOf<String>()
+        val mediaTypes=listOf("movie","tv")
+        for(region in listOf("GB","US","CA","AU","DE","FR")) {
+            progress("Checking $region catalogue",false)
+            for(media in mediaTypes) {
+                val provider=try { verified(service.copy(region=region),media,key,now) }
+                catch(_:MissingProvider) { continue }
+                var pages=2
+                for(page in 1..2) {
+                    if(page>pages) break
+                    val result=WorkloadCoordinator.deferred {
+                        ensureHubActive(service,key)
+                        Ratings.releaseQuery("discover/$media",provider.discover(page),key)
+                    }
+                    val titles=result.getAsJsonArray("results").map { hubTitle(media,it.asJsonObject) }
+                    require(result.number("page")==page && titles.size<=20 && result.has("total_results"))
+                    pages=result.number("total_pages")
+                    if(titles.isNotEmpty()) sources.add(region)
+                    for(title in titles) regional.putIfAbsent(title.key,title)
+                }
+            }
+        }
+        val classified=linkedMapOf<String,HubTitle>()
+        val global=scanCollections(service,mediaTypes.associateWith { service },regional.keys) { path,query ->
+            WorkloadCoordinator.deferred {
+                ensureHubActive(service,key)
+                val data=Ratings.releaseQuery(path,query,key)
+                val collection=path.startsWith("collection/")
+                val media=if(collection) "movie" else path.substringAfter('/')
+                val results=data.get(if(collection) "parts" else "results")?.takeIf { it.isJsonArray }?.asJsonArray
+                results?.forEach { result ->
+                    if(result.isJsonObject) {
+                        val row=result.asJsonObject
+                        if(!row.has("genre_ids")) row.add("genre_ids",com.google.gson.JsonArray())
+                        runCatching { hubTitle(media,row) }.getOrNull()?.let { classified.putIfAbsent(it.key,it) }
+                    }
+                }
+                data
+            }
+        }
+        require(regional.isNotEmpty() || classified.isNotEmpty())
+        val verified=hashSetOf<String>()
+        db.rawQuery("SELECT id FROM hubMember WHERE service=? AND uncertain=0",
+            arrayOf(servicesByName.getValue(service.name).key)).use {
+            while(it.moveToNext()) verified.add(it.getString(0))
+        }
+        val eligible=(global.members.values+global.partial.values).flatten().toSet()
+        val candidates=classified.filterKeys { it in eligible }+regional
+        ensureHubActive(service,key)
+        db.atomicHub {
+            val added=hubAdded(null,prior.success==0L,now)
+            for((id,title) in candidates) {
+                val unknown=id !in regional && id !in verified
+                db.execSQL("INSERT OR IGNORE INTO hubTitle VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    arrayOf(id,title.name,title.day,title.poster,title.backdrop,title.genres,title.popularity,title.overview,now,title.score))
+                db.execSQL("UPDATE hubTitle SET updated=? WHERE id=?",arrayOf(now,id))
+                db.execSQL("INSERT OR IGNORE INTO hubMember VALUES(?,?,?,?,?)",arrayOf(service.key,id,added,now,if(unknown) 1 else 0))
+                db.execSQL("UPDATE hubMember SET seen=?,uncertain=? WHERE service=? AND id=?",
+                    arrayOf(now,if(unknown) 1 else 0,service.key,id))
+            }
+            db.execSQL("DELETE FROM hubMember WHERE service=? AND (seen<? OR id IN (SELECT id FROM hubMember WHERE service=? AND uncertain=0))",
+                arrayOf(service.key,now-retention,servicesByName.getValue(service.name).key))
+            db.execSQL("DELETE FROM hubMember WHERE service=? AND id NOT IN (SELECT id FROM hubMember WHERE service=? "+
+                "ORDER BY seen DESC,uncertain,id LIMIT 1200)",arrayOf(service.key,service.key))
+            db.execSQL("DELETE FROM hubTitle WHERE updated<? AND NOT EXISTS (SELECT 1 FROM hubMember m WHERE m.id=hubTitle.id)",
+                arrayOf(now-retention))
+            db.execSQL("DELETE FROM hubCollection WHERE NOT EXISTS (SELECT 1 FROM hubMember m WHERE m.id=hubCollection.id)")
+            writeEvidence(db,service,global,now)
+            db.execSQL("INSERT OR REPLACE INTO hubSync VALUES(?,?)",arrayOf(service.key,now))
+        }
+        progress("${regional.size} catalogue matches across ${sources.size} markets · ${global.count} collection matches",false)
+    }
+
+    private fun writeEvidence(db:SQLiteDatabase,service:HubService,scan:CollectionScan,now:Long) {
+        for((row,ids) in scan.members) {
+            db.execSQL("DELETE FROM hubCollection WHERE service=? AND row=?",arrayOf(service.key,row.name))
+            for(id in ids) db.execSQL("INSERT INTO hubCollection VALUES(?,?,?)",arrayOf(id,service.key,row.name))
+        }
+        for((row,ids) in scan.partial) for(id in ids)
+            db.execSQL("INSERT OR IGNORE INTO hubCollection VALUES(?,?,?)",arrayOf(id,service.key,row.name))
+        if(!service.worldwide) db.execSQL(
+            "DELETE FROM hubCollection WHERE service=? AND id NOT IN (SELECT id FROM hubMember WHERE service=?)",
+            arrayOf(service.key,service.key))
+        db.execSQL("INSERT OR REPLACE INTO hubCollectionSync VALUES(?,?)",arrayOf(service.key,now))
     }
 
     private suspend fun ensureHubActive(service:HubService,key:String) {

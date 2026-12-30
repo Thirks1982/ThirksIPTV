@@ -90,9 +90,9 @@ References: D012–D024, D074. ESPN standard data, on-demand enrichment, quota p
 
 Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
 
-## Phase 8 — Universal search, watchlist and recommendations
+## Phase 8 — Unified Discovery and My Library
 
-References: D069–D072, D077–D079. Shared identity, deduplicated discovery, watchlist/history, Next Up, collections and available-content recommendations.
+References: D069–D072, D077–D079 and D109–D112. One Search route, personal library shelves, branded service navigation, Worldwide discovery and UK-only catalogue browsing share the existing title and playback paths. Available-content recommendations and other outstanding discovery enhancements stay on the backlog.
 
 Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
 

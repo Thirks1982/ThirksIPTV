@@ -38,7 +38,7 @@ object Theme {
             bodyLarge=fit(t.bodyLarge,14,18),bodyMedium=fit(t.bodyMedium,13,17),bodySmall=fit(t.bodySmall,11,15),
             labelLarge=fit(t.labelLarge,12,16),labelMedium=fit(t.labelMedium,11,14),labelSmall=fit(t.labelSmall,10,13))
     }
-    val defaultMenu=listOf("Home","Live TV","Sports Centre","Movies","Series",*servicesByName.keys.toTypedArray(),"My Library","Recordings","Add-ons","Settings")
+    val defaultMenu=listOf("Home","Search","Live TV","Sports Centre","Movies","Series","Streaming Hub","My Library","Recordings","Add-ons","Settings")
     var menuOrder by mutableStateOf(defaultMenu); private set
     var hideRecordings by mutableStateOf(true); private set
     var autoHideMenu by mutableStateOf(true); private set
@@ -47,13 +47,18 @@ object Theme {
     val clockSizes = listOf("Extra Small","Small","Medium","Large")
     val clockSp get()=when(clockSize) {"Extra Small"->10.sp;"Small"->12.sp;"Large"->22.sp;else->16.sp}
     private var hubs by mutableStateOf<Map<String,HubPrefs>>(emptyMap())
-    internal fun prefs(service:HubService)=hubs[service.key] ?: HubPrefs(service==netflix,service.rows())
+    var hubUkOnly by mutableStateOf(false); private set
+    internal fun setHubUkOnly(value:Boolean) {
+        hubUkOnly=value
+        p?.edit()?.putBoolean("hubUkOnly",value)?.apply()
+    }
+    internal fun prefs(service:HubService)=hubs[servicesByName.getValue(service.name).key] ?: HubPrefs(service.isNetflix,service.rows())
     internal fun saveHub(service:HubService,value:HubPrefs) {
-        hubs=hubs+(service.key to value)
+        hubs=hubs+(servicesByName.getValue(service.name).key to value)
         p?.edit()?.putBoolean(service.pref+"Visible",value.enabled)?.putString(service.pref+"Rows",value.encode())?.apply()
     }
     val visibleMenu get()=menuOrder.filter { id ->
-        (!hideRecordings || id!="Recordings") && servicesByName[id]?.let { prefs(it).enabled }!=false
+        (!hideRecordings || id!="Recordings")
     }
     fun moveMenu(id:String,delta:Int) {
         val list=menuOrder.toMutableList()
@@ -68,16 +73,18 @@ object Theme {
     fun changeClockSize(value:String){if(value in clockSizes){clockSize=value;p?.edit()?.putString("clockSize",value)?.apply()}}
     val posterWidth: Int get() = when(posterSize) { "Small" -> 100; "Large" -> 160; else -> 128 }
     fun changePosterSize(size: String) { posterSize = size; p?.edit()?.putString("posterSize", size)?.apply() }
-    fun init(ctx: Context) { p = ctx.getSharedPreferences("theme", 0); typeface = AppTypeface.fromId(p?.getString("typeface", null)); mode = when(val saved=p?.getString("mode", "aurora")) { "cinema", "adaptive", "grey", "dark", MIDNIGHT -> saved; else -> "aurora" }; posterSize = p?.getString("posterSize", "Medium") ?: "Medium"; tvDensity=p?.getString("tvDensity","Standard")?.takeIf{it in listOf("Compact","Standard","Large")} ?: "Standard"; val savedMenu=p?.getString("menuOrder","").orEmpty().split("|").filter{it in defaultMenu}.distinct();hubs=servicesByName.values.associate { service ->
+    fun init(ctx: Context) { p = ctx.getSharedPreferences("theme", 0); typeface = AppTypeface.fromId(p?.getString("typeface", null)); mode = when(val saved=p?.getString("mode", "aurora")) { "cinema", "adaptive", "grey", "dark", MIDNIGHT -> saved; else -> "aurora" }; posterSize = p?.getString("posterSize", "Medium") ?: "Medium"; tvDensity=p?.getString("tvDensity","Standard")?.takeIf{it in listOf("Compact","Standard","Large")} ?: "Standard"; val savedMenu=p?.getString("menuOrder","").orEmpty().split("|").map { if(it in servicesByName) "Streaming Hub" else it }.filter{it in defaultMenu}.distinct();hubs=servicesByName.values.associate { service ->
             service.key to HubPrefs.decode(p?.getBoolean(service.pref+"Visible",service==netflix) ?: false,
                 p?.getString(service.pref+"Rows","").orEmpty(),service.rows())
         }
+        hubUkOnly=p?.getBoolean("hubUkOnly",false) ?: false
         menuOrder=(savedMenu+defaultMenu).distinct().toMutableList().apply {
             var anchor="Series"
-            for(id in servicesByName.keys+"My Library") {
+            for(id in listOf("Streaming Hub","My Library")) {
                 if(id !in savedMenu) { remove(id);add(indexOf(anchor)+1,id) }
                 anchor=id
             }
+            if("Search" !in savedMenu) { remove("Search");add(indexOf("Home")+1,"Search") }
         }
         hideRecordings=p?.getBoolean("hideRecordings",true) ?: true;autoHideMenu=p?.getBoolean("autoHideMenu",true) ?: true;fadeHeader=p?.getBoolean("fadeHeader",true) ?: true;clockSize=p?.getString("clockSize","Medium")?.takeIf{it in clockSizes} ?: "Medium" }
     private var artworkAccent by mutableStateOf<Color?>(null)

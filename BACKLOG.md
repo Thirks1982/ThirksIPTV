@@ -1,5 +1,13 @@
 # ThirksIPTV — Active backlog
 
+## Unified Discovery and My Library · 0.24.37
+
+- [ ] On Android 9 Fire TV and Cube, verify Search from main navigation, catalogues and hubs. Exercise all seven filters, fast query changes, offline results, Back and IME dismissal, held OK, focus/scroll restoration, source options and separate Live TV and person details. Repeat on portrait and unfolded devices.
+- [ ] Verify five branded hub selectors, Worldwide and UK only, cached-first refresh, collection and full catalogue navigation. Confirm collection-only results show unknown local availability and compare local subscription, rental and Prime Video Channel options in Where to Watch. Recheck Netflix UK chart import and row order.
+- [ ] Verify Watchlist, Favourites, Continue Watching, Next Up and Watched / History from IPTV, Add ons, Home and hubs. Check exact episode labels and resume, season rollover, unavailable episodes, Surprise Me isolation, sorting, reset confirmation and returned focus after removal.
+- [ ] Reconcile Progress, History, Watchlist, Favourites and display preferences over encrypted Dropbox between upgraded TV and mobile, including offline edits, tombstones and a legacy archive. Verify the signed in-place update, startup responsiveness, hardware-local settings and protected single-connection playback.
+- [ ] Measure classification coverage outside the Disney+ pilot as service metadata becomes available. Add reviewed movie Originals evidence where public metadata does not establish platform origin. Check Worldwide sample coverage in additional markets and physical native 4K rendering.
+
 ## Football Focus and VOD selection · 0.24.36
 
 - [ ] Force-stop with a live pin and independent alerts configured. Reopen, check Football Focus diagnostics, retry after provider failure, and verify scorer alerts over Live TV, movies and episodes. Check flip and return with VPN loss and a single-connection account.
@@ -35,13 +43,13 @@
 - [ ] On a single-connection account, verify active stream dismissal, VPN loss, handoff, failed replacement recovery, resume and compatible tracks on both engines. Check StrictMode for network cleanup.
 - [ ] Check signed upgrade, encrypted Services and Progress sync, mandatory language filters, season rollover, cancelled countdown and shuffle history. Verify real provider release labels against title and episode IDs.
 
-## Planned · Dynamic streaming collections
+## Dynamic streaming collections · follow-up verification
 
-The fixed title lists in `HubServices.kt` cap collection coverage even when search finds the title. The 0.24.30 Marvel expansion still requires manual additions.
+Dynamic rules extend the reviewed title mappings in `HubServices.kt`. The Disney+ pilot baseline and Worldwide scope are recorded in DECISIONS.md. Earlier collection acceptance items remain open.
 
-- [ ] Audit cached metadata and permitted TMDB Discover filters separately for films and TV. Measure coverage and request cost with Disney+ Marvel and Pixar before extending to Disney, Star Wars, National Geographic, HBO Max (HBO, Max, Warner Bros., DC), Apple TV (Apple Originals and its film and TV rows) and Paramount+ (Paramount Originals, Showtime, Star Trek, Nickelodeon).
-- [ ] Build one shared classifier using verified company, network, collection and keyword IDs where reliable. Require explicit evidence for Originals. Keep reviewed title IDs as fallbacks for gaps and document incomplete coverage. Intersect every result with confirmed UK direct subscription membership in `serviceBuckets`. Exclude unknown availability, rentals and unrelated channels.
-- [ ] Cache evidence locally by TMDB media type and ID. Reuse existing metadata, artwork and in-flight requests. Bound any bulk lookups within the enabled services’ weekly refresh. Avoid per-title scans, per-row jobs and focus requests. Recompute affected rows off the main thread and publish atomically. Preserve cached rows on partial failures within existing Fire TV memory limits.
+- [ ] Confirm live movie and TV coverage and request volume beyond the Marvel and Pixar pilot across Disney, Star Wars, National Geographic, HBO Max brands, Apple Originals and Paramount+ brands.
+- [ ] Verify company, network, collection and keyword rules against known Original and licensed titles. Exercise reviewed fallback gaps and check that UK only requires confirmed direct membership while Worldwide can show a match with unknown local availability. Verify offer types in Where to Watch.
+- [ ] Check that weekly and manual refreshes reuse canonical evidence, artwork and in-flight requests. Measure request and memory budgets on Fire TV. Interrupt a bulk refresh and verify previous results and focus remain usable.
 - [ ] Test a new film and show outside the lists appearing automatically, false positives, cross-service reuse, deduplication, confirmed removals and offline recovery. Verify collection grids against search on mobile and Fire TV. Check focus, playback, Netflix and standard rows remain unchanged.
 
 ## Streaming Service Hubs · 0.24.30
