@@ -382,8 +382,13 @@ internal fun stremioChannel(m: StMeta) = Channel(name = m.name, url = "", group 
                         val m=titles[i]
                         TvTitle(stremioChannel(m),m.background,m.type=="series")
                     }) { i -> open(titles[i]) }
-                } else LazyVerticalGrid(columns = GridCells.Adaptive(Theme.posterWidth.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp)) {
-                    items(displayed.distinctBy { it.type to it.id }, key = { it.type + ":" + it.id }) { m -> SCard(m) { open(m) } }
+                } else {
+                    val cards=remember(displayed) { displayed.distinctBy { it.type to it.id } }
+                    val first by remember(browse.grid) { derivedStateOf { browse.grid.firstVisibleItemIndex } }
+                    cards.getOrNull(first)?.let { CatalogueBanner(TvTitle(stremioChannel(it),it.background,it.type=="series")) }
+                    LazyVerticalGrid(state=browse.grid,columns = GridCells.Adaptive(Theme.posterWidth.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp)) {
+                    items(cards, key = { it.type + ":" + it.id }) { m -> SCard(m) { open(m) } }
+                }
                 }
                 if (!showWatch && active.isBlank() && metas.isNotEmpty() && cat != null && !loading && !ended) TextButton(onClick = {
                     val c = cat ?: return@TextButton

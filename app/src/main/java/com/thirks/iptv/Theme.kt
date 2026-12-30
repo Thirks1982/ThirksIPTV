@@ -38,7 +38,7 @@ object Theme {
             bodyLarge=fit(t.bodyLarge,14,18),bodyMedium=fit(t.bodyMedium,13,17),bodySmall=fit(t.bodySmall,11,15),
             labelLarge=fit(t.labelLarge,12,16),labelMedium=fit(t.labelMedium,11,14),labelSmall=fit(t.labelSmall,10,13))
     }
-    val defaultMenu=listOf("Home","Live TV","Sports Centre","Movies","Series","Netflix","Recordings","Add-ons","Settings")
+    val defaultMenu=listOf("Home","Live TV","Sports Centre","Movies","Series",*servicesByName.keys.toTypedArray(),"My Library","Recordings","Add-ons","Settings")
     var menuOrder by mutableStateOf(defaultMenu); private set
     var hideRecordings by mutableStateOf(true); private set
     var autoHideMenu by mutableStateOf(true); private set
@@ -46,13 +46,15 @@ object Theme {
     var clockSize by mutableStateOf("Medium"); private set
     val clockSizes = listOf("Extra Small","Small","Medium","Large")
     val clockSp get()=when(clockSize) {"Extra Small"->10.sp;"Small"->12.sp;"Large"->22.sp;else->16.sp}
-    internal var hub by mutableStateOf(HubPrefs())
-        private set
-    internal fun saveHub(value:HubPrefs) {
-        hub=value
-        p?.edit()?.putBoolean("netflixVisible",value.enabled)?.putString("netflixRows",value.encode())?.apply()
+    private var hubs by mutableStateOf<Map<String,HubPrefs>>(emptyMap())
+    internal fun prefs(service:HubService)=hubs[service.key] ?: HubPrefs(service==netflix,service.rows())
+    internal fun saveHub(service:HubService,value:HubPrefs) {
+        hubs=hubs+(service.key to value)
+        p?.edit()?.putBoolean(service.pref+"Visible",value.enabled)?.putString(service.pref+"Rows",value.encode())?.apply()
     }
-    val visibleMenu get()=menuOrder.filter{(!hideRecordings || it!="Recordings") && (hub.enabled || it!="Netflix")}
+    val visibleMenu get()=menuOrder.filter { id ->
+        (!hideRecordings || id!="Recordings") && servicesByName[id]?.let { prefs(it).enabled }!=false
+    }
     fun moveMenu(id:String,delta:Int) {
         val list=menuOrder.toMutableList()
         val i=list.indexOf(id)
@@ -66,9 +68,16 @@ object Theme {
     fun changeClockSize(value:String){if(value in clockSizes){clockSize=value;p?.edit()?.putString("clockSize",value)?.apply()}}
     val posterWidth: Int get() = when(posterSize) { "Small" -> 100; "Large" -> 160; else -> 128 }
     fun changePosterSize(size: String) { posterSize = size; p?.edit()?.putString("posterSize", size)?.apply() }
-    fun init(ctx: Context) { p = ctx.getSharedPreferences("theme", 0); typeface = AppTypeface.fromId(p?.getString("typeface", null)); mode = when(val saved=p?.getString("mode", "aurora")) { "cinema", "adaptive", "grey", "dark", MIDNIGHT -> saved; else -> "aurora" }; posterSize = p?.getString("posterSize", "Medium") ?: "Medium"; tvDensity=p?.getString("tvDensity","Standard")?.takeIf{it in listOf("Compact","Standard","Large")} ?: "Standard"; val savedMenu=p?.getString("menuOrder","").orEmpty().split("|").filter{it in defaultMenu}.distinct();hub=HubPrefs.decode(p?.getBoolean("netflixVisible",true) ?: true,p?.getString("netflixRows","").orEmpty())
+    fun init(ctx: Context) { p = ctx.getSharedPreferences("theme", 0); typeface = AppTypeface.fromId(p?.getString("typeface", null)); mode = when(val saved=p?.getString("mode", "aurora")) { "cinema", "adaptive", "grey", "dark", MIDNIGHT -> saved; else -> "aurora" }; posterSize = p?.getString("posterSize", "Medium") ?: "Medium"; tvDensity=p?.getString("tvDensity","Standard")?.takeIf{it in listOf("Compact","Standard","Large")} ?: "Standard"; val savedMenu=p?.getString("menuOrder","").orEmpty().split("|").filter{it in defaultMenu}.distinct();hubs=servicesByName.values.associate { service ->
+            service.key to HubPrefs.decode(p?.getBoolean(service.pref+"Visible",service==netflix) ?: false,
+                p?.getString(service.pref+"Rows","").orEmpty(),service.rows())
+        }
         menuOrder=(savedMenu+defaultMenu).distinct().toMutableList().apply {
-            if("Netflix" !in savedMenu) { remove("Netflix");add(indexOf("Series")+1,"Netflix") }
+            var anchor="Series"
+            for(id in servicesByName.keys+"My Library") {
+                if(id !in savedMenu) { remove(id);add(indexOf(anchor)+1,id) }
+                anchor=id
+            }
         }
         hideRecordings=p?.getBoolean("hideRecordings",true) ?: true;autoHideMenu=p?.getBoolean("autoHideMenu",true) ?: true;fadeHeader=p?.getBoolean("fadeHeader",true) ?: true;clockSize=p?.getString("clockSize","Medium")?.takeIf{it in clockSizes} ?: "Medium" }
     private var artworkAccent by mutableStateOf<Color?>(null)

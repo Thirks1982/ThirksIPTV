@@ -23,6 +23,10 @@ internal object SharedHttp {
     // Android 9 can perform TLS shutdown even when closing an idle socket.
     // Cleanup must outlive the screen or coroutine that requested it.
     val cleanup = Dispatchers.IO.asExecutor()
+    private val mainThread by lazy { runCatching { android.os.Looper.getMainLooper().thread }.getOrNull() }
+    internal fun closeResponse(response:Response,ui:Thread?=mainThread) {
+        if(Thread.currentThread()===ui) cleanup.execute { response.close() } else response.close()
+    }
 
     private fun retire(pool: ConnectionPool?) {
         if (pool != null) cleanup.execute { pool.evictAll() }
@@ -95,7 +99,7 @@ internal class HttpExchange(private val target: URL, private val route: OkHttpCl
         val received=pending.execute()
         synchronized(this) {
             if(closed) {
-                received.close()
+                SharedHttp.closeResponse(received)
                 throw IOException("Exchange closed")
             }
             response=received
@@ -115,6 +119,6 @@ internal class HttpExchange(private val target: URL, private val route: OkHttpCl
         if (closed) return
         closed=true
         if (response == null) call?.let { SharedHttp.cleanup.execute(it::cancel) }
-        else response?.close()
+        else response?.let { received -> SharedHttp.closeResponse(received) }
     }
 }

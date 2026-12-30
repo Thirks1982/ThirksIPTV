@@ -1,5 +1,10 @@
 # ThirksIPTV — Active backlog
 
+## Streaming Service Hubs · 0.24.27
+
+- [ ] Verify independent service visibility, live GB provider coverage, editorial collections, sync and Netflix checkpoint upgrade on devices.
+- [ ] Test pinned pane, My Library, remote focus, mobile rotation, low-memory artwork, installed app links and protected resume on signed upgrade.
+
 ## Netflix UK · 0.24.25
 
 - [x] Owner approved Stage 1 visuals. Netflix hub, configurable navigation and 21 row preferences, shared local GB catalogue, unified details and encrypted UI preferences implemented.

@@ -268,7 +268,12 @@ internal fun ColumnScope.CatalogueGrid(
             val (group,row) = visible[i]
             state.detail=TitleDetails(group,row)
         }
-    } else LazyVerticalGrid(columns=GridCells.Adaptive(Theme.posterWidth.dp),state=state.grid,modifier=Modifier.weight(1f),
+    } else {
+        val first by remember(state.grid) { derivedStateOf { state.grid.firstVisibleItemIndex } }
+        visible.getOrNull(first)?.let { (group,row) ->
+            CatalogueBanner(TvTitle(group.card(row),row.meta?.background.orEmpty(),kind=="series"))
+        }
+        LazyVerticalGrid(columns=GridCells.Adaptive(Theme.posterWidth.dp),state=state.grid,modifier=Modifier.weight(1f),
         contentPadding=PaddingValues(vertical=6.dp)) {
         itemsIndexed(visible) { _,(group,row) ->
             val card=remember(group,row) { group.card(row) }
@@ -276,6 +281,7 @@ internal fun ColumnScope.CatalogueGrid(
                 state.detail=TitleDetails(group,row)
             }
         }
+    }
     }
 }
 

@@ -19,6 +19,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.withPermit
 
 internal class TitleDetails(val group:TitleGroup,val selected:Listing,val discoveryOnly:Boolean=false) {
+    var service:HubService=netflix
     var hub:HubTitle?=null
     val iptv=group.listings.filter { it.meta==null }
     val addons=group.listings.filter { it.meta!=null }
@@ -276,9 +277,9 @@ internal fun UnifiedDetails(
                 val sources=listOfNotNull("IPTV".takeIf { details.iptv.isNotEmpty() },"Add ons".takeIf { !details.discoveryOnly && details.addons.isNotEmpty() })
                 if(sources.isNotEmpty()) Text(sources.joinToString(" · "),style=MaterialTheme.typography.labelSmall,color=Theme.accent)
                 if(hub!=null) Text(when {
-                    hub.unknown -> "Netflix UK availability unknown"
-                    details.series -> "Netflix UK · show listing only · episode availability unknown"
-                    else -> "Netflix UK · subscription listing via JustWatch"
+                    hub.unknown -> "${details.service.name} UK availability unknown"
+                    details.series -> "${details.service.name} UK · show listing only · episode availability unknown"
+                    else -> "${details.service.name} UK · subscription listing via JustWatch"
                 },style=MaterialTheme.typography.labelSmall)
                 DetailSynopsis(synopsis)
                 DetailActions {
@@ -289,7 +290,7 @@ internal fun UnifiedDetails(
                     if(best!=null) DetailCommand({ start(best,0L) }) { Text("Watch now") }
                     if(showChooser || canFind || (best==null && immediate.isNotEmpty())) DetailCommand({ chooser=true }) { Text("Choose source") }
                     if(canFind) DetailCommand({ find() },enabled=!finding) { Text("Find streams") }
-                    if(hub!=null) HubLaunch(hub,tv)
+                    if(hub!=null) HubLaunch(details.service,hub,tv)
                     DetailCommand({ where=true }) { Text("Where to Watch") }
                 }
             }

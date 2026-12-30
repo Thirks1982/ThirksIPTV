@@ -42,7 +42,7 @@ internal fun tvHeroWidth(width: Int, height: Int, frameWidth: Int, frameHeight: 
 @Composable
 internal fun BoxScope.TvHeroImage(urls: List<String>, active: Boolean) {
     val context = LocalContext.current
-    var art by remember(urls) { mutableStateOf<Bitmap?>(null) }
+    var art by remember { mutableStateOf<Bitmap?>(null) }
     var complete by remember(urls) { mutableStateOf(false) }
     LaunchedEffect(urls, active) {
         if (!active || complete) return@LaunchedEffect

@@ -63,9 +63,9 @@ internal class HubNavigation {
     }
 }
 
-@Composable internal fun NetflixGlyph() {
-    Text("N",Modifier.width(40.dp).semantics { contentDescription="Netflix" },color=Color(0xFFFF2536),
-        fontWeight=FontWeight.Black,fontSize=21.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+@Composable internal fun ServiceGlyph(service:HubService) {
+    Text(service.mark,Modifier.width(40.dp).semantics { contentDescription=service.name },color=Color(service.tint),
+        fontWeight=FontWeight.Black,fontSize=if(service.mark.length==3) 12.sp else 18.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
 }
 
 internal data class PersonalRows(val watch:List<HubEntry>,val progress:Map<String,WatchProgress>,val suggested:List<HubEntry>,val resume:List<HubEntry> = emptyList())
@@ -87,7 +87,7 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
     watch:List<Channel>,changed:()->Unit,releases:ReleaseState,active:Boolean,open:(TitleDetails)->Unit) {
     val tv=compactHomeTv()
     val ctx=LocalContext.current
-    val prefs=Theme.hub
+    val prefs=Theme.prefs(state.service)
     val browse=nav.browse
     val service=state.service
     val focus=remember { FocusRequester() }
@@ -98,7 +98,7 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
                 val version=state.version
                 nav.snapshot=withContext(Dispatchers.IO) {
                     val saved=HubStore.load(service)
-                    if(saved.index.titles.isNotEmpty()) saved else saved.copy(index=HubIndex(
+                    if(service!=netflix || saved.index.titles.isNotEmpty()) saved else saved.copy(index=HubIndex(
                         hubSeed(batches.values.flatMap { it.cards },System.currentTimeMillis(),service)))
                 }
                 nav.version=version
@@ -129,7 +129,7 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
         val now=state.now
         derived=snapshot.index to withContext(Dispatchers.Default) {
             val ranks=snapshot.index.ranked(snapshot.chart)
-            hubBuckets(snapshot.index.titles,today,now)+mapOf(
+            serviceBuckets(service,hubBuckets(snapshot.index.titles,today,now))+mapOf(
                 HubRow.Films to ranks.filter { it.title.movie },HubRow.Shows to ranks.filterNot { it.title.movie })
         }
     }
@@ -182,15 +182,17 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
         val t=entry.title
         val match=groups[t.key]?.takeIf { it in (if(t.movie) mg else sg) }
         val group=match ?: groupTitles(listOf(homeListing(t.channel()))).single()
+        nav.selection=entry
         nav.restore=token
         val details=TitleDetails(group,group.listings.first(),match==null)
+        details.service=service
         details.hub=t
         details.season=entry.rank?.edition?.removePrefix("Season ")?.toIntOrNull()
         open(details)
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical=5.dp),
         horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically) {
-        NetflixGlyph();Text(service.name,style=MaterialTheme.typography.titleMedium)
+        ServiceGlyph(service);Text(service.name,style=MaterialTheme.typography.titleMedium,color=if(service==netflix) Color.White else Color(service.tint))
         hubTabs.forEachIndexed { i,s ->
             SettingsChip(i==tab && !search,{ nav.clearFilter();nav.tab=i }) {
                 Text(s,modifier=Modifier,style=MaterialTheme.typography.labelLarge)
@@ -206,9 +208,9 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
         }
     }
     if(search) OutlinedTextField(browse.query,{ browse.query=it.take(100);browse.reset();nav.selection=null },
-        Modifier.fillMaxWidth(),singleLine=true,label={ Text("Search Netflix UK") },trailingIcon={ TextButton({ nav.clearFilter() }) { Text("Close") } })
+        Modifier.fillMaxWidth(),singleLine=true,label={ Text("Search ${service.name} UK") },trailingIcon={ TextButton({ nav.clearFilter() }) { Text("Close") } })
     if(index==null || index.titles.isEmpty()) {
-        Text(state.message.ifBlank { "Netflix UK · Waiting for catalogue. Check API settings or refresh in Streaming Service Hubs." })
+        Text(state.message.ifBlank { "${service.name} UK · Waiting for catalogue. Check API settings or refresh in Streaming Service Hubs." })
         return
     }
     if(buckets.isEmpty()) {
@@ -221,8 +223,9 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
         if(state.status.success==0L && state.message.isNotBlank()) Text(state.message,style=MaterialTheme.typography.bodySmall)
         if(grid) {
             if(results.isEmpty() && state.status.success==0L && state.busy) Text("More titles will appear as the catalogue downloads.")
-            val selected=nav.selection ?: results.firstOrNull()
-            if(tv && selected!=null) HubBanner(selected,active)
+            val first by remember(browse.grid) { derivedStateOf { browse.grid.firstVisibleItemIndex } }
+            val selected=(if(tv) nav.selection else results.getOrNull(first)) ?: results.firstOrNull()
+            if(selected!=null) HubBanner(selected,active)
             Text("${results.size} titles · UK availability via JustWatch",style=MaterialTheme.typography.labelMedium)
             LazyVerticalGrid(GridCells.Adaptive(width),state=browse.grid,modifier=Modifier.fillMaxSize(),
                 horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -231,19 +234,28 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
                 }
             }
         } else {
-            if(tab==3 && tv) (nav.selection ?: display.firstOrNull()?.let { rows[it]?.firstOrNull() })?.let { HubBanner(it,active) }
-            LazyColumn(Modifier.fillMaxSize(),state=nav.vertical[tab],verticalArrangement=Arrangement.spacedBy(9.dp)) {
-                items(display,key={ it.name }) { row ->
-                    val entries=rows.getValue(row)
-                    if(row==HubRow.Featured) {
-                        HubHero(nav,entries,active,personal.watch,{ t ->
+            val featured=HubRow.Featured in display
+            val firstRow by remember(tab) { derivedStateOf { nav.vertical[tab].firstVisibleItemIndex } }
+            val shelf=display.filterNot { it==HubRow.Featured }.getOrNull(firstRow)
+            val shelfState=if(!tv && shelf!=null) nav.shelves.getOrPut(tab to shelf) { LazyListState() } else null
+            val at by remember(shelfState) { derivedStateOf { shelfState?.firstVisibleItemIndex ?: 0 } }
+            LaunchedEffect(tv,tab,firstRow,at,shelf) {
+                if(!tv && shelf!=null && nav.restore==null) nav.selection=if(firstRow>0 || at>0 || !featured) rows[shelf]?.getOrNull(at) else null
+            }
+            val entries=if(featured) rows.getValue(HubRow.Featured) else display.firstOrNull()?.let { rows[it] }.orEmpty()
+            if(entries.isNotEmpty()) {
+                        HubHero(nav,entries,active,featured,personal.watch,{ t ->
                             val match=groups[t.key]
                             val sources=match?.listings.orEmpty().map { it.channel }+t.channel()
                             val saved=sources.distinctBy(Library::id).filter { Library.inWatch(watch,it) }
                             if(saved.isEmpty()) Library.toggleWatch(sources.first()) else saved.forEach(Library::toggleWatch)
                             changed()
                         }) { select(it,"hero") }
-                    } else {
+            }
+            LazyColumn(Modifier.fillMaxSize(),state=nav.vertical[tab],verticalArrangement=Arrangement.spacedBy(9.dp)) {
+                items(display.filterNot { it==HubRow.Featured },key={ it.name }) { row ->
+                    val entries=rows.getValue(row)
+                    key(row) {
                         Column {
                             val week=entries.first().rank?.week
                             Text(row.label+(week?.let { "  ·  Week ending $it" } ?: ""),style=MaterialTheme.typography.titleMedium)
@@ -258,7 +270,7 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
                     }
                 }
                 item {
-                    Text("UK availability via JustWatch · ${state.freshness} · TMDB"+if(state.status.week.isBlank()) " · UK charts require import in Settings" else "",
+                    Text("UK availability via JustWatch · ${state.freshness} · TMDB"+if(service==netflix && state.status.week.isBlank()) " · UK charts require import in Settings" else "",
                         style=MaterialTheme.typography.bodySmall)
                 }
             }
@@ -266,39 +278,31 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
     }
 }
 
-@Composable private fun HubBanner(e:HubEntry,active:Boolean) {
-    Box(Modifier.fillMaxWidth().height(90.dp)) {
-        HomeHeroArtwork(listOf(e.title.backdrop).filter { it.isNotBlank() },true,active)
-        Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(.65f).padding(8.dp)) {
-            Text(e.title.name,style=MaterialTheme.typography.headlineSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
-            Text(listOf(e.title.year,e.rank?.edition.orEmpty(),if(e.title.unknown) "UK availability unknown" else "").filter { it.isNotBlank() }.joinToString(" · "))
-        }
-    }
+@Composable private fun HubBanner(e:HubEntry,active:Boolean,actions:(@Composable ()->Unit)?=null) {
+    val title=e.title
+    val card=remember(title) { title.channel().copy(type=title.type) }
+    CatalogueBanner(TvTitle(card,title.backdrop,!title.movie),active=active,
+        extra=if(title.unknown) "UK status unknown" else e.rank?.edition.orEmpty(),actions=actions)
 }
 
-@Composable private fun HubHero(nav:HubNavigation,entries:List<HubEntry>,active:Boolean,watch:List<HubEntry>,toggle:(HubTitle)->Unit,open:(HubEntry)->Unit) {
-    val tv=compactHomeTv()
+@Composable private fun HubHero(nav:HubNavigation,entries:List<HubEntry>,active:Boolean,featured:Boolean,
+    watch:List<HubEntry>,toggle:(HubTitle)->Unit,open:(HubEntry)->Unit) {
     val focus=remember { FocusRequester() }
-    val entry=entries[nav.slide%entries.size]
+    val entry=nav.selection?.takeIf { nav.snapshot?.index?.byKey?.containsKey(it.title.key)==true } ?: entries[nav.slide%entries.size]
     var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(active,focused,entries) {
-        if(active && !focused && entries.size>1) while(isActive) {
+    val rotate=active && featured && !focused && nav.selection==null && entries.size>1
+    LaunchedEffect(rotate,HomeInputKey(entries)) {
+        if(rotate) while(isActive) {
             delay(5000)
             if(!HomeDiagnostics.navigating()) nav.slide=(nav.slide+1)%entries.size
         }
     }
-    Box(Modifier.fillMaxWidth().heightIn(min=if(tv) 174.dp else 200.dp).onFocusChanged { focused=it.hasFocus }.focusGroup()) {
-        HomeHeroArtwork(listOf(entry.title.backdrop),true,active)
-        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
-            Text("FEATURED   ·   "+entry.title.year,style=MaterialTheme.typography.labelLarge,color=Theme.focusOutline)
-            Text(entry.title.name,Modifier.fillMaxWidth(if(tv) .65f else 1f),style=MaterialTheme.typography.headlineSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
-            if(entry.title.overview.isNotBlank()) Text(entry.title.overview,Modifier.fillMaxWidth(if(tv) .52f else 1f),
-                style=MaterialTheme.typography.bodyMedium,maxLines=2,minLines=2,overflow=TextOverflow.Ellipsis)
-            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                HomeCommand({ open(entry) },Modifier.focusRequester(focus)) { Text("View details") }
-                HomeCommand({ toggle(entry.title) }) { Text(if(watch.any { it.title.key==entry.title.key }) "✓ Watchlist" else "+ Watchlist") }
-                HomeCommand({ nav.slide=(nav.slide+1)%entries.size }) { Text("Next  ${nav.slide%entries.size+1}/${entries.size}") }
-            }
+    HubBanner(entry,active) {
+        Row(Modifier.onFocusChanged { focused=it.hasFocus }.focusGroup().horizontalScroll(rememberScrollState()),
+            horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+            HomeCommand({ open(entry) },Modifier.focusRequester(focus)) { Text("View details") }
+            HomeCommand({ toggle(entry.title) }) { Text(if(watch.any { it.title.key==entry.title.key }) "✓ Watchlist" else "+ Watchlist") }
+            if(featured) HomeCommand({ nav.selection=null;nav.slide=(nav.slide+1)%entries.size }) { Text("Next") }
         }
     }
     RestoreHubFocus(nav,"hero",focus)
@@ -338,22 +342,22 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
     RestoreHubFocus(nav,row+"/"+entry.key,focus)
 }
 
-@Composable internal fun HubLaunch(title:HubTitle,tv:Boolean) {
+@Composable internal fun HubLaunch(service:HubService,title:HubTitle,tv:Boolean) {
     val ctx=LocalContext.current
-    if(!remember(ctx,CloudSync.applied) { NativeStreaming.available(ctx,netflix.name) }) return
+    if(!remember(ctx,service,CloudSync.applied) { NativeStreaming.available(ctx,service.nativeLabel) }) return
     var confirm by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     DetailCommand({
-        val links=WhereToWatch.savedLinks(ctx,title.key.substringBefore('/'),title.id,netflix.region)
-            .filter { WhereToWatch.serviceLabel(it.name)==netflix.name && it.type=="sub" }
+        val links=WhereToWatch.savedLinks(ctx,title.key.substringBefore('/'),title.id,service.region)
+            .filter { WhereToWatch.serviceLabel(it.name)==service.nativeLabel && it.type=="sub" }
             .flatMap { NativeStreaming.links(it,tv) }
         val search="https://www.netflix.com/search?q="+android.net.Uri.encode(title.name)
-        confirm=(links+search).none { NativeStreaming.open(ctx,netflix.name,it).startsWith("Sent") }
-    }) { Text(if(title.movie) "Open Netflix" else "Find show on Netflix") }
-    if(confirm) AlertDialog(onDismissRequest={ confirm=false },title={ Text("Open Netflix home?") },
-        text={ Text(error.ifBlank { "No title link or search handler was available. Viewing progress in Netflix is separate." }) },
+        confirm=(if(service==netflix) links+search else links).none { NativeStreaming.open(ctx,service.nativeLabel,it).startsWith("Sent") }
+    }) { Text(if(title.movie) "Open ${service.name}" else "Find show on ${service.name}") }
+    if(confirm) AlertDialog(onDismissRequest={ confirm=false },title={ Text("Open ${service.name} home?") },
+        text={ Text(error.ifBlank { "No title link or search handler was available. Viewing progress in ${service.name} is separate." }) },
         confirmButton={ TextButton({
-            val result=NativeStreaming.home(ctx,netflix.name)
+            val result=NativeStreaming.home(ctx,service.nativeLabel)
             if(result.startsWith("Sent")) confirm=false else error=result
         }) { Text("Open app home") } },dismissButton={ TextButton({ confirm=false }) { Text("Cancel") } })
 }

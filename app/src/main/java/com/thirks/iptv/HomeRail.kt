@@ -116,7 +116,7 @@ internal fun BoxScope.TvRail(
                 },
                 verticalAlignment=Alignment.CenterVertically) {
                 val label = if (id.isEmpty()) "Close menu" else navLabel(id)
-                if(id=="Netflix") NetflixGlyph() else Icon(if (id.isEmpty()) Icons.Filled.Close else if (id=="Catalogues" || id=="Competitions") Icons.AutoMirrored.Filled.List else navIcon(id),
+                if(id in servicesByName) ServiceGlyph(servicesByName.getValue(id)) else Icon(if (id.isEmpty()) Icons.Filled.Close else if (id=="Catalogues" || id=="Competitions") Icons.AutoMirrored.Filled.List else navIcon(id),
                     if (expanded) null else label, Modifier.padding(horizontal=9.dp).size(22.dp),
                     tint=if (focused) Color(0xFFC2F3FF) else Color.White)
                 if (expanded) Text(label, color=Color.White, maxLines=1, overflow=TextOverflow.Ellipsis,

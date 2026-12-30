@@ -352,6 +352,7 @@ fun cleanPosterTitle(name: String): String {
 }
 internal fun navLabel(tab:String)=if(tab=="Series") "TV shows" else tab
 internal fun navIcon(tab: String): ImageVector = when(tab) {
+    "My Library" -> Icons.Filled.VideoLibrary
     "Home" -> Icons.Filled.Home
     "Live TV" -> Icons.Filled.LiveTv
     "Sports Centre" -> Icons.Filled.SportsSoccer
@@ -362,7 +363,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
     else -> Icons.Filled.Settings
 }
 @Composable private fun NavGlyph(tab: String, tint: Color) {
-    if(tab=="Netflix") NetflixGlyph()
+    if(tab in servicesByName) ServiceGlyph(servicesByName.getValue(tab))
     else if(tab=="Sports Centre") Icon(androidx.compose.ui.res.painterResource(R.drawable.sports_glass_ball),contentDescription="Sports",tint=Color.Unspecified,modifier=Modifier.size(26.dp))
     else Icon(navIcon(tab),contentDescription=navLabel(tab),tint=tint)
 }
@@ -1023,10 +1024,11 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
     var trailerKey by remember { mutableStateOf<Pair<String,String>?>(null) }  // youtube id, title
     val youtube = rememberYouTube(startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && trailerKey==null && !full)
     SideEffect { youtube.stop = { if (playing != null) stopPlayback() } }
-    val hub = rememberHub(startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && trailerKey==null && !full)
-    val hubNavigation = remember { HubNavigation() }
-    val hubNav = hubNavigation.takeIf { tab=="Netflix" }
-    LaunchedEffect(tab) { if(hubNav==null) hubNavigation.releaseCatalogue() }
+    val hubs = rememberHubs(startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && trailerKey==null && !full)
+    val navigationByService=remember { mutableMapOf<String,HubNavigation>() }
+    val hubNav=hubs[tab]?.let { navigationByService.getOrPut(tab) { HubNavigation() } }
+    DisposableEffect(hubNav) { onDispose { hubNav?.releaseCatalogue() } }
+    val libraryBrowse=remember { TvBrowseState() }
     val releases = rememberReleases(startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && trailerKey==null && !full, tab=="Settings")
     val canInspect = MovieProbe.foreground.value && playing==null && trailerKey==null && !full && VpnGuard.canProbe()
     LaunchedEffect(playbackState) {
@@ -1825,7 +1827,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
             tab=="Add-ons" && addonBrowsing && !isDetail && movieDetails==null -> addonBrowseState
             else -> null
         }
-        val hubRail=tvLayout && hubNav!=null && !isDetail && !full && trailerKey==null
+        val hubRail=tvLayout && (hubNav!=null || tab=="My Library") && !isDetail && !full && trailerKey==null
         val sportsRail = tvLayout && !full && trailerKey == null && tab == "Sports Centre"
         var sportsPicker by remember(tab) { mutableStateOf(false) }
         val railVisible = cinematicHome || tvBrowse != null || hubRail || sportsRail
@@ -1934,7 +1936,7 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                     Column(Modifier.fillMaxWidth().weight(1f).then(if(tv) Modifier else Modifier.glass(RoundedCornerShape(18.dp))).tvScroll(sectionScroll).verticalScroll(sectionScroll).padding(if(tv) 10.dp else 14.dp),verticalArrangement=Arrangement.spacedBy(if(tv) 6.dp else 10.dp)) {
                     if(wide) Text(section,style=MaterialTheme.typography.titleLarge,color=Color.White,fontWeight=FontWeight.SemiBold)
                     if(section=="Updates") { AppUpdatesScreen() }
-                    if(section=="Streaming Service Hubs") HubSettings(hub)
+                    if(section=="Streaming Service Hubs") HubSettings(hubs)
                     if(section=="Release discovery") ReleaseSettings(releases)
                     if(section=="VPN") { VpnSettings() }
                     if(section=="Dropbox Sync & Backup") { DropboxSettings() }
@@ -2442,12 +2444,13 @@ internal fun navIcon(tab: String): ImageVector = when(tab) {
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) { LiveSwitch(); OutlinedButton(onClick={groupType="live";groupQuery="";groupReturn="Live TV";tab="Manage Groups"}) { Text("⚙  Manage groups") } } }
                     "Catch-up" -> CatchUpScreen(remember(tick){Store.visible("live")}) { play(it) }
                     "Home" -> HomePane()
-                    "Netflix" -> hubNav?.let { nav ->
-                        HubScreen(hub,nav,movieState,seriesState,watch,{ watch=Library.watch() },releases,
+                    "My Library" -> LibraryCatalogue(libraryBrowse,watch,movieState,seriesState) { catalogue.detail=it }
+                    in servicesByName.keys -> key(tab) { hubNav?.let { nav ->
+                        HubScreen(hubs.getValue(tab),nav,movieState,seriesState,watch,{ watch=Library.watch() },releases,
                             MovieProbe.foreground.value && !more && playing==null && trailerKey==null && !full) {
                             catalogue.detail=it
                         }
-                    }
+                    } }
                     "Add-ons" -> StremioScreen(addonBrowseState, {addonBrowsing=it}, { watch = Library.watch() }, stremioOpen, { stremioOpen = null }, onPlaybackOrigin={addonOrigin=it},onArtworkChanged={art,isDetails->addonArt=art;addonDetail=isDetails},openRelated=::openRelated) { item,meta -> play(item,nextContext=EpisodePlaybackContext(meta=meta)); full = true }
                     "Recordings" -> Text("Recording support is planned for a future build.")
                     else -> browsePane()

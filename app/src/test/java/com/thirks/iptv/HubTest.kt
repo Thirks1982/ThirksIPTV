@@ -96,7 +96,7 @@ class HubTest {
         assertEquals(0L,rows.single().added)
     }
     @Test fun preferenceRoundTripAndEncryptedUiScope() {
-        assertEquals(21,HubRow.entries.size)
+        assertEquals(21,netflix.rows().size)
         val prefs=HubPrefs(false,hidden=setOf(HubRow.Soon)).move(HubRow.Continue,-1)
         assertEquals(HubRow.Continue,prefs.order.first())
         val rows=listOf(Entry(Part.UI,"theme","netflixRows",listOf(prefs.encode())),

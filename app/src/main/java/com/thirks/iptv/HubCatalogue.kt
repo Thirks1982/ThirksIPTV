@@ -25,31 +25,35 @@ internal enum class HubRow(val label:String,vararg val genres:Int) {
     Originals("Netflix Originals"), PopularMovies("Popular Movies"), PopularShows("Popular TV Shows"),
     Soon("Coming Soon"), Watch("My Watchlist"), Recommended("Recommended for You"),
     Action("Action & Adventure",28,12,10759), Comedy("Comedy",35), Crime("Crime & Thrillers",80,53),
-    Drama("Drama",18), Docs("Documentaries",99), Fantasy("Sci-Fi & Fantasy",878,14,10765), Horror("Horror",27)
+    Drama("Drama",18), Docs("Documentaries",99), Fantasy("Sci-Fi & Fantasy",878,14,10765), Horror("Horror",27),
+    Hbo("HBO Originals"), Max("Max Originals"), Warner("Warner Bros."), DC("DC"),
+    Disney("Disney"), Pixar("Pixar"), Marvel("Marvel"), StarWars("Star Wars"), NatGeo("National Geographic"),
+    Family("Family favourites"), Apple("Apple Originals"), OriginalFilms("Original movies"), OriginalShows("Original TV shows"),
+    Paramount("Paramount Originals"), Showtime("Showtime"), Trek("Star Trek"), Nick("Nickelodeon")
 }
-internal data class HubPrefs(val enabled:Boolean=true,val order:List<HubRow> = HubRow.entries,val hidden:Set<HubRow> = emptySet()) {
+internal data class HubPrefs(val enabled:Boolean=true,val order:List<HubRow> = standardRows,val hidden:Set<HubRow> = emptySet()) {
     fun encode()=order.joinToString("|") { (if(it in hidden) "-" else "")+it.name }
     fun move(row:HubRow,delta:Int):HubPrefs {
         val i=order.indexOf(row)
         return copy(order=order.toMutableList().apply { add((i+delta).coerceIn(0,lastIndex),removeAt(i)) })
     }
     companion object {
-        fun decode(enabled:Boolean,raw:String):HubPrefs {
+        fun decode(enabled:Boolean,raw:String,available:List<HubRow> = standardRows):HubPrefs {
             val ids=raw.split('|')
-            val rows=HubRow.entries.associateBy { it.name }
-            return HubPrefs(enabled,(ids.mapNotNull { rows[it.removePrefix("-")] }+HubRow.entries).distinct(),
-                HubRow.entries.filterTo(mutableSetOf()) { "-"+it.name in ids })
+            val rows=available.associateBy { it.name }
+            return HubPrefs(enabled,(ids.mapNotNull { rows[it.removePrefix("-")] }+available).distinct(),
+                available.filterTo(mutableSetOf()) { "-"+it.name in ids })
         }
     }
 }
 
 internal data class HubTitle(val key:String,val name:String,val day:String,val poster:String,val backdrop:String,
-    val genres:String,val popularity:Double,val added:Long=0,val unknown:Boolean=false,val overview:String="") {
+    val genres:String,val popularity:Double,val added:Long=0,val unknown:Boolean=false,val overview:String="",val score:String="") {
     val movie get()=key.startsWith("movie/")
     val id get()=key.substringAfter('/')
     val type get()=if(movie) "movie" else "series"
     val year get()=day.take(4)
-    fun channel()=Channel(name,"",type,poster,type="stremio",streamId="tmdb:$id",tmdbId=id,plot=overview,releaseYear=year.ifBlank { null })
+    fun channel()=Channel(name,"",type,poster,type="stremio",streamId="tmdb:$id",tmdbId=id,plot=overview,rating=score,releaseYear=year.ifBlank { null })
 }
 internal fun hubTitle(media:String,o:JsonObject):HubTitle {
     val movie=media=="movie"
@@ -59,7 +63,8 @@ internal fun hubTitle(media:String,o:JsonObject):HubTitle {
     val art=o.field("backdrop_path").takeIf { it.matches(Regex("/[a-zA-Z0-9._-]+")) }
     return HubTitle("$media/$id",title.take(200),o.field(if(movie) "release_date" else "first_air_date"),
         o.posterUrl(),art?.let { "https://image.tmdb.org/t/p/w780$it" }.orEmpty(),
-        o.getAsJsonArray("genre_ids").joinToString(",") { it.asInt.toString() },o.field("popularity").toDoubleOrNull() ?: 0.0,overview=o.field("overview").take(280))
+        o.getAsJsonArray("genre_ids").joinToString(",") { it.asInt.toString() },o.field("popularity").toDoubleOrNull() ?: 0.0,overview=o.field("overview").take(280),
+        score=o.field("vote_average").toDoubleOrNull()?.takeIf { it>0 }?.let { String.format(java.util.Locale.UK,"%.1f",it) }.orEmpty())
 }
 
 internal data class HubRank(val week:String,val movie:Boolean,val rank:Int,val name:String,val edition:String)
@@ -136,7 +141,7 @@ internal fun hubBuckets(titles:List<HubTitle>,today:LocalDate,now:Long):Map<HubR
         if(t.added>0 && now-t.added in 0 until 30*DAY_MS) rows.getValue(HubRow.Added)+=entry
         if(t.day in from..end) rows.getValue(if(t.movie) HubRow.Movies else HubRow.Series)+=entry
         val genres=t.genres.split(',').mapNotNull { it.toIntOrNull() }
-        for(row in HubRow.entries) if(row.genres.any { it in genres }) rows.getValue(row)+=entry
+        for(row in standardRows) if(row.genres.any { it in genres }) rows.getValue(row)+=entry
     }
     rows.getValue(HubRow.Added).sortByDescending { it.title.added }
     for(row in listOf(HubRow.Movies,HubRow.Series)) rows.getValue(row).sortByDescending { it.title.day }
@@ -147,7 +152,7 @@ internal fun hubBuckets(titles:List<HubTitle>,today:LocalDate,now:Long):Map<HubR
 internal fun hubSeed(cards:List<Release>,now:Long,service:HubService):List<HubTitle> =
     cards.filter { r ->
         r.tmdb>0 && !stale(r.checked,now,DAY_MS) && r.uk?.region==service.region &&
-            r.uk.subscription.any { it==service.name || it=="Netflix Standard with Ads" && service==netflix }
+            r.uk.subscription.any { it==service.nativeLabel || it=="Netflix Standard with Ads" && service==netflix }
     }.map { r ->
         HubTitle((if(r.movie) "movie/" else "tv/")+r.tmdb,r.name,
             if(r.kind==ReleaseKind.New) r.day else r.year,r.poster,"","",0.0)

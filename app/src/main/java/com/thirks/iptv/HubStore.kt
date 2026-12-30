@@ -38,14 +38,25 @@ internal object HubStore {
     private val flights=HubFlights()
     private val writer=Mutex()
     private const val retention=175*DAY_MS
-    private fun database():SQLiteDatabase {
+    @Volatile private var prepared:SQLiteDatabase?=null
+    @Synchronized private fun database():SQLiteDatabase {
         val db=Store.hubDatabase()
+        if(prepared===db) return db
         db.execSQL("CREATE TABLE IF NOT EXISTS hubTitle(id TEXT PRIMARY KEY,name TEXT,day TEXT,poster TEXT,art TEXT,genres TEXT,popularity REAL,overview TEXT,updated INTEGER)")
         db.execSQL("CREATE TABLE IF NOT EXISTS hubMember(service TEXT,id TEXT,added INTEGER,seen INTEGER,uncertain INTEGER,PRIMARY KEY(service,id))")
         db.execSQL("CREATE TABLE IF NOT EXISTS hubSync(service TEXT PRIMARY KEY,success INTEGER)")
         db.execSQL("CREATE TABLE IF NOT EXISTS hubRank(service TEXT,week TEXT,movie INTEGER,position INTEGER,name TEXT,edition TEXT,PRIMARY KEY(service,movie,position))")
         db.execSQL("CREATE TABLE IF NOT EXISTS hubStage AS SELECT * FROM hubTitle WHERE 0")
         db.execSQL("CREATE TABLE IF NOT EXISTS hubCursor(service TEXT,media TEXT,page INTEGER,pages INTEGER,total INTEGER,started INTEGER,PRIMARY KEY(service,media))")
+        // Preserve any Netflix download in progress during the upgrade.
+        if(!db.rawQuery("SELECT * FROM hubStage LIMIT 0",null).use { it.getColumnIndex("service")>=0 })
+            db.execSQL("ALTER TABLE hubStage ADD COLUMN service TEXT NOT NULL DEFAULT 'Netflix/GB'")
+        db.execSQL("CREATE INDEX IF NOT EXISTS hubStageService ON hubStage(service,id)")
+        for(table in listOf("hubTitle","hubStage")) {
+            if(!db.rawQuery("SELECT * FROM $table LIMIT 0",null).use { it.getColumnIndex("score")>=0 })
+                db.execSQL("ALTER TABLE $table ADD COLUMN score TEXT NOT NULL DEFAULT ''")
+        }
+        prepared=db
         return db
     }
     fun status(service:HubService):HubStatus {
@@ -62,15 +73,15 @@ internal object HubStore {
         val titles=ArrayList<HubTitle>()
         val chart=mutableListOf<HubRank>()
         val args=arrayOf(service.key)
-        db.rawQuery("SELECT t.id,name,day,poster,art,genres,popularity,added,uncertain,overview FROM hubMember m JOIN hubTitle t ON t.id=m.id WHERE service=? AND seen>? ORDER BY popularity DESC,t.id",
+        db.rawQuery("SELECT t.id,name,day,poster,art,genres,popularity,added,uncertain,overview,score FROM hubMember m JOIN hubTitle t ON t.id=m.id WHERE service=? AND seen>? ORDER BY popularity DESC,t.id",
             arrayOf(service.key,(System.currentTimeMillis()-retention).toString())).use { c ->
-            while(c.moveToNext()) titles.add(HubTitle(c.getString(0),c.getString(1),c.getString(2),c.getString(3),c.getString(4),c.getString(5),c.getDouble(6),c.getLong(7),c.getInt(8)!=0,c.getString(9)))
+            while(c.moveToNext()) titles.add(HubTitle(c.getString(0),c.getString(1),c.getString(2),c.getString(3),c.getString(4),c.getString(5),c.getDouble(6),c.getLong(7),c.getInt(8)!=0,c.getString(9),c.getString(10)))
         }
         // First installation only. Never mix staged rows into a published catalogue.
         if(titles.isEmpty()) for(media in listOf("movie","tv")) {
-            db.rawQuery("SELECT id,name,day,poster,art,genres,popularity,overview FROM hubStage WHERE id LIKE ? AND EXISTS (SELECT 1 FROM hubCursor WHERE service=? AND media=? AND started>?) ORDER BY rowid LIMIT 80",
-                arrayOf("$media/%",service.key,media,(System.currentTimeMillis()-DAY_MS).toString())).use { c ->
-                while(c.moveToNext()) titles.add(HubTitle(c.getString(0),c.getString(1),c.getString(2),c.getString(3),c.getString(4),c.getString(5),c.getDouble(6),overview=c.getString(7)))
+            db.rawQuery("SELECT id,name,day,poster,art,genres,popularity,overview,score FROM hubStage WHERE service=? AND id LIKE ? AND EXISTS (SELECT 1 FROM hubCursor WHERE service=? AND media=? AND started>?) ORDER BY rowid LIMIT 80",
+                arrayOf(service.key,"$media/%",service.key,media,(System.currentTimeMillis()-DAY_MS).toString())).use { c ->
+                while(c.moveToNext()) titles.add(HubTitle(c.getString(0),c.getString(1),c.getString(2),c.getString(3),c.getString(4),c.getString(5),c.getDouble(6),overview=c.getString(7),score=c.getString(8)))
             }
         }
         db.rawQuery("SELECT week,movie,position,name,edition FROM hubRank WHERE service=? ORDER BY position",args).use { c ->
@@ -80,7 +91,7 @@ internal object HubStore {
     }
     suspend fun importChart(service:HubService,chart:List<HubRank>)=writer.withLock {
         val db=database()
-        require(chart.size==20 && chart.first().week>=status(service).week)
+        require(service==netflix && chart.size==20 && chart.first().week>=status(service).week)
         db.atomicHub {
             for(r in chart) db.execSQL("INSERT OR REPLACE INTO hubRank VALUES(?,?,?,?,?,?)",
                 arrayOf(service.key,r.week,if(r.movie) 1 else 0,r.rank,r.name,r.edition))
@@ -94,12 +105,29 @@ internal object HubStore {
             db.execSQL("DELETE FROM hubMember WHERE seen<?",arrayOf(before))
             db.execSQL("DELETE FROM hubTitle WHERE updated<?",arrayOf(before))
             db.execSQL("DELETE FROM hubSync WHERE success<?",arrayOf(before))
+            db.execSQL("DELETE FROM hubStage WHERE updated<?",arrayOf(before))
+            db.execSQL("DELETE FROM hubCursor WHERE started<?",arrayOf(before))
         }
     }
 
     suspend fun refresh(service:HubService,force:Boolean,progress:(String,Boolean)->Unit) {
         flights.join(service.key) { writer.withLock { refreshLocked(service,force,progress) } }
     }
+
+    // The writer serialises catalogue scans. All services share two daily directories.
+    private val directories=mutableMapOf<String,Pair<Long,com.google.gson.JsonObject>>()
+    private suspend fun verified(service:HubService,media:String,key:String,now:Long):HubService {
+        val path="watch/providers/$media"
+        val data=directories[path]?.takeUnless { stale(it.first,now,DAY_MS) }?.second ?:
+            WorkloadCoordinator.deferred {
+                ensureHubActive(service,key)
+                Ratings.releaseQuery(path,"watch_region=GB",key)
+            }.also { directories[path]=now to it }
+        val ids=service.directoryIds(data)
+        if(ids.isEmpty()) throw MissingProvider(media)
+        return service.copy(providers=ids)
+    }
+    internal class MissingProvider(val media:String):Exception()
 
     private suspend fun refreshLocked(service:HubService,force:Boolean,progress:(String,Boolean)->Unit) {
         val db=database()
@@ -109,8 +137,8 @@ internal object HubStore {
         val key=Ratings.tmdbKey
         check(key.isNotBlank())
         fun clearStage() {
-            db.execSQL("DELETE FROM hubStage")
-            db.execSQL("DELETE FROM hubCursor")
+            db.execSQL("DELETE FROM hubStage WHERE service=?",arrayOf(service.key))
+            db.execSQL("DELETE FROM hubCursor WHERE service=?",arrayOf(service.key))
         }
         val saved=mutableMapOf<String,HubCheckpoint>()
         db.rawQuery("SELECT media,page,pages,total,started FROM hubCursor WHERE service=?",arrayOf(service.key)).use {
@@ -123,8 +151,9 @@ internal object HubStore {
         val started=saved.values.minOfOrNull { it.started } ?: now
         try {
             for(media in listOf("movie","tv")) {
+                val provider=verified(service,media,key,now)
                 val stage=mutableSetOf<String>()
-                db.rawQuery("SELECT id FROM hubStage WHERE id LIKE ?",arrayOf("$media/%")).use {
+                db.rawQuery("SELECT id FROM hubStage WHERE service=? AND id LIKE ?",arrayOf(service.key,"$media/%")).use {
                     while(it.moveToNext()) stage.add(it.getString(0))
                 }
                 val cursor=saved[media]
@@ -134,8 +163,8 @@ internal object HubStore {
                 while(page<=pages) {
                     progress("${if(media=="tv") "TV shows" else "Movies"} · page $page"+if(page>1) " of $pages" else "",false)
                     val data=WorkloadCoordinator.deferred {
-                        ensureHubActive(key)
-                        Ratings.releaseQuery("discover/$media",service.discover(page),key)
+                        ensureHubActive(service,key)
+                        Ratings.releaseQuery("discover/$media",provider.discover(page),key)
                     }
                     require(data.number("page")==page)
                     if(page==1) {
@@ -147,8 +176,8 @@ internal object HubStore {
                     val rows=data.getAsJsonArray("results").map { hubTitle(media,it.asJsonObject) }
                     require(rows.isNotEmpty() && rows.size<=20)
                     db.atomicHub {
-                        for(t in rows) if(stage.add(t.key)) db.execSQL("INSERT INTO hubStage VALUES(?,?,?,?,?,?,?,?,?)",
-                            arrayOf(t.key,t.name,t.day,t.poster,t.backdrop,t.genres,t.popularity,t.overview,now))
+                        for(t in rows) if(stage.add(t.key)) db.execSQL("INSERT INTO hubStage(id,name,day,poster,art,genres,popularity,overview,updated,service,score) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                            arrayOf(t.key,t.name,t.day,t.poster,t.backdrop,t.genres,t.popularity,t.overview,now,service.key,t.score))
                         db.execSQL("INSERT OR REPLACE INTO hubCursor VALUES(?,?,?,?,?,?)",arrayOf(service.key,media,page,pages,total,started))
                     }
                     if(prior.success==0L && page in listOf(1,4)) progress("Initial catalogue · $media $page/$pages",true)
@@ -157,25 +186,25 @@ internal object HubStore {
                 require(completeHubPart(total,stage.size,pages))
             }
             val missing=mutableListOf<String>()
-            db.rawQuery("SELECT id FROM hubMember WHERE service=? AND id NOT IN (SELECT id FROM hubStage) ORDER BY seen LIMIT 15",arrayOf(service.key)).use {
+            db.rawQuery("SELECT id FROM hubMember WHERE service=? AND id NOT IN (SELECT id FROM hubStage WHERE service=?) ORDER BY seen LIMIT 15",arrayOf(service.key,service.key)).use {
                 while(it.moveToNext()) missing.add(it.getString(0))
             }
             val removed=mutableListOf<String>()
             for(id in missing) {
                 val offers=WorkloadCoordinator.deferred {
-                    ensureHubActive(key)
+                    ensureHubActive(service,key)
                     Ratings.releaseQuery("$id/watch/providers","",key)
                 }
-                if(service.subscription(offers)==false) removed.add(id)
+                if(verified(service,id.substringBefore('/'),key,now).subscription(offers)==false) removed.add(id)
             }
-            ensureHubActive(key)
+            ensureHubActive(service,key)
             val added=hubAdded(null,prior.success==0L,now)
             db.atomicHub {
-                db.execSQL("INSERT OR REPLACE INTO hubTitle SELECT * FROM hubStage")
-                db.execSQL("UPDATE hubMember SET uncertain=1 WHERE service=? AND id NOT IN (SELECT id FROM hubStage)",arrayOf(service.key))
+                db.execSQL("INSERT OR REPLACE INTO hubTitle SELECT id,name,day,poster,art,genres,popularity,overview,updated,score FROM hubStage WHERE service=?",arrayOf(service.key))
+                db.execSQL("UPDATE hubMember SET uncertain=1 WHERE service=? AND id NOT IN (SELECT id FROM hubStage WHERE service=?)",arrayOf(service.key,service.key))
                 for(id in removed) db.execSQL("DELETE FROM hubMember WHERE service=? AND id=?",arrayOf(service.key,id))
-                db.execSQL("INSERT OR IGNORE INTO hubMember SELECT ?,id,?,?,0 FROM hubStage",arrayOf(service.key,added,now))
-                db.execSQL("UPDATE hubMember SET uncertain=0,seen=? WHERE service=? AND id IN (SELECT id FROM hubStage)",arrayOf(now,service.key))
+                db.execSQL("INSERT OR IGNORE INTO hubMember SELECT ?,id,?,?,0 FROM hubStage WHERE service=?",arrayOf(service.key,added,now,service.key))
+                db.execSQL("UPDATE hubMember SET uncertain=0,seen=? WHERE service=? AND id IN (SELECT id FROM hubStage WHERE service=?)",arrayOf(now,service.key,service.key))
                 db.execSQL("DELETE FROM hubMember WHERE seen<?",arrayOf(now-retention))
                 db.execSQL("DELETE FROM hubTitle WHERE updated<?",arrayOf(now-retention))
                 db.execSQL("INSERT OR REPLACE INTO hubSync VALUES(?,?)",arrayOf(service.key,System.currentTimeMillis()))
@@ -188,8 +217,8 @@ internal object HubStore {
         }
     }
 
-    private suspend fun ensureHubActive(key:String) {
+    private suspend fun ensureHubActive(service:HubService,key:String) {
         currentCoroutineContext().ensureActive()
-        check(Theme.hub.enabled && Ratings.tmdbKey==key && !WorkloadCoordinator.playing)
+        check(Theme.prefs(service).enabled && Ratings.tmdbKey==key && !WorkloadCoordinator.playing)
     }
 }

@@ -35,50 +35,65 @@ internal class HubState(val service:HubService) {
     }
 }
 
-@Composable internal fun rememberHub(ready:Boolean):HubState {
-    val state=remember { HubState(netflix) }
-    val enabled=Theme.hub.enabled
-    LaunchedEffect(ready,enabled,state.manual,CloudSync.applied) {
-        if(!ready) return@LaunchedEffect
-        if(!state.manual) delay(9000)
-        while(isActive) {
-            try {
-                if(!state.manual) WorkloadCoordinator.awaitIdle()
-                state.readStatus()
-                if(state.status.success>0 && state.now-state.status.success>175*DAY_MS) {
-                    withContext(Dispatchers.IO) { HubStore.expire() }
+@Composable internal fun rememberHubs(ready:Boolean):Map<String,HubState> {
+    val hubs=remember { servicesByName.mapValues { HubState(it.value) } }
+    hubs.values.forEachIndexed { index,state -> key(state.service.key) {
+        val enabled=Theme.prefs(state.service).enabled
+        LaunchedEffect(ready,enabled,state.manual,CloudSync.applied) {
+            if(!ready || !enabled) return@LaunchedEffect
+            if(!state.manual) delay(9000L+index*3500L)
+            while(isActive) {
+                try {
+                    if(!state.manual) WorkloadCoordinator.awaitIdle()
                     state.readStatus()
-                    state.version++
-                }
-                if(enabled && (state.manual || state.now>=state.nextAttempt && stale(state.status.success,state.now,DAY_MS))) {
-                    if(Ratings.tmdbKey.isBlank()) state.message="Set your TMDB key in API settings."
-                    else {
-                        state.busy=true
-                        withContext(Dispatchers.IO) {
-                            HubStore.refresh(state.service,state.manual) { label,preview ->
-                                state.message=label
-                                if(preview) state.version++
-                            }
-                        }
+                    if(state.status.success>0 && state.now-state.status.success>175*DAY_MS) {
+                        withContext(Dispatchers.IO) { HubStore.expire() }
                         state.readStatus()
                         state.version++
-                        state.message=""
                     }
+                    if(enabled && (state.manual || state.now>=state.nextAttempt && stale(state.status.success,state.now,DAY_MS))) {
+                        if(Ratings.tmdbKey.isBlank()) state.message="Set your TMDB key in API settings."
+                        else {
+                            state.busy=true
+                            state.message="Waiting for idle catalogue access…"
+                            withContext(Dispatchers.IO) {
+                                HubStore.refresh(state.service,state.manual) { label,preview ->
+                                    state.message=label
+                                    if(preview) state.version++
+                                }
+                            }
+                            state.readStatus()
+                            state.version++
+                            state.message=""
+                        }
+                    }
+                } catch(e:CancellationException) { throw e }
+                catch(e:HubStore.MissingProvider) {
+                    state.nextAttempt=System.currentTimeMillis()+DAY_MS
+                    state.message="No verified GB subscription provider for ${e.media}. Cached listings retained."
                 }
-            } catch(e:CancellationException) { throw e }
-            catch(_:Exception) {
-                state.nextAttempt=System.currentTimeMillis()+60*60*1000L
-                state.message="Incomplete refresh · previous catalogue retained"
-            } finally { state.busy=false }
-            if(state.manual) { state.manual=false;return@LaunchedEffect }
-            delay(300000)
+                catch(_:Exception) {
+                    state.nextAttempt=System.currentTimeMillis()+60*60*1000L
+                    state.message="Incomplete refresh · previous catalogue retained"
+                } finally { state.busy=false }
+                if(state.manual) { state.manual=false;return@LaunchedEffect }
+                delay(300000)
+            }
         }
-    }
-    return state
+    } }
+    return hubs
 }
 
-@Composable internal fun HubSettings(state:HubState) {
-    val prefs=Theme.hub
+@Composable internal fun HubSettings(hubs:Map<String,HubState>) {
+    var selected by remember { mutableStateOf(netflix.name) }
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+        hubs.keys.forEach { name -> SettingsChip(name==selected,{selected=name}) { Text(name) } }
+    }
+    key(selected) { ServiceSettings(hubs.getValue(selected)) }
+}
+
+@Composable private fun ServiceSettings(state:HubState) {
+    val prefs=Theme.prefs(state.service)
     val ctx=LocalContext.current
     val scope=rememberCoroutineScope()
     var importStatus by remember { mutableStateOf("") }
@@ -101,7 +116,7 @@ internal class HubState(val service:HubService) {
         }
     }
     Text(state.service.name,style=MaterialTheme.typography.titleMedium)
-    SettingsCheckRow("Show in sidebar and refresh daily",prefs.enabled) { Theme.saveHub(prefs.copy(enabled=it)) }
+    SettingsCheckRow("Show in sidebar and refresh daily",prefs.enabled) { Theme.saveHub(state.service,prefs.copy(enabled=it)) }
     val i=Theme.menuOrder.indexOf(state.service.name)
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically) {
         Text("Position ${i+1}")
@@ -113,23 +128,25 @@ internal class HubState(val service:HubService) {
     val last=if(s.success==0L) "Never" else Instant.ofEpochMilli(s.success).atZone(ukZone).format(DateTimeFormatter.ofPattern("dd MMM yyyy HH:mm"))
     Text("Last success · $last · ${state.freshness}\nJustWatch via TMDB · ${s.count} titles · ${s.unknown} unknown",style=MaterialTheme.typography.bodySmall)
     if(state.message.isNotBlank()) Text(state.message,color=Theme.accent)
-    val week=s.week
-    Text(if(week.isBlank()) "Netflix UK weekly charts · no import" else "Week ending $week"+if(LocalDate.parse(week).plusDays(7)<LocalDate.now(ukZone)) " · stale" else "")
-    SettingsButton({ runCatching { picker.launch(arrayOf("*/*")) }.onFailure { importStatus="No document picker installed" } },enabled=!state.busy) {
-        Text("Import Netflix country TSV")
-    }
-    if(importStatus.isNotEmpty()) Text(importStatus)
-    Text("Use Netflix Top 10 → Download → all-weeks-countries.tsv. Weekly import is manual. Only unambiguous matches appear. Originals, future UK releases and exact episode coverage are unverified and hidden.",style=MaterialTheme.typography.bodySmall)
+    if(state.service==netflix) {
+        val week=s.week
+        Text(if(week.isBlank()) "Netflix UK weekly charts · no import" else "Week ending $week"+if(LocalDate.parse(week).plusDays(7)<LocalDate.now(ukZone)) " · stale" else "")
+        SettingsButton({ runCatching { picker.launch(arrayOf("*/*")) }.onFailure { importStatus="No document picker installed" } },enabled=!state.busy) {
+            Text("Import Netflix country TSV")
+        }
+        if(importStatus.isNotEmpty()) Text(importStatus)
+        Text("Use Netflix Top 10 → Download → all-weeks-countries.tsv. Weekly import is manual. Only unambiguous matches appear. Originals, future UK releases and exact episode coverage are unverified and hidden.",style=MaterialTheme.typography.bodySmall)
+    } else Text("GB direct subscription · collections are selected titles only. Official UK rankings, exact episodes and upcoming releases unavailable.",style=MaterialTheme.typography.bodySmall)
     Text("Categories",style=MaterialTheme.typography.titleMedium)
     prefs.order.forEachIndexed { index,row -> key(row) {
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 SettingsCheckRow(row.label,row !in prefs.hidden) { show ->
-                    Theme.saveHub(prefs.copy(hidden=if(show) prefs.hidden-row else prefs.hidden+row))
+                    Theme.saveHub(state.service,prefs.copy(hidden=if(show) prefs.hidden-row else prefs.hidden+row))
                 }
             }
-            SettingsButton({ Theme.saveHub(prefs.move(row,-1)) },enabled=index>0) { Text("↑") }
-            SettingsButton({ Theme.saveHub(prefs.move(row,1)) },enabled=index<prefs.order.lastIndex) { Text("↓") }
+            SettingsButton({ Theme.saveHub(state.service,prefs.move(row,-1)) },enabled=index>0) { Text("↑") }
+            SettingsButton({ Theme.saveHub(state.service,prefs.move(row,1)) },enabled=index<prefs.order.lastIndex) { Text("↓") }
         }
     } }
     androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.tmdb_credit),"TMDB",Modifier.width(96.dp))

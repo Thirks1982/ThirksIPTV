@@ -99,14 +99,26 @@ internal fun TvBrowseState.option(label: String, selected: Boolean = false, enab
 
 internal data class TvTitle(val card: Channel, val backdrop: String, val series: Boolean, val originalName:String=card.name)
 
+internal fun paneHeight(height:Int,width:Int,tv:Boolean):Int = when {
+    tv -> minOf(174,(height*.35f).toInt())
+    width>height -> minOf(134,height/3)
+    else -> minOf(168,height/4)
+}.coerceAtLeast(84)
+
 @Composable
-private fun CatalogueBanner(title: TvTitle, modifier: Modifier) {
+internal fun CatalogueBanner(title:TvTitle, modifier:Modifier=Modifier, active:Boolean=true, extra:String="",
+    actions:(@Composable ()->Unit)?=null) {
+    val config=androidx.compose.ui.platform.LocalConfiguration.current
+    val tv=compactHomeTv()
+    val height=paneHeight(config.screenHeightDp,config.screenWidthDp,tv)
+    val small=height<145
+    val size=modifier.fillMaxWidth().height(height.dp)
     val c = title.card
     val context = LocalContext.current
     var settled by remember(title) { mutableStateOf(false) }
-    LaunchedEffect(title) { delay(450); settled=true }
+    LaunchedEffect(title,active) { if(active) { delay(350); settled=true } }
     val id = c.tmdbId?.toIntOrNull()?.takeIf { it > 0 }
-    val art = rememberHomeArt("catalogue:${title.series}:${homeArtKey(c)}:$id", settled) {
+    val art = rememberHomeArt("catalogue:${title.series}:${homeArtKey(c)}:$id", settled && active && title.backdrop.isBlank()) {
         val found = Ratings.cinematic(c.name, title.series, id)
         if (found.backdrop.isBlank() && title.backdrop.isBlank() && c.type=="movie")
             found.copy(backdrop=homeMovieBackdrop(c,Store.state.xtream)) else found
@@ -114,24 +126,27 @@ private fun CatalogueBanner(title: TvTitle, modifier: Modifier) {
     val urls = remember(title,art) {
         tvHeroSources(art.backgroundFor(title.backdrop),art.backdrop,title.backdrop,"",c.logo)
     }
-    Box(modifier.background(Color(0xFF060F20))) {
-        HomeHeroArtwork(urls,true,settled)
-        Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(.54f).padding(horizontal=10.dp),
+    Box(size.background(Color(0xFF060F20))) {
+        var displayed by remember { mutableStateOf(emptyList<String>()) }
+        LaunchedEffect(settled,urls,active) { if(active && settled && urls.isNotEmpty()) displayed=urls }
+        HomeHeroArtwork(displayed,true,active)
+        Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(if(tv) .60f else .86f).padding(horizontal=10.dp),
             verticalArrangement=Arrangement.spacedBy(3.dp)) {
             var loaded by remember(art.logo) { mutableStateOf(false) }
-            Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment=Alignment.CenterStart) {
-                if (!loaded) Text(c.name, style=MaterialTheme.typography.headlineSmall, color=Color.White,
+            Box(Modifier.fillMaxWidth().height(if(small) 24.dp else 40.dp), contentAlignment=Alignment.CenterStart) {
+                if (!loaded || !settled) Text(c.name, style=if(small) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall, color=Color.White,
                     fontWeight=FontWeight.Bold, maxLines=2, overflow=TextOverflow.Ellipsis)
                 if (settled && art.logo.isNotBlank()) AsyncImage(
                     remember(art.logo) { homeImageRequest(context,art.logo).size(680,140).build() },
                     c.name, Modifier.matchParentSize(), alignment=Alignment.CenterStart,
                     contentScale=ContentScale.Fit, onSuccess={loaded=true}, onError={loaded=false})
             }
-            val metadata = homeHeroMetadata(c)
+            val metadata = listOf(homeHeroMetadata(c),extra).filter { it.isNotEmpty() }.joinToString(" · ")
             if (metadata.isNotEmpty()) Text(metadata, color=Color(0xFFC2F3FF), style=MaterialTheme.typography.labelLarge)
             val plot = c.plot.ifBlank { art.overview }
-            if (plot.isNotBlank()) Text(plot, color=Color.White, style=MaterialTheme.typography.bodyMedium,
-                maxLines=3, overflow=TextOverflow.Ellipsis)
+            if (plot.isNotBlank() && (!small || actions==null)) Text(plot, color=Color.White, style=MaterialTheme.typography.bodyMedium,
+                maxLines=if(small) 1 else 2, overflow=TextOverflow.Ellipsis)
+            actions?.invoke()
         }
     }
 }
@@ -176,7 +191,7 @@ internal fun ColumnScope.TvPosterGrid(state: TvBrowseState, entries: List<*>, id
         }
         Column(Modifier.fillMaxSize()) {
             bannerIndex?.let { i ->
-                CatalogueBanner(title(i), Modifier.fillMaxWidth().height(minOf(160.dp,height*.36f)))
+                CatalogueBanner(title(i))
             }
             LazyVerticalGrid(columns=GridCells.Fixed(columns), state=grid, modifier=Modifier.weight(1f),
                 contentPadding=PaddingValues(vertical=2.dp)) {
