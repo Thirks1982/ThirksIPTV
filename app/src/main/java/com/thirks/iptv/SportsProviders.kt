@@ -144,8 +144,10 @@ internal object SportsRequests {
 }
 
 internal object SportIdentity {
+    private val marks=Regex("\\p{M}+")
+    private val separators=Regex("[^\\p{L}\\p{N}]+")
     fun canonical(text: String) = Normalizer.normalize(text.lowercase(Locale.ROOT),Normalizer.Form.NFD)
-        .replace(Regex("\\p{M}+"),"").replace(Regex("[^\\p{L}\\p{N}]+")," ").trim()
+        .replace(marks,"").replace(separators," ").trim()
     fun team(name: String) = when (val n = canonical(name).removeSuffix(" fc")) {
         "man utd", "man united" -> "manchester united"
         "afc bournemouth" -> "bournemouth"

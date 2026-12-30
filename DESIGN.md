@@ -209,3 +209,7 @@ The approved second preview supersedes the earlier goal of squeezing all recomme
 Find streams serves details, Change stream and episode transitions. Focus uses the fixed ice outline independently of selection. Info opens a wide inspector with grouped advertised fields, wrapping filename and description, and separate playback evidence. Use Up and Down to scroll and Back to return to the stream. Filters apply to the current choice unless saved. Prefer English allows unknown languages at lower priority. English only requires positive audio evidence.
 
 Surprise Me starts a local shuffle for one show. The player indicator returns to sequential play. The 10-second transition starts after natural completion with an eligible candidate. Cancel or Back stops it. An unsatisfied selection requires explicit input.
+
+## Slow live catalogues · 0.24.34
+
+Show completed and total channels for each matching and indexing phase. After six seconds of live preparation, allow cached Home to open as soon as its other content and measured layout are stable. Faster catalogues have no added delay. Live TV shows preparation status until the first index arrives. Recovery identifies the installed version and labels historical diagnostics separately.

@@ -931,10 +931,18 @@ private object HomeCache {
         displaySlots + (if (count == 0) listOf("connect") else emptyList()) + "customise"
     )
     val indexed=activity?.indexReady!=false
-    val usable=indexed && !catalogueLoading && snapshot!=null &&
+    // Give small catalogues a chance to populate live rows, without gating navigation on a full index.
+    var backgroundLive by remember { mutableStateOf(false) }
+    LaunchedEffect(indexed,catalogueLoading) {
+        if(!indexed && !catalogueLoading) {
+            kotlinx.coroutines.delay(6000)
+            backgroundLive=true
+        }
+    }
+    val usable=(indexed || backgroundLive) && !catalogueLoading && snapshot!=null &&
         titlesPrepared && featuredPrepared && showsPrepared && sportsPrepared && releasesPrepared && videosPrepared
-    LaunchedEffect(indexed,catalogueLoading,usable) {
-        if(activity!=null && !activity.homeReady && indexed) activity.launchStage=when {
+    LaunchedEffect(indexed,backgroundLive,catalogueLoading,usable) {
+        if(activity!=null && !activity.homeReady && (indexed || backgroundLive)) activity.launchStage=when {
             usable -> LaunchStage.Layout
             catalogueLoading -> LaunchStage.Titles
             else -> LaunchStage.Home

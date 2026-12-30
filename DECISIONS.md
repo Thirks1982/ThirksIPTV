@@ -6,6 +6,12 @@ Approved planning baseline: 15 December 2026. Requirements are not implementatio
 
 AGENTS.md is the authoritative delivery workflow: requested changes go directly to main, without separate branches or PRs unless explicitly requested. Verify full affected functionality, run necessary local checks, push and report submission, then stop. Owner monitors CI and performs device acceptance. This supersedes historical branch and publication-wait instructions, not product safety or feature approval gates.
 
+## Live catalogue startup · 0.24.34
+
+Cache derived identities, legacy aliases and broadcaster names in one private no-backup file up to 16 MiB. Match the ordered inputs including hidden siblings using a versioned digest. Change the schema key when matching rules change. Reapply visibility and current preferences in memory. Exclude this disposable file from sync. Treat corrupt or unavailable data as a cache miss.
+
+Home can become interactive while the live index finishes. Keep the worker mounted during this transition and publish only results for the current catalogue and visibility. The startup watchdog checks for unchanged progress after library initialisation.
+
 ## Dropbox and devices
 
 - **D001** — Dropbox App Folder provider; OAuth authorization code PKCE, offline refresh, public app key, phone-assisted TV setup; no embedded secret.

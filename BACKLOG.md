@@ -1,5 +1,10 @@
 # ThirksIPTV — Active backlog
 
+## Live channel preparation · 0.24.34
+
+- [ ] On Android 9 Fire TV compare first launch after update with a process restart on the same large catalogue. Record ThirksPerf live_prepare_ms or live_restore_ms, live_build_ms, live_index_ms and home_interactive. Check remote navigation during preparation, Live TV counts, Settings to Home, stable focus when live rows arrive and absence of spurious recovery.
+- [ ] Confirm manual merges, separated feeds, quality choices, hidden groups, recent channels, favourites and sports matches after restart and after provider edits. Check recovery version labels and peak memory under pressure.
+
 ## Playback protection and responsiveness · 0.24.33
 
 - [ ] Verify Ask, Require, Auto and Optional on Android 9 Fire TV and phone. Test disconnected launch, revoked consent, tunnel loss, manual disconnect, both engines, Live TV, catch-up, IPTV, Add ons, saved links, hubs, switches, shuffle and autoplay. Confirm no protected media requests before verification and no overlapping sessions.

@@ -152,6 +152,7 @@ class MainActivity : ComponentActivity() {
     private val cold=!launched
     internal val createdAt=if(cold) android.os.Process.getStartElapsedRealtime() else android.os.SystemClock.elapsedRealtime()
     internal var homeReady by mutableStateOf(false)
+    internal val liveProgress=kotlinx.coroutines.flow.MutableStateFlow(LiveProgress("Preparing your TV channels",0,0))
     internal var indexReady by mutableStateOf(false)
     internal var launchStage by mutableStateOf(LaunchStage.Library)
     private var resumedAt by mutableLongStateOf(0L)
@@ -213,7 +214,15 @@ class MainActivity : ComponentActivity() {
         val overlay=cold && !homeReady && !failed && !openSettings
         LaunchedEffect(proceed,attempt,ready,overlay) {
             if(proceed && (!ready || overlay)) {
-                delay(if(ready) 60000L else 20000L)
+                if(!ready) delay(20000L)
+                else {
+                    // Only time out a stationary launch. Channel indexing can outlive the overlay.
+                    do {
+                        val previous=launchStage to liveProgress.value
+                        delay(60000L)
+                    } while(previous!=(launchStage to liveProgress.value))
+                }
+                HomeDiagnostics.marker("startup_timeout_stage",launchStage.percent.toLong())
                 failed=true
             }
         }
@@ -226,6 +235,7 @@ class MainActivity : ComponentActivity() {
             val started=android.os.SystemClock.elapsedRealtime()
             launchStage=LaunchStage.Library
             indexReady=false
+            liveProgress.value=LiveProgress("Preparing your TV channels",0,0)
             try {
                 withContext(Dispatchers.IO) {
                     recovery.begin()
@@ -259,7 +269,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         if(failed) {
-            StartupRecoveryScreen { openSettings=it; ready=false; failed=false; attempt++ }
+            StartupRecoveryScreen("Startup could not finish · ${launchStage.description}") { openSettings=it; ready=false; failed=false; attempt++ }
         } else if(ready) {
             MaterialTheme(typography=(if(isTelevision(this)) Theme.tvTypography() else Typography()).withTypeface(Theme.typeface),colorScheme = darkColorScheme(primary=blue, onPrimary=navy, secondary=Theme.accent, onSecondary=navy, secondaryContainer=if(Theme.midnight) Theme.midnightSelection else Theme.accent.copy(alpha=0.35f), onSecondaryContainer=Color.White, background=Theme.base, onBackground=Color.White, surface=Theme.panel, onSurface=Color.White, surfaceVariant=Theme.panel.copy(alpha=1f), onSurfaceVariant=Color(0xFFB8C7D6), outline=Color(0x66FFFFFF), outlineVariant=Color(0xFF2A3D55))) { Surface(modifier=Modifier.fillMaxSize(), color=Theme.base, contentColor=Color.White) {
                 App(startupMs,openSettings)
@@ -503,7 +513,16 @@ internal class AppSession(openSettings:Boolean) {
         val qualityVersion=liveQuality.qualityRevision
         worker.adopt(liveQuality)
         val next=try {
-            WorkloadCoordinator.interactive { withContext(Dispatchers.Default) { worker.build(liveVisible,fav) } }
+            WorkloadCoordinator.interactive {
+                withContext(Dispatchers.Default) {
+                    val buildStart=android.os.SystemClock.elapsedRealtime()
+                    val result=worker.build(liveVisible,fav,sourceRows) { progress ->
+                        if(isActive) activity?.liveProgress?.value=progress
+                    }
+                    HomeDiagnostics.marker("live_build_ms",android.os.SystemClock.elapsedRealtime()-buildStart)
+                    result
+                }
+            }
         } catch(e:CancellationException) { throw e }
         catch(e:Exception) {
             CrashDiagnostics.record("Live index",e)
@@ -2305,9 +2324,13 @@ internal class AppSession(openSettings:Boolean) {
                 val visibleLive=liveIndex.visible
                 val homeSources=rememberHomeSources(movieCatalogue,visibleSeries,visibleLive,movieState,seriesState)
                 val favouriteChannels=liveIndex.favourites
-                val releaseHistory = liveIndex.recent
-                HomeScreen(Store.state.channels.size, remember(liveIndex,movieState.byId,seriesState.byId){
-                    liveIndex.recent.distinctBy { if(it.type=="live") liveIndex.recentKeys[it] ?: it else libraryGroup(it) ?: watchTitleKey(it) }
+                val releaseHistory = if(liveIndex===LiveChannelIndex.Empty) produceState<List<Channel>>(emptyList(),Library.historyRevision.intValue) {
+                    value=withContext(Dispatchers.Default) {
+                        Library.recent().filter { it.type!="live" && (!Store.hideChannelPlaceholders() || !Store.isChannelPlaceholder(it)) }
+                    }
+                }.value else liveIndex.recent
+                HomeScreen(Store.state.channels.size, remember(releaseHistory,liveIndex,movieState.byId,seriesState.byId){
+                    releaseHistory.distinctBy { if(it.type=="live") liveIndex.recentKeys[it] ?: it else libraryGroup(it) ?: watchTitleKey(it) }
                 }, if (!showContinue) emptyList() else remember(tick,playing,Library.progressRevision.intValue,movieState.byId,seriesState.byId){
                     Library.continuing().filter { it.showOnHome() }.sortedByDescending { it.ts }.distinctBy { libraryGroup(it.item) ?: watchTitleKey(it.item) }
                 }, remember(watch,movieState.byId,seriesState.byId) {
@@ -2436,6 +2459,9 @@ internal class AppSession(openSettings:Boolean) {
                 val match = homeMatch
                 if (match!=null && tab=="Home" && playing?.type=="live" && movieDetails==null) {
                     MiniMatchPane(match,remember(tick){Store.visible("live")},::playHomeMatch) { homeMatch=null }
+                } else if(tab=="Live TV" && embedded==null && movieDetails==null &&
+                    liveIndex===LiveChannelIndex.Empty && (ctx as? MainActivity)?.indexReady==false) {
+                    Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) { StartupProgress(LaunchStage.Channels) }
                 } else
                 when(if(embedded!=null) "CatalogueDetails" else if(movieDetails!=null) "MovieDetails" else if(tab=="Live TV" && liveRecent) "LiveRecent" else if(tab=="Live TV" && guideMode) "LiveGuide" else if(tab=="Live TV") "LivePanes" else tab) {
                     "CatalogueDetails" -> embedded?.let { details ->

@@ -112,13 +112,17 @@ internal enum class LaunchStage(val percent:Int,val description:String) {
 @Composable internal fun StartupProgress(stage:LaunchStage):Boolean {
     val motion=remember { android.os.Build.VERSION.SDK_INT>=26 &&
         android.animation.ValueAnimator.areAnimatorsEnabled() && DeviceMemory.budget.workers>1 }
-    val progress=animateFloatAsState(stage.percent/100f,tween(if(motion) 220 else 0),label="Startup")
+    val activity=LocalContext.current as? MainActivity
+    val live=if(stage==LaunchStage.Channels && activity!=null) activity.liveProgress.collectAsState().value else null
+    val percent=live?.percent ?: stage.percent
+    val label=live?.label ?: stage.description
+    val progress=animateFloatAsState(percent/100f,tween(if(motion) 220 else 0),label="Startup")
     Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)) {
         androidx.compose.foundation.Canvas(Modifier.width(194.dp).height(3.dp)) {
             drawRect(Color(0xff294361))
             drawRect(Color(0xff71ccff),size=size.copy(width=size.width*progress.value))
         }
-        Text("${stage.percent}%  ·  ${stage.description}",style=MaterialTheme.typography.bodySmall,
+        Text("$percent%  ·  $label",style=MaterialTheme.typography.bodySmall,
             color=Color(0xffafd4ee),textAlign=TextAlign.Center)
     }
     return motion

@@ -30,7 +30,7 @@ internal class StartupRecovery(ctx:Context) {
     }
 }
 
-@Composable internal fun StartupRecoveryScreen(retry:(Boolean)->Unit) {
+@Composable internal fun StartupRecoveryScreen(reason:String="The last launch was interrupted.",retry:(Boolean)->Unit) {
     var updates by remember { mutableStateOf(false) }
     val focus=remember { FocusRequester() }
     val context=androidx.compose.ui.platform.LocalContext.current
@@ -44,13 +44,13 @@ internal class StartupRecovery(ctx:Context) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),
                 verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                Text("ThirksIPTV recovery",style=MaterialTheme.typography.headlineSmall)
-                Text("The last launch was interrupted. Your library and preferences are still saved.")
+                Text("ThirksIPTV recovery · ${installedVersion(context)}",style=MaterialTheme.typography.headlineSmall)
+                Text("$reason Your library and preferences are still saved.")
                 Button(onClick={retry(false)},modifier=Modifier.focusRequester(focus)) { Text("Try Home again") }
                 Button(onClick={retry(true)}) { Text("Open Settings instead") }
                 Button(onClick={updates=!updates}) { Text(if(updates) "Hide updates" else "Updates") }
                 if(updates) AppUpdatesScreen()
-                Text("Latest local diagnostic",style=MaterialTheme.typography.titleMedium)
+                Text("Saved diagnostics · may include earlier versions",style=MaterialTheme.typography.titleMedium)
                 if(report.isNotBlank()) Button(onClick={
                     val clipboard=context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                     clipboard.setPrimaryClip(android.content.ClipData.newPlainText("ThirksIPTV diagnostic", report))

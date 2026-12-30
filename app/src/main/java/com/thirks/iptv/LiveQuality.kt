@@ -24,9 +24,16 @@ internal object LiveIdentity {
             else -> it.takeWhile(Char::isDigit).takeIf { _ -> 'P' in it || 'I' in it }?.toIntOrNull() ?: 0
         }
     } ?: 0
+    private val digester = object:ThreadLocal<MessageDigest>() {
+        override fun initialValue():MessageDigest = MessageDigest.getInstance("SHA-256")
+    }
     fun source(c: Channel): String {
         val address = "${c.url}|${c.streamId}|${c.sourceVariant.orEmpty()}"
-        return MessageDigest.getInstance("SHA-256").digest(address.toByteArray()).joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+        val bytes=digester.get()!!.digest(address.toByteArray())
+        val hex="0123456789abcdef"
+        return String(CharArray(64) { i ->
+            hex[(bytes[i/2].toInt() ushr (if(i%2==0) 4 else 0)) and 15]
+        })
     }
     private val region = Regex("(?i)^(UK|GB|US|USA|CA|AU|NZ|IE|IN|DE|FR|ES|IT|PT|BR|AR|MX|NL|BE|SE|NO|DK|FI|PL|TR|GR|ZA|INT|INTL|INTERNATIONAL)(?=$|[\\s|:_\\-])")
     private val language = Regex("""(?i)^(ENGLISH|FRENCH|SPANISH|GERMAN|ITALIAN|PORTUGUESE|ARABIC|HINDI|TURKISH)(?=$|[\s|:_-])""")
@@ -111,18 +118,28 @@ internal object LiveIdentity {
     }
 
     /** Use group qualifiers to resolve omissions only when the channel has a single known feed. */
-    fun automaticKeys(rows: List<Channel>): Map<Channel, String> {
-        val feeds = rows.associateWith(::feed)
-        val byName = feeds.values.groupBy(Feed::name)
+    fun automaticKeys(rows:List<Channel>,progress:(Int)->Unit={}):Map<Channel,String> {
+        val feeds=LinkedHashMap<Channel,Feed>()
+        val regions=HashMap<String,MutableSet<Set<String>>>()
+        val languages=HashMap<Pair<String,Set<String>>,MutableSet<String>>()
+        rows.forEachIndexed { i,c ->
+            val f=feed(c)
+            feeds[c]=f
+            if(f.territories.isNotEmpty()) regions.getOrPut(f.name) { hashSetOf() }.add(f.territories)
+            if(f.language.isNotEmpty()) languages.getOrPut(f.name to f.territories) { hashSetOf() }.add(f.language)
+            if(i%256==255 || i==rows.lastIndex) progress(i+1)
+        }
         return feeds.mapValues { (channel, feed) ->
             if (feed.name.isEmpty()) return@mapValues "source:" + source(channel)
-            val siblings = byName.getValue(feed.name)
-            val territories = feed.territories.ifEmpty {
-                siblings.map(Feed::territories).filter { it.isNotEmpty() }.distinct().singleOrNull().orEmpty()
-            }
-            val language = feed.language.ifEmpty {
-                siblings.filter { it.territories.isEmpty() || it.territories == territories }
-                    .map(Feed::language).filter(String::isNotEmpty).distinct().singleOrNull().orEmpty()
+            val territories=feed.territories.ifEmpty { regions[feed.name]?.singleOrNull().orEmpty() }
+            val language=feed.language.ifEmpty {
+                val any=languages[feed.name to emptySet()].orEmpty()
+                val local=languages[feed.name to territories].orEmpty()
+                when {
+                    any.isEmpty() -> local.singleOrNull().orEmpty()
+                    local.isEmpty() || any==local -> any.singleOrNull().orEmpty()
+                    else -> ""
+                }
             }
             "name:${territories.sorted().joinToString(",")}|$language|${feed.name}"
         }
@@ -145,18 +162,21 @@ internal class LiveQuality(context: Context,private val usePublishedIndex:Boolea
     private var automaticKeys = emptyMap<Channel, String>()
     private var legacyTargets = emptyMap<String, String>()
     private var legacyAliases = emptyMap<String, List<String>>()
-    private fun refreshCatalogue() {
-        val rows = Store.state.channels
+    private var buildRows:List<Channel>?=null
+    private val app=context.applicationContext
+    private fun refreshCatalogue(rows:List<Channel> = Store.state.channels, report:((LiveProgress)->Unit)?=null) {
         if (catalogue === rows) return
-        catalogue = rows
         val live = rows.filter { it.type == "live" }
-        digests=live.associateWith(LiveIdentity::source)
-        automaticKeys = LiveIdentity.automaticKeys(live)
-        sourceKeys=automaticKeys.entries.associate { source(it.key) to it.value }
-        val aliases = live.groupBy(LiveIdentity::legacyKey)
-        legacyTargets = aliases.mapNotNull { (old, members) ->
-            members.mapNotNull(automaticKeys::get).distinct().singleOrNull()?.let { old to it }
-        }.toMap()
+        val file=if(report!=null) java.io.File(app.noBackupFilesDir,"live-derived.bin") else null
+        val start=SystemClock.elapsedRealtime()
+        val data=LiveIndexCache.prepare(live,file,report ?: {})
+        if(report!=null) HomeDiagnostics.marker(if(data.hit) "live_restore_ms" else "live_prepare_ms",SystemClock.elapsedRealtime()-start)
+        catalogue=rows
+        digests=data.sources
+        automaticKeys=data.keys
+        broadcasters=data.services
+        sourceKeys=automaticKeys.entries.associate { digests.getValue(it.key) to it.value }
+        legacyTargets=data.aliases
         legacyAliases = legacyTargets.entries.groupBy({ it.value }, { it.key })
         invalidate()
     }
@@ -167,15 +187,16 @@ internal class LiveQuality(context: Context,private val usePublishedIndex:Boolea
     var favouriteRevision by androidx.compose.runtime.mutableIntStateOf(0)
     var qualityRevision by androidx.compose.runtime.mutableIntStateOf(0)
 
-    fun build(rows:List<Channel>,names:Set<String>):LiveChannelIndex {
-        refreshCatalogue()
+    fun build(rows:List<Channel>,names:Set<String>,all:List<Channel>,report:(LiveProgress)->Unit):LiveChannelIndex {
+        buildRows=all
+        refreshCatalogue(all,report)
+        report(LiveProgress("Applying channel preferences",0,rows.size))
         val legacy=if(names.isEmpty()) emptySet() else automaticKeys.keys.filter { it.name in names }.map(::key).toSet()
         if(rows.isEmpty()) { indexedRows=rows; index=emptyMap() } else variants(rows.first(),rows)
         val merged=index.values.map { it.first() }
         if(rows!==preparedRows) {
             bySource=rows.asReversed().associateBy(::source)
             visibleUrls=rows.mapTo(hashSetOf()) { it.url }
-            broadcasters=rows.associateWith(SportsChannelMatching::normaliseChannel)
             preparedRows=rows
         }
         preferences=index.mapNotNull { (id,variants) ->
@@ -221,7 +242,7 @@ internal class LiveQuality(context: Context,private val usePublishedIndex:Boolea
     fun key(c: Channel): String {
         val id = source(c)
         if (!enabled) return "source:$id"
-        if(!usePublishedIndex) refreshCatalogue()
+        if(!usePublishedIndex) refreshCatalogue(buildRows ?: Store.state.channels)
         val manual = prefs.getString("merge:$id", null)
         if (manual != null) return legacyTargets[manual] ?: manual
         return automaticKeys[c] ?: sourceKeys[id]
@@ -242,7 +263,7 @@ internal class LiveQuality(context: Context,private val usePublishedIndex:Boolea
     }
     fun variants(c: Channel, rows: List<Channel>): List<Channel> {
         if(usePublishedIndex && indexedRows!==rows) return listOf(c)
-        if(!usePublishedIndex) refreshCatalogue()
+        if(!usePublishedIndex) refreshCatalogue(buildRows ?: Store.state.channels)
         if (indexedRows !== rows) {
             index = rows.groupBy(::key).mapValues { (_, members) -> members.distinctBy(::source) }
             indexedRows = rows
