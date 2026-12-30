@@ -54,6 +54,17 @@ class HubExpansionTest {
         assertTrue(HubRow.Films in netflix.rows())
     }
 
+    @Test fun marvelIncludesSequelsAndOtherFranchisesOnlyFromKnownDisneyMembers() {
+        val ids=listOf("movie/1726","movie/10138","movie/99861","movie/284053","movie/447365",
+            "movie/533535","movie/36657","movie/557","movie/617126","tv/84958")
+        val known=ids.map { film.copy(key=it,name=it) }
+        val catalogue=known+listOf(film,film.copy(key="tv/10138"),film.copy(key="movie/1771",unknown=true))
+        val rows=serviceBuckets(disney,hubBuckets(catalogue,LocalDate.now(),123L))
+        val marvel=rows.getValue(HubRow.Marvel)
+        assertEquals(ids.sorted(),marvel.map { it.title.key }.sorted())
+        known.forEach { item -> assertTrue(marvel.any { it.title===item }) }
+    }
+
     @Test fun independentOrdersAndAvailabilityTimestamps() {
         assertEquals(5,servicesByName.values.map { it.pref }.distinct().size)
         val a=HubPrefs.decode(true,"-Pixar|Marvel|Drama",disney.rows())

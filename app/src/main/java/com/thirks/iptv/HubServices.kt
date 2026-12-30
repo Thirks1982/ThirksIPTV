@@ -61,7 +61,21 @@ private val collections=mapOf(
     HubRow.DC to "movie/155 movie/272 movie/414906 movie/49521 movie/297762 movie/297802 tv/194764",
     HubRow.Disney to "movie/109445 movie/330457 movie/277834 movie/269149 movie/568124 movie/10144 movie/8587",
     HubRow.Pixar to "movie/862 movie/863 movie/10193 movie/301528 movie/12 movie/10681 movie/354912 movie/150540 movie/1022789 movie/585 movie/2062",
-    HubRow.Marvel to "movie/1726 movie/24428 movie/299536 movie/299534 movie/284054 movie/118340 tv/84958 tv/85271 tv/92749",
+    HubRow.Marvel to listOf(
+        // MCU films by phase, in release order.
+        "1726 1724 10138 10195 1771 24428",
+        "68721 76338 100402 118340 99861 102899",
+        "271110 284052 283995 315635 284053 284054 299536 363088 299537 299534 429617",
+        "497698 566525 524434 634649 453395 616037 505642",
+        "640146 447365 609681 533535 822119 986056",
+        "617126",
+        // X-Men, Wolverine, Deadpool and The New Mutants.
+        "36657 36658 36668 2080 49538 76170 127585 293660 246655 263115 383498 320288 340102",
+        // Spider-Man, Spider-Verse, Venom, Morbius, Madame Web and Kraven.
+        "557 558 559 1930 102382 324857 569094 335983 580489 912649 526896 634492 539972",
+        // Fantastic Four, Blade, Daredevil, Elektra, Hulk, Ghost Rider and Punisher.
+        "9738 1979 166424 36647 36586 36648 9480 9947 1927 1250 71676 7220 13056"
+    ).joinToString(" ") { "movie/" + it.replace(" ", " movie/") } + " tv/84958 tv/85271 tv/92749",
     HubRow.StarWars to "movie/11 movie/1891 movie/1892 movie/1893 movie/1894 movie/1895 movie/140607 movie/181808 movie/181812 movie/330459 tv/82856 tv/83867 tv/114461",
     HubRow.NatGeo to "movie/515042",
     HubRow.Apple to "tv/97546 tv/95396 tv/87917 tv/93740 tv/125988 movie/776503 movie/522402",

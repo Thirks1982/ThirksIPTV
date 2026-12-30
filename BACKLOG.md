@@ -1,7 +1,8 @@
 # ThirksIPTV — Active backlog
 
-## Streaming Service Hubs · 0.24.29
+## Streaming Service Hubs · 0.24.30
 
+- [ ] Check the expanded Marvel film selection against cached Disney+ UK movies on upgrade.
 - [ ] Recheck Disney+ overlap, concurrent movie and TV refreshes and resume on device. Confirm staged title counts and failure location.
 
 - [ ] Verify independent service visibility, live GB provider coverage, editorial collections, sync and Netflix checkpoint upgrade on devices.
