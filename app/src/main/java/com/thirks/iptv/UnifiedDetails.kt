@@ -290,6 +290,9 @@ internal fun UnifiedDetails(
                     DetailCommand({ where=true }) { Text("Where to Watch");CachedServiceMarks(title,details.series,where) }
                 }
             }
+            val offered=remember(best) { best?.let { VodRow(it).resolution } }
+            if(!offered.isNullOrBlank() && filters.resolution!="Any" && filters.resolution!=offered)
+                Text("Available at $offered · preferred ${filters.resolution}",style=MaterialTheme.typography.labelMedium)
             if(!details.loaded && best==null) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
             if(!details.loaded) Text("Loading details…",style=MaterialTheme.typography.labelSmall)
             if(details.failures>0) Text(if(details.series && episodeNumbers.isEmpty()) "Episode retrieval failed" else "Some source details are unavailable",style=MaterialTheme.typography.labelSmall)

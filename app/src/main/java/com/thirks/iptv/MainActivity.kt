@@ -153,6 +153,7 @@ class MainActivity : ComponentActivity() {
     internal val createdAt=if(cold) android.os.Process.getStartElapsedRealtime() else android.os.SystemClock.elapsedRealtime()
     internal var homeReady by mutableStateOf(false)
     internal var indexReady by mutableStateOf(false)
+    internal var launchStage by mutableStateOf(LaunchStage.Library)
     private var resumedAt by mutableLongStateOf(0L)
     private var startedOnce=false
 
@@ -212,7 +213,7 @@ class MainActivity : ComponentActivity() {
         val overlay=cold && !homeReady && !failed && !openSettings
         LaunchedEffect(proceed,attempt,ready,overlay) {
             if(proceed && (!ready || overlay)) {
-                delay(20000L)
+                delay(if(ready) 60000L else 20000L)
                 failed=true
             }
         }
@@ -223,6 +224,8 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(attempt,proceed) {
             if(!proceed) return@LaunchedEffect
             val started=android.os.SystemClock.elapsedRealtime()
+            launchStage=LaunchStage.Library
+            indexReady=false
             try {
                 withContext(Dispatchers.IO) {
                     recovery.begin()
@@ -245,6 +248,7 @@ class MainActivity : ComponentActivity() {
                 CrashDiagnostics.event("Local cache ready")
                 Terminations.completed(Stage.Library)
                 startupMs=android.os.SystemClock.elapsedRealtime()-started
+                launchStage=LaunchStage.Catalogue
                 HomeDiagnostics.begin(createdAt,openSettings)
                 ready=true
             } catch(cancel:CancellationException) {
@@ -269,15 +273,15 @@ class MainActivity : ComponentActivity() {
                 }
             } }
         }
-        if(overlay && cinematic) Cinema(quotes)
+        val stage=if(!proceed) LaunchStage.Update else launchStage
+        if(overlay && cinematic) Cinema(quotes,stage)
         else if(!failed && (!ready || overlay)) {
             MaterialTheme(colorScheme=darkColorScheme(primary=Theme.accent,background=Theme.base,onBackground=Color.White)) {
                 Box(Modifier.fillMaxSize().glassBackdrop(),contentAlignment=Alignment.Center) {
                     Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)) {
                         androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.logo_mark),contentDescription="ThirksIPTV",modifier=Modifier.size(76.dp))
                         Text("ThirksIPTV",style=MaterialTheme.typography.headlineSmall,color=Color.White,fontWeight=FontWeight.SemiBold)
-                        StartupProgress()
-                        Text("Loading your library…",style=MaterialTheme.typography.bodySmall,color=homeMuted)
+                        StartupProgress(stage)
                     }
                 }
             }
@@ -481,16 +485,20 @@ internal class AppSession(openSettings:Boolean) {
     AlertMonitor()
     val ctx=LocalContext.current; val scope=rememberCoroutineScope()
     remember(ctx){PlayerOptions.init(ctx)}
-    val liveQuality = remember(CloudSync.applied) { LiveQuality(ctx) }
+    val liveQuality = remember(CloudSync.applied) { LiveQuality(ctx,usePublishedIndex=true) }
     val footballFocus = remember { FootballFocusSession(ctx) }
     val focusLinks=remember(ctx){FocusChannelLinks(ctx)}
     val homeNavigation = remember { HomeNavigation() }
     val prefs=remember { ctx.getSharedPreferences("favourites",0) }; var fav by remember(CloudSync.applied) { mutableStateOf(prefs.getStringSet("names",emptySet()).orEmpty().toSet()) }
+    val startup=rememberHomeStartup { tick++ }
     val sourceRows=Store.state.channels
     val liveVisible=remember(tick,HomeInputKey(sourceRows)){Store.visible("live")}
-    val liveIndex by produceState(LiveChannelIndex.Empty,liveQuality,HomeInputKey(sourceRows),
+    val liveIndex by produceState(LiveChannelIndex.Empty,startup.loadingCatalogue,liveQuality,HomeInputKey(sourceRows),
         HomeInputKey(liveVisible),fav,liveQuality.mergeRevision,liveQuality.favouriteRevision,Library.historyRevision.intValue) {
         val started=android.os.SystemClock.elapsedRealtime()
+        if(startup.loadingCatalogue) return@produceState
+        val activity=ctx as? MainActivity
+        if(activity?.homeReady==false) activity.launchStage=LaunchStage.Channels
         val worker=LiveQuality(ctx)
         val qualityVersion=liveQuality.qualityRevision
         worker.adopt(liveQuality)
@@ -511,7 +519,6 @@ internal class AppSession(openSettings:Boolean) {
         }
     }
     val legacyFavouriteKeys=liveIndex.legacy
-    val startup=rememberHomeStartup { tick++ }
     LaunchedEffect(playing!=null) { CloudSync.playback(playing!=null) }
     var showAllQuality by remember(tab) { mutableStateOf(false) }
     val qualityRules = MovieQuality.rules
@@ -676,8 +683,8 @@ internal class AppSession(openSettings:Boolean) {
     fun retryPlayback(position: Long? = null, autoplay:Boolean=true) {
         val c = playing ?: return
         if(vpnWait!=null) return
-        val mode=VpnGuard.policy(c.type)
-        val needsVpn=mode!="Optional" && (mode=="Require" || !directAllowed)
+        val mode=VpnGuard.playback(c)
+        val needsVpn=protectionNeeded(mode,directAllowed)
         if(needsVpn && !VpnGuard.ready()) {
             holdForVpn(VpnWait(c,position,autoplay))
             return
@@ -695,7 +702,14 @@ internal class AppSession(openSettings:Boolean) {
         player.stop()
         player.clearMediaItems()
 
+        fun blocked():Boolean {
+            if(!mediaHandoff.current(ticket) || playing!=c || vpnWait!=null) return true
+            if(!protectionNeeded(VpnGuard.playback(c),directAllowed) || VpnGuard.ready()) return false
+            holdForVpn(VpnWait(c,position,autoplay))
+            return true
+        }
         fun prepare() {
+            if(blocked()) return
             try {
                 StreamStats.reset()
                 liveQuality.start(c)
@@ -714,7 +728,9 @@ internal class AppSession(openSettings:Boolean) {
                 requestDiagnostic += " | Client: $networkClient"
                 val upstream: androidx.media3.datasource.DataSource.Factory = if(networkClient=="okhttp") androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(okClient).setUserAgent(streamAgent.trim().ifBlank { null }) else http
                 val item=MediaItem.fromUri(url)
-                val sourceFactory=DefaultMediaSourceFactory(ctx).setDataSourceFactory(mediaHandoff.track(if(cacheEnabled && c.type!="live") PlayerMemory.cachedFactory(ctx,upstream) else upstream, ticket))
+                val sourceFactory=DefaultMediaSourceFactory(ctx).setDataSourceFactory(mediaHandoff.track(if(cacheEnabled && c.type!="live") PlayerMemory.cachedFactory(ctx,upstream) else upstream, ticket) {
+                    !protectionNeeded(VpnGuard.playback(c),directAllowed) || VpnGuard.ready()
+                })
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage((switchAudio ?: audioLanguage).ifBlank { null }).apply { switchText?.let { setPreferredTextLanguage(it) } }.setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,silentTest).build()
                 player.setMediaSource(sourceFactory.createMediaSource(item), start)
                 player.playWhenReady = autoplay
@@ -722,8 +738,7 @@ internal class AppSession(openSettings:Boolean) {
                 if (startingOnTexture) {
                     surfaceGeneration++
                     pendingPrepare = {
-                        if (needsVpn && !VpnGuard.ready()) holdForVpn(VpnWait(c,position,autoplay))
-                        else player.prepare()
+                        if(!blocked()) player.prepare()
                     }
                 } else player.prepare()
             } catch (e: Exception) { CrashDiagnostics.record("Playback setup", e); liveQuality.finish(failed = true); playbackError = "Playback setup failed (${e.javaClass.simpleName})." }
@@ -809,7 +824,7 @@ internal class AppSession(openSettings:Boolean) {
         playbackConnectionReport = ""
         val account = failedAccount ?: return@LaunchedEffect
         playbackConnectionReport = "Checking account connections…"
-        val requiresVpn = VpnGuard.policy(playing?.type.orEmpty()) != "Optional"
+        val requiresVpn = playing?.let { VpnGuard.playback(it)!="Optional" } == true
         val network = if (requiresVpn) VpnGuard.verifiedNetwork() else null
         playbackConnectionReport = if (requiresVpn && network == null) {
             "Connect to a verified VPN, then refresh the account check."
@@ -996,10 +1011,10 @@ internal class AppSession(openSettings:Boolean) {
         directAllowed=false
         holdForVpn(VpnWait(c,pos,wantsPlay,location,lost=location==null))
     }
-    val vpnMode=playing?.let { VpnGuard.policy(it.type) } ?: "Optional"
+    val vpnMode=playing?.let { VpnGuard.playback(it) } ?: "Optional"
     LaunchedEffect(playing,vpnMode,vpnWait,player,directAllowed) {
         val channel=playing ?: return@LaunchedEffect
-        if(vpnMode=="Optional" || vpnWait!=null || (directAllowed && vpnMode!="Require")) return@LaunchedEffect
+        if(vpnWait!=null || !protectionNeeded(vpnMode,directAllowed)) return@LaunchedEffect
         while(isActive) {
             if(!VpnGuard.ready()) {
                 suspendStream(channel)
@@ -1020,7 +1035,7 @@ internal class AppSession(openSettings:Boolean) {
         var waiting by remember(request) { mutableStateOf(true) }
         val strict=vpnMode=="Require" || request.location!=null
         fun resumeStream(direct:Boolean) {
-            if(playing!=request.channel || vpnWait!==request) return
+            if(playing!=request.channel || vpnWait!==request || (direct && VpnGuard.playback(request.channel)=="Require")) return
             vpnWait=null
             directAllowed=direct
             retryPlayback(request.position,request.autoplay)
@@ -1078,8 +1093,10 @@ internal class AppSession(openSettings:Boolean) {
     val catalogueIndex=remember { CatalogueIndex(ctx.applicationContext,catalogues) }
     val movieState=catalogues.getValue("Movies")
     val seriesState=catalogues.getValue("Series")
-    PrepareCatalogue(movieState,catalogueIndex,visibleMovies,movieCatalogue)
-    PrepareCatalogue(seriesState,catalogueIndex,visibleSeries)
+    if(!startup.loadingCatalogue) {
+        PrepareCatalogue(movieState,catalogueIndex,visibleMovies,movieCatalogue)
+        PrepareCatalogue(seriesState,catalogueIndex,visibleSeries)
+    }
     RefreshAfterStartup(startup,catalogueIndex,tab,playing!=null) { tick++ }
     fun libraryGroup(c:Channel):TitleGroup? {
         val id=watchTitleKey(c)
@@ -1359,17 +1376,9 @@ internal class AppSession(openSettings:Boolean) {
     }
 
     var voiceSeekNote by remember(playing) { mutableStateOf("") }
-    val recentLive = remember(tick, playing) {
-        val visible = Store.visible("live").groupBy(liveQuality::key)
-        Library.recent().filter { it.type == "live" }.mapNotNull { old ->
-            visible[liveQuality.key(old)]?.let { sources ->
-                sources.firstOrNull { liveQuality.sameSource(it, old) } ?: sources.first()
-            }
-        }
-            .distinctBy(liveQuality::key)
+    val continueLive = remember(liveIndex,tick,playing) {
+        visibleHistory(liveIndex.recent,liveIndex.recentKeys,Library.hiddenRecentLive())
     }
-    val hiddenLiveHistory = remember(tick, playing) { Library.hiddenRecentLive() }
-    val continueLive = remember(recentLive, hiddenLiveHistory) { recentLive.filter { liveQuality.key(it) !in hiddenLiveHistory } }
     fun openLive(c: Channel, fullScreen: Boolean) {
         if (tab == "Live TV" && !liveRecent && !guideMode && !fullScreen) liveChan = c
         val wasFull = full
@@ -1706,7 +1715,7 @@ internal class AppSession(openSettings:Boolean) {
                     Text(VpnGuard.indicator.description+" · "+VpnGuard.status,
                         style=MaterialTheme.typography.labelSmall,color=VpnGuard.indicator.tint)
                     VpnGuard.currentName?.let { Text(it,style=MaterialTheme.typography.labelLarge) }
-                    Text("Playback protection: "+VpnGuard.policy(c.type),style=MaterialTheme.typography.labelSmall,color=Color.LightGray)
+                    Text("Playback protection: "+VpnGuard.playback(c),style=MaterialTheme.typography.labelSmall,color=Color.LightGray)
                     PlaybackRailAction(
                         if (VpnGuard.currentName==null) "Connect / choose location" else "Change location",
                         enabled=VpnGuard.canChooseLocation
@@ -1820,7 +1829,9 @@ internal class AppSession(openSettings:Boolean) {
             val showOverlay=!playbackMenu && (controls || playbackError.isNotEmpty() || timedOut)
             val minimal=PlayerOptions.minimalControls
             if(showOverlay) {
-                val mediaTitle=playing?.let { if(it.type in listOf("movie","series","episode","addon","stremio")) cleanPosterTitle(it.name) else LiveIdentity.displayName(it) }.orEmpty()
+                val mediaTitle=remember(playing,episodeContext) {
+                    playing?.let { playbackTitle(it,episodeContext) }.orEmpty()
+                }
                 Row(Modifier.align(Alignment.TopCenter).fillMaxWidth(if(compactPlayer) .78f else .74f).padding(12.dp)
                     .glass(RoundedCornerShape(10.dp),tint=Theme.base.copy(alpha=.88f)).padding(horizontal=9.dp,vertical=5.dp),
                     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -2178,7 +2189,8 @@ internal class AppSession(openSettings:Boolean) {
                         listOfNotNull(reports.takeIf { it.isNotBlank() }?.let { "Recent process exits\n$it" },
                             CrashDiagnostics.read().takeIf { it.isNotBlank() }).joinToString("\n---\n")
                     }
-                    Text(crashReport.ifBlank { "No recorded crashes or guarded playback failures." }, color=muted)
+                    if(crashReport.isBlank()) Text("No recorded crashes or guarded playback failures.",color=muted)
+                    else CrashPages(crashReport)
                     if (crashReport.isNotBlank()) TextButton(onClick={ val clipboard=ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager; clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Crash diagnostics",crashReport)) }) { Text("Copy safe crash report") }
                     }
                     if(diagnostic=="Network") {
@@ -2295,7 +2307,7 @@ internal class AppSession(openSettings:Boolean) {
                 val favouriteChannels=liveIndex.favourites
                 val releaseHistory = liveIndex.recent
                 HomeScreen(Store.state.channels.size, remember(liveIndex,movieState.byId,seriesState.byId){
-                    liveIndex.recent.distinctBy { if(it.type=="live") liveQuality.key(it) else libraryGroup(it) ?: watchTitleKey(it) }
+                    liveIndex.recent.distinctBy { if(it.type=="live") liveIndex.recentKeys[it] ?: it else libraryGroup(it) ?: watchTitleKey(it) }
                 }, if (!showContinue) emptyList() else remember(tick,playing,Library.progressRevision.intValue,movieState.byId,seriesState.byId){
                     Library.continuing().filter { it.showOnHome() }.sortedByDescending { it.ts }.distinctBy { libraryGroup(it.item) ?: watchTitleKey(it.item) }
                 }, remember(watch,movieState.byId,seriesState.byId) {

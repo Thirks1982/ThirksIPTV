@@ -1,9 +1,15 @@
 # ThirksIPTV — Active backlog
 
+## Playback protection and responsiveness · 0.24.33
+
+- [ ] Verify Ask, Require, Auto and Optional on Android 9 Fire TV and phone. Test disconnected launch, revoked consent, tunnel loss, manual disconnect, both engines, Live TV, catch-up, IPTV, Add ons, saved links, hubs, switches, shuffle and autoplay. Confirm no protected media requests before verification and no overlapping sessions.
+- [ ] Repeat the post-install remote input sequence from PID 29544 on build 586001 with a large cached catalogue. Check startup stages, stable Home, live variants, favourites, recent history, sports channels and playback. Inspect StrictMode during cancellation and TLS shutdown. Read the full report using Up and Down.
+- [ ] Check hub shelf alignment after repeated vertical presses and return from details. Verify episode labels and resolution fallback with strict filters, minimum quality, saved defaults and Services sync.
+
 ## Launch and streaming hubs · 0.24.32
 
 - [ ] First verify signed in-place launch on SM-F971B API 37 and Android 9 Fire TV, including recovery to Home and Settings. Build 585001 overwrote the Home string register with the inspection flag in the optimised App method at DEX offset 0x184e, then failed verification at 0x1910. Check Back, details, playback, VPN and focus after the session state extraction.
-- [ ] Check cold, warm, offline, slow and failed update lookup, Later, review, install and cancellation. Confirm no Home refresh while reviewing. Measure Cube Gen 3 startup against the 1,500 ms target, inspect frame pacing, reduced motion, three-second quotes, cached rows and focus through delayed refresh.
+- [ ] Check cold, warm, offline, slow and failed update lookup, Later, review, install and cancellation. Confirm no Home refresh while reviewing. Measure Cube Gen 3 time to usable Home, inspect frame pacing, reduced motion, three-second quotes, cached rows and focus through delayed refresh.
 - [ ] Check nine standard posters across two full shelves at 1080p and supported native 4K, including rank labels, progress, large density, horizontal scroll, rapid vertical navigation and return from details. Confirm touch grids in portrait and unfolded landscape.
 
 ## VOD details and playback · 0.24.31

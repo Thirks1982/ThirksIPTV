@@ -930,8 +930,16 @@ private object HomeCache {
     val rowKeys by rememberUpdatedState(
         displaySlots + (if (count == 0) listOf("connect") else emptyList()) + "customise"
     )
-    val usable=homeUsable(snapshot!=null,activity?.indexReady!=false,hasContent,catalogueLoading,count) &&
+    val indexed=activity?.indexReady!=false
+    val usable=indexed && !catalogueLoading && snapshot!=null &&
         titlesPrepared && featuredPrepared && showsPrepared && sportsPrepared && releasesPrepared && videosPrepared
+    LaunchedEffect(indexed,catalogueLoading,usable) {
+        if(activity!=null && !activity.homeReady && indexed) activity.launchStage=when {
+            usable -> LaunchStage.Layout
+            catalogueLoading -> LaunchStage.Titles
+            else -> LaunchStage.Home
+        }
+    }
     LaunchedEffect(usable,rowKeys) {
         if (!usable || measured) return@LaunchedEffect
         var previous=emptyList<MeasuredHomeRow>()

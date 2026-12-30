@@ -24,9 +24,11 @@ internal object SharedHttp {
     // Cleanup must outlive the screen or coroutine that requested it.
     val cleanup = Dispatchers.IO.asExecutor()
     private val mainThread by lazy { runCatching { android.os.Looper.getMainLooper().thread }.getOrNull() }
-    internal fun closeResponse(response:Response,ui:Thread?=mainThread) {
-        if(Thread.currentThread()===ui) cleanup.execute { response.close() } else response.close()
+    internal fun closeNetwork(ui:Thread?=mainThread,finish:()->Unit) {
+        if(Thread.currentThread()===ui) cleanup.execute { runCatching(finish) } else finish()
     }
+    internal fun closeResponse(response:Response,ui:Thread?=mainThread) =
+        closeNetwork(ui) { response.close() }
 
     // Snapshot now so delayed cleanup cannot cancel the replacement stream.
     internal fun cancelPlayback(client:OkHttpClient) {
@@ -116,10 +118,16 @@ internal class HttpExchange(private val target: URL, private val route: OkHttpCl
     val url get() = response?.request?.url?.toUrl() ?: target
     val status get() = execute().code
     fun responseHeader(name: String) = execute().header(name)
-    val errorStream get() = execute().body?.byteStream()
+    // Readers may close the stream before HttpExchange.close gets control.
+    private fun stream(response:Response)=response.body?.byteStream()?.let { raw ->
+        object:java.io.FilterInputStream(raw) {
+            override fun close() { SharedHttp.closeNetwork { raw.close() } }
+        } as java.io.InputStream
+    }
+    val errorStream get() = stream(execute())
     val inputStream get() = execute().let {
         if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
-        it.body?.byteStream() ?: throw IOException("No response body")
+        stream(it) ?: throw IOException("No response body")
     }
     @Synchronized override fun close() {
         if (closed) return

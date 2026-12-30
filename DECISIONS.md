@@ -79,7 +79,7 @@ AGENTS.md is the authoritative delivery workflow: requested changes go directly 
 
 - The owner approved Cinematic startup screen and Movie and TV quotes on startup in Appearance. Both default on and follow the UI sync category. Recent quote indices, timing history and performance logs stay local.
 - On cold startup, offer a newer signed build before library and catalogue work. Limit the automatic release lookup to 1.5 seconds. Continue on decline, offline, error or timeout. Keep preparation paused during review and installation. Preserve direct recovery access to Settings.
-- Prioritise cached Home and active playback. Defer automatic maintenance during navigation. Keep manual actions, configured Football Focus alerts, VPN checks, single-stream handoff and paid-request safeguards. The Cube Gen 3 cached Home target is 1,500 ms including the presentation.
+- Prioritise cached Home and active playback. Defer automatic maintenance during navigation. Keep manual actions, configured Football Focus alerts, VPN checks, single-stream handoff and paid-request safeguards. The owner prioritises a responsive first screen over the original 1,500 ms Cube Gen 3 target. Keep catalogue-wide live identity work in the background index and reuse its published recent channel keys.
 
 - **D055** — Customisable cinematic Home, 5s carousel paused during navigation, landscape Continue Watching, separate recent live channels, adaptive artwork, rounded corners.
 - **D056** — Floating narrow expandable overlay menu, reorder/hide; search icon; Favourites within Live TV.
@@ -156,6 +156,9 @@ The Dropbox public app key was supplied in planning; retrieve from owner-approve
 Use the cached IPTV database and atomic per-catalogue Add ons files. Reconcile visible partitions using source IDs, external IDs and conservative title evidence. Refresh stale sources after six hours while the app is running. Discovery accepts three concurrent Add ons catalogue requests and one sequential IPTV refresh. Search remains independent. Xtream returns whole movie and series lists per request.
 
 Inspect only the open title or selected episode. Defaults are automatic checks for both source types, one probe, five seconds per media request sequence and a seven-day variant cache. Retry unknown results after 15 minutes or on manual recheck. Keep a two MiB media limit. A probe reports source metadata and initial latency. Only normal playback supplies observed starts, stalls and errors. Device HDR and Atmos output require separate verification.
+
+Add-on playback follows the movie or episode VPN rule, including saved links and stream changes. Ambiguous legacy VOD links follow the stricter rule.
+When the preferred resolution has no eligible match, show the highest lower known resolution within all other requirements. Strict resolution disables fallback. Keep the original preference and sync the option with existing VOD filters.
 
 Explicit successful selection takes priority when eligible. Automatic, quality, stability, IPTV, Add ons, 1080p and ask modes apply to known links. Keep specials accessible and start new sessions on a regular episode when available.
 

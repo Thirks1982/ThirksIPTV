@@ -410,6 +410,7 @@ internal object VpnGuard {
     private val policies = mutableStateMapOf<String,String>()
     val modes = listOf("Optional","Ask","Auto","Require")
     val groups = mapOf("live" to "Live TV and catch-up","movie" to "Movies","episode" to "Series")
+    fun playback(c:Channel)=playbackPolicy(c,::policy)
     fun policy(type: String) = policies[when(type) {
         "series" -> "episode"
         "catchup","catch-up" -> "live"
@@ -600,3 +601,16 @@ internal inline fun <T:Any> protectedRouteReady(active:Boolean,busy:Boolean,stop
     handshake:Long,now:Long,verified:T?,current:()->T?) =
     active && !busy && !stopped && handshake>0 && now-handshake in 0L..180000L &&
         verified!=null && verified==current()
+
+// An add-on is a source, not a separate playback policy. Older saved links
+// can lack a media type. In that case honour the stricter VOD rule.
+internal fun playbackPolicy(c:Channel,rule:(String)->String):String = when {
+    c.type in listOf("live","catchup","catch-up") -> rule("live")
+    c.type in listOf("episode","series") || !c.catalogueEpisode.isNullOrBlank() ||
+        c.streamId.startsWith("series:") || c.group=="series" -> rule("episode")
+    c.type=="movie" || c.streamId.startsWith("movie:") || c.group=="movie" -> rule("movie")
+    else -> listOf(rule("movie"),rule("episode")).maxBy { listOf("Optional","Ask","Auto","Require").indexOf(it) }
+}
+
+internal fun protectionNeeded(mode:String,allowed:Boolean) =
+    mode!="Optional" && !(allowed && mode in listOf("Ask","Auto"))

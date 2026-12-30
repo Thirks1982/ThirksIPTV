@@ -102,30 +102,35 @@ internal fun pickLine(recent:List<Int>)=quoteDeck(recent).first()
     }
 }
 
-@Composable internal fun StartupProgress():Boolean {
+internal enum class LaunchStage(val percent:Int,val description:String) {
+    Update(0,"Checking for updates"), Library(10,"Loading your library"),
+    Catalogue(25,"Reading saved catalogue"), Channels(45,"Preparing your TV channels"),
+    Titles(70,"Preparing movies and TV shows"), Home(85,"Restoring your Home screen"),
+    Layout(95,"Finishing touches")
+}
+
+@Composable internal fun StartupProgress(stage:LaunchStage):Boolean {
     val motion=remember { android.os.Build.VERSION.SDK_INT>=26 &&
         android.animation.ValueAnimator.areAnimatorsEnabled() && DeviceMemory.budget.workers>1 }
-    val track=Color(0xff294361)
-    // Animate only this small strip. Read progress during drawing, never in composition.
-    BoxWithConstraints(Modifier.width(164.dp).height(3.dp).background(track)) {
-        if(motion) {
-            val offset=rememberInfiniteTransition(label="Startup").animateFloat(0f,1f,
-                infiniteRepeatable(tween(1200,easing=FastOutSlowInEasing),RepeatMode.Reverse),label="Progress")
-            val travel=constraints.maxWidth*.7f
-            Box(Modifier.fillMaxHeight().fillMaxWidth(.3f).graphicsLayer { translationX=travel*offset.value }
-                .background(Color(0xff71ccff)))
+    val progress=animateFloatAsState(stage.percent/100f,tween(if(motion) 220 else 0),label="Startup")
+    Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        androidx.compose.foundation.Canvas(Modifier.width(194.dp).height(3.dp)) {
+            drawRect(Color(0xff294361))
+            drawRect(Color(0xff71ccff),size=size.copy(width=size.width*progress.value))
         }
+        Text("${stage.percent}%  ·  ${stage.description}",style=MaterialTheme.typography.bodySmall,
+            color=Color(0xffafd4ee),textAlign=TextAlign.Center)
     }
     return motion
 }
 
-@Composable internal fun Cinema(quotes:Boolean) {
+@Composable internal fun Cinema(quotes:Boolean,stage:LaunchStage) {
     val brush=remember { Brush.verticalGradient(listOf(Color(0xff102846),Color(0xff040914))) }
     Box(Modifier.fillMaxSize().background(brush),contentAlignment=Alignment.Center) {
         Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp),modifier=Modifier.padding(24.dp)) {
             Text("ThirksIPTV",color=Color.White,style=MaterialTheme.typography.headlineLarge)
             Text("Getting your entertainment ready for you...",color=Color.White)
-            val motion=StartupProgress()
+            val motion=StartupProgress(stage)
             if(quotes) {
                 Spacer(Modifier.height(16.dp))
                 StartupQuotes(motion)

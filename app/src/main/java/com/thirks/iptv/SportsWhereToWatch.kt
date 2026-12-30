@@ -146,18 +146,18 @@ internal fun FixtureChannels(e: SportEvent, live: List<Channel>, play: (Channel)
         MatchDetailsDialog(e) { details = false }
         return
     }
-    val matches by produceState(emptyList<SportsChannelMatch>(),options,linkRevision,event,live) {
+    val rankedMatches by produceState(emptyList<SportsChannelMatch>() to emptyList<SportsChannelMatch>(),options,linkRevision,event,live) {
         value = withContext(Dispatchers.Default) {
             val rankingQuality = LiveQuality(ctx)
-            SportsChannelMatching.rank(links.candidates(event,live,rankingQuality)+options?.matches.orEmpty(),rankingQuality)
+            val sorted=SportsChannelMatching.rank(links.candidates(event,live,rankingQuality)+options?.matches.orEmpty(),rankingQuality)
                 .sortedBy(SportsChannelMatching::watchPriority)
                 .distinctBy { LiveIdentity.source(it.channel) }.take(40)
+            sorted to sorted.distinctBy { rankingQuality.key(it.channel) to it.territory }
         }
     }
+    val matches=rankedMatches.first
     val recommended = matches.firstOrNull()
-    val shown = if (comparison) matches else remember(matches,quality) {
-        matches.distinctBy { quality.key(it.channel) to it.territory }
-    }
+    val shown = if (comparison) matches else rankedMatches.second
     val alternatives = shown.drop(1)
     val confirmed = alternatives.filter { SportsChannelMatching.watchPriority(it)<=1 }
     val fallbacks = alternatives - confirmed.toSet()

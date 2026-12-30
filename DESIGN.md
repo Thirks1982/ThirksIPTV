@@ -7,7 +7,7 @@ Apple TV-inspired, premium and understated. Medium-dark charcoal rather than pur
 
 ## Cold launch
 
-Use dark blue glass, a static gradient and a small indeterminate line. Keep “Getting your entertainment ready for you...” and reserve fixed lines for the local quote and its title and year. Rotate every three seconds without repeating during launch. Disable transitions and strip motion when system animations are off or the smallest worker tier is active. Reveal Home once the cached rows have stable measurements and focus targets. Never hold for quotes, artwork downloads or animation. Warm resumes retain their screen.
+Use dark blue glass, a static gradient and a slim progress line, weighted percentage and current local preparation stage. Keep “Getting your entertainment ready for you...” and reserve fixed lines for the local quote and its title and year. Rotate every three seconds without repeating during launch. Disable transitions and strip motion when system animations are off or the smallest worker tier is active. Reveal Home once local channel indexing, title grouping, cached rows, stable measurements and focus targets are ready. The transition itself represents completion. Never hold for quotes, artwork downloads or animation. Warm resumes retain their screen.
 
 ## Streaming hubs on TV
 

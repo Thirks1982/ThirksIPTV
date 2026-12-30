@@ -62,12 +62,28 @@ import kotlinx.coroutines.*
                 }
             }
         }
+        ScrollClose(close,focus,scroll,scope)
+    }
+}
+
+@Composable internal fun CrashPages(report:String) {
+    var open by remember { mutableStateOf(false) }
+    DetailCommand({open=true}) { Text("Read full crash report") }
+    if(open) StreamSurface({open=false}) {
+        val focus=remember { FocusRequester() }
+        val scroll=rememberScrollState()
+        Text("Crash report · Up / Down to scroll",style=MaterialTheme.typography.titleMedium)
+        Text(report,Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll),style=MaterialTheme.typography.bodyMedium)
+        ScrollClose({open=false},focus,scroll,rememberCoroutineScope())
+    }
+}
+
+@Composable private fun ScrollClose(close:()->Unit,focus:FocusRequester,scroll:ScrollState,scope:CoroutineScope) {
         DetailCommand(close,Modifier.focusRequester(focus).onPreviewKeyEvent { e ->
             if(e.type!=KeyEventType.KeyDown || e.key !in listOf(Key.DirectionDown,Key.DirectionUp)) false
             else { scope.launch { scroll.scrollBy(scroll.viewportSize*.65f*(if(e.key==Key.DirectionUp) -1 else 1)) };true }
         }) { Text("Close") }
         LaunchedEffect(Unit) { focus.requestFocus() }
-    }
 }
 
 @Composable private fun FilterOptions(name:String,options:List<String>,value:String,change:(String)->Unit) {
@@ -97,10 +113,11 @@ import kotlinx.coroutines.*
         } finally { loading=false }
     }
     val rules=MovieQuality.rules
-    val rows by produceState(emptyList<VodRow>(),all,filters,rules) {
+    val rows by produceState(emptyList<VodRow>(),all,filters,rules,current,loading) {
         value=withContext(Dispatchers.Default) {
             val active=current?.let { c -> all.firstOrNull { it.item.url==c.url } ?: VodRow(StreamChoice(c,c.name)) }
-            listOfNotNull(active)+ranked(all,filters,rules).filter { it.item.url!=current?.url }
+            val alternatives=all.filter { it.item.url!=current?.url }
+            listOfNotNull(active)+ranked(alternatives,if(loading) filters.copy(strictResolution=true) else filters,rules)
         }
     }
     fun exit() { if(editing) { filters=applied;editing=false } else close() }
@@ -111,6 +128,7 @@ import kotlinx.coroutines.*
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 FilterOptions("Audio language",audioModes,filters.language) { filters=filters.copy(language=it) }
                 FilterOptions("Resolution",resolutions,filters.resolution) { filters=filters.copy(resolution=it) }
+                SettingsCheckRow("Strict resolution only",filters.strictResolution) { filters=filters.copy(strictResolution=it) }
                 FilterOptions("HDR",priorities,filters.hdr) { filters=filters.copy(hdr=it) }
                 FilterOptions("Dolby Vision",priorities,filters.dv) { filters=filters.copy(dv=it) }
                 FilterOptions("Audio format",audioFormats,filters.format) { filters=filters.copy(format=it) }
@@ -130,6 +148,9 @@ import kotlinx.coroutines.*
                 DetailCommand({refresh++},enabled=!loading) { Text("Refresh") }
             }
             Text(listOf(filters.language,filters.resolution,filters.sort).joinToString(" · "),style=MaterialTheme.typography.labelMedium,color=Theme.accent)
+            val shown=rows.firstOrNull { it.item.url!=current?.url }?.resolution
+            if(!loading && !filters.strictResolution && filters.resolution!="Any" && !shown.isNullOrBlank() && shown!=filters.resolution)
+                Text("No matching ${filters.resolution} streams. Showing $shown.",color=Theme.accent)
             if(message.isNotBlank()) Text(message,style=MaterialTheme.typography.bodySmall)
             if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             if(errors>0) Text("Some Add ons were unavailable.")

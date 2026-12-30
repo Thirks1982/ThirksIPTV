@@ -15,9 +15,9 @@ internal val resolutions = listOf("Any","2160p","1080p","720p")
 internal data class VodFilters(
     val family:String="All", val resolution:String="Any", val language:String="Any",
     val hdr:String="Any", val dv:String="Any", val atmos:String="Any",
-    val format:String="Any",val sort:String="Provider order",val remember:Boolean=true
+    val format:String="Any",val sort:String="Provider order",val remember:Boolean=true,val strictResolution:Boolean=false
 ) {
-    fun encode()=listOf(family,resolution,language,hdr,dv,atmos,format,sort,remember).joinToString("|")
+    fun encode()=listOf(family,resolution,language,hdr,dv,atmos,format,sort,remember,strictResolution).joinToString("|")
     companion object {
         fun decode(raw:String?,audio:String):VodFilters {
             val fields=raw.orEmpty().split('|')
@@ -25,7 +25,7 @@ internal data class VodFilters(
             return VodFilters(read(0,listOf("All","IPTV","Add ons")),read(1,resolutions),
                 read(2,audioModes,audioNames[audio]?.let { "Prefer $it" } ?: "Any"),
                 read(3,priorities),read(4,priorities),read(5,priorities),read(6,audioFormats),read(7,streamSorts),
-                fields.getOrNull(8)!="false")
+                fields.getOrNull(8)!="false",fields.getOrNull(9)=="true")
         }
         fun load(ctx:Context)=ctx.getSharedPreferences("video_cache",0).let {
             decode(it.getString("vod_filters",null),it.getString("audio_language","en").orEmpty())
@@ -91,12 +91,16 @@ internal class VodRow(val choice:StreamChoice) {
 internal fun ranked(rows:List<VodRow>,f:VodFilters,rules:QualityRules=MovieQuality.rules):List<VodRow> {
     val language=f.language.removePrefix("Prefer ").removeSuffix(" only")
     fun score(row:VodRow)=listOf(f.hdr to row.hdr.isNotBlank(),f.dv to row.dv,f.atmos to row.atmos).count { it.first=="Prefer" && it.second }
-    return rows.filter {
-        (f.family=="All" || it.family==f.family) && (f.resolution=="Any" || it.resolution==f.resolution) &&
+    val allowed=rows.filter {
+        (f.family=="All" || it.family==f.family) &&
         rules.accepts(it.lines,it.recording) && (f.hdr!="Require" || it.hdr.isNotBlank()) &&
         (f.dv!="Require" || it.dv) && (f.atmos!="Require" || it.atmos) &&
         (f.format=="Any" || it.codec==f.format) && (!f.language.endsWith(" only") || language in it.languages)
-    }.sortedWith(compareByDescending<VodRow> { language in it.languages }.thenByDescending { score(it) }.thenBy {
+    }
+    val requested=f.resolution.removeSuffix("p").toIntOrNull()
+    val effective=if(requested==null || f.strictResolution) requested else
+        allowed.asSequence().map { it.lines }.filter { it in 1..requested }.maxOrNull() ?: return emptyList()
+    return allowed.filter { effective==null || it.lines==effective }.sortedWith(compareByDescending<VodRow> { language in it.languages }.thenByDescending { score(it) }.thenBy {
         when(f.sort) { "Largest" -> -(it.bytes ?: -1L); "Smallest" -> it.bytes ?: Long.MAX_VALUE
             "Quality" -> -it.lines.toLong(); else -> 0L }
     })

@@ -122,7 +122,9 @@ internal fun preferredRows(rows:List<VodRow>,last:Channel?):List<VodRow> {
 
 internal fun autoChoice(rows:List<VodRow>,filters:VodFilters,preferred:String?,last:Channel?,
                         mode:SourceMode=SourceQuality.mode):StreamChoice? {
-    val eligible=preferredRows(ranked(rows,filters).filter { it.lines<=2160 && (mode!=SourceMode.HD || it.lines<=1080) },last)
+    val candidates=rows.filter { (last==null || sameFamily(it.item,last)) &&
+        it.lines<=2160 && (mode!=SourceMode.HD || it.lines<=1080) }
+    val eligible=preferredRows(ranked(candidates,filters),last)
     if(eligible.isEmpty() || mode==SourceMode.ASK) return null
     val variants=eligible.map { row ->
         val q=SourceQuality.read(row.item)
@@ -188,6 +190,9 @@ internal fun EpisodeTransition(current:Channel?,context:EpisodePlaybackContext,c
             text={Column {
                 Text(t.title.name)
                 Text(selected.label,maxLines=2)
+                val resolution=remember(selected) { VodRow(selected).resolution }
+                if(resolution.isNotBlank() && context.filters.resolution!="Any" && resolution!=context.filters.resolution)
+                    Text("Using $resolution · no matching ${context.filters.resolution} stream")
                 if(timer) Text("Playing in "+remaining+" seconds")
             }},confirmButton={
                 DetailCommand({start(selected,context.filters)}) { Text("Play now") }
@@ -201,4 +206,16 @@ internal fun EpisodeTransition(current:Channel?,context:EpisodePlaybackContext,c
             }
         }
     }
+}
+
+internal fun playbackTitle(c:Channel,context:EpisodePlaybackContext?):String {
+    if(c.type !in listOf("movie","series","episode","addon","stremio")) return LiveIdentity.displayName(c)
+    val n=context?.target?.number ?: episodeNumber(c.catalogueEpisode.orEmpty())
+        ?: (if(c.type=="episode") episodeNumber(c.name) else null) ?: return cleanPosterTitle(c.name)
+    val show=context?.target?.title?.name ?: context?.details?.card?.name
+    val video=(context?.details?.metadata?.values.orEmpty()+listOfNotNull(context?.meta))
+        .asSequence().flatMap { it.videos.asSequence() }.firstOrNull { it.season==n.season && it.episode==n.episode }
+    val name=c.name.replace(n.label(),"",ignoreCase=true).trim(' ','-','·',':')
+    val title=video?.title?.takeIf { it.isNotBlank() } ?: name
+    return listOfNotNull(n.label(),show,title).filter { it.isNotBlank() }.distinct().joinToString(" · ")
 }

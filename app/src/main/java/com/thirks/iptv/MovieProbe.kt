@@ -49,11 +49,8 @@ internal object MovieProbe {
     }
 
     fun permitted(c:Channel):Boolean {
-        val policy=if(c.type=="addon") {
-            if(c.streamId.startsWith("series:")) "episode" else "movie"
-        } else c.type
         return enabled && foreground.value && !gate.blocked && !VpnGuard.switching &&
-            ((VpnGuard.policy(policy)=="Optional" && VpnGuard.policy(c.type)=="Optional") || VpnGuard.ready())
+            (VpnGuard.playback(c)=="Optional" || VpnGuard.ready())
     }
 
     suspend fun inspect(movie:Channel,agent:String):Boolean {

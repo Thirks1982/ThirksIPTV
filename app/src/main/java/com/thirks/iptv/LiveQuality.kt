@@ -130,7 +130,7 @@ internal object LiveIdentity {
 
 }
 
-internal class LiveQuality(context: Context) {
+internal class LiveQuality(context: Context,private val usePublishedIndex:Boolean=false) {
     private val prefs = context.getSharedPreferences("live_quality", Context.MODE_PRIVATE)
     private val gson = Gson()
     private val sources = java.util.WeakHashMap<Channel, String>()
@@ -189,7 +189,7 @@ internal class LiveQuality(context: Context) {
             }
         return LiveChannelIndex(rows,merged,rows.distinctBy { it.group to key(it) },
             merged.filter { favourite(it,key(it) in legacy) },legacy,recent,index,
-            merged.mapIndexed { i,c -> key(c) to i }.toMap())
+            merged.mapIndexed { i,c -> key(c) to i }.toMap(),recent.filter { it.type=="live" }.associateWith(::key))
     }
 
     private var preparedRows:List<Channel>?=null
@@ -221,7 +221,7 @@ internal class LiveQuality(context: Context) {
     fun key(c: Channel): String {
         val id = source(c)
         if (!enabled) return "source:$id"
-        refreshCatalogue()
+        if(!usePublishedIndex) refreshCatalogue()
         val manual = prefs.getString("merge:$id", null)
         if (manual != null) return legacyTargets[manual] ?: manual
         return automaticKeys[c] ?: sourceKeys[id]
@@ -241,7 +241,8 @@ internal class LiveQuality(context: Context) {
         invalidate()
     }
     fun variants(c: Channel, rows: List<Channel>): List<Channel> {
-        refreshCatalogue()
+        if(usePublishedIndex && indexedRows!==rows) return listOf(c)
+        if(!usePublishedIndex) refreshCatalogue()
         if (indexedRows !== rows) {
             index = rows.groupBy(::key).mapValues { (_, members) -> members.distinctBy(::source) }
             indexedRows = rows
@@ -414,9 +415,13 @@ internal class LiveChannelIndex(
     val legacy:Set<String>,
     val recent:List<Channel>,
     val variants:Map<String,List<Channel>>,
-    val positions:Map<String,Int>
+    val positions:Map<String,Int>,
+    val recentKeys:Map<Channel,String> = emptyMap()
 ) {
     companion object {
         val Empty=LiveChannelIndex(emptyList(),emptyList(),emptyList(),emptyList(),emptySet(),emptyList(),emptyMap(),emptyMap())
     }
 }
+
+internal fun visibleHistory(recent:List<Channel>,keys:Map<Channel,String>,hidden:Set<String>) =
+    recent.filter { it.type=="live" && keys[it]!=null && keys[it] !in hidden }.distinctBy { keys[it] }

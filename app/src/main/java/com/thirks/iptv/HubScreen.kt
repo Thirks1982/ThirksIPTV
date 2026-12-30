@@ -2,6 +2,8 @@ package com.thirks.iptv
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -85,6 +87,14 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
     return PersonalRows(saved,continuing,suggested,continuing.keys.mapNotNull { index.byKey[it]?.let { t -> HubEntry(t) } })
 }
 
+// Vertical movement belongs to the shelf. Leave the native horizontal
+// bring-into-view behaviour in place for posters within each row.
+@OptIn(ExperimentalFoundationApi::class)
+private object ShelfScroll : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset:Float,size:Float,containerSize:Float)=0f
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable internal fun HubScreen(state:HubState,nav:HubNavigation,movies:CatalogueState,shows:CatalogueState,
     watch:List<Channel>,changed:()->Unit,releases:ReleaseState,active:Boolean,open:(TitleDetails)->Unit) {
     val tv=compactHomeTv()
@@ -264,29 +274,35 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
                             changed()
                         }) { select(it,"hero") }
             }
-            LazyColumn(Modifier.fillMaxSize(),state=nav.vertical[tab],verticalArrangement=Arrangement.spacedBy(9.dp)) {
+            val vertical=nav.vertical[tab]
+            val nativeScroll=LocalBringIntoViewSpec.current
+            var focusedShelf by remember(vertical) { mutableIntStateOf(-1) }
+            var anchor by remember(vertical) { mutableIntStateOf(vertical.firstVisibleItemIndex) }
+            LaunchedEffect(vertical,focusedShelf,capacity,geometry) {
+                if(tv && focusedShelf>=0) {
+                    anchor=hubAnchor(anchor,focusedShelf,capacity)
+                    if(vertical.firstVisibleItemIndex!=anchor || vertical.firstVisibleItemScrollOffset!=0)
+                        vertical.animateScrollToItem(anchor)
+                }
+            }
+            CompositionLocalProvider(LocalBringIntoViewSpec provides if(tv) ShelfScroll else nativeScroll) {
+            LazyColumn(Modifier.fillMaxSize(),state=vertical,verticalArrangement=Arrangement.spacedBy(9.dp)) {
                 itemsIndexed(display.filterNot { it==HubRow.Featured },key={ _,row -> row.name }) { index,row ->
                     val entries=rows.getValue(row)
                     key(row) {
-                        val vertical=nav.vertical[tab]
                         val shelfModifier=if(shelfHeight==null) Modifier else Modifier.heightIn(min=shelfHeight)
-                            .onFocusChanged { focus ->
-                                if(focus.hasFocus) {
-                                    val top=vertical.firstVisibleItemIndex
-                                    val anchor=hubAnchor(top,index,capacity)
-                                    if(anchor!=top || vertical.firstVisibleItemScrollOffset!=0)
-                                        vertical.requestScrollToItem(anchor)
-                                }
-                            }.focusGroup()
+                            .onFocusChanged { if(it.hasFocus) focusedShelf=index }.focusGroup()
                         Column(shelfModifier) {
                             val week=entries.first().rank?.week
                             Text(row.label+(week?.let { "  ·  Week ending $it" } ?: ""),style=MaterialTheme.typography.titleMedium)
+                            CompositionLocalProvider(LocalBringIntoViewSpec provides nativeScroll) {
                             LazyRow(state=nav.shelves.getOrPut(tab to row) { LazyListState() },
                                 contentPadding=PaddingValues(vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
                                 items(entries,key={ it.key }) { e ->
                                     val p=personal.progress[e.title.key]?.takeIf { row==HubRow.Continue }
                                     HubPoster(e,nav,row.name,p,false,width) { select(e,row.name+"/"+e.key) }
                                 }
+                            }
                             }
                         }
                     }
@@ -295,6 +311,7 @@ private fun personalRows(index:HubIndex,groups:Map<String,TitleGroup>,watch:List
                     Text("UK availability via JustWatch · ${state.freshness} · TMDB"+if(service==netflix && state.status.week.isBlank()) " · UK charts require import in Settings" else "",
                         style=MaterialTheme.typography.bodySmall)
                 }
+            }
             }
         }
         }
