@@ -95,7 +95,7 @@ internal fun introDbActions(segments: List<IntroDbSegment>, position: Long, dura
         .map { segment ->
             val scene = scenes.firstOrNull { it.end > position && it.start <= segment.end }
             when {
-                scene != null && (scene.start <= position || scene.end > duration) ->
+                scene != null && (scene.start <= position || scene.start >= duration) ->
                     IntroDbAction(segment, null, "${segment.kind.label} unavailable · protects post-credit scene")
                 scene != null -> IntroDbAction(segment, scene.start, "Skip to post-credit scene")
                 segment.end == duration && segment.kind == IntroDbKind.Credits && scenes.none { it.end > duration } ->

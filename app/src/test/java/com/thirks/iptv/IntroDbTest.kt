@@ -35,7 +35,10 @@ class IntroDbTest {
         assertEquals(listOf(IntroDbKind.Intro, IntroDbKind.Credits), overlap.map { it.segment.kind })
         assertTrue(overlap.all { it.target == 7_540_000L && it.label == "Skip to post-credit scene" && !it.terminal })
         assertNull(introDbActions(data, 7_540_000, 7_580_000).single().target)
-        assertNull(introDbActions(data, 7_512_000, 7_560_000).first().target)
+        val shorterCopy = introDbActions(data, 7_512_000, 7_560_000)
+        assertEquals(2, shorterCopy.size)
+        assertTrue(shorterCopy.all { it.target == 7_540_000L && !it.terminal })
+        assertNull(introDbActions(data, 7_512_000, 7_540_000).single().target)
         assertTrue(introDbActions(data, 7_545_000, 7_580_000).isEmpty())
     }
 
