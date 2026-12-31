@@ -8,6 +8,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackExtrasTest {
+    @Test fun sonosAllowlistOnlyAcceptsPrivateLiteralAddresses() {
+        assertEquals("192.168.0.12", sonosLanAddress(" 192.168.0.12 "))
+        assertEquals("172.31.2.4", sonosLanAddress("172.31.2.4"))
+        assertEquals("10.1.2.3", sonosLanAddress("10.1.2.3"))
+        listOf("172.32.0.1", "127.0.0.1", "169.254.169.254", "8.8.8.8", "192.168.1.300",
+            "192.168.01.2", "speaker.local", "192.168.1.4:1400").forEach { assertNull(sonosLanAddress(it)) }
+    }
+
     @Test fun overnightNightModeUsesLocalBoundaries() {
         val london = ZoneId.of("Europe/London")
         fun window(value: String) = nightWindow(Instant.parse(value), london, 21 * 60, 7 * 60)

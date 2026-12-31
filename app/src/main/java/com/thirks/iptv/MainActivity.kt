@@ -523,13 +523,26 @@ internal class AppSession(openSettings:Boolean) {
     var nightOverride by remember { mutableStateOf<NightOverride?>(null) }
     var enhancementStatus by remember { mutableStateOf("Off") }
     var audioEffectDialog by remember { mutableStateOf(false) }
+    var sonosDialog by remember { mutableStateOf(false) }
+    var sonosLink by remember { mutableStateOf(SonosNight.load(ctx)) }
+    var sonosStatus by remember { mutableStateOf("") }
+    val sonosForeground = sonosLink != null && MovieProbe.foreground.value
     var sleepDialog by remember { mutableStateOf(false) }
     val effectController = remember { SessionEnhancements() }
-    val wallTime = rememberNightTime(enhancement, playing != null || audioEffectDialog)
+    val wallTime = rememberNightTime(enhancement, playing != null || audioEffectDialog || sonosForeground)
     val nightOn = when (enhancement.night) {
         NightMode.Off -> false
         NightMode.On -> true
         NightMode.Scheduled -> nightOverride?.takeIf { wallTime.first < it.until }?.active ?: wallTime.second.active
+    }
+    LaunchedEffect(sonosLink, sonosForeground, nightOn) {
+        val linked = sonosLink
+        if (linked != null && sonosForeground) {
+            sonosStatus = "Checking Night Sound"
+            val applied = SonosNight.apply(linked, nightOn)
+            sonosStatus = if (applied) "Night Sound " + if (nightOn) "on" else "off"
+                else "Night Sound unavailable"
+        } else sonosStatus = ""
     }
     LaunchedEffect(wallTime) {
         nightOverride = nightOverride?.takeIf { wallTime.first < it.until }?.copy(until = wallTime.second.transition)
@@ -771,9 +784,9 @@ internal class AppSession(openSettings:Boolean) {
     val sourceAudioMime = player.audioFormat?.sampleMimeType
     val enhancementSession = if (stereoPcmOutput && !nativeActive && playing != null &&
         playbackError.isBlank() && vpnWait == null && sourceAudioMime in safeStereoEffectSources) outputSession else 0
-    LaunchedEffect(enhancementSession, enhancement.voice, enhancement.strength, nightOn) {
+    LaunchedEffect(enhancementSession, enhancement.voice, enhancement.strength, nightOn, sonosLink) {
         enhancementStatus = effectController.update(enhancementSession, enhancement.voice,
-            if (nightOn) enhancement.strength else AudioStrength.Off)
+            if (nightOn && sonosLink == null) enhancement.strength else AudioStrength.Off)
     }
 
     fun holdForVpn(wait:VpnWait) {
@@ -1997,9 +2010,14 @@ internal class AppSession(openSettings:Boolean) {
             )
             LaunchedEffect(Unit) { withFrameNanos { }; runCatching { cancelFocus.requestFocus() } }
         }
-        if (audioEffectDialog) AudioEnhancementDialog(enhancement, enhancementStatus, nightOn,
+        if (sonosDialog) SonosLinkDialog(sonosLink, onLink = {
+            SonosNight.save(ctx, it)
+            sonosLink = it
+        }, close = { sonosDialog = false })
+        else if (audioEffectDialog) AudioEnhancementDialog(enhancement, enhancementStatus, nightOn,
             close = { audioEffectDialog = false }, change = ::changeEnhancement,
-            overrideNight = { nightOverride = NightOverride(it, wallTime.second.transition) })
+            overrideNight = { nightOverride = NightOverride(it, wallTime.second.transition) },
+            sonos = sonosLink, sonosStatus = sonosStatus, openSonos = { sonosDialog = true })
         if (sleepDialog && playing != null) {
             val remaining = (sleepDeadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0)
             val label = when {
@@ -2161,7 +2179,7 @@ internal class AppSession(openSettings:Boolean) {
         var programme by remember(playing) { mutableStateOf<Pair<Channel,Prog>?>(null) }
         programme?.let { (c,p) -> ProgrammeInfo(c,p,System.currentTimeMillis(),{programme=null},{programme=null},watchLabel="Return to live") }
         var terminalSkip by remember(introDbGeneration) { mutableStateOf<IntroDbAction?>(null) }
-        val dialogOpen=terminalSkip!=null || showExternalCaptions || audioEffectDialog || sleepDialog || programme!=null || changeStream || playbackMenu || playerDiagnostics || playerChannels || locations || showTracks || liveMenu!=null || focusSetup || focusWatch!=null || focusLink!=null || vpnWait!=null
+        val dialogOpen=terminalSkip!=null || showExternalCaptions || audioEffectDialog || sonosDialog || sleepDialog || programme!=null || changeStream || playbackMenu || playerDiagnostics || playerChannels || locations || showTracks || liveMenu!=null || focusSetup || focusWatch!=null || focusLink!=null || vpnWait!=null
         var focusLabel by remember { mutableStateOf("") }
         var lastControl by remember { mutableStateOf(lastPlayerControl) }
         val iconFocus=remember { mutableMapOf<String,FocusRequester>() }
@@ -2569,6 +2587,7 @@ internal class AppSession(openSettings:Boolean) {
                         SettingsChip(PlayerOptions.minimalControls,{PlayerOptions.saveMinimalControls(true)}){Text("Minimal")}
                     }
                     Text("Minimal hides secondary icons; remote and voice commands remain available.",style=MaterialTheme.typography.labelSmall,color=muted)
+                    DetailCommand({ audioEffectDialog = true }) { Text("Audio enhancement") }
                     Text("Preferred audio language",style=MaterialTheme.typography.titleLarge,color=blue)
                     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                         listOf("en" to "English","" to "Automatic","it" to "Italian","fr" to "French","de" to "German","es" to "Spanish","pt" to "Portuguese","hi" to "Hindi","ar" to "Arabic").forEach { (code,label) -> SettingsChip(selected=audioLanguage==code,onClick={audioLanguage=code;cachePrefs.edit().putString("audio_language",code).apply();player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).setPreferredAudioLanguage(code.ifBlank { null }).build()},label={Text(label)}) }

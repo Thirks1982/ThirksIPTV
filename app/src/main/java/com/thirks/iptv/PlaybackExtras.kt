@@ -183,7 +183,8 @@ private fun timeLabel(minutes: Int) = "%02d:%02d".format(Locale.ROOT, minutes / 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun AudioEnhancementDialog(
     settings: AudioEnhancement, status: String, active: Boolean, close: () -> Unit,
-    change: (AudioEnhancement) -> Unit, overrideNight: (Boolean) -> Unit
+    change: (AudioEnhancement) -> Unit, overrideNight: (Boolean) -> Unit,
+    sonos: SonosLink?, sonosStatus: String, openSonos: () -> Unit
 ) {
     AlertDialog(onDismissRequest = close, title = { Text("Audio enhancement") }, text = {
         Column(Modifier.heightIn(max = 370.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -195,12 +196,17 @@ private fun timeLabel(minutes: Int) = "%02d:%02d".format(Locale.ROOT, minutes / 
                 }
             }
             Text("Night mode")
+            DetailCommand(openSonos) { Text(sonos?.let { "Sonos · ${it.name}" } ?: "Link Sonos soundbar") }
+            if (sonos != null) {
+                Text("Night mode uses the linked soundbar.")
+                if (sonosStatus.isNotBlank()) Text(sonosStatus)
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 NightMode.entries.forEach { value ->
                     DetailCommand({ change(settings.copy(night = value)) }, selected = value == settings.night) { Text(value.name) }
                 }
             }
-            if (settings.night != NightMode.Off) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (settings.night != NightMode.Off && sonos == null) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 AudioStrength.entries.drop(1).forEach { value ->
                     DetailCommand({ change(settings.copy(strength = value)) }, selected = value == settings.strength) { Text(value.name) }
                 }
