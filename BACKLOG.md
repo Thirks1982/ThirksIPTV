@@ -180,7 +180,7 @@ Owner-approved 30 December 2026: highest priority within the next Sports Centre 
 ## Parked / later roadmap
 - [ ] VPN: verify routing, DNS/IPv4/IPv6, redirects, revocation, network/location changes and actual protected playback on controlled endpoints; never infer leak protection from handshake. Secure phone-assisted WireGuard import and supported Windscribe authentication remain audit items.
 - [ ] Streaming service deep links: installed UK apps, exact episode 3, Prime Video Channels, no browser fallback; audit existing implementation and acceptance.
-- [ ] Phone companion and confirmed playback transfer.
+- [ ] Super-low priority / parked indefinitely (owner 31 December): phone companion and confirmed playback transfer. Existing ADB remote and Dropbox sync cover practical needs; single-connection IPTV handoff risk outweighs benefit. No implementation without explicit renewed approval.
 - [ ] Recording/catch-up, reminders, sleep timer, subtitles, audio preferences and skip metadata: audit approved scope in DECISIONS.md; deferred items require approval.
 
 ## Acceptance and historical lookup
