@@ -442,6 +442,8 @@ internal class AppSession(openSettings:Boolean) {
     var suggestedAspect by mutableStateOf<AspectMode?>(null)
     var aspectSuggestionDismissed by mutableStateOf(false)
     var fourThreeVideo by mutableStateOf(false)
+    var introDbGeneration by mutableIntStateOf(0)
+    var completedBySkip by mutableStateOf(false)
     val activeAspect get() = suggestedAspect ?: PlayerOptions.aspect
     var full by mutableStateOf(false)
     var resumedFrom by mutableStateOf(0L)
@@ -696,6 +698,7 @@ internal class AppSession(openSettings:Boolean) {
     var vpnWait by remember { mutableStateOf<VpnWait?>(null) }
 
     fun holdForVpn(wait:VpnWait) {
+        introDbGeneration++
         mediaHandoff.retire(focusDrain)
         pendingPrepare = null
         startingOnTexture = false
@@ -712,6 +715,8 @@ internal class AppSession(openSettings:Boolean) {
     fun retryPlayback(position: Long? = null, autoplay:Boolean=true) {
         val c = playing ?: return
         if(vpnWait!=null) return
+        introDbGeneration++
+        completedBySkip = false
         val mode=VpnGuard.playback(c)
         val needsVpn=protectionNeeded(mode,directAllowed)
         if(needsVpn && !VpnGuard.ready()) {
@@ -956,13 +961,20 @@ internal class AppSession(openSettings:Boolean) {
             session to nextEpisodeNumber(current,available)
         }
     }
+    fun introDbIdentity(item: Channel): IntroDbTitle? {
+        val source = episodeContext
+        val series = source?.details?.card ?: openItem?.takeIf { item.seriesId.isNotBlank() && it.seriesId == item.seriesId }
+        return introDbTitle(item, source?.target, series, source?.meta)
+    }
     fun savePosNow() {
+        if (completedBySkip) return
         val c=playing ?: return
         if(c.type=="live" || c.type=="addon" && successfulAddon==null || transport.duration<=0) return
         try {
             Library.saveLibraryPosition(successfulAddon ?: c,
                 if(playbackState==Player.STATE_ENDED) transport.duration else transport.currentPosition,
-                transport.duration,episodeContext?.shuffled!=null,nextForLibrary?.takeIf { it.first===episodeContext }?.second)
+                transport.duration,episodeContext?.shuffled!=null,nextForLibrary?.takeIf { it.first===episodeContext }?.second,
+                keepUntilEnd = libraryKind(c) == "movie" && introDbIdentity(c) != null)
         } catch(e:Exception) { CrashDiagnostics.record("Save playback position",e) }
     }
     val guidePosition=remember { GuidePosition() }
@@ -976,7 +988,7 @@ internal class AppSession(openSettings:Boolean) {
         playerChannels = true
         resetLiveNav()
     }
-    fun stopPlayback() { onSuccessfulSource=null;transitionCancelled=true;changeStream=false;rollback=null;playerChannels=false; mediaHandoff.retire(focusDrain); focusPlayback=null; startingOnTexture=false; pendingPrepare=null; liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); successfulAddon=null; SharedHttp.cancelPlayback(okClient); native.stop(); player.stop(); player.clearMediaItems(); playing=null; suggestedAspect=null; aspectSuggestionDismissed=false; fourThreeVideo=false; episodeContext=null; engine=preferredEngine; fallbackReason=null; full=false; playbackForbidden=false; playbackError=""; timedOut=false; resetLiveNav() }
+    fun stopPlayback() { onSuccessfulSource=null;transitionCancelled=true;changeStream=false;rollback=null;playerChannels=false; mediaHandoff.retire(focusDrain); focusPlayback=null; startingOnTexture=false; pendingPrepare=null; liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); successfulAddon=null; SharedHttp.cancelPlayback(okClient); native.stop(); player.stop(); player.clearMediaItems(); playing=null; completedBySkip=false; introDbGeneration++; suggestedAspect=null; aspectSuggestionDismissed=false; fourThreeVideo=false; episodeContext=null; engine=preferredEngine; fallbackReason=null; full=false; playbackForbidden=false; playbackError=""; timedOut=false; resetLiveNav() }
     val latestSave by rememberUpdatedState(newValue={ savePosNow() })
     LaunchedEffect(wantsPlay,playbackState) {
         if(!wantsPlay || playbackState==Player.STATE_ENDED) latestSave()
@@ -1088,7 +1100,7 @@ internal class AppSession(openSettings:Boolean) {
     LaunchedEffect(playing,vpnMode,vpnWait,player,directAllowed) {
         val channel=playing ?: return@LaunchedEffect
         if(vpnWait!=null || !protectionNeeded(vpnMode,directAllowed)) return@LaunchedEffect
-        while(isActive) {
+        while(isActive && !completedBySkip) {
             if(!VpnGuard.ready()) {
                 suspendStream(channel)
                 break
@@ -1702,6 +1714,50 @@ internal class AppSession(openSettings:Boolean) {
             (it.type=="episode" || it.type=="addon" && it.streamId.startsWith("series:"))
     }
     val activeVod=playing?.takeIf { it.type in listOf("movie","episode","addon") }
+    val introTitle = activeVod?.let(::introDbIdentity)
+    val introReady = introTitle != null && playbackState == Player.STATE_READY && vpnWait == null &&
+        playbackError.isBlank() && !timedOut && !playbackForbidden
+    val introSegments by key(introTitle, introReady, introDbGeneration) {
+        produceState(emptyList<IntroDbSegment>()) {
+            if (introReady && introTitle != null) value = IntroDb.load(introTitle)
+        }
+    }
+
+    fun finishFromCredits(duration: Long) {
+        val source = playing ?: return
+        if (completedBySkip || duration <= 0) return
+        val completed = if (source.type == "addon") successfulAddon ?: return else source
+        val movie = libraryKind(completed) == "movie"
+        val next = nextForLibrary?.takeIf { it.first === episodeContext }?.second
+        Library.addRecent(completed)
+        Library.saveLibraryPosition(completed, duration, duration, episodeContext?.shuffled != null, next)
+        if (movie) Library.setWatched(completed, true)
+        completedBySkip = true
+        if (movie) {
+            if (hasPlayerDetails) returnPlayerDetails()
+            else {
+                val group = episodeContext?.details?.group ?: libraryGroup(completed)
+                val title = episodeContext?.target?.title
+                stopPlayback()
+                if (group != null) catalogue.detail = TitleDetails(group, group.listings.first())
+                else if (title != null) openRelated(title)
+                else completed.streamId.substringAfter(':').takeIf { Regex("""tt[0-9]{7,8}""").matches(it) }?.let { id ->
+                    tab = "Add-ons"
+                    stremioOpen = stremioChannel(StMeta(id, "movie", completed.catalogueTitle ?: completed.name))
+                }
+            }
+        } else {
+            mediaHandoff.retire(true)
+            pendingPrepare = null
+            startingOnTexture = false
+            SharedHttp.cancelPlayback(okClient)
+            native.stop()
+            player.stop()
+            player.clearMediaItems()
+            wantsPlay = false
+            playbackState = Player.STATE_ENDED
+        }
+    }
     if(!full && changeStream) LaunchedEffect(Unit) { changeStream=false }
     if(!full && endedEpisode!=null) LaunchedEffect(endedEpisode) { transitionCancelled=true }
     if(endedEpisode!=null && full && !transitionCancelled && !changeStream && vpnWait==null) key(endedEpisode,episodeContext?.shuffled) {
@@ -1885,7 +1941,8 @@ internal class AppSession(openSettings:Boolean) {
 
         var programme by remember(playing) { mutableStateOf<Pair<Channel,Prog>?>(null) }
         programme?.let { (c,p) -> ProgrammeInfo(c,p,System.currentTimeMillis(),{programme=null},{programme=null},watchLabel="Return to live") }
-        val dialogOpen=programme!=null || changeStream || playbackMenu || playerDiagnostics || playerChannels || locations || showTracks || liveMenu!=null || focusSetup || focusWatch!=null || focusLink!=null || vpnWait!=null
+        var terminalSkip by remember(introDbGeneration) { mutableStateOf<IntroDbAction?>(null) }
+        val dialogOpen=terminalSkip!=null || programme!=null || changeStream || playbackMenu || playerDiagnostics || playerChannels || locations || showTracks || liveMenu!=null || focusSetup || focusWatch!=null || focusLink!=null || vpnWait!=null
         var focusLabel by remember { mutableStateOf("") }
         var lastControl by remember { mutableStateOf(lastPlayerControl) }
         val iconFocus=remember { mutableMapOf<String,FocusRequester>() }
@@ -1971,7 +2028,43 @@ internal class AppSession(openSettings:Boolean) {
             }
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .padding(horizontal=if(compactPlayer) 12.dp else 8.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                FocusPlayerBanner()
+                val skipSource = playing
+                val skipGeneration = introDbGeneration
+                fun currentSkip(action: IntroDbAction): IntroDbAction? {
+                    val source = skipSource ?: return null
+                    if (playing != source || introDbGeneration != skipGeneration || playbackState != Player.STATE_READY ||
+                        playbackError.isNotBlank() || timedOut || playbackForbidden || vpnWait != null ||
+                        protectionNeeded(VpnGuard.playback(source), directAllowed) && !VpnGuard.ready() ||
+                        (!nativeActive && !PlayerControls.canSeek(player, source.type))) return null
+                    return introDbActions(introSegments, transport.currentPosition, transport.duration).firstOrNull { it == action }
+                }
+                if (!dialogOpen && introReady && seekableNow && introSegments.isNotEmpty()) {
+                    IntroDbCommands(transport, introSegments, skipGeneration, Modifier.align(Alignment.End), onFocus = {
+                        if (!controls) controls = true
+                        interaction++
+                    }) { action ->
+                        val current = currentSkip(action) ?: return@IntroDbCommands
+                        if (current.terminal) {
+                            if (skipSource?.type != "addon" || successfulAddon != null) terminalSkip = current
+                        } else current.target?.let {
+                            if (controls) runCatching { exitFocus.requestFocus() }
+                            transport.seekTo(it)
+                            interaction++
+                        }
+                    }
+                }
+                terminalSkip?.let { action ->
+                    val keepWatchingFocus = remember { FocusRequester() }
+                    AlertDialog(onDismissRequest = { terminalSkip = null }, title = { Text("Finish playback?") },
+                        text = { Text("These credits timings reach the end of this stream. IntroDB may be missing a post-credit scene. Continue watching if you are unsure.") },
+                        confirmButton = { DetailCommand({
+                            val current = currentSkip(action)
+                            terminalSkip = null
+                            if (current?.terminal == true) finishFromCredits(transport.duration)
+                        }) { Text("Finish playback") } },
+                        dismissButton = { DetailCommand({ terminalSkip = null }, Modifier.focusRequester(keepWatchingFocus)) { Text("Keep watching") } })
+                    LaunchedEffect(Unit) { runCatching { keepWatchingFocus.requestFocus() } }
+                }
                 if(showOverlay) Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(12.dp),
                     tint=Theme.base.copy(alpha=if (minimalVod && playbackError.isBlank() && !timedOut) .76f else .90f))
                     .padding(horizontal=8.dp,vertical=5.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {

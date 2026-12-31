@@ -154,7 +154,7 @@ internal fun projectLibrary(
 ):Map<LibraryShelf,List<LibraryEntry>> {
     val sequential=progress.mapNotNull { it.sequential() }.sortedByDescending { it.ts }
     val rows=sequential.map { lookup.row(it.item,it) }
-    val continuing=rows.filter { it.progress?.let { p -> !p.hidden && p.pos>0 && (p.dur<=0 || p.pos<p.dur*.95) }==true }
+    val continuing=rows.filter { it.progress?.let { p -> !p.hidden && p.pos>0 && !p.finishedForLibrary() }==true }
         .map { it.entry(subtitle=fmtTime(it.progress!!.pos)+" of "+fmtTime(it.progress.dur)) }
     val next=rows.distinctBy { it.id }.mapNotNull { row ->
         val p=row.progress ?: return@mapNotNull null
@@ -170,10 +170,10 @@ internal fun projectLibrary(
         else {
             val row=lookup.row(item)
             val complete=rows.any { it.id==row.id && it.episode==row.episode &&
-                it.progress?.let { p -> p.dur>0 && p.pos>=p.dur*.95 }==true }
+                it.progress?.let { p -> p.finishedForLibrary() }==true }
             row.entry(true,if(isWatched(item) || isWatched(row.card) || complete) "Watched" else "Recently viewed")
         }
-    }+rows.filter { it.progress?.let { p -> p.dur>0 && p.pos>=p.dur*.95 }==true }.map { it.entry(true,"Watched") }
+    }+rows.filter { it.progress?.let { p -> p.finishedForLibrary() }==true }.map { it.entry(true,"Watched") }
     return linkedMapOf(
         LibraryShelf.Continue to continuing.distinctBy { it.key },
         LibraryShelf.Watch to watch.map { lookup.row(it).entry() }.distinctBy { it.key },
@@ -365,7 +365,7 @@ internal fun librarySort(rows:List<LibraryEntry>,sort:LibrarySort):List<LibraryE
             else entry.item.copy(imdbId=card.imdbId,tmdbId=card.tmdbId)
         } ?: entry.item
         val playable=entry.item
-        val watchedNow=Library.isWatched(item) || row?.progress?.let { it.dur>0 && it.pos>=it.dur*.95 }==true ||
+        val watchedNow=Library.isWatched(item) || row?.progress?.finishedForLibrary()==true ||
             entry.subtitle.endsWith("Watched")
         fun finish() {
             nav.restore=entry.key;actions=null;confirm=false;nav.revision++;changed()

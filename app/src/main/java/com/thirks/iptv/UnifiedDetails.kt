@@ -168,7 +168,7 @@ internal fun UnifiedDetails(
     val lastEpisode=remember(details,episodeNumbers,progress,episodes,metas) { if(details.series) episodeNumbers.mapNotNull { number ->
         previous(number)?.sequential()?.let { number to it.ts }
     }.maxByOrNull { it.second }?.first else null }
-    val completed=lastEpisode?.let { previous(it)?.sequential() }?.let { it.dur>0 && it.pos>=it.dur*0.95 }==true
+    val completed=lastEpisode?.let { previous(it)?.sequential() }?.finishedForLibrary()==true
     val selected=details.episode?.takeIf { it in episodeNumbers } ?: initialEpisode(episodeNumbers,lastEpisode,completed)
     val raw=if(details.series) episodes[selected].orEmpty() else details.iptv.map { it.channel }
     val local=raw.filter { it.url.isNotBlank() }.distinctBy { it.url }
@@ -211,7 +211,7 @@ internal fun UnifiedDetails(
     if(surprise) EpisodeTransition(null,EpisodePlaybackContext(details,filters=filters,shuffled=emptySet()),emptyList(),
         true,{surprise=false}) { item,session -> surprise=false;play(item,0L,session) }
     if(chooser && canSelect) FindStreams(target,filters,close={chooser=false}) { choice,f ->
-        start(choice,old?.takeIf { it.pos<it.dur*.95 }?.pos ?: 0L,f)
+        start(choice,old?.takeIf { it.dur>0 && !it.finishedForLibrary() }?.pos ?: 0L,f)
     }
     val rating by produceState<Rating?>(null,details) {
         if(Ratings.enabled) value=withContext(Dispatchers.IO) {
@@ -283,7 +283,7 @@ internal fun UnifiedDetails(
                 }
                 Box(Modifier.widthIn(max=400.dp)) { Column { DetailSynopsis(synopsis) } }
                 DetailActions {
-                    val resume=old?.takeIf { it.pos>0 && it.pos<it.dur*.95 }
+                    val resume=old?.takeIf { it.pos>0 && it.dur>0 && !it.finishedForLibrary() }
                     if(rememberedLink!=null) DetailCommand({
                         start(StreamChoice(rememberedLink,"Resume last link"),resume?.pos ?: 0L,filters)
                     }) { Text("Resume last link"+(resume?.let { " · "+fmtTime(it.pos) } ?: "")) }

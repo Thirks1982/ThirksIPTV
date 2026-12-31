@@ -6,13 +6,15 @@ import com.google.gson.Gson
 
 data class WatchProgress(val item: Channel, val pos: Long, val dur: Long, val ts: Long, val hidden: Boolean = false,val randomView:Boolean=false,
     val regularPos:Long=0,val regularDuration:Long=0,val regularTime:Long=0,
-                         val next:String?=null) {
+                         val next:String?=null, val keepUntilEnd:Boolean=false) {
     fun sequential():WatchProgress?=when {
         !randomView -> this
         regularTime==0L -> null
         else -> WatchProgress(item,regularPos,regularDuration,regularTime,hidden,next=next)
     }
-    fun showOnHome() = !randomView && !hidden && (dur <= 0 || dur - pos >= 600_000L)
+    fun showOnHome() = !randomView && !hidden &&
+        (dur <= 0 || if (keepUntilEnd) pos < dur else dur - pos >= 600_000L)
+    internal fun finishedForLibrary() = dur > 0 && if (keepUntilEnd) pos >= dur else pos >= dur * .95
 }
 
 fun fmtTime(ms: Long): String {
@@ -45,7 +47,7 @@ object Library {
         val saved = p.getStringSet("watchedMovies",null)
         if (saved!=null) watched.value=saved.toSet()
         else {
-            val known=progress().filter { completedMovie(it.item,it.pos,it.dur) }.map { movieKey(it.item) }.toSet()
+            val known=progress().filter { !it.keepUntilEnd && completedMovie(it.item,it.pos,it.dur) }.map { movieKey(it.item) }.toSet()
             p.edit().putStringSet("watchedMovies",known).apply()
             watched.value=known
         }
@@ -150,7 +152,7 @@ object Library {
         (listOf(item)+aliases).distinct().forEach { setWatched(it,enabled) }
         if(!enabled) {
             val completed=storedProgress().filter { row ->
-                row.dur>0 && row.pos>=row.dur*0.95 && (listOf(item)+aliases).any { sameLibraryItem(row.item,it,true) }
+                row.finishedForLibrary() && (listOf(item)+aliases).any { sameLibraryItem(row.item,it,true) }
             }
             resetProgress(completed.map { it.item })
         } else if(recent().none { sameLibraryItem(it,item,true) }) {
@@ -171,15 +173,17 @@ object Library {
     @Synchronized fun savePos(c:Channel,pos:Long,dur:Long,randomView:Boolean=false) =
         saveLibraryPosition(c,pos,dur,randomView,null)
 
-    @Synchronized internal fun saveLibraryPosition(c:Channel,pos:Long,dur:Long,randomView:Boolean,next:EpisodeNumber?) {
+    @Synchronized internal fun saveLibraryPosition(c:Channel,pos:Long,dur:Long,randomView:Boolean,next:EpisodeNumber?,keepUntilEnd:Boolean=false) {
         if (!::p.isInitialized || c.type == "live" || c.url.isBlank() || dur <= 0) return
         val rows = storedProgress()
-        if(rows.firstOrNull()?.let { it.item==c && it.pos==pos && it.dur==dur && it.randomView==randomView && (randomView || it.next==next?.label()) }==true) return
+        if(rows.firstOrNull()?.let { it.item==c && it.pos==pos && it.dur==dur && it.randomView==randomView && it.keepUntilEnd==keepUntilEnd && (randomView || it.next==next?.label()) }==true) return
         val matching=rows.filter { sameLibraryItem(it.item,c,true) }
         val hidden=matching.any { it.hidden }
         val rest=rows-matching.toSet()
         val done = pos >= dur
-        if (completedMovie(c,pos,dur) && rows.none { id(it.item)==id(c) && completedMovie(it.item,it.pos,it.dur) }) {
+        val reachedLegacyMovieThreshold = !keepUntilEnd && completedMovie(c,pos,dur) &&
+            matching.none { !it.keepUntilEnd && id(it.item)==id(c) && completedMovie(it.item,it.pos,it.dur) }
+        if (libraryKind(c)=="movie" && (done || reachedLegacyMovieThreshold)) {
             setWatched(c,true)
         }
         val now=System.currentTimeMillis()
@@ -189,7 +193,7 @@ object Library {
         if(cleared && !done && rows.size==rest.size) return
         val normal=if(randomView) matching.mapNotNull { it.sequential() }.maxByOrNull { it.ts } else null
         val list = if (cleared) rest else listOf(WatchProgress(c,pos,dur,now,hidden,randomView,
-            normal?.pos ?: 0,normal?.dur ?: 0,normal?.ts ?: 0,if(randomView) normal?.next else next?.label() ?: matching.firstOrNull()?.next)) + rest
+            normal?.pos ?: 0,normal?.dur ?: 0,normal?.ts ?: 0,if(randomView) normal?.next else next?.label() ?: matching.firstOrNull()?.next, keepUntilEnd)) + rest
         if (done || rows.filter { it.showOnHome() }.map { id(it.item) } != list.filter { it.showOnHome() }.map { id(it.item) }) progressRevision.intValue++
         val ordered=list.sortedByDescending { it.ts }
         val key=RESET+syncId("library","progress",id(c))

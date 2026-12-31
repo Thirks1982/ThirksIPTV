@@ -217,3 +217,36 @@ internal fun PlaybackRailAction(
         if (rows.isNotEmpty()) state.scrollToItem(index.coerceAtLeast(0))
     }
 }
+
+/** Observe only while a seekable VOD with IntroDB metadata is ready and visible. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable internal fun IntroDbCommands(
+    transport: PlaybackTransport,
+    segments: List<IntroDbSegment>,
+    generation: Int,
+    modifier: Modifier = Modifier,
+    onFocus: () -> Unit,
+    onSkip: (IntroDbAction) -> Unit
+) {
+    val actions by produceState(emptyList<IntroDbAction>(), transport, segments, generation) {
+        while (true) {
+            value = introDbActions(segments, transport.currentPosition, transport.duration)
+            kotlinx.coroutines.delay(150)
+        }
+    }
+    if (actions.isEmpty()) return
+    FlowRow(modifier.glass(RoundedCornerShape(10.dp), tint = Theme.base.copy(alpha = .85f)).padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        actions.forEach { action ->
+            key(action.segment) {
+                DetailCommand({ onSkip(action) }, Modifier.onFocusChanged { if (it.isFocused) onFocus() },
+                    enabled = action.target != null) {
+                    // Keep overlapping opportunities identifiable when they target the same scene.
+                    Text(if (action.label == "Skip to post-credit scene" && actions.count { it.label == action.label } > 1)
+                        "${action.label} · ${action.segment.kind.name}" else action.label,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
