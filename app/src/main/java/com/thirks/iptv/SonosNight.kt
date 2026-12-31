@@ -5,6 +5,11 @@ import android.util.Xml
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.LinkProperties
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.net.SocketException
 import android.provider.Settings
 import java.net.InetAddress
 import androidx.compose.foundation.layout.Arrangement
@@ -75,7 +80,8 @@ internal object SonosNight {
 
     fun failure(error: Throwable?) = when (error) {
         is LanBlocked -> "Android VPN lockdown blocks direct LAN."
-        is NoLocalRoute -> "No direct Wi-Fi or Ethernet route to this soundbar."
+        is NoLocalRoute -> error.message.orEmpty()
+        is SecurityException, is SocketException -> "Android denied or lost the direct LAN connection. Check VPN lockdown and Wi-Fi."
         else -> "Couldn’t verify Night Sound. Check the soundbar and LAN access."
     }
 
@@ -86,7 +92,36 @@ internal object SonosNight {
     private fun validId(id: String) = id.matches(Regex("uuid:RINCON_[0-9A-Fa-f]{12,32}"))
 
     private class LanBlocked : IOException()
-    private class NoLocalRoute : IOException()
+    private class NoLocalRoute(message: String) : IOException(message)
+
+    private fun observePhysicalLinks(manager: ConnectivityManager): Map<Network, LinkProperties> {
+        val events = LinkedBlockingQueue<Pair<Network, LinkProperties?>>(32)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                events.offer(network to linkProperties)
+            }
+            override fun onLost(network: Network) { events.offer(network to null) }
+        }
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+            .build()
+        manager.registerNetworkCallback(request, callback)
+        try {
+            val observed = mutableMapOf<Network, LinkProperties>()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
+            while (true) {
+                val remaining = deadline - System.nanoTime()
+                if (remaining <= 0L) break
+                val (network, links) = events.poll(remaining, TimeUnit.NANOSECONDS) ?: break
+                if (links == null) observed.remove(network) else observed[network] = links
+            }
+            return observed
+        } finally {
+            manager.unregisterNetworkCallback(callback)
+        }
+    }
 
     private class Connection private constructor(private val address: String, private val network: Network?) {
         companion object {
@@ -96,22 +131,34 @@ internal object SonosNight {
                 if (!directLan) return Connection(address, null)
                 if (runCatching { Settings.Secure.getInt(context.contentResolver, "always_on_vpn_lockdown", 0) == 1 }
                         .getOrDefault(false)) throw LanBlocked()
-                val manager = context.getSystemService(ConnectivityManager::class.java) ?: throw NoLocalRoute()
+                val manager = context.getSystemService(ConnectivityManager::class.java)
+                    ?: throw NoLocalRoute("Android connectivity service unavailable.")
                 val target = InetAddress.getByAddress(address.split('.').map { it.toInt().toByte() }.toByteArray())
-                val network = manager.allNetworks.mapNotNull { candidate ->
-                    val capabilities = manager.getNetworkCapabilities(candidate) ?: return@mapNotNull null
-                    if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ||
-                        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
-                        !(capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) return@mapNotNull null
-                    val prefix = manager.getLinkProperties(candidate)?.linkAddresses
-                        ?.filter { it.address.address.size == 4 && it.prefixLength > 0 }
-                        ?.filter { sameIpv4Subnet(it.address.address, target.address, it.prefixLength) }
-                        ?.maxOfOrNull { it.prefixLength } ?: return@mapNotNull null
-                    candidate to prefix
+                val snapshots = manager.allNetworks.mapNotNull { network ->
+                    val caps = manager.getNetworkCapabilities(network) ?: return@mapNotNull null
+                    if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ||
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+                        !(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) return@mapNotNull null
+                    manager.getLinkProperties(network)?.let { network to it }
+                }.toMap()
+                fun matching(networks: Map<Network, LinkProperties>) = networks.mapNotNull { (network, links) ->
+                    val prefix = links.linkAddresses.maxOfOrNull { local ->
+                        local.prefixLength.takeIf { sameIpv4Subnet(local.address.address, target.address, it) } ?: 0
+                    } ?: 0
+                    if (prefix > 0) network to prefix else null
                 }.sortedByDescending { it.second }
-                val best = network.firstOrNull() ?: throw NoLocalRoute()
-                if (network.getOrNull(1)?.second == best.second) throw NoLocalRoute()
+                // Some Fire OS builds expose the underlying link in callbacks even when
+                // the VPN hides it from the synchronous network snapshot.
+                val observed = if (matching(snapshots).size == 1) snapshots
+                    else snapshots + observePhysicalLinks(manager)
+                val candidates = matching(observed)
+                val best = candidates.firstOrNull() ?: throw NoLocalRoute(
+                    if (observed.isEmpty()) "Android did not expose a physical Wi-Fi or Ethernet link to the app."
+                    else "Android did not report a matching IPv4 subnet on a physical link."
+                )
+                if (candidates.getOrNull(1)?.second == best.second)
+                    throw NoLocalRoute("More than one local connection matches this soundbar. Use one Wi-Fi or Ethernet connection.")
                 return Connection(address, best.first)
             }
         }
