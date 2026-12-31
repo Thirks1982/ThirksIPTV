@@ -1,5 +1,13 @@
 # Approved development roadmap
 
+## Current reconciliation — 31 December 2026 · 0.24.37
+
+Unified Discovery and My Library, dynamic streaming collections, Live TV/EPG refinement and recent VOD selection changes are shipped; device acceptance remains in BACKLOG.md. Source review confirms existing Home catalogue/group pinning, rename/reorder/hide/remove, per-row sizing, Favourite Channels and backup preference fields. Do not schedule a standalone rebuild of these features. Retain residual recommendation work and device verification.
+
+Owner-approved Sports Centre priority remains daily broadcaster discovery (confirmed UK broadcasters first) and shared permitted API-derived broadcaster/artwork caching via encrypted Dropbox, ahead of visual refinement. Temporarily progress other backlog work while live football acceptance is impractical.
+
+Proposed next sequence (not new feature approval): Dropbox recovery/conflict and three-device acceptance; native 4K and Settings refinement; return to Sports Centre when practical; residual recommendations, phone companion, recording/reminders and remaining approved playback enhancements. Reproduce the reported artwork selection regression before further artwork enhancements. Paid AI automation remains gated; code hygiene remains low priority. Audit existing source before each change and preserve all physical acceptance checks. This reconciliation supersedes older priority statements below, which remain for historical context.
+
 ## Owner priority · Live TV and EPG · 0.24.35
 
 Refine the existing Continue Watching, Channels and Guide screens together with the playback picker and quality controls. Reuse the v0.24.34 worker index, local EPG batches, channel learning and protected playback path. Keep active navigation local. Device acceptance is pending. Programme reminders remain a separate item pending a working scheduling path. No recording changes.
