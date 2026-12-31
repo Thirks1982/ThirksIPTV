@@ -6,7 +6,7 @@ Unified Discovery and My Library, dynamic streaming collections, Live TV/EPG ref
 
 Owner-approved Sports Centre priority remains daily broadcaster discovery (confirmed UK broadcasters first) and shared permitted API-derived broadcaster/artwork caching via encrypted Dropbox, ahead of visual refinement. Temporarily progress other backlog work while live football acceptance is impractical.
 
-Owner decision 31 December: standalone Dropbox audit, recovery/conflict refinement and device management are low priority and deferred; retain existing sync and outstanding acceptance checks. Feature-specific shared sports caching remains approved. Proposed next sequence (not new feature approval): native 4K and Settings refinement; return to Sports Centre when practical; residual recommendations, phone companion, recording/reminders and remaining approved playback enhancements. Reproduce the reported artwork selection regression before further artwork enhancements. Paid AI automation remains gated; code hygiene remains low priority. Audit existing source before each change and preserve all physical acceptance checks. This reconciliation supersedes older priority statements below, which remain for historical context.
+Owner decision 31 December: standalone Dropbox audit, recovery/conflict refinement and device management are low priority and deferred; retain existing sync and outstanding acceptance checks. Feature-specific shared sports caching remains approved. Proposed next sequence (not new feature approval): native 4K and Settings refinement; return to Sports Centre when practical; residual recommendations, recording/reminders and remaining approved playback enhancements. Reproduce the reported artwork selection regression before further artwork enhancements. Paid AI automation remains gated; code hygiene remains low priority. Audit existing source before each change and preserve all physical acceptance checks. This reconciliation supersedes older priority statements below, which remain for historical context.
 
 ## Owner priority · Live TV and EPG · 0.24.35
 
@@ -110,7 +110,9 @@ References: D037–D043. Installed UK services, exact episode/movie targets, Pri
 
 Exit: targeted automated checks where feasible, update-only device checklist, owner feedback and documented remaining gaps.
 
-## Phase 10 — Phone companion and cross-device playback transfer
+## Phase 10 — Phone companion and cross-device playback transfer (parked indefinitely)
+
+Owner decision 31 December: super-low priority; existing separate ADB remote and Dropbox sync cover practical needs. Avoid single-connection handoff risk. No implementation without renewed owner approval.
 
 References: D075–D076. Reuse authenticated pairing; app-only remote, confirm transfer and release prior stream; recover if failed.
 
