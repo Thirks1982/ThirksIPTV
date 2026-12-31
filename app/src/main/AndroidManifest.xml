@@ -5,6 +5,7 @@
     <uses-permission android:name="com.amazon.permission.media.session.voicecommandcontrol"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
@@ -53,6 +54,14 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
             </intent-filter>
         </activity>
+        <receiver android:name=".GuideReminderReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.TIME_SET"/>
+                <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
         <service android:name=".FootballJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
         <service android:name=".LibrarySyncJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
         <service android:name=".YouTubeExpiryJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>

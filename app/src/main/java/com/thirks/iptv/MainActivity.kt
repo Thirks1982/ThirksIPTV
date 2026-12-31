@@ -179,8 +179,15 @@ class MainActivity : ComponentActivity() {
         Terminations.lifecycle(if(isFinishing) Life.Finished else Life.Stopped)
         if(!isChangingConfigurations) StartupRecovery(this).complete()
         CrashDiagnostics.event("Stop"); MovieProbe.foreground.value=false; MovieProbe.stop(); stopPlayback?.invoke(); CloudSync.exit(); VpnGuard.stop(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
+    var guideRequest by mutableStateOf(false)
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == "com.thirks.iptv.OPEN_GUIDE") guideRequest = true
+    }
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        guideRequest = intent.action == "com.thirks.iptv.OPEN_GUIDE"
+        GuideReminders.schedule(applicationContext)
         launched=true
         CrashDiagnostics.install(this)
         CrashDiagnostics.screen="Startup"
@@ -444,6 +451,10 @@ internal class AppSession(openSettings:Boolean) {
     var fourThreeVideo by mutableStateOf(false)
     var introDbGeneration by mutableIntStateOf(0)
     var completedBySkip by mutableStateOf(false)
+    var sleepDeadline by mutableLongStateOf(0L)
+    var sleepAtEnd by mutableStateOf(false)
+    var outputSession by mutableIntStateOf(0)
+    var stereoPcmOutput by mutableStateOf(false)
     val activeAspect get() = suggestedAspect ?: PlayerOptions.aspect
     var full by mutableStateOf(false)
     var resumedFrom by mutableStateOf(0L)
@@ -472,6 +483,9 @@ internal class AppSession(openSettings:Boolean) {
     var rollback by mutableStateOf<Triple<Channel,Long,EpisodePlaybackContext?>?>(null)
     var switchAudio by mutableStateOf<String?>(null)
     var switchText by mutableStateOf<String?>(null)
+    var localCaption by mutableStateOf<LocalCaption?>(null)
+    var selectExternalCaption by mutableStateOf(false)
+    var barCheck by mutableStateOf("")
     var focusDrain by mutableStateOf(false)
     var autoRetries by mutableStateOf(0)
     var recoveryNotice by mutableStateOf("")
@@ -501,9 +515,32 @@ internal class AppSession(openSettings:Boolean) {
     var mergeQuery by mutableStateOf("")
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun AppSession.Content(startupMs:Long) {
     AlertMonitor()
     val ctx=LocalContext.current; val scope=rememberCoroutineScope()
+    var enhancement by remember { mutableStateOf(AudioEnhancement.load(ctx)) }
+    var nightOverride by remember { mutableStateOf<NightOverride?>(null) }
+    var enhancementStatus by remember { mutableStateOf("Off") }
+    var audioEffectDialog by remember { mutableStateOf(false) }
+    var sleepDialog by remember { mutableStateOf(false) }
+    val effectController = remember { SessionEnhancements() }
+    val wallTime = rememberNightTime(enhancement, playing != null || audioEffectDialog)
+    val nightOn = when (enhancement.night) {
+        NightMode.Off -> false
+        NightMode.On -> true
+        NightMode.Scheduled -> nightOverride?.takeIf { wallTime.first < it.until }?.active ?: wallTime.second.active
+    }
+    LaunchedEffect(wallTime) {
+        nightOverride = nightOverride?.takeIf { wallTime.first < it.until }?.copy(until = wallTime.second.transition)
+    }
+    fun changeEnhancement(value: AudioEnhancement) {
+        if (enhancement.night != value.night || enhancement.start != value.start || enhancement.end != value.end)
+            nightOverride = null
+        enhancement = value
+        value.save(ctx)
+    }
+
     remember(ctx){PlayerOptions.init(ctx)}
     val liveQuality = remember(CloudSync.applied) { LiveQuality(ctx,usePublishedIndex=true) }
     val footballFocus = remember { FootballFocusSession(ctx) }
@@ -582,6 +619,11 @@ internal class AppSession(openSettings:Boolean) {
             .putString("live_format", "m3u8").putBoolean("exo_only_migrated", true).apply()
     }
     var audioLanguage by remember { mutableStateOf(cachePrefs.getString("audio_language","en") ?: "en") }
+    var audioFormat by remember { mutableStateOf(cachePrefs.getString("preferred_audio_format", "").orEmpty()) }
+    var subtitlePreference by remember { mutableStateOf(cachePrefs.getString("preferred_caption_language", "").orEmpty()) }
+    var showExternalCaptions by remember(playing, engine) { mutableStateOf(false) }
+    var subtitleNotice by remember(playing) { mutableStateOf("") }
+
     val fireTv=remember(ctx) { ctx.packageManager.hasSystemFeature("amazon.hardware.fire_tv") || android.os.Build.MODEL.startsWith("AFT",true) }
     var silentTest by remember { mutableStateOf(cachePrefs.getBoolean("silent_test",false)) }
     var pendingBufferChange by remember { mutableStateOf<BufferChange?>(null) }
@@ -644,8 +686,37 @@ internal class AppSession(openSettings:Boolean) {
         liveGuide(c).firstOrNull { it.start <= time && time < it.stop }
 
     DisposableEffect(player) {
+        val outputListener = object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onAudioSessionIdChanged(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, audioSessionId: Int) {
+                outputSession = audioSessionId
+            }
+            override fun onAudioTrackInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                audioTrackConfig: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) {
+                stereoPcmOutput = stereoEffectRoute(audioTrackConfig.encoding, audioTrackConfig.channelConfig,
+                    audioTrackConfig.offload, audioTrackConfig.tunneling)
+                outputSession = player.audioSessionId
+            }
+            override fun onAudioTrackReleased(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                audioTrackConfig: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) {
+                stereoPcmOutput = false
+                effectController.release()
+            }
+        }
+        player.addAnalyticsListener(outputListener)
         val listener = object : Player.Listener {
             override fun onEvents(sender:Player,events:Player.Events) {
+                if (events.contains(Player.EVENT_TRACKS_CHANGED) && selectExternalCaption && localCaption != null) {
+                    val group = sender.currentTracks.groups.firstOrNull { candidate ->
+                        candidate.type == androidx.media3.common.C.TRACK_TYPE_TEXT &&
+                            (0 until candidate.length).any { candidate.getTrackFormat(it).id == EXTERNAL_CAPTION_ID }
+                    }
+                    if (group != null) {
+                        val index = (0 until group.length).first { group.getTrackFormat(it).id == EXTERNAL_CAPTION_ID }
+                        selectExternalCaption = false
+                        sender.trackSelectionParameters = sender.trackSelectionParameters.buildUpon()
+                            .setOverrideForType(androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, index)).build()
+                    }
+                }
                 if(events.containsAny(Player.EVENT_TRACKS_CHANGED,Player.EVENT_PLAYBACK_STATE_CHANGED,
                         Player.EVENT_VIDEO_SIZE_CHANGED,Player.EVENT_RENDERED_FIRST_FRAME,Player.EVENT_MEDIA_ITEM_TRANSITION)) {
                     val size = sender.videoSize
@@ -687,7 +758,7 @@ internal class AppSession(openSettings:Boolean) {
             }
         }
         player.addListener(listener)
-        onDispose { player.removeListener(listener) }
+        onDispose { player.removeAnalyticsListener(outputListener); effectController.release(); player.removeListener(listener) }
     }
     LaunchedEffect(player, playing, playbackState, playbackError) {
         timedOut = false
@@ -696,6 +767,14 @@ internal class AppSession(openSettings:Boolean) {
     class VpnWait(val channel: Channel, val position: Long?, val autoplay:Boolean,
                   val location:String?=null, val lost:Boolean=false)
     var vpnWait by remember { mutableStateOf<VpnWait?>(null) }
+
+    val sourceAudioMime = player.audioFormat?.sampleMimeType
+    val enhancementSession = if (stereoPcmOutput && !nativeActive && playing != null &&
+        playbackError.isBlank() && vpnWait == null && sourceAudioMime in safeStereoEffectSources) outputSession else 0
+    LaunchedEffect(enhancementSession, enhancement.voice, enhancement.strength, nightOn) {
+        enhancementStatus = effectController.update(enhancementSession, enhancement.voice,
+            if (nightOn) enhancement.strength else AudioStrength.Off)
+    }
 
     fun holdForVpn(wait:VpnWait) {
         introDbGeneration++
@@ -716,6 +795,8 @@ internal class AppSession(openSettings:Boolean) {
         val c = playing ?: return
         if(vpnWait!=null) return
         introDbGeneration++
+        stereoPcmOutput = false
+        effectController.release()
         completedBySkip = false
         val mode=VpnGuard.playback(c)
         val needsVpn=protectionNeeded(mode,directAllowed)
@@ -753,7 +834,8 @@ internal class AppSession(openSettings:Boolean) {
                     requestDiagnostic="Android Native | ${c.type}"; playbackState=Player.STATE_BUFFERING; wantsPlay=autoplay
                     val onState:(Int,Boolean)->Unit={ state,active -> playbackState=state; wantsPlay=active }
                     val onError:(String)->Unit={ message -> liveQuality.finish(failed = true); playbackError=message; lastPlaybackDiagnostic=message }
-                    native.open(url,streamAgent,silentTest,switchAudio ?: audioLanguage,start,autoplay,onState,onError,switchText)
+                    native.open(url,streamAgent,silentTest,switchAudio ?: audioLanguage,start,autoplay,onState,onError,
+                        switchText ?: subtitlePreference, if (switchAudio == null) audioFormat else "")
                     return
                 }
                 redirectTrace.clear()
@@ -761,11 +843,27 @@ internal class AppSession(openSettings:Boolean) {
                 requestDiagnostic = "Format: " + (if(url.substringBefore('?').endsWith(".m3u8",true)) "HLS" else if(url.substringBefore('?').endsWith(".ts",true)) "MPEG-TS" else "Auto/other") + " | User-Agent: " + if(streamAgent.isBlank()) "Default" else "Custom"
                 requestDiagnostic += " | Client: $networkClient"
                 val upstream: androidx.media3.datasource.DataSource.Factory = if(networkClient=="okhttp") androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(okClient).setUserAgent(streamAgent.trim().ifBlank { null }) else http
-                val item=MediaItem.fromUri(url)
-                val sourceFactory=DefaultMediaSourceFactory(ctx).setDataSourceFactory(mediaHandoff.track(if(cacheEnabled && c.type!="live") PlayerMemory.cachedFactory(ctx,upstream) else upstream, ticket) {
+                val item = MediaItem.Builder().setUri(url).apply {
+                    localCaption?.let { caption ->
+                        setSubtitleConfigurations(listOf(MediaItem.SubtitleConfiguration.Builder(android.net.Uri.fromFile(caption.file))
+                            .setId(EXTERNAL_CAPTION_ID).setMimeType(caption.mime).setLanguage(caption.language.ifBlank { null })
+                            .setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT).build()))
+                    }
+                }.build()
+                val mediaFactory = mediaHandoff.track(if(cacheEnabled && c.type!="live") PlayerMemory.cachedFactory(ctx,upstream) else upstream, ticket) {
                     !protectionNeeded(VpnGuard.playback(c),directAllowed) || VpnGuard.ready()
-                })
-                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage((switchAudio ?: audioLanguage).ifBlank { null }).apply { switchText?.let { setPreferredTextLanguage(it) } }.setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,silentTest).build()
+                }
+                val sourceFactory = DefaultMediaSourceFactory(ctx).setDataSourceFactory(
+                    if (localCaption == null) mediaFactory else androidx.media3.datasource.DefaultDataSource.Factory(ctx, mediaFactory)
+                )
+                val text = switchText ?: subtitlePreference
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setPreferredAudioLanguage((switchAudio ?: audioLanguage).ifBlank { null })
+                    .setPreferredAudioMimeTypes(*(if (switchAudio == null && audioFormat.isNotBlank()) arrayOf(audioFormat) else emptyArray()))
+                    .setPreferredTextLanguage(text.takeIf { it.isNotBlank() && it != AUTO_TEXT })
+                    .clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_TEXT)
+                    .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, text.isBlank())
+                    .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,silentTest).build()
                 player.setMediaSource(sourceFactory.createMediaSource(item), start)
                 player.playWhenReady = autoplay
                 startingOnTexture = fireTv && !(focusPlayback?.texture ?: textureMode)
@@ -849,8 +947,19 @@ internal class AppSession(openSettings:Boolean) {
     }
     LaunchedEffect(playing?.url) { autoRetries = 0 }
     var showTracks by remember(playing,engine,full) { mutableStateOf(false) }
-    if(showTracks) {
-        TrackPicker(player) { showTracks=false }
+    if (showTracks) {
+        if (nativeActive) NativeTrackPicker(native.tracks, select = { track ->
+            native.select(track).also { selected ->
+                if (selected && track?.audio == true) switchAudio = track.language
+                else if (selected) switchText = track?.language ?: ""
+            }
+        }, useExo = {
+            showTracks = false
+            val position = transport.currentPosition
+            engine = "exo"
+            retryPlayback(position, wantsPlay)
+        }, close = { showTracks = false })
+        else TrackPicker(player, selectedText = { switchText = it; selectExternalCaption = false }, selectedAudio = { switchAudio = it.orEmpty() }) { showTracks = false }
     }
     val failedStreamUrl = player.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
     val failedAccount = Store.state.xtream?.takeIf { playbackForbidden && StreamUrl.matchesAccount(failedStreamUrl, it) }
@@ -988,7 +1097,15 @@ internal class AppSession(openSettings:Boolean) {
         playerChannels = true
         resetLiveNav()
     }
-    fun stopPlayback() { onSuccessfulSource=null;transitionCancelled=true;changeStream=false;rollback=null;playerChannels=false; mediaHandoff.retire(focusDrain); focusPlayback=null; startingOnTexture=false; pendingPrepare=null; liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); successfulAddon=null; SharedHttp.cancelPlayback(okClient); native.stop(); player.stop(); player.clearMediaItems(); playing=null; completedBySkip=false; introDbGeneration++; suggestedAspect=null; aspectSuggestionDismissed=false; fourThreeVideo=false; episodeContext=null; engine=preferredEngine; fallbackReason=null; full=false; playbackForbidden=false; playbackError=""; timedOut=false; resetLiveNav() }
+    fun stopPlayback() { localCaption?.file?.delete(); localCaption=null; selectExternalCaption=false; barCheck=""; sleepDeadline=0L; sleepAtEnd=false; stereoPcmOutput=false; effectController.release(); onSuccessfulSource=null;transitionCancelled=true;changeStream=false;rollback=null;playerChannels=false; mediaHandoff.retire(focusDrain); focusPlayback=null; startingOnTexture=false; pendingPrepare=null; liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); successfulAddon=null; SharedHttp.cancelPlayback(okClient); native.stop(); player.stop(); player.clearMediaItems(); playing=null; completedBySkip=false; introDbGeneration++; suggestedAspect=null; aspectSuggestionDismissed=false; fourThreeVideo=false; episodeContext=null; engine=preferredEngine; fallbackReason=null; full=false; playbackForbidden=false; playbackError=""; timedOut=false; resetLiveNav() }
+    val sleepStop by rememberUpdatedState(newValue = { stopPlayback() })
+    LaunchedEffect(sleepDeadline) {
+        val deadline = sleepDeadline
+        if (deadline > 0) {
+            delay((deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0))
+            if (sleepDeadline == deadline) sleepStop()
+        }
+    }
     val latestSave by rememberUpdatedState(newValue={ savePosNow() })
     LaunchedEffect(wantsPlay,playbackState) {
         if(!wantsPlay || playbackState==Player.STATE_ENDED) latestSave()
@@ -1056,6 +1173,12 @@ internal class AppSession(openSettings:Boolean) {
         if(c.type=="live" && playing?.let { liveQuality.sameSource(it,c) }==true &&
             playbackState in listOf(Player.STATE_READY,Player.STATE_BUFFERING) && playbackError.isEmpty()) { full=true;return }
         if(c.type!="live") playerChannels=false
+        if (playing != c) {
+            localCaption?.file?.delete()
+            localCaption = null
+            selectExternalCaption = false
+            barCheck = ""
+        }
         changeStream=false
         transitionCancelled=false
         if(!switching) {
@@ -1067,6 +1190,7 @@ internal class AppSession(openSettings:Boolean) {
         homeMatch=null
         savePosNow()
         successfulAddon=null
+        if (playing?.let { !sameLibraryItem(it, c, true) } == true) sleepAtEnd = false
         episodeContext=nextContext
         onSuccessfulSource=if(nextContext?.filters?.remember==true && nextContext.details!=null)
             ({rememberSource(ctx,nextContext.details.group,playbackKey(c))}) else null
@@ -1223,6 +1347,10 @@ internal class AppSession(openSettings:Boolean) {
     val libraryBrowse=remember { LibraryNavigation() }
     val releases = rememberReleases(startup.firstFrame && !startup.loadingCatalogue && MovieProbe.foreground.value && playing==null && trailerKey==null && !full, tab=="Settings")
     LaunchedEffect(playbackState) {
+        if (playbackState == Player.STATE_ENDED && sleepAtEnd) {
+            stopPlayback()
+            return@LaunchedEffect
+        }
         if(playbackState==Player.STATE_ENDED) savePosNow()
         if (playbackState==Player.STATE_ENDED) playing?.takeIf { it.type=="movie" }?.let { Library.setWatched(it,true) }
     }
@@ -1291,6 +1419,19 @@ internal class AppSession(openSettings:Boolean) {
         else if (tab == "Manage Groups") tab = groupReturn else tab = "Home"
     }
     var guideMode by remember { mutableStateOf(isTelevision(ctx)) }
+    val requestedGuide = owner?.guideRequest == true
+    LaunchedEffect(requestedGuide, playing) {
+        if (requestedGuide && playing == null && owner != null) {
+            owner.guideRequest = false
+            catalogue.detail = null
+            movieDetails = null
+            episodes = null
+            tab = "Live TV"
+            liveRecent = false
+            guideMode = true
+        }
+    }
+
     var watch by remember(CloudSync.applied) { mutableStateOf(Library.watch()) }
     val account = Store.state.xtream
     var acct by remember(account) { mutableStateOf<Map<String, String>?>(null) }
@@ -1710,11 +1851,41 @@ internal class AppSession(openSettings:Boolean) {
     PlaybackVoiceControls()
 
     val endedEpisode = playing?.takeIf {
-        playbackState==Player.STATE_ENDED && playbackError.isBlank() && !timedOut &&
+        !sleepAtEnd && playbackState==Player.STATE_ENDED && playbackError.isBlank() && !timedOut &&
             (it.type=="episode" || it.type=="addon" && it.streamId.startsWith("series:"))
     }
     val activeVod=playing?.takeIf { it.type in listOf("movie","episode","addon") }
     val introTitle = activeVod?.let(::introDbIdentity)
+    val captionKey = introTitle?.key()
+    if (showExternalCaptions && captionKey != null && !nativeActive) {
+        val expected = playing
+        ExternalCaptionPicker(
+            captionKey.episode?.let { "${captionKey.imdb}:${it.season}:${it.episode}" } ?: captionKey.imdb,
+            if (captionKey.episode == null) "movie" else "series",
+            close = { showExternalCaptions = false }
+        ) { link ->
+            val generation = introDbGeneration
+            showExternalCaptions = false
+            subtitleNotice = "Loading subtitles…"
+            scope.launch {
+                val result = downloadCaption(ctx.cacheDir, link)
+                if (playing != expected || generation != introDbGeneration) {
+                    result?.file?.delete()
+                    return@launch
+                }
+                if (result == null) {
+                    subtitleNotice = "Subtitle unavailable or unsupported. Choose a UTF-8 SRT or WebVTT subtitle."
+                    return@launch
+                }
+                localCaption?.file?.delete()
+                localCaption = result
+                selectExternalCaption = true
+                switchText = result.language.ifBlank { AUTO_TEXT }
+                subtitleNotice = ""
+                retryPlayback(transport.currentPosition, wantsPlay)
+            }
+        }
+    }
     val introReady = introTitle != null && playbackState == Player.STATE_READY && vpnWait == null &&
         playbackError.isBlank() && !timedOut && !playbackForbidden
     val introSegments by key(introTitle, introReady, introDbGeneration) {
@@ -1746,7 +1917,8 @@ internal class AppSession(openSettings:Boolean) {
                     stremioOpen = stremioChannel(StMeta(id, "movie", completed.catalogueTitle ?: completed.name))
                 }
             }
-        } else {
+        } else if (sleepAtEnd) stopPlayback()
+        else {
             mediaHandoff.retire(true)
             pendingPrepare = null
             startingOnTexture = false
@@ -1781,7 +1953,7 @@ internal class AppSession(openSettings:Boolean) {
             val pos=replacementPosition(transport.currentPosition,rollback?.second,playbackError.isNotBlank() || timedOut)
             rollback=Triple(current,pos,session)
             switchAudio=if(nativeActive) native.tracks.firstOrNull { it.audio && it.selected }?.language else player.audioFormat?.language
-            switchText=if(nativeActive) native.tracks.firstOrNull { !it.audio && it.selected }?.language
+            switchText=if (switchText == "") "" else if(nativeActive) native.tracks.firstOrNull { !it.audio && it.selected }?.language
                 else player.currentTracks.groups.firstNotNullOfOrNull { group ->
                     if(group.type!=androidx.media3.common.C.TRACK_TYPE_TEXT) null
                     else (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let { group.getTrackFormat(it).language }
@@ -1825,6 +1997,23 @@ internal class AppSession(openSettings:Boolean) {
             )
             LaunchedEffect(Unit) { withFrameNanos { }; runCatching { cancelFocus.requestFocus() } }
         }
+        if (audioEffectDialog) AudioEnhancementDialog(enhancement, enhancementStatus, nightOn,
+            close = { audioEffectDialog = false }, change = ::changeEnhancement,
+            overrideNight = { nightOverride = NightOverride(it, wallTime.second.transition) })
+        if (sleepDialog && playing != null) {
+            val remaining = (sleepDeadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0)
+            val label = when {
+                sleepAtEnd -> "End of current item"
+                remaining > 0 -> "${(remaining + 59_999) / 60_000} min remaining"
+                else -> "Off"
+            }
+            SleepTimerDialog(label, activeVod != null, { sleepDialog = false }) { minutes ->
+                sleepAtEnd = minutes == null
+                sleepDeadline = if (minutes == null || minutes == 0) 0L else
+                    android.os.SystemClock.elapsedRealtime() + minutes * 60_000L
+                sleepDialog = false
+            }
+        }
         if (playbackMenu && playing!=null && !full) {
             val initial = remember { FocusRequester() }
             AlertDialog(
@@ -1854,6 +2043,25 @@ internal class AppSession(openSettings:Boolean) {
                 minimise={playbackMenu=false;full=false;resetLiveNav()},
                 playback={
                     PlaybackRailAction("Aspect",activeAspect.label) { playerAspect() }
+                    if (live && !nativeActive && !fourThreeVideo && activeAspect == AspectMode.Fit && playbackState == Player.STATE_READY &&
+                        player.videoFormat?.drmInitData == null) {
+                        PlaybackRailAction("Check for black side bars") {
+                            val surface = activeView[0]?.videoSurfaceView ?: return@PlaybackRailAction
+                            val generation = introDbGeneration
+                            barCheck = "Checking…"
+                            scope.launch {
+                                val found = detectEmbeddedSideBars(surface)
+                                if (playing == c && generation == introDbGeneration)
+                                    barCheck = if (found) "Black side bars detected" else "No reliable side bars detected"
+                            }
+                        }
+                        if (barCheck.isNotBlank()) Text(barCheck, style = MaterialTheme.typography.labelSmall)
+                        if (barCheck == "Black side bars detected") {
+                            PlaybackRailAction("Crop to fill") { suggestedAspect = AspectMode.CropBars; barCheck = "" }
+                            PlaybackRailAction("Stretch to fill") { suggestedAspect = AspectMode.WideBars; barCheck = "" }
+                            PlaybackRailAction("Dismiss") { barCheck = "" }
+                        }
+                    }
                     if (!nativeActive) PlaybackRailAction("Video surface",surfaceLabel) { changeSurface(!useTexture) }
                     if (live) {
                         PlaybackRailAction("Quality") { playbackMenu=false;liveMenu=LiveChannelMenu(c,LiveChannelPage.Quality,full) }
@@ -1862,6 +2070,17 @@ internal class AppSession(openSettings:Boolean) {
                             style=MaterialTheme.typography.labelSmall,color=Color.LightGray)
                     }
                     PlaybackRailAction("Audio / CC") { playbackMenu=false;showTracks=true }
+                    if (captionKey != null && !nativeActive && Addons.saved().isNotEmpty()) {
+                        PlaybackRailAction("Find external subtitles") { playbackMenu = false; showExternalCaptions = true }
+                    }
+                    if (subtitleNotice.isNotBlank()) Text(subtitleNotice, style = MaterialTheme.typography.labelSmall)
+                    PlaybackRailAction("Audio enhancement", enhancementStatus) { playbackMenu = false; audioEffectDialog = true }
+                    val sleepLabel = when {
+                        sleepAtEnd -> "End of current item"
+                        sleepDeadline > 0 -> "On"
+                        else -> "Off"
+                    }
+                    PlaybackRailAction("Sleep timer", sleepLabel) { playbackMenu = false; sleepDialog = true }
                     PlaybackRailAction("AV info") { playbackMenu=false;playerDiagnostics=true }
                     PlaybackRailAction("Retry") { playbackMenu=false;playerRetry() }
                     if (!live && canVoiceSeek) PlaybackRailAction("Start over") {
@@ -1942,7 +2161,7 @@ internal class AppSession(openSettings:Boolean) {
         var programme by remember(playing) { mutableStateOf<Pair<Channel,Prog>?>(null) }
         programme?.let { (c,p) -> ProgrammeInfo(c,p,System.currentTimeMillis(),{programme=null},{programme=null},watchLabel="Return to live") }
         var terminalSkip by remember(introDbGeneration) { mutableStateOf<IntroDbAction?>(null) }
-        val dialogOpen=terminalSkip!=null || programme!=null || changeStream || playbackMenu || playerDiagnostics || playerChannels || locations || showTracks || liveMenu!=null || focusSetup || focusWatch!=null || focusLink!=null || vpnWait!=null
+        val dialogOpen=terminalSkip!=null || showExternalCaptions || audioEffectDialog || sleepDialog || programme!=null || changeStream || playbackMenu || playerDiagnostics || playerChannels || locations || showTracks || liveMenu!=null || focusSetup || focusWatch!=null || focusLink!=null || vpnWait!=null
         var focusLabel by remember { mutableStateOf("") }
         var lastControl by remember { mutableStateOf(lastPlayerControl) }
         val iconFocus=remember { mutableMapOf<String,FocusRequester>() }
@@ -2352,7 +2571,26 @@ internal class AppSession(openSettings:Boolean) {
                     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                         listOf("en" to "English","" to "Automatic","it" to "Italian","fr" to "French","de" to "German","es" to "Spanish","pt" to "Portuguese","hi" to "Hindi","ar" to "Arabic").forEach { (code,label) -> SettingsChip(selected=audioLanguage==code,onClick={audioLanguage=code;cachePrefs.edit().putString("audio_language",code).apply();player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO).setPreferredAudioLanguage(code.ifBlank { null }).build()},label={Text(label)}) }
                     }
-                    Text("Prefers the selected language when a matching audio track is available. You can still choose a different track during playback.",color=muted)
+                    Text("Preferred audio format", style = MaterialTheme.typography.titleMedium, color = blue)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        audioFormatsForPreference.forEach { (mime, label) ->
+                            SettingsChip(selected = audioFormat == mime, onClick = {
+                                audioFormat = mime
+                                cachePrefs.edit().putString("preferred_audio_format", mime).apply()
+                            }) { Text(label) }
+                        }
+                    }
+                    Text("Subtitles by default", style = MaterialTheme.typography.titleMedium, color = blue)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("" to "Off", AUTO_TEXT to "Automatic", "en" to "English", "fr" to "French",
+                            "de" to "German", "es" to "Spanish", "it" to "Italian", "pt" to "Portuguese",
+                            "hi" to "Hindi", "ar" to "Arabic").forEach { (code, label) ->
+                            SettingsChip(selected = subtitlePreference == code, onClick = {
+                                subtitlePreference = code
+                                cachePrefs.edit().putString("preferred_caption_language", code).apply()
+                            }) { Text(label) }
+                        }
+                    }
                     QualitySettings()
                     ScanningSettings()
                     var autoNext by remember { mutableStateOf(cachePrefs.getBoolean("vod_autoplay",true)) }
@@ -3222,7 +3460,7 @@ private class NativePlayback(private val context: android.content.Context,privat
     }
     override fun play() { if(!desired) toggle() }
     override fun pause() { if(desired) toggle() }
-    fun open(url:String,agent:String,silent:Boolean,language:String,start:Long,autoplay:Boolean,onState:(Int,Boolean)->Unit,onError:(String)->Unit,textLanguage:String?=null) {
+    fun open(url:String,agent:String,silent:Boolean,language:String,start:Long,autoplay:Boolean,onState:(Int,Boolean)->Unit,onError:(String)->Unit,textLanguage:String="",preferredFormat:String="") {
         stop()
         val p=android.media.MediaPlayer()
         media=p; desired=autoplay; state=onState;buffering=true
@@ -3256,8 +3494,11 @@ private class NativePlayback(private val context: android.content.Context,privat
                     size(p.videoWidth,p.videoHeight)
                     refreshTracks(p)
                     if(audioRejected) recoverNativeTrack()
-                    else preferredSound(tracks,language)?.takeUnless { it.selected }?.let { select(it) }
-                    if(textLanguage!=null) tracks.firstOrNull { !it.audio && it.readable && it.language==textLanguage }?.let { select(it) }
+                    else preferredSound(tracks,language,preferredFormat)?.takeUnless { it.selected }?.let { select(it) }
+                    val text = tracks.firstOrNull {
+                        !it.audio && it.readable && (it.language.equals(textLanguage, true) || textLanguage == AUTO_TEXT && it.selected)
+                    }.takeIf { textLanguage.isNotBlank() }
+                    select(text)
                     nextAudioCheck=nowMs()+1500L
                     if(start>0 && start<duration) {
                         startup.seeking(nowMs())

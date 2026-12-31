@@ -33,6 +33,8 @@ import kotlinx.coroutines.launch
     guideTarget: String? = null, onGuideTargetReached: () -> Unit = {}, showPreview: Boolean = true,
     position:GuidePosition=remember { GuidePosition() }, catchUp:((Channel,Prog)->Unit)?=null
 ){
+    var reminders by remember { mutableStateOf(false) }
+    if (reminders) GuideReminderList { reminders = false }
     var query by position::query
     var offset by position::offset
     var now by remember{mutableStateOf(System.currentTimeMillis())}
@@ -113,6 +115,7 @@ import kotlinx.coroutines.launch
         }
         Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
             groupCommand()
+            DetailCommand({ reminders = true }) { Text("Reminders") }
             if(tv && showPreview) {
                 TvCommand(onClick={offset=guideOffset(offset-24)}) { Text("‹ Day") }
                 TvCommand(onClick={offset=guideOffset(offset+24)}) { Text("Day ›") }
@@ -202,6 +205,14 @@ import kotlinx.coroutines.launch
 
 @Composable internal fun ProgrammeInfo(c:Channel,p:Prog,now:Long,close:()->Unit,watch:()->Unit,
                                      archive:(()->Unit)?=null,watchLabel:String="Watch channel") {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var editReminder by remember(c, p) { mutableStateOf(false) }
+    val reminder = GuideReminder.of(c, p, GuideReminders.lead(context))
+    val saved = remember(reminder.id, GuideReminders.revision.intValue) { GuideReminders.list(context).firstOrNull { it.id == reminder.id } }
+    if (editReminder) {
+        GuideReminderEditor(saved ?: reminder, saved != null) { editReminder = false }
+        return
+    }
     val date=remember { SimpleDateFormat("EEE d MMM · HH:mm",Locale.UK) }
     val time=remember { SimpleDateFormat("HH:mm",Locale.UK) }
     AlertDialog(onDismissRequest=close,containerColor=Theme.panel.copy(alpha=1f),
@@ -215,6 +226,9 @@ import kotlinx.coroutines.launch
                     Text("${(p.stop-now+59999)/60000} min left",style=MaterialTheme.typography.bodySmall)
                 }
                 Text(p.desc.ifBlank { "No description available" })
+                if (p.start > now || saved != null) DetailCommand({ editReminder = true }) {
+                    Text(if (saved == null) "Set reminder" else "Edit reminder")
+                }
             }
         },
         confirmButton={DetailCommand(archive ?: watch) { Text(if(archive!=null) "Watch catch-up" else watchLabel) }},

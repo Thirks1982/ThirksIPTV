@@ -229,6 +229,19 @@ object Stremio {
     internal fun streamsFrom(addon:StAddon,type:String,id:String):List<StSource> =
         sources(addon,fetch(base(addon.url)+"stream/${enc(type)}/${enc(id)}.json"))
 
+    internal fun captionLinks(type: String, id: String): List<CaptionLink> = Addons.saved().take(6).flatMap { url ->
+        if (Thread.currentThread().isInterrupted) return emptyList()
+        runCatching {
+            val addon = load(url)
+            if (!supports(addon, "subtitles", type, id)) return@runCatching emptyList()
+            val response = captionRequest(base(addon.url) + "subtitles/${enc(type)}/${enc(id)}.json", 128 * 1024)
+            Addons.rows(JsonParser.parseString(response).asJsonObject, "subtitles").take(100).mapNotNull { row ->
+                val link = Addons.str(row, "url")
+                if (!safeCaptionUrl(link)) null else CaptionLink(addon.name.take(80), Addons.str(row, "lang").take(24), link)
+            }
+        }.getOrDefault(emptyList())
+    }
+
     /** Asks every stream add-on that handles this id, in parallel. Returns the sources and how many add-ons were asked. */
     suspend fun streams(type: String, id: String, addons: List<StAddon>): Pair<List<StSource>, Int> {
         val targets = addons.filter { supports(it, "stream", type, id) }

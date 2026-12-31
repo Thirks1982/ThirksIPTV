@@ -20,7 +20,8 @@ import java.util.Locale
 private data class TrackChoice(val label: String, val selected: Boolean, val pick: () -> Unit)
 
 /** Subtitle and audio track chooser for whatever is playing. Uses the tracks the stream itself carries. */
-@Composable fun TrackPicker(player: ExoPlayer, onDismiss: () -> Unit) {
+@Composable fun TrackPicker(player: ExoPlayer, selectedText: (String) -> Unit = {},
+    selectedAudio: (String?) -> Unit = {}, onDismiss: () -> Unit) {
     var rev by remember { mutableStateOf(0) }
     DisposableEffect(player) {
         val watcher=object:Player.Listener {
@@ -41,7 +42,8 @@ private data class TrackChoice(val label: String, val selected: Boolean, val pic
         val b = player.trackSelectionParameters.buildUpon()
         if (g == null) b.setTrackTypeDisabled(type, true) else b.setTrackTypeDisabled(type, false).setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
         player.trackSelectionParameters = b.build()
-
+        if (type == C.TRACK_TYPE_TEXT) selectedText(if (g == null) "" else g.getTrackFormat(i).language ?: AUTO_TEXT)
+        if (type == C.TRACK_TYPE_AUDIO && g != null) selectedAudio(g.getTrackFormat(i).language)
     }
     val groups = remember(player,rev) { player.currentTracks.groups.toList() }
     val textOff = remember(player,rev) { C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes }

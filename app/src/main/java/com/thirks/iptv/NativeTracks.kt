@@ -22,14 +22,17 @@ internal data class NativeTrack(val index:Int, val type:Int, val language:String
         if(atmosSource(mime)) "Dolby Atmos" else mime?.substringAfter('/')?.uppercase(Locale.ROOT)).joinToString(" · ")
 }
 
-internal fun preferredSound(tracks:List<NativeTrack>, language:String):NativeTrack? {
+internal fun preferredSound(tracks:List<NativeTrack>, language:String, format:String=""):NativeTrack? {
     val audio=tracks.filter { it.audio }
     val current=audio.firstOrNull { it.selected }
     val matches=audio.filter {
         language.isNotBlank() && (it.language.substringBefore('-').equals(language,true) ||
             runCatching { Locale.forLanguageTag(language).isO3Language.equals(it.language,true) }.getOrDefault(false))
     }
-    return matches.firstOrNull { it.selected } ?: matches.firstOrNull() ?: current ?: audio.firstOrNull()
+    val candidates = matches.ifEmpty { audio }
+    val preferredFormat = candidates.filter { format.isNotBlank() && it.mime == format }
+    return preferredFormat.firstOrNull { it.selected } ?: preferredFormat.firstOrNull()
+        ?: candidates.firstOrNull { it.selected } ?: candidates.firstOrNull() ?: current
 }
 
 internal fun MediaPlayer.nativeTracks():List<NativeTrack> {
