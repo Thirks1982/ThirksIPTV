@@ -4,6 +4,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class LauncherDiscoveryTest {
+    @Test fun cachedImagesAlwaysStartAtFullSizeAndScaleToFit() {
+        assertEquals(1, launcherImageSample(1280, 720, 1280))
+        assertEquals(2, launcherImageSample(342, 513, 360))
+        assertEquals(2, launcherImageSample(780, 439, 480))
+        assertEquals(4, launcherImageSample(1280, 720, 480))
+        assertEquals(1, launcherImageSample(-1, -1, 480))
+    }
     @Test fun resumeImagesPreferHomeSizeThenFallbackWithoutDuplicateKeys() {
         val base = "https://image.tmdb.org/t/p/"
         val wide = base + "w1280/art.jpg"

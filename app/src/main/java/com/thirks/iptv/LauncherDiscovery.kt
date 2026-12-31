@@ -191,7 +191,7 @@ internal object LauncherDiscovery {
                 inJustDecodeBounds = true
                 android.graphics.BitmapFactory.decodeFile(it.data.toFile().path, this)
                 inJustDecodeBounds = false
-                while (maxOf(outWidth, outHeight) / inSampleSize > maxSide) inSampleSize *= 2
+                inSampleSize = launcherImageSample(outWidth, outHeight, maxSide)
             }
             android.graphics.BitmapFactory.decodeFile(it.data.toFile().path, options)
         } ?: return result
@@ -217,4 +217,13 @@ class LauncherDiscoveryProvider : ContentProvider() {
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
+}
+
+// BitmapFactory accepts zero as an unset sample size, but it cannot be a divisor.
+internal fun launcherImageSample(width: Int, height: Int, maxSide: Int): Int {
+    require(maxSide > 0)
+    var sample = 1
+    val longest = maxOf(width, height)
+    while (longest > maxSide.toLong() * sample) sample *= 2
+    return sample
 }
