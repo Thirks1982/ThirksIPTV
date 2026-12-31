@@ -2377,7 +2377,9 @@ internal class AppSession(openSettings:Boolean) {
             }
         }
     }
-    if(full) { FullScreenPlayer(); return }
+    // Give each layout its own slots when returning from fullscreen playback.
+    if (full) key("fullscreen-playback") { FullScreenPlayer() }
+    else key("app-navigation") {
     CompositionLocalProvider(LocalYouTube provides youtube) {
     BoxWithConstraints(Modifier.fillMaxSize().glassBackdrop().onPreviewKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && playing != null && !isTelevision(ctx)) { full = !full; true } else if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && isTelevision(ctx)) { more=!more;true } else false }) {
         val tvLayout=isTelevision(ctx)
@@ -3149,6 +3151,7 @@ internal class AppSession(openSettings:Boolean) {
         else if(wide && !full && more) WideNavigation(tabs,tab,::select) { more=it }
         }
         }
+    }
     }
 }
 
