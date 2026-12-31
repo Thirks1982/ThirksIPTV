@@ -121,13 +121,11 @@ class MainActivity : ComponentActivity() {
     private companion object { var launched=false; @Volatile var imageLoader:coil.ImageLoader?=null }
     private fun configureArtwork() {
         if(imageLoader!=null) return
-        val diskMiB=getSharedPreferences("storage_limits",0).getInt("image_mb",250).coerceIn(100,1000)
         val loader=coil.ImageLoader.Builder(applicationContext)
             .bitmapFactoryMaxParallelism(DeviceMemory.budget.workers.coerceAtMost(2))
             .memoryCache { coil.memory.MemoryCache.Builder(applicationContext)
                 .maxSizeBytes(DeviceMemory.budget.artMiB*1024*1024).build() }
-            .diskCache { coil.disk.DiskCache.Builder().directory(java.io.File(cacheDir,"image_cache"))
-                .maxSizeBytes(diskMiB.toLong()*1024*1024).build() }.build()
+            .diskCache { SharedArtwork.disk(applicationContext) }.build()
         imageLoader=loader
         coil.Coil.setImageLoader(loader)
     }

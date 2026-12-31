@@ -22,9 +22,19 @@ class LauncherDiscoveryTest {
     }
 
     @Test fun capsEachRowIndependently() {
-        val entries = (1..9).map { HubEntry(HubTitle("movie/$it", "Title $it", "", "", "", "", 0.0)) }
+        val entries = (1..15).map { HubEntry(HubTitle("movie/$it", "Title $it", "", "", "", "", 0.0)) }
         val rows = mapOf(HubRow.Movies to entries, HubRow.Films to entries)
-        assertEquals(mapOf("new" to 6, "trending" to 6),
+        assertEquals(mapOf("new" to 12, "trending" to 12),
             launcherCards(rows.keys.toList(), rows).groupingBy { it.row }.eachCount())
+    }
+
+    @Test fun mixesMovieAndSeriesRowsAndKeepsArtwork() {
+        val movies = (1..15).map { HubEntry(HubTitle("movie/$it", "Film", "", "poster", "art", "", 0.0)) }
+        val series = HubEntry(HubTitle("tv/6", "Series", "", "", "", "", 0.0))
+        val rows = mapOf(HubRow.PopularMovies to movies, HubRow.PopularShows to listOf(series))
+        val cards = launcherCards(rows.keys.toList(), rows)
+        assertEquals("popular", cards.first().row)
+        assertEquals("art", cards.first().art.backdrop)
+        assertEquals("tv/6", cards[1].id)
     }
 }
