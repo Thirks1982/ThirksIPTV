@@ -43,6 +43,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
@@ -438,6 +439,10 @@ internal class AppSession(openSettings:Boolean) {
     var busy by mutableStateOf(false)
     var homeMatch by mutableStateOf<SportEvent?>(null)
     var playing by mutableStateOf<Channel?>(null)
+    var suggestedAspect by mutableStateOf<AspectMode?>(null)
+    var aspectSuggestionDismissed by mutableStateOf(false)
+    var fourThreeVideo by mutableStateOf(false)
+    val activeAspect get() = suggestedAspect ?: PlayerOptions.aspect
     var full by mutableStateOf(false)
     var resumedFrom by mutableStateOf(0L)
     var episodes by mutableStateOf<List<Channel>?>(null)
@@ -641,6 +646,8 @@ internal class AppSession(openSettings:Boolean) {
             override fun onEvents(sender:Player,events:Player.Events) {
                 if(events.containsAny(Player.EVENT_TRACKS_CHANGED,Player.EVENT_PLAYBACK_STATE_CHANGED,
                         Player.EVENT_VIDEO_SIZE_CHANGED,Player.EVENT_RENDERED_FIRST_FRAME,Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                    val size = sender.videoSize
+                    fourThreeVideo = isFourThreeVideo(size.width, size.height, size.pixelWidthHeightRatio, size.unappliedRotationDegrees)
                     audioFormats=sender.currentTracks.groups.filter { it.type==androidx.media3.common.C.TRACK_TYPE_AUDIO }
                         .flatMap { group -> (0 until group.length).mapNotNull { group.getTrackFormat(it).sampleMimeType } }.distinct()
                     avBadges=if(player.playbackState==Player.STATE_READY) StreamStats.badges(player) else emptyList()
@@ -825,7 +832,7 @@ internal class AppSession(openSettings:Boolean) {
                 }
             }, modifier = Modifier.fillMaxSize(), update = {
                 attachView(it)
-                if (aspect) PlayerOptions.applyAspect(it)
+                if (aspect) PlayerOptions.applyAspect(it, suggestedAspect ?: PlayerOptions.aspect)
                 prepareOnOutput(it, generation)
             }, onRelease = { detachView(it) })
         }
@@ -969,7 +976,7 @@ internal class AppSession(openSettings:Boolean) {
         playerChannels = true
         resetLiveNav()
     }
-    fun stopPlayback() { onSuccessfulSource=null;transitionCancelled=true;changeStream=false;rollback=null;playerChannels=false; mediaHandoff.retire(focusDrain); focusPlayback=null; startingOnTexture=false; pendingPrepare=null; liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); successfulAddon=null; SharedHttp.cancelPlayback(okClient); native.stop(); player.stop(); player.clearMediaItems(); playing=null; episodeContext=null; engine=preferredEngine; fallbackReason=null; full=false; playbackForbidden=false; playbackError=""; timedOut=false; resetLiveNav() }
+    fun stopPlayback() { onSuccessfulSource=null;transitionCancelled=true;changeStream=false;rollback=null;playerChannels=false; mediaHandoff.retire(focusDrain); focusPlayback=null; startingOnTexture=false; pendingPrepare=null; liveQuality.finish(); vpnWait=null; locations=false; directAllowed=false; homeMatch=null; savePosNow(); successfulAddon=null; SharedHttp.cancelPlayback(okClient); native.stop(); player.stop(); player.clearMediaItems(); playing=null; suggestedAspect=null; aspectSuggestionDismissed=false; fourThreeVideo=false; episodeContext=null; engine=preferredEngine; fallbackReason=null; full=false; playbackForbidden=false; playbackError=""; timedOut=false; resetLiveNav() }
     val latestSave by rememberUpdatedState(newValue={ savePosNow() })
     LaunchedEffect(wantsPlay,playbackState) {
         if(!wantsPlay || playbackState==Player.STATE_ENDED) latestSave()
@@ -1060,6 +1067,11 @@ internal class AppSession(openSettings:Boolean) {
         allowRecovery=true
         vpnWait=null
         directAllowed=false
+        if (playing != c) {
+            suggestedAspect = null
+            aspectSuggestionDismissed = false
+        }
+        fourThreeVideo = false
         playing=c
         playbackState=Player.STATE_IDLE
         retryPlayback(position ?: if(startOver) 0L else null)
@@ -1642,8 +1654,11 @@ internal class AppSession(openSettings:Boolean) {
     }
     val hasPlayerDetails=embedded!=null || playing?.type=="addon" && addonOrigin!=null || playing?.type=="movie" || playing?.type=="episode" && episodes!=null
     fun playerAspect() {
-        PlayerOptions.cycleAspect()
-        if(!nativeActive) activeView[0]?.let{PlayerOptions.applyAspect(it)}
+        val next = activeAspect.next()
+        suggestedAspect = null
+        aspectSuggestionDismissed = true
+        PlayerOptions.saveAspect(next)
+        if(!nativeActive) activeView[0]?.let { PlayerOptions.applyAspect(it, next) }
     }
     fun playerRetry() {
         autoRetries=0; recoveryNotice=""
@@ -1782,7 +1797,7 @@ internal class AppSession(openSettings:Boolean) {
                 close={playbackMenu=false},
                 minimise={playbackMenu=false;full=false;resetLiveNav()},
                 playback={
-                    PlaybackRailAction("Aspect",PlayerOptions.aspect.label) { playerAspect() }
+                    PlaybackRailAction("Aspect",activeAspect.label) { playerAspect() }
                     if (!nativeActive) PlaybackRailAction("Video surface",surfaceLabel) { changeSurface(!useTexture) }
                     if (live) {
                         PlaybackRailAction("Quality") { playbackMenu=false;liveMenu=LiveChannelMenu(c,LiveChannelPage.Quality,full) }
@@ -1936,10 +1951,11 @@ internal class AppSession(openSettings:Boolean) {
             if (voiceSeekNote.isNotEmpty() || seekNote.isNotEmpty()) Text(voiceSeekNote.ifBlank{seekNote}, color=Color.White, style=MaterialTheme.typography.headlineSmall, modifier=Modifier.align(Alignment.Center).background(Color(0x99000000), RoundedCornerShape(12.dp)).padding(horizontal=18.dp, vertical=10.dp))
             val showOverlay=!playbackMenu && (controls || playbackError.isNotEmpty() || timedOut)
             val minimal=PlayerOptions.minimalControls
-            if(showOverlay) {
-                val mediaTitle=remember(playing,episodeContext) {
-                    playing?.let { playbackTitle(it,episodeContext) }.orEmpty()
-                }
+            val minimalVod = minimal && playing?.type in listOf("movie", "episode", "addon")
+            val mediaTitle = remember(playing, episodeContext) {
+                playing?.let { playbackTitle(it, episodeContext) }.orEmpty()
+            }
+            if(showOverlay && !minimalVod) {
                 Row(Modifier.align(Alignment.TopCenter).fillMaxWidth(if(compactPlayer) .78f else .74f).padding(12.dp)
                     .glass(RoundedCornerShape(10.dp),tint=Theme.base.copy(alpha=.88f)).padding(horizontal=9.dp,vertical=5.dp),
                     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -1956,7 +1972,8 @@ internal class AppSession(openSettings:Boolean) {
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .padding(horizontal=if(compactPlayer) 12.dp else 8.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                 FocusPlayerBanner()
-                if(showOverlay) Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(12.dp),tint=Theme.base.copy(alpha=.90f))
+                if(showOverlay) Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(12.dp),
+                    tint=Theme.base.copy(alpha=if (minimalVod && playbackError.isBlank() && !timedOut) .76f else .90f))
                     .padding(horizontal=8.dp,vertical=5.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                     PlaybackStatus()
                     if(episodeContext?.shuffled!=null) DetailCommand({episodeContext=episodeContext?.copy(shuffled=null)},selected=true) {
@@ -1980,7 +1997,34 @@ internal class AppSession(openSettings:Boolean) {
                             style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
                         if(currentShow!=null) LinearProgressIndicator(progress={guideFraction(currentShow,liveTime)},modifier=Modifier.fillMaxWidth().height(2.dp),color=Theme.accent)
                     }
-                    if(!live) SeekBar(transport,seekableNow,false,seekFocus,{barFocused=it;if(it)focusLabel="Seek"},{interaction++},Modifier.fillMaxWidth())
+                    if (live && !nativeActive && fourThreeVideo && activeAspect == AspectMode.Fit &&
+                        !aspectSuggestionDismissed && playbackState == Player.STATE_READY && playbackError.isBlank() &&
+                        !timedOut && LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp) {
+                        fun applySuggestion(mode: AspectMode?) {
+                            runCatching { exitFocus.requestFocus() }
+                            suggestedAspect = mode
+                            aspectSuggestionDismissed = true
+                            interaction++
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            DetailCommand({ applySuggestion(AspectMode.Zoom) }) { Text("Crop to fill") }
+                            DetailCommand({ applySuggestion(AspectMode.Stretch) }) { Text("Stretch to fill") }
+                            DetailCommand({ applySuggestion(null) }) { Text("Keep 4:3") }
+                        }
+                    }
+                    val heading: (@Composable RowScope.() -> Unit)? = if (minimalVod) {
+                        {
+                            Text(mediaTitle, Modifier.weight(1f), color = Color.White,
+                                style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (compactPlayer && avBadges.isNotEmpty()) {
+                                Text(avBadges.take(2).joinToString(" · "), Modifier.widthIn(max = 135.dp),
+                                    style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    } else null
+                    if(!live) SeekBar(transport,seekableNow,false,seekFocus,{barFocused=it;if(it)focusLabel="Seek"},{interaction++},
+                        Modifier.fillMaxWidth(), compact = minimalVod, heading = heading)
                     @Composable fun PrimaryIcons() {
                         if(!minimal && live) MediaIcon("prev",Icons.Filled.SkipPrevious,"Previous channel"){step(-1)}
                         else if(!minimal && seekableNow) MediaIcon("rewind",Icons.Filled.Replay10,"Rewind 10 seconds"){seekNote=PlayerControls.seekBy(transport,-PlayerControls.SKIP_MS)}
@@ -2011,8 +2055,12 @@ internal class AppSession(openSettings:Boolean) {
                     FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                         PrimaryIcons()
                         SecondaryIcons()
+                        if (minimalVod && compactPlayer && focusLabel.isNotBlank()) {
+                            Text(focusLabel, Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelSmall,
+                                color = muted, maxLines = 1)
+                        }
                     }
-                    if(compactPlayer) Text(focusLabel,style=MaterialTheme.typography.labelSmall,color=muted,maxLines=1,modifier=Modifier.height(15.dp))
+                    if(compactPlayer && !minimalVod) Text(focusLabel,style=MaterialTheme.typography.labelSmall,color=muted,maxLines=1,modifier=Modifier.height(15.dp))
                 }
             }
         }

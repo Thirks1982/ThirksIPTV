@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackTransportTest {
+    @Test fun fourThreeDetectionUsesDisplayGeometry() {
+        assertTrue(isFourThreeVideo(640, 480, 1f, 0))
+        assertTrue(isFourThreeVideo(720, 480, 8f / 9f, 0))
+        assertTrue(isFourThreeVideo(480, 640, 1f, 90))
+        assertFalse(isFourThreeVideo(720, 480, 32f / 27f, 0))
+        assertFalse(isFourThreeVideo(1920, 1080, 1f, 0))
+        assertFalse(isFourThreeVideo(0, 480, 1f, 0))
+        assertFalse(isFourThreeVideo(720, 480, Float.NaN, 0))
+    }
+
     @Test fun voiceSeeksClampToKnownDuration() {
         assertEquals(2_538_000L+1_800_000L,PlayerControls.voiceSeekTarget(2_538_000L+1_800_000L,10_140_000L))
         assertEquals(0L,PlayerControls.voiceSeekTarget(-1000L,10000L))

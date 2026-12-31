@@ -28,6 +28,10 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.platform.LocalContext
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -88,8 +92,10 @@ object PlayerOptions {
             if(surface.scaleY!=mode.scaleY) surface.scaleY=mode.scaleY
         }
     }
-    fun cycleAspect() {
-        aspect = aspect.next()
+    fun cycleAspect() = saveAspect(aspect.next())
+
+    fun saveAspect(mode: AspectMode) {
+        aspect = mode
         try { prefs?.edit()?.putString("aspect", aspect.name)?.apply() } catch (e: Exception) { CrashDiagnostics.record("Aspect preference", e) }
     }
 }
@@ -184,8 +190,19 @@ private val barFill: Color get() = Theme.accent
 private val barFocus: Color get() = Theme.accent
 
 /** Timeline: elapsed, remaining, focusable for the remote (left/right handled by the player screen), draggable by touch. Shows LIVE for live streams. */
+internal fun isFourThreeVideo(width: Int, height: Int, pixelRatio: Float, rotation: Int): Boolean {
+    if (width <= 0 || height <= 0 || !pixelRatio.isFinite() || pixelRatio <= 0f) return false
+    if (rotation !in listOf(0, 90, 180, 270)) return false
+    val ratio = width * pixelRatio / height
+    val displayRatio = if (rotation == 90 || rotation == 270) 1f / ratio else ratio
+    return abs(displayRatio - 4f / 3f) < .035f
+}
+
 @Composable
-fun SeekBar(player: PlaybackTransport, seekable: Boolean, live: Boolean, focusRequester: FocusRequester, onFocus: (Boolean) -> Unit, onUse: () -> Unit, modifier: Modifier = Modifier) {
+fun SeekBar(player: PlaybackTransport, seekable: Boolean, live: Boolean, focusRequester: FocusRequester, onFocus: (Boolean) -> Unit, onUse: () -> Unit, modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    heading: (@Composable RowScope.() -> Unit)? = null
+) {
     var pos by remember { mutableStateOf(0L) }
     var dur by remember { mutableStateOf(0L) }
     var scrub by remember { mutableStateOf<Float?>(null) }
@@ -198,21 +215,28 @@ fun SeekBar(player: PlaybackTransport, seekable: Boolean, live: Boolean, focusRe
         }
     }
     if (!seekable || dur <= 0L) {
-        Text(if (live) "LIVE" else "Seeking unavailable for this stream", color = barFocus, modifier = modifier)
+        Column(modifier) {
+            if (heading != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = heading)
+            Text(if (live) "LIVE" else "Seeking unavailable for this stream", color = barFocus)
+        }
         return
     }
     val scrubbing = scrub
     val fraction = scrubbing ?: (pos.toFloat() / dur).coerceIn(0f, 1f)
     val shownPos = if (scrubbing != null) (scrubbing * dur).toLong() else pos
     Column(modifier) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(PlayerControls.clock(shownPos), color = Color.White)
-            Text("−" + PlayerControls.clock(dur - shownPos), color = Color.White)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = if (compact) Arrangement.spacedBy(6.dp) else Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            heading?.invoke(this)
+            val style = if (compact) MaterialTheme.typography.labelSmall else LocalTextStyle.current
+            Text(PlayerControls.clock(shownPos), color = Color.White, style = style)
+            Text("−" + PlayerControls.clock(dur - shownPos), color = Color.White, style = style)
         }
         Box(
-            Modifier.fillMaxWidth().height(22.dp)
+            Modifier.fillMaxWidth().height(if (compact && !isTelevision(LocalContext.current)) 48.dp else 22.dp)
                 .focusRequester(focusRequester)
                 .onFocusChanged { focused = it.isFocused; onFocus(it.isFocused) }
+                .then(if (compact) Modifier.compactTvFocus(focused, false, control = true) else Modifier)
                 .focusable()
                 .pointerInput(player,dur) {
                     detectTapGestures { o ->
@@ -228,7 +252,7 @@ fun SeekBar(player: PlaybackTransport, seekable: Boolean, live: Boolean, focusRe
                     )
                 }
         ) {
-            val thickness = if (focused) 9.dp else 5.dp
+            val thickness = if (compact) 3.dp else if (focused) 9.dp else 5.dp
             Box(Modifier.align(Alignment.Center).fillMaxWidth().height(thickness).background(barTrack, RoundedCornerShape(5.dp)))
             Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(fraction).height(thickness).background(if (focused) barFocus else barFill, RoundedCornerShape(5.dp)))
         }
