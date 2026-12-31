@@ -119,7 +119,7 @@ private object ShelfScroll : BringIntoViewSpec {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable internal fun HubScreen(state:HubState,nav:HubNavigation,movies:CatalogueState,shows:CatalogueState,
-    watch:List<Channel>,changed:()->Unit,releases:ReleaseState,active:Boolean,openSearch:()->Unit,open:(TitleDetails)->Unit) {
+    watch:List<Channel>,changed:()->Unit,releases:ReleaseState,active:Boolean,openSearch:()->Unit,launcherTitle:String?=null,launcherHandled:()->Unit={},open:(TitleDetails)->Unit) {
     val tv=compactHomeTv()
     val ctx=LocalContext.current
     val prefs=Theme.prefs(state.service)
@@ -201,6 +201,11 @@ private object ShelfScroll : BringIntoViewSpec {
             HubRow.Continue to personal.resume)
     }
     val visible=prefs.order.filter { it !in prefs.hidden && !rows[it].isNullOrEmpty() }
+    LaunchedEffect(service, buckets, prefs, active) {
+        if (active && snapshot != null && buckets.isNotEmpty() && LauncherDiscovery.enabled(ctx)) {
+            LauncherDiscovery.publish(ctx, service, prefs, launcherCards(visible, buckets))
+        }
+    }
     val display=visible.filter { tab!=3 || it in newRows }
     val category=HubRow.entries.firstOrNull { it.name==filter && it in prefs.order && it !in prefs.hidden }
     val results=nav.results
@@ -228,6 +233,12 @@ private object ShelfScroll : BringIntoViewSpec {
         details.hub=t
         details.season=entry.rank?.edition?.removePrefix("Season ")?.toIntOrNull()
         open(details)
+    }
+    LaunchedEffect(launcherTitle, prepared, derived?.first) {
+        val id = launcherTitle ?: return@LaunchedEffect
+        if (index == null || derived?.first !== index || prepared !== index) return@LaunchedEffect
+        launcherHandled()
+        index.byKey[id]?.takeUnless { it.unknown }?.let { select(HubEntry(it), it.key) }
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical=5.dp),
         horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically) {

@@ -12,6 +12,7 @@
     <uses-feature android:name="android.software.leanback" android:required="false"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <queries>
+        <package android:name="dev.thirks.launcher" />
         <package android:name="com.amazon.firebat"/>
         <package android:name="com.netflix.ninja"/>
         <package android:name="com.netflix.mediaclient"/>
@@ -44,6 +45,9 @@
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/>
         </provider>
+        <provider android:name=".LauncherDiscoveryProvider"
+            android:authorities="${applicationId}.launcher-discovery"
+            android:exported="false" android:grantUriPermissions="true" />
         <activity android:name=".MainActivity" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize" android:exported="true" android:banner="@drawable/banner" android:icon="@drawable/logo_mark" android:logo="@drawable/logo_mark">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

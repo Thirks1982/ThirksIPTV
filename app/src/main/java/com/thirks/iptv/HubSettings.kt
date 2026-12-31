@@ -92,6 +92,14 @@ internal class HubState(val service:HubService) {
 
 @Composable internal fun HubSettings(hubs:Map<String,HubState>) {
     var selected by remember { mutableStateOf(netflix.name) }
+    val context = LocalContext.current
+    var sharing by remember { mutableStateOf(LauncherDiscovery.enabled(context)) }
+    var sharingFailed by remember { mutableStateOf(false) }
+    SettingsCheckRow("Share cached Hub tiles with ThirksLauncher", sharing) { enabled ->
+        sharingFailed = !LauncherDiscovery.share(context, enabled)
+        if (!sharingFailed) sharing = enabled
+    }
+    if (sharingFailed) Text("Install ThirksLauncher first, then try again.")
     SettingsCheckRow("UK only",Theme.hubUkOnly,Theme::setHubUkOnly)
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
         hubs.keys.forEach { name -> SettingsChip(name==selected,{selected=name}) { Text(name) } }

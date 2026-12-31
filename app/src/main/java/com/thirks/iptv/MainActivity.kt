@@ -166,6 +166,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() { super.onResume(); Terminations.lifecycle(Life.Resumed); AiIdle.start(applicationContext) }
     override fun onPause() { AiIdle.stop(); Terminations.lifecycle(Life.Paused); super.onPause() }
     override fun onStart() { super.onStart()
+        LauncherDiscovery.restoreGrant(this)
         WorkloadCoordinator.foreground=true; WorkloadCoordinator.touch()
         Terminations.lifecycle(Life.Started)
         if(startedOnce) {
@@ -180,12 +181,15 @@ class MainActivity : ComponentActivity() {
         if(!isChangingConfigurations) StartupRecovery(this).complete()
         CrashDiagnostics.event("Stop"); MovieProbe.foreground.value=false; MovieProbe.stop(); stopPlayback?.invoke(); CloudSync.exit(); VpnGuard.stop(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onStop() }
     var guideRequest by mutableStateOf(false)
+    internal var launcherSelection by mutableStateOf<LauncherSelection?>(null)
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
+        launcherSelection = LauncherDiscovery.selection(this, intent)
         if (intent.action == "com.thirks.iptv.OPEN_GUIDE") guideRequest = true
     }
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        launcherSelection = LauncherDiscovery.selection(this, intent)
         guideRequest = intent.action == "com.thirks.iptv.OPEN_GUIDE"
         GuideReminders.schedule(applicationContext)
         launched=true
@@ -1442,6 +1446,16 @@ internal class AppSession(openSettings:Boolean) {
             tab = "Live TV"
             liveRecent = false
             guideMode = true
+        }
+    }
+
+    val launcherSelection = owner?.launcherSelection
+    LaunchedEffect(launcherSelection, playing) {
+        val selection = launcherSelection ?: return@LaunchedEffect
+        if (playing == null && enabledServices.any { it.name == selection.service }) {
+            catalogue.detail = null
+            hubService = selection.service
+            tab = "Streaming Hub"
         }
     }
 
@@ -3124,7 +3138,9 @@ internal class AppSession(openSettings:Boolean) {
                             ServiceSelector(enabledServices,activeHub.service.name) { hubService=it }
                             key(activeHub.service.key) {
                                 HubScreen(activeHub,hubNav,movieState,seriesState,watch,{watch=Library.watch()},releases,
-                                    MovieProbe.foreground.value && !more && playing==null && trailerKey==null && !full,::openSearch) {
+                                    MovieProbe.foreground.value && !more && playing==null && trailerKey==null && !full,::openSearch,
+                                    launcherSelection?.takeIf { it.service == activeHub.service.name }?.id,
+                                    { owner?.launcherSelection = null }) {
                                     catalogue.detail=it
                                 }
                             }
