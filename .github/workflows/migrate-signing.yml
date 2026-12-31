@@ -1,0 +1,46 @@
+name: Migrate signing to ThirksIPTV-Prod
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency: migrate-signing
+jobs:
+  transfer:
+    if: github.repository == 'Thirks1982/ThirksIPTV' && github.ref == 'refs/heads/main' && github.actor == 'Thirks1982' && github.triggering_actor == 'Thirks1982'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify signing certificate and populate empty Prod secrets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PROD_MIGRATION_TOKEN }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          repo=Thirks1982/ThirksIPTV-Prod
+          names=(ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS)
+          for key in GH_TOKEN "${names[@]}"; do
+            [[ -n "${!key}" ]] || { echo "Missing $key"; exit 1; }
+          done
+          [[ "$(gh api "repos/$repo" --jq 'select(.private == true) | .id')" == 1519936293 ]]
+          existing=$(gh secret list -R "$repo" --json name --jq '.[].name')
+          for key in "${names[@]}"; do
+            if grep -Fxq "$key" <<< "$existing"; then
+              echo "Stopping because $key already exists in Prod"
+              exit 1
+            fi
+          done
+          store=$(mktemp "$RUNNER_TEMP/signing.XXXXXXXX")
+          trap 'rm -f "$store"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$store"
+          digest=$(keytool -exportcert -keystore "$store" -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" 2>/dev/null | sha256sum | cut -d' ' -f1)
+          [[ "$digest" == c47b0de69c12f6b50af06b06fd95c94a21f7ffc701a7aba8c6c01788469dc595 ]] || exit 1
+          echo "Original release certificate verified"
+          for key in "${names[@]}"; do
+            printf '%s' "${!key}" | gh secret set "$key" -R "$repo"
+          done
+          saved=$(gh secret list -R "$repo" --json name --jq '.[].name')
+          for key in "${names[@]}"; do grep -Fxq "$key" <<< "$saved"; done
+          echo "All three signing secret names confirmed in Prod"
