@@ -1447,11 +1447,45 @@ internal class AppSession(openSettings:Boolean) {
         }
     }
 
+    var launcherEvent by remember { mutableStateOf<SportEvent?>(null) }
     val launcherSelection = owner?.launcherSelection
     LaunchedEffect(launcherSelection, playing) {
         val selection = launcherSelection ?: return@LaunchedEffect
+        if (selection.service in setOf("sport", "resume")) {
+            val token = selection.id ?: return@LaunchedEffect
+            val resume = selection.service == "resume"
+            val progress = if (resume) withContext(Dispatchers.IO) { LauncherExtras.resume(ctx, token) } else null
+            val event = if (!resume) withContext(Dispatchers.IO) { LauncherExtras.match(ctx, token) } else null
+            owner?.launcherSelection = null
+            if (progress == null && event == null) {
+                android.widget.Toast.makeText(ctx, "This item is no longer available", android.widget.Toast.LENGTH_SHORT).show()
+                return@LaunchedEffect
+            }
+            catalogue.detail = null
+            movieDetails = null
+            episodes = null
+            more = false
+            if (progress != null) {
+                play(progress.item, position = progress.pos)
+                full = true
+            } else {
+                launcherEvent = event
+                full = false
+                tab = "Sports Centre"
+            }
+            return@LaunchedEffect
+        }
         if (playing == null && enabledServices.any { it.name == selection.service }) {
             catalogue.detail = null
+            if (selection.id == null) {
+                val service = enabledServices.first { it.name == selection.service }
+                navigationByService[service.key]?.apply {
+                    clearFilter()
+                    tab = 0
+                    restore = null
+                }
+                owner?.launcherSelection = null
+            }
             hubService = selection.service
             tab = "Streaming Hub"
         }
@@ -3040,7 +3074,7 @@ internal class AppSession(openSettings:Boolean) {
                         } else key(movie) { MovieDetailsScreen(movie, ::closeDetails, { play(movie); full=true }, { watch = Library.watch() }, { k -> trailerKey = k to movie.name }, onArtworkChanged={detailArt=it},openTitle=::openRelated, playVideo={id,name -> trailerKey=id to name}, canInspect=MovieProbe.foreground.value && playing==null && trailerKey==null && !full && VpnGuard.canProbe(), agent=streamAgent, onStartOver={play(movie,true);full=true}) }
                     }
                     "Settings" -> appSettings()
-                    "Sports Centre" -> SportsCentre(remember(tick) { Store.visible("live") }, startInMyTeams = openSportsMyTeams, picker = sportsPicker, setPicker = { sportsPicker=it }, onFootballFocus = { focusSetup = true }) { play(it) }
+                    "Sports Centre" -> SportsCentre(remember(tick) { Store.visible("live") }, startInMyTeams = openSportsMyTeams, picker = sportsPicker, setPicker = { sportsPicker=it }, onFootballFocus = { focusSetup = true }, launcherEvent = launcherEvent, consumed = { launcherEvent = null }) { play(it) }
                     "LiveRecent" -> {
                         val tabFocus = remember { FocusRequester() }
                         LiveSwitch(Modifier.focusRequester(tabFocus))

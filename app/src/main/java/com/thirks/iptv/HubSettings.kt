@@ -99,6 +99,14 @@ internal class HubState(val service:HubService) {
         sharingFailed = !LauncherDiscovery.share(context, enabled)
         if (!sharingFailed) sharing = enabled
     }
+    if (sharing) {
+        var progress by remember { mutableStateOf(LauncherExtras.progressEnabled(context)) }
+        SettingsCheckRow("Share Continue Watching with ThirksLauncher", progress) {
+            LauncherExtras.shareProgress(context, it)
+            progress = it
+        }
+        Text("ThirksLauncher also shows today’s cached fixtures without scores.", style = MaterialTheme.typography.bodySmall)
+    }
     if (sharingFailed) Text("Install ThirksLauncher first, then try again.")
     SettingsCheckRow("UK only",Theme.hubUkOnly,Theme::setHubUkOnly)
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)) {

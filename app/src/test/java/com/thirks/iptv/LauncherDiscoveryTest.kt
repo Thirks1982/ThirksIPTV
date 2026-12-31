@@ -37,4 +37,26 @@ class LauncherDiscoveryTest {
         assertEquals("art", cards.first().art.backdrop)
         assertEquals("tv/6", cards[1].id)
     }
+
+    @Test fun featuredFollowsHubOrderAndVisibility() {
+        val titles = listOf(4, 1, 8).map { HubEntry(HubTitle("movie/$it", "Film", "", "", "art", "", 0.0)) }
+        val rows = mapOf(HubRow.Featured to titles)
+        assertEquals(emptyList<LauncherCard>(), launcherCards(emptyList(), rows))
+        assertEquals(titles.map { it.title.key }, launcherCards(listOf(HubRow.Featured), rows)
+            .filter { it.row == "featured" }.map { it.id })
+    }
+
+    @Test fun sportsUseLocalDayAndExcludeFinishedEvents() {
+        val now = java.time.Instant.parse("2026-07-04T22:30:00Z").toEpochMilli()
+        val game = SportEvent("a", "Home", "Away", "Match", "Cup", "football", now)
+        val rows = listOf(game, game, game.copy(id="b", start=now+3600000), game.copy(id="c", phase="post"))
+        assertEquals(listOf(game), todayEvents(rows, now, java.time.ZoneId.of("Europe/London")))
+    }
+
+    @Test fun resumeOnlyIncludesVisibleInProgressItems() {
+        val item = Channel("Example", "local", "Movies", type="movie")
+        val saved = WatchProgress(item, 60000, 3600000, 1)
+        assertEquals(listOf(saved), resumeRows(listOf(saved, saved.copy(hidden=true),
+            saved.copy(pos=0), saved.copy(pos=3600000)), emptySet()))
+    }
 }

@@ -73,7 +73,7 @@ private val centreLive = Color(0xFFFFA6A1)
 
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-internal fun SportsCentre(live: List<Channel>, startInMyTeams: Boolean, picker:Boolean, setPicker:(Boolean)->Unit, onFootballFocus: () -> Unit, play: (Channel) -> Unit) {
+internal fun SportsCentre(live: List<Channel>, startInMyTeams: Boolean, picker:Boolean, setPicker:(Boolean)->Unit, onFootballFocus: () -> Unit, launcherEvent: SportEvent? = null, consumed: () -> Unit = {}, play: (Channel) -> Unit) {
     val ctx = LocalContext.current
     val tv = isTelevision(ctx)
     val preferences = remember(ctx) { ctx.getSharedPreferences("sports_ui", 0) }
@@ -252,6 +252,9 @@ internal fun SportsCentre(live: List<Channel>, startInMyTeams: Boolean, picker:B
     val open: (SportEvent) -> Unit = { match ->
         findChannels = false
         picked = match
+    }
+    LaunchedEffect(launcherEvent) {
+        launcherEvent?.let { open(it); consumed() }
     }
     val scrollPositions = SportsSection.entries.map { rememberLazyGridState() }
     val weekControls: @Composable () -> Unit = {

@@ -16,13 +16,14 @@ import org.json.JSONObject
 internal const val OPEN_LAUNCHER_DISCOVERY = "com.thirks.iptv.OPEN_LAUNCHER_DISCOVERY"
 
 internal data class LauncherCard(val row: String, val id: String, val title: String, val art: HubTitle)
-internal data class LauncherSelection(val service: String, val id: String)
+internal data class LauncherSelection(val service: String, val id: String?)
 
 internal fun launcherCards(visible: List<HubRow>, rows: Map<HubRow, List<HubEntry>>): List<LauncherCard> {
     val newRows = setOf(HubRow.Added, HubRow.Movies, HubRow.Series)
     val chartRows = setOf(HubRow.Films, HubRow.Shows)
     val popular = setOf(HubRow.PopularMovies, HubRow.PopularShows)
-    val groups = listOf("new" to newRows, "trending" to chartRows, "popular" to popular)
+    val groups = listOf("new" to newRows, "trending" to chartRows, "popular" to popular,
+        "featured" to setOf(HubRow.Featured))
     return groups.flatMap { (kind, allowed) ->
         val sources = visible.filter { it in allowed }.map { rows[it].orEmpty() }
         val result = linkedMapOf<String, LauncherCard>()
@@ -119,10 +120,16 @@ internal object LauncherDiscovery {
 
     fun selection(context: Context, intent: Intent): LauncherSelection? {
         if (intent.action != OPEN_LAUNCHER_DISCOVERY) return null
+        val kind = intent.getStringExtra("extra_kind")
+        if (kind == "resume" || kind == "sport") {
+            val token = intent.getStringExtra("extra_token") ?: return null
+            return if (enabled(context) && token.length == 36) LauncherSelection(kind, token) else null
+        }
         val data = snapshot(context, intent.getStringExtra("service") ?: return null) ?: return null
-        val id = intent.getStringExtra("title_id") ?: return null
+        val id = intent.getStringExtra("title_id")
         val service = data.optString("service")
         if (service != intent.getStringExtra("service")) return null
+        if (id == null && intent.getBooleanExtra("open_hub", false)) return LauncherSelection(service, null)
         val cards = data.optJSONArray("cards") ?: return null
         return if ((0 until cards.length()).any { cards.optJSONObject(it)?.optString("id") == id }) {
             LauncherSelection(service, id)
@@ -130,14 +137,22 @@ internal object LauncherDiscovery {
     }
 
     fun rows(context: Context): Cursor {
-        val result = MatrixCursor(arrayOf("row", "title_id", "title", "service", "expires", "year", "overview"))
+        val result = MatrixCursor(arrayOf("row", "title_id", "title", "service", "expires", "year", "overview", "hub_icon"))
         for (name in servicesByName.keys) {
             val data = snapshot(context, name) ?: continue
+            val icon = when (name) {
+                "Netflix" -> R.drawable.service_netflix
+                "HBO Max" -> R.drawable.service_hbo
+                "Disney+" -> R.drawable.service_disney
+                "Apple TV" -> R.drawable.service_apple
+                "Paramount+" -> R.drawable.service_paramount
+                else -> 0
+            }
             val cards = data.optJSONArray("cards") ?: continue
             for (index in 0 until cards.length()) {
                 val item = cards.optJSONObject(index) ?: continue
                 result.addRow(arrayOf(item.optString("row"), item.optString("id"), item.optString("title"),
-                    name, data.optLong("expires"), item.optString("year"), item.optString("overview")))
+                    name, data.optLong("expires"), item.optString("year"), item.optString("overview"), icon))
             }
         }
         return result
@@ -175,6 +190,7 @@ class LauncherDiscoveryProvider : ContentProvider() {
         selectionArgs: Array<out String>?, sortOrder: String?): Cursor? {
         val context = context ?: return null
         if (uri != LauncherDiscovery.uri(context) || callingPackage != "dev.thirks.launcher") return null
+        if (selection == "extras_v1") return LauncherExtras.rows(context)
         if (selection == "artwork_v1") return LauncherDiscovery.artwork(context, selectionArgs ?: return null)
         return LauncherDiscovery.rows(context)
     }
