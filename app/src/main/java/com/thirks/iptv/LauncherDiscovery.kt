@@ -163,17 +163,36 @@ internal object LauncherDiscovery {
     fun artwork(context: Context, args: Array<out String>): Cursor {
         val result = MatrixCursor(arrayOf("jpeg"))
         if (args.size != 3 || args[2] !in listOf("poster", "backdrop")) return result
+        if (args[0] == "resume" && args[2] == "backdrop") {
+            val item = LauncherExtras.resume(context, args[1])?.item ?: return result
+            val parent = if (item.seriesId.isBlank()) null else Store.state.channels.firstOrNull {
+                it.type == "series" && it.seriesId == item.seriesId
+            }
+            val backdrop = cachedResumeBackdrop(context, item, parent)
+            return cachedImage(context, resumeImageKeys(backdrop, item.logo, parent?.logo.orEmpty()), 480)
+        }
         val cards = snapshot(context, args[0])?.optJSONArray("cards") ?: return result
         val item = (0 until cards.length()).map { cards.getJSONObject(it) }
             .firstOrNull { it.optString("id") == args[1] } ?: return result
         val url = item.optString(args[2])
         if (!url.startsWith("https://image.tmdb.org/t/p/")) return result
         val wide = args[2] == "backdrop"
-        val cache = SharedArtwork.disk(context)
         val keys = if (wide) listOf(url, url.replace("/w780/", "/w1280/")) else listOf(url)
+        return cachedImage(context, keys, if (wide) 1280 else 360)
+    }
+
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
+    private fun cachedImage(context: Context, keys: List<String>, maxSide: Int): Cursor {
+        val result = MatrixCursor(arrayOf("jpeg"))
+        val cache = SharedArtwork.disk(context)
         val entry = keys.firstNotNullOfOrNull { cache.openSnapshot(it) } ?: return result
         val bitmap = entry.use {
-            val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = if (wide) 1 else 2 }
+            val options = android.graphics.BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+                android.graphics.BitmapFactory.decodeFile(it.data.toFile().path, this)
+                inJustDecodeBounds = false
+                while (maxOf(outWidth, outHeight) / inSampleSize > maxSide) inSampleSize *= 2
+            }
             android.graphics.BitmapFactory.decodeFile(it.data.toFile().path, options)
         } ?: return result
         val bytes = ByteArrayOutputStream()

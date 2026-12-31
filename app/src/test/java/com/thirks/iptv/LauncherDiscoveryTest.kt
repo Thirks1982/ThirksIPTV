@@ -4,6 +4,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class LauncherDiscoveryTest {
+    @Test fun resumeImagesPreferHomeSizeThenFallbackWithoutDuplicateKeys() {
+        val base = "https://image.tmdb.org/t/p/"
+        val wide = base + "w1280/art.jpg"
+        val logo = "https://example.org/poster.jpg"
+        assertEquals(listOf(base + "w780/art.jpg", wide, logo), resumeImageKeys(wide, logo, logo))
+        assertEquals(listOf(logo), resumeImageKeys("", "file:///private", logo))
+    }
     @Test fun exportsOnlyVisiblePublicRowsWithoutDuplicateOrUncertainTitles() {
         fun entry(id: Int, unknown: Boolean = false) =
             HubEntry(HubTitle("movie/$id", "Title $id", "", "", "", "", 0.0, unknown = unknown))

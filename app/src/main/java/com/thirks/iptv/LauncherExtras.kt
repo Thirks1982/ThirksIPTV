@@ -65,7 +65,7 @@ internal object LauncherExtras {
         val result = MatrixCursor(arrayOf("kind", "token", "label", "subtitle", "position", "duration", "start", "end"))
         val now = System.currentTimeMillis()
         for ((id, p) in progress(ctx)) {
-            result.addRow(arrayOf("resume", id, p.item.name.take(150), "", p.pos, p.dur, 0L, 0L))
+            result.addRow(arrayOf("resume", id, p.item.name.take(150), libraryEpisode(p.item)?.label().orEmpty(), p.pos, p.dur, 0L, 0L))
         }
         for ((id, event) in fixtures(ctx, now)) {
             val label = if (event.home.isNotBlank() && event.away.isNotBlank())
@@ -77,3 +77,11 @@ internal object LauncherExtras {
         return result
     }
 }
+
+internal fun resumeImageKeys(backdrop: String, logo: String, parentLogo: String): List<String> =
+    listOf(backdrop, logo, parentLogo).filter { it.startsWith("https://") || it.startsWith("http://") }
+        .flatMap { url ->
+            if (url.startsWith("https://image.tmdb.org/t/p/"))
+                listOf(url.replace("/w1280/", "/w780/"), url, url.replace("/w780/", "/w1280/"))
+            else listOf(url)
+        }.distinct()

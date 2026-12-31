@@ -319,3 +319,8 @@ internal fun RefreshAfterStartup(startup:HomeStartup,catalogueIndex:CatalogueInd
         if(refreshAllowed && tab in listOf("Movies","Series") && !catalogueIndex.running) catalogueIndex.refresh(false)
     }
 }
+
+internal fun cachedResumeBackdrop(context: Context, item: Channel, parent: Channel?): String {
+    val key = "backdrop:" + homeArtKey(item) + (parent?.let { ":" + it.name } ?: "")
+    return HomeArtworkCache.read(context, streamKey(key))?.art?.backdrop.orEmpty()
+}
