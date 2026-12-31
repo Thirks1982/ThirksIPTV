@@ -539,9 +539,9 @@ internal class AppSession(openSettings:Boolean) {
         val linked = sonosLink
         if (linked != null && sonosForeground) {
             sonosStatus = "Checking Night Sound"
-            val applied = SonosNight.apply(linked, nightOn)
-            sonosStatus = if (applied) "Night Sound " + if (nightOn) "on" else "off"
-                else "Night Sound unavailable"
+            val applied = SonosNight.apply(ctx, linked, nightOn)
+            sonosStatus = if (applied.getOrDefault(false)) "Night Sound " + if (nightOn) "on" else "off"
+                else SonosNight.failure(applied.exceptionOrNull())
         } else sonosStatus = ""
     }
     LaunchedEffect(wallTime) {
@@ -2557,7 +2557,7 @@ internal class AppSession(openSettings:Boolean) {
                 val tv = isTelevision(ctx)
                 var section by remember { mutableStateOf("Appearance") }
                 fun fieldMod(i:Int):Modifier=Modifier
-                val sections=listOf("Appearance","Streaming Service Hubs","Updates","Provider","VPN","Dropbox Sync & Backup","Playback","Storage","API settings","Release discovery","Google AI","Sports","Diagnostics","Library","History")
+                val sections=listOf("Appearance","Streaming Service Hubs","Updates","Provider","VPN","Dropbox Sync & Backup","Playback","Sonos","Storage","API settings","Release discovery","Google AI","Sports","Diagnostics","Library","History")
                 val sectionScroll=key(section) { rememberScrollState() }
                 Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -2580,6 +2580,15 @@ internal class AppSession(openSettings:Boolean) {
                     if(section=="Release discovery") ReleaseSettings(releases)
                     if(section=="VPN") { VpnSettings() }
                     if(section=="Dropbox Sync & Backup") { DropboxSettings() }
+                    if (section == "Sonos") {
+                        Text(sonosLink?.name ?: "No soundbar linked", style = MaterialTheme.typography.titleMedium)
+                        sonosLink?.let { link ->
+                            Text(if (link.directLan) "Direct LAN for soundbar commands" else "Default network route")
+                            if (sonosStatus.isNotBlank()) Text(sonosStatus)
+                        }
+                        DetailCommand({ sonosDialog = true }) { Text("Set up soundbar") }
+                        DetailCommand({ audioEffectDialog = true }) { Text("Night Sound schedule") }
+                    }
                     if(section=="Playback") {
                     Text("Player controls",style=MaterialTheme.typography.titleMedium,color=blue)
                     Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {

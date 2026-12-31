@@ -8,6 +8,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackExtrasTest {
+    @Test fun directSonosRouteRequiresTheSoundbarOnTheLocalSubnet() {
+        fun address(last: Int) = byteArrayOf(192.toByte(), 168.toByte(), 0, last.toByte())
+        assertTrue(sameIpv4Subnet(address(2), address(250), 24))
+        assertFalse(sameIpv4Subnet(address(2), address(250), 25))
+        assertFalse(sameIpv4Subnet(address(2), address(250), 0))
+        assertTrue(sameIpv4Subnet(address(250), address(250), 32))
+    }
+
     @Test fun sonosAllowlistOnlyAcceptsPrivateLiteralAddresses() {
         assertEquals("192.168.0.12", sonosLanAddress(" 192.168.0.12 "))
         assertEquals("172.31.2.4", sonosLanAddress("172.31.2.4"))
