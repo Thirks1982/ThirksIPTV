@@ -59,24 +59,26 @@ internal object SonosNight {
     }
 
     suspend fun link(context: Context, address: String, directLan: Boolean): Result<SonosLink> = request {
-        val verified = Connection.open(context, address, directLan).let { connection ->
-            val device = connection.describe()
-            check(connection.read() != null)
-            device
-        }
-        verified.copy(directLan = directLan)
+        val (_, device, _) = verify(context, address, directLan)
+        device.copy(directLan = directLan)
     }
 
     suspend fun apply(context: Context, link: SonosLink, enabled: Boolean): Result<Boolean> = request {
-        val connection = Connection.open(context, link.address, link.directLan)
-        check(connection.describe().id == link.id)
-        val current = connection.read() ?: error("Night Sound unavailable")
+        val (connection, _, current) = verify(context, link.address, link.directLan, link.id)
         if (current == enabled) true
         else {
             connection.soap("SetEQ", "<DesiredValue>${if (enabled) 1 else 0}</DesiredValue>")
             connection.read() == enabled
         }
     }
+
+    private fun verify(context: Context, address: String, directLan: Boolean, expectedId: String? = null): Triple<Connection, SonosLink, Boolean> =
+        firstVerifiedSonosRoute(Connection.candidates(context, address, directLan)) { connection ->
+            val device = connection.describe()
+            check(expectedId == null || device.id == expectedId)
+            val current = connection.read() ?: error("Night Sound unavailable")
+            Triple(connection, device, current)
+        }
 
     fun failure(error: Throwable?) = when (error) {
         is LanBlocked -> "Android VPN lockdown blocks direct LAN."
@@ -126,9 +128,9 @@ internal object SonosNight {
     private class Connection private constructor(private val address: String, private val network: Network?) {
         companion object {
             @Suppress("DEPRECATION")
-            fun open(context: Context, address: String, directLan: Boolean): Connection {
+            fun candidates(context: Context, address: String, directLan: Boolean): List<Connection> {
                 require(sonosLanAddress(address) == address)
-                if (!directLan) return Connection(address, null)
+                if (!directLan) return listOf(Connection(address, null))
                 if (runCatching { Settings.Secure.getInt(context.contentResolver, "always_on_vpn_lockdown", 0) == 1 }
                         .getOrDefault(false)) throw LanBlocked()
                 val manager = context.getSystemService(ConnectivityManager::class.java)
@@ -153,13 +155,11 @@ internal object SonosNight {
                 val observed = if (matching(snapshots).size == 1) snapshots
                     else snapshots + observePhysicalLinks(manager)
                 val candidates = matching(observed)
-                val best = candidates.firstOrNull() ?: throw NoLocalRoute(
+                if (candidates.isEmpty()) throw NoLocalRoute(
                     if (observed.isEmpty()) "Android did not expose a physical Wi-Fi or Ethernet link to the app."
                     else "Android did not report a matching IPv4 subnet on a physical link."
                 )
-                if (candidates.getOrNull(1)?.second == best.second)
-                    throw NoLocalRoute("More than one local connection matches this soundbar. Use one Wi-Fi or Ethernet connection.")
-                return Connection(address, best.first)
+                return candidates.map { (network, _) -> Connection(address, network) }
             }
         }
 
@@ -274,4 +274,20 @@ internal fun sameIpv4Subnet(local: ByteArray, target: ByteArray, prefix: Int): B
         val mask = (0xff shl (8 - bits)) and 0xff
         ((local[index].toInt() xor target[index].toInt()) and mask) == 0
     }
+}
+
+/** Select a candidate with read-only verification. Writes happen only after selection. */
+internal fun <Route, Verified> firstVerifiedSonosRoute(routes: List<Route>, verify: (Route) -> Verified): Verified {
+    var firstFailure: Exception? = null
+    for (route in routes) {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        try {
+            return verify(route)
+        } catch (error: InterruptedException) {
+            throw error
+        } catch (error: Exception) {
+            if (firstFailure == null) firstFailure = error
+        }
+    }
+    throw firstFailure ?: IllegalStateException("No eligible Sonos route")
 }

@@ -8,6 +8,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackExtrasTest {
+    @Test fun sonosTriesTheNextCandidateAfterFailedReadOnlyVerification() {
+        val tried = mutableListOf<String>()
+        val selected = firstVerifiedSonosRoute(listOf("unreachable", "verified", "unused")) { route ->
+            tried += route
+            check(route == "verified")
+            route
+        }
+        assertEquals("verified", selected)
+        assertEquals(listOf("unreachable", "verified"), tried)
+    }
+
     @Test fun directSonosRouteRequiresTheSoundbarOnTheLocalSubnet() {
         fun address(last: Int) = byteArrayOf(192.toByte(), 168.toByte(), 0, last.toByte())
         assertTrue(sameIpv4Subnet(address(2), address(250), 24))
