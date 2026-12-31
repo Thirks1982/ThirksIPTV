@@ -84,8 +84,8 @@ Consolidated 21 December 2026. Read only relevant sections. [DECISIONS.md](DECIS
 ## Cross-device product direction
 Owner wants one shared personal app experience across living-room TV, bedroom TV and Android mobile. Treat Dropbox encrypted sync as a cross-cutting requirement for new persistent features: classify shared versus device-local data, preserve existing approved sync scope and consent, audit progress/history/watchlist/favourites/channel preferences/catalogue identity/Home/sports/AI results and usage. Keep hardware-specific rendering/playback settings and active sessions local. Design for incremental sync, offline changes, conflict/deletion handling and freshness; verify three-device resume and single-connection handoff. Review existing Dropbox implementation before expanding scope; no silent provider/VPN credential sharing or automatic playback transfer. Detailed conflict policy and device overrides require design review. Revisit Dropbox acceptance before expanding shared features.
 
-## Current priority — 0.24.12
-Follow ROADMAP.md phases 1–9; sync and core networking implemented, Home stability accepted, TVmaze/TMDB shipped, YouTube partial integration and AI.1/AI.2 implemented. Follow AGENTS.md for direct-to-main delivery. Prioritise the reported artwork regression. Retain open acceptance checks.
+## Current status — reconciled 31 December 2026
+0.24.37 Unified Discovery and My Library shipped; device acceptance remains open. Home pinning, sizing and favourite row controls source-verified below; no standalone Home rebuild. Retain the reported artwork regression until reproduced or owner-confirmed resolved. Sports broadcaster discovery and shared cache remain owner-approved priorities within Sports Centre, temporarily deferred while live football testing is impractical. Proposed next development focus: Dropbox recovery/conflict refinement, then native 4K/Settings, subject to owner direction. Keep all outstanding acceptance and deferred-feature gates. Follow AGENTS.md.
 
 ## Performance optimisation
 
@@ -133,11 +133,15 @@ Highest priority within this phase. Include in the next planned performance test
 - [x] 0.23.66 · Phase 3A release discovery. TVmaze and TMDB, UK provider evidence, catalogue matches, five configurable Home rows and Settings → Release discovery. See [scope and checks](docs/RELEASE_DISCOVERY.md).
 - [ ] Verify live TVmaze coverage and memory on Fire TV, GB digital dates and JustWatch offers, offline Home and multi-device reuse. Compare startup with 0.23.64 and repeat the pending 0.23.63 sync checks above.
 - [ ] Verify TMDB sampled movie coverage, UK watch-provider evidence, season/episode availability and upcoming-to-recent promotion.
-- [ ] Audit 6C Next Up, unified Continue Watching, Because you watched, recommendations, watched exclusion, availability and deduplication.
-- [ ] Add to Home for catalogue/group (e.g. Cinemata Featured Movies); dynamic cached rows. Proposed rename/reorder/hide/remove, source identity, Dropbox sync, full catalogue navigation.
-- [ ] Per-row sizing including carousel and sports; optional Favourite Channels row. Preview actual rows first; proposed Inherit/Small/Standard/Large.
+- [x] Next Up and unified Continue Watching shipped in 0.24.37; retain release acceptance above.
+- [ ] Audit remaining Because you watched and personalised recommendations, watched exclusion, availability and deduplication before implementing missing functionality.
+- [x] Source verified 31 December: Add to Home and Customise Home catalogue/group pins, rename, reorder, hide and remove controls exist in CatalogueGrid.kt and HomeLayout.kt; Home preferences are included in BackupData.kt.
+- [ ] Verify pinned row source coverage, cached rendering, full catalogue navigation, unavailable sources, restart and Dropbox round-trip on devices.
+- [x] Source verified 31 December: per-slot size overrides (Default/Small/Standard/Large/XL), size preview and optional Favourite Channels row exist in HomeLayout.kt; Panes.kt applies slot sizes and favourite content.
+- [ ] Verify actual dimensions for carousel, sports and pinned rows, favourite changes, focus and sync on devices.
 - [ ] Investigate cold-start carousel cache, offline restore, image disk cache, matching, refresh without focus loss; measure cold/warm load.
-- [ ] Audit universal search, watchlist/history, upcoming releases, episode notifications, trailers, person discovery, related-title source resolution and preferred sources against current implementation.
+- [x] Universal Search and My Library shipped in 0.24.37; retain the release acceptance checks above.
+- [ ] Audit residual upcoming releases, episode notifications, trailers, person discovery, related-title source resolution and preferred sources against current implementation.
 
 ## Sports — remaining coverage and acceptance
  
